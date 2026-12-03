@@ -1,0 +1,51 @@
+package com.offerpk.musicdownloader.data
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** Small settings store (SharedPreferences — no account, no cloud, on-device only). */
+class SettingsStore(context: Context) {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** Start the music by itself when the car Bluetooth connects. Default: on. */
+    var bluetoothAutoplay: Boolean
+        get() = prefs.getBoolean(KEY_BT_AUTOPLAY, true)
+        set(value) = prefs.edit().putBoolean(KEY_BT_AUTOPLAY, value).apply()
+
+    /** Reopen the app and pick up from the last song and position. Default: on. */
+    var autoResume: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_RESUME, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_RESUME, value).apply()
+
+    /** "mp3" or "m4a". */
+    var audioFormat: String
+        get() = prefs.getString(KEY_FORMAT, FORMAT_MP3) ?: FORMAT_MP3
+        set(value) = prefs.edit().putString(KEY_FORMAT, value).apply()
+
+    /** Last played song, for resume + Bluetooth auto-play. -1 = none yet. */
+    var lastSongId: Long
+        get() = prefs.getLong(KEY_LAST_SONG_ID, -1L)
+        set(value) = prefs.edit().putLong(KEY_LAST_SONG_ID, value).apply()
+
+    var lastPositionMs: Long
+        get() = prefs.getLong(KEY_LAST_POSITION_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_POSITION_MS, value).apply()
+
+    /** Last time yt-dlp was checked for an update (epoch ms). */
+    var lastYtdlpUpdateCheck: Long
+        get() = prefs.getLong(KEY_YTDLP_UPDATE, 0L)
+        set(value) = prefs.edit().putLong(KEY_YTDLP_UPDATE, value).apply()
+
+    companion object {
+        const val PREFS_NAME = "music-downloader-prefs"
+        const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
+        const val KEY_AUTO_RESUME = "auto_resume"
+        const val KEY_FORMAT = "audio_format"
+        const val KEY_LAST_SONG_ID = "last_song_id"
+        const val KEY_LAST_POSITION_MS = "last_position_ms"
+        const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
+        const val FORMAT_MP3 = "mp3"
+        const val FORMAT_M4A = "m4a"
+    }
+}

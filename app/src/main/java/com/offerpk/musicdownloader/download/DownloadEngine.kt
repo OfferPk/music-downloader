@@ -1,0 +1,253 @@
+package com.offerpk.musicdownloader.download
+
+import android.content.Context
+import android.os.Environment
+import com.farimarwat.commons.UpdateChannel
+import com.farimarwat.commons.YoutubeDLRequest
+import com.farimarwat.commons.mapper.VideoInfo
+import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.SongRepository
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+sealed interface DownloadState {
+    data object Idle : DownloadState
+    data object Preparing : DownloadState
+    data class FetchingInfo(val url: String) : DownloadState
+    data class Downloading(
+        val title: String,
+        /** 0..100, or -1 while unknown. */
+        val percent: Float,
+        val downloadedBytes: Long,
+        val status: String,
+    ) : DownloadState
+    data class Done(val title: String) : DownloadState
+    data class Error(val message: String) : DownloadState
+}
+
+/**
+ * Downloads YouTube audio on the device with yt-dlp (youtubedl-boom-lite).
+ * No server, no account: the phone does the work, the files land in the
+ * app's own music folder, and the song is added to the local library.
+ *
+ * Best quality = YouTube's best audio stream (up to about 160 kbps). There
+ * is no lossless audio on YouTube — the UI must never promise it.
+ */
+class DownloadEngine(
+    private val context: Context,
+    private val settings: SettingsStore,
+    private val repository: SongRepository,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private val _state = MutableStateFlow<DownloadState>(DownloadState.Idle)
+    val state: StateFlow<DownloadState> = _state.asStateFlow()
+
+    private val _engineReady = MutableStateFlow(false)
+    val engineReady: StateFlow<Boolean> = _engineReady.asStateFlow()
+
+    private val _ytdlpVersion = MutableStateFlow<String?>(null)
+    val ytdlpVersion: StateFlow<String?> = _ytdlpVersion.asStateFlow()
+
+    @Volatile
+    private var currentJob: Job? = null
+
+    /** App-owned music folder — no storage permission needed on Android 10+. */
+    val musicDir: File
+        get() = File(
+            context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
+            "MusicDownloader",
+        ).apply { if (!exists()) mkdirs() }
+
+    /** First start unpacks Python + yt-dlp (a few seconds); later starts are fast. */
+    fun init() {
+        _state.value = DownloadState.Preparing
+        YoutubeDL.init(
+            appContext = context.applicationContext,
+            withFfmpeg = true,
+            withAria2c = false,
+            onSuccess = {
+                _engineReady.value = true
+                _state.value = DownloadState.Idle
+                _ytdlpVersion.value = YoutubeDL.version(context.applicationContext)
+                maybeUpdateYtdlp()
+            },
+            onError = { error ->
+                _engineReady.value = false
+                _state.value = DownloadState.Error(
+                    "Downloader could not start: ${error.message ?: "unknown error"}. " +
+                        "This app needs an ARM phone — it will not start on an x86 emulator.",
+                )
+            },
+        )
+    }
+
+    fun reset() {
+        _state.value = DownloadState.Idle
+    }
+
+    fun cancelCurrent() {
+        currentJob?.cancel()
+        currentJob = null
+        _state.value = DownloadState.Idle
+    }
+
+    fun download(rawUrl: String) {
+        if (!_engineReady.value) {
+            _state.value = DownloadState.Error(
+                "Downloader is still starting — try again in a few seconds.",
+            )
+            return
+        }
+        val url = rawUrl.trim()
+        if (url.isEmpty() || !isYouTubeUrl(url)) {
+            _state.value = DownloadState.Error(
+                "That does not look like a YouTube link. Paste a full YouTube video link.",
+            )
+            return
+        }
+        _state.value = DownloadState.FetchingInfo(url)
+        val infoRequest = YoutubeDLRequest(url)
+            .addOption("--no-playlist")
+            // Android clients do not need the JavaScript runtime that the
+            // web client now requires — without it YouTube offers fewer
+            // formats or fails outright.
+            .addOption("--extractor-args", "youtube:player_client=android,android_music")
+        YoutubeDL.getInfo(
+            request = infoRequest,
+            onSuccess = { info -> startDownload(url, info) },
+            onError = { error -> _state.value = DownloadState.Error(friendlyError(error)) },
+        )
+    }
+
+    private fun startDownload(url: String, info: VideoInfo) {
+        val videoId = info.id
+        if (videoId.isNullOrBlank()) {
+            _state.value = DownloadState.Error("Could not read this video. Try another link.")
+            return
+        }
+        val title = info.fulltitle ?: info.title ?: "Unknown song"
+        val format = settings.audioFormat
+        val request = YoutubeDLRequest(url)
+            .addOption("--no-playlist")
+            .addOption("--extractor-args", "youtube:player_client=android,android_music")
+            .addOption("-x")
+            .addOption("--audio-format", format)
+            .addOption("--audio-quality", "0")
+            .addOption("--write-thumbnail")
+            .addOption("--convert-thumbnails", "jpg")
+            // Deterministic name: <videoId>.mp3 / <videoId>.jpg — easy to find again.
+            .addOption("-o", File(musicDir, "%(id)s.%(ext)s").absolutePath)
+        currentJob = YoutubeDL.download(
+            request = request,
+            progressCallBack = { percent, bytes, status ->
+                // Called on a background thread; StateFlow is thread-safe.
+                _state.value = DownloadState.Downloading(title, percent, bytes, status)
+            },
+            onStartProcess = { },
+            onEndProcess = { response ->
+                if (response.exitCode == 0) {
+                    scope.launch { finishDownload(videoId, info, format) }
+                } else {
+                    _state.value = DownloadState.Error(friendlyErrorMessage(response.err))
+                }
+            },
+            onError = { error -> _state.value = DownloadState.Error(friendlyError(error)) },
+        )
+    }
+
+    private suspend fun finishDownload(videoId: String, info: VideoInfo, format: String) {
+        val audioFile = findAudioFile(videoId, format)
+        if (audioFile == null) {
+            _state.value = DownloadState.Error(
+                "Download finished but the audio file was not found.",
+            )
+            return
+        }
+        val thumb = listOf("$videoId.jpg", "$videoId.webp")
+            .map { File(musicDir, it) }
+            .firstOrNull { it.exists() }
+        val existing = repository.getSongByVideoId(videoId)
+        val song = Song(
+            id = existing?.id ?: 0,
+            videoId = videoId,
+            title = info.fulltitle ?: info.title ?: audioFile.nameWithoutExtension,
+            uploader = info.uploader?.takeIf { it.isNotBlank() } ?: "Unknown artist",
+            durationSec = info.duration.toLong().coerceAtLeast(0L),
+            filePath = audioFile.absolutePath,
+            thumbnailPath = thumb?.absolutePath,
+            isFavourite = existing?.isFavourite ?: false,
+            dateAdded = existing?.dateAdded ?: System.currentTimeMillis(),
+        )
+        repository.addSong(song)
+        _state.value = DownloadState.Done(song.title)
+    }
+
+    private fun findAudioFile(videoId: String, format: String): File? {
+        val exact = File(musicDir, "$videoId.$format")
+        if (exact.exists()) return exact
+        // yt-dlp may keep a different container (e.g. m4a instead of mp4).
+        return musicDir.listFiles()
+            ?.firstOrNull {
+                it.name.startsWith("$videoId.") &&
+                    it.extension.lowercase() in setOf("mp3", "m4a", "aac", "opus", "ogg")
+            }
+    }
+
+    /** YouTube changes its player often — check for a newer yt-dlp once a day. */
+    private fun maybeUpdateYtdlp() {
+        val now = System.currentTimeMillis()
+        if (now - settings.lastYtdlpUpdateCheck < 24L * 60 * 60 * 1000) return
+        settings.lastYtdlpUpdateCheck = now
+        scope.launch {
+            try {
+                YoutubeDL.updateYoutubeDL(
+                    context.applicationContext,
+                    UpdateChannel.STABLE,
+                    onSuccess = {
+                        _ytdlpVersion.value = YoutubeDL.version(context.applicationContext)
+                    },
+                    onError = { /* silent — the bundled version keeps working */ },
+                )
+            } catch (_: Exception) {
+                /* silent */
+            }
+        }
+    }
+
+    private fun isYouTubeUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("youtube.com") || lower.contains("youtu.be")
+    }
+
+    private fun friendlyError(error: Throwable): String =
+        friendlyErrorMessage(error.message ?: "")
+
+    private fun friendlyErrorMessage(raw: String): String {
+        val lower = raw.lowercase()
+        return when {
+            "age" in lower && ("confirm" in lower || "sign in" in lower) ->
+                "This video is age-restricted and needs a YouTube sign-in, so it cannot be downloaded. Try another song."
+            "private video" in lower ->
+                "This video is private."
+            "video unavailable" in lower ->
+                "Video unavailable — check the link and try again."
+            "429" in raw ->
+                "YouTube is rate-limiting downloads right now. Wait a few minutes and try again."
+            "unable to download" in lower ->
+                "Could not download this video. Check your connection and try again."
+            raw.isBlank() ->
+                "Download failed. Check your connection and try again."
+            else -> "Download failed: ${raw.take(200)}"
+        }
+    }
+}

@@ -1,0 +1,42 @@
+package com.offerpk.musicdownloader.data
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SongDao {
+    @Query("SELECT * FROM songs ORDER BY dateAdded DESC")
+    fun getAllSongs(): Flow<List<Song>>
+
+    @Query("SELECT * FROM songs WHERE isFavourite = 1 ORDER BY dateAdded DESC")
+    fun getFavouriteSongs(): Flow<List<Song>>
+
+    @Query("SELECT * FROM songs ORDER BY dateAdded DESC")
+    suspend fun getAllSongsOnce(): List<Song>
+
+    @Query("SELECT * FROM songs WHERE id = :id LIMIT 1")
+    suspend fun getSongById(id: Long): Song?
+
+    @Query("SELECT * FROM songs WHERE videoId = :videoId LIMIT 1")
+    suspend fun getSongByVideoId(videoId: String): Song?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(song: Song): Long
+
+    @Update
+    suspend fun update(song: Song)
+
+    @Delete
+    suspend fun delete(song: Song)
+
+    @Query("UPDATE songs SET isFavourite = :favourite WHERE id = :id")
+    suspend fun setFavourite(id: Long, favourite: Boolean)
+
+    @Query("UPDATE songs SET lastPositionMs = :positionMs WHERE id = :id")
+    suspend fun savePosition(id: Long, positionMs: Long)
+}

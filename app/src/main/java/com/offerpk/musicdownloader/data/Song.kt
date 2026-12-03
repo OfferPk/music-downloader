@@ -1,0 +1,27 @@
+package com.offerpk.musicdownloader.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+/**
+ * One downloaded song. The audio is a local file on the phone — playback is
+ * fully offline, so the row only points at files, never at a stream.
+ */
+@Entity(tableName = "songs")
+data class Song(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** YouTube video id (11 chars) — also the audio file's basename. */
+    val videoId: String,
+    val title: String,
+    val uploader: String,
+    /** Seconds, from yt-dlp. */
+    val durationSec: Long,
+    /** Absolute path of the downloaded audio file (mp3 / m4a). */
+    val filePath: String,
+    /** Absolute path of the downloaded thumbnail, or null if none was saved. */
+    val thumbnailPath: String?,
+    val isFavourite: Boolean = false,
+    val dateAdded: Long = System.currentTimeMillis(),
+    /** Resume point inside the file, in milliseconds. */
+    val lastPositionMs: Long = 0L,
+)

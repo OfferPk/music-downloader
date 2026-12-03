@@ -1,0 +1,306 @@
+package com.offerpk.musicdownloader.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.DownloadViewModel
+
+@Composable
+fun DownloadScreen(
+    viewModel: DownloadViewModel,
+    settings: SettingsStore,
+    onOpenLibrary: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.state.collectAsState()
+    val ready by viewModel.engineReady.collectAsState()
+    val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
+    val format by viewModel.audioFormat.collectAsState()
+
+    var url by rememberSaveable { mutableStateOf("") }
+    val clipboardManager = LocalClipboardManager.current
+
+    var btAutoplay by rememberSaveable { mutableStateOf(settings.bluetoothAutoplay) }
+    var autoResume by rememberSaveable { mutableStateOf(settings.autoResume) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.download_title),
+            style = MaterialTheme.typography.headlineSmall,
+        )
+
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text(stringResource(R.string.download_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
+                    if (pasted.isNotEmpty()) url = pasted
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ContentPaste,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.download_paste),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Button(
+                onClick = { viewModel.download(url) },
+                enabled = url.isNotBlank() && ready &&
+                    state !is DownloadState.Downloading &&
+                    state !is DownloadState.FetchingInfo,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.download_button))
+            }
+        }
+
+        // Format choice.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.download_format),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = format == SettingsStore.FORMAT_MP3,
+                    onClick = { viewModel.setAudioFormat(SettingsStore.FORMAT_MP3) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                ) { Text("MP3") }
+                SegmentedButton(
+                    selected = format == SettingsStore.FORMAT_M4A,
+                    onClick = { viewModel.setAudioFormat(SettingsStore.FORMAT_M4A) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                ) { Text("M4A") }
+            }
+        }
+
+        // Status.
+        when (val s = state) {
+            DownloadState.Preparing -> StatusCard(
+                icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
+                text = stringResource(R.string.download_preparing),
+            )
+            is DownloadState.FetchingInfo -> StatusCard(
+                icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
+                text = stringResource(R.string.download_fetching),
+            )
+            is DownloadState.Downloading -> {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = s.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = if (s.percent >= 0) "${s.percent.toInt()}%" else "…",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (s.percent >= 0) {
+                        LinearProgressIndicator(
+                            progress = { s.percent / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    OutlinedButton(onClick = { viewModel.cancel() }) {
+                        Text(stringResource(R.string.download_cancel))
+                    }
+                }
+            }
+            is DownloadState.Done -> StatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                text = "${stringResource(R.string.download_done)}\n${s.title}",
+                actionLabel = stringResource(R.string.download_open_library),
+                onAction = onOpenLibrary,
+            )
+            is DownloadState.Error -> StatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                text = s.message,
+                actionLabel = stringResource(R.string.library_cancel),
+                onAction = { viewModel.clearState() },
+            )
+            DownloadState.Idle -> {
+                Text(
+                    text = if (ytdlpVersion != null) {
+                        "${stringResource(R.string.download_ready)} (yt-dlp $ytdlpVersion)"
+                    } else {
+                        stringResource(R.string.download_ready)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.download_quality_note),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.download_offline_note),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+
+        // Settings.
+        Text(
+            text = stringResource(R.string.settings_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        SettingRow(
+            title = stringResource(R.string.settings_bt_autoplay),
+            description = stringResource(R.string.settings_bt_autoplay_desc),
+            checked = btAutoplay,
+            onCheckedChange = {
+                btAutoplay = it
+                settings.bluetoothAutoplay = it
+            },
+        )
+        SettingRow(
+            title = stringResource(R.string.settings_auto_resume),
+            description = stringResource(R.string.settings_auto_resume_desc),
+            checked = autoResume,
+            onCheckedChange = {
+                autoResume = it
+                settings.autoResume = it
+            },
+        )
+        Text(
+            text = stringResource(R.string.settings_bt_permission),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun StatusCard(
+    icon: @Composable () -> Unit,
+    text: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            icon()
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (actionLabel != null && onAction != null) {
+                OutlinedButton(onClick = onAction) { Text(actionLabel) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

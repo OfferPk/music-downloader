@@ -1,0 +1,68 @@
+package com.offerpk.musicdownloader.ui
+
+import androidx.lifecycle.ViewModel
+import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.playback.PlayerController
+import com.offerpk.musicdownloader.playback.buildLazyQueue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Playback actions for the UI. The queue is the lazy queue: favourites
+ * first (shuffled), then the rest (shuffled), repeating forever — the
+ * user never has to pick the next song.
+ */
+class PlayerViewModel(app: MusicApp) : ViewModel() {
+    private val controller = PlayerController(app.applicationContext, app.repository)
+
+    val isConnected: StateFlow<Boolean> = controller.isConnected
+    val isPlaying: StateFlow<Boolean> = controller.isPlaying
+    val positionMs: StateFlow<Long> = controller.positionMs
+    val durationMs: StateFlow<Long> = controller.durationMs
+    val queue: StateFlow<List<Song>> = controller.queue
+    val currentIndex: StateFlow<Int> = controller.currentIndex
+    val currentSong: StateFlow<Song?> = controller.currentSong
+
+    private val _repeatAll = MutableStateFlow(true)
+    val repeatAll: StateFlow<Boolean> = _repeatAll.asStateFlow()
+
+    init {
+        controller.connect()
+    }
+
+    override fun onCleared() {
+        controller.disconnect()
+        super.onCleared()
+    }
+
+    /** One tap: the whole library, favourites first, shuffled, playing forever. */
+    fun playAll(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        controller.playQueue(buildLazyQueue(songs))
+    }
+
+    /** Tap a song: it plays first, then the rest of the lazy queue. */
+    fun playSong(song: Song, allSongs: List<Song>) {
+        controller.playQueue(buildLazyQueue(allSongs, startSong = song))
+    }
+
+    /** Resume the saved song + position (auto-resume / already-connected car). */
+    fun resumeLast(songs: List<Song>, lastSongId: Long, lastPositionMs: Long) {
+        if (songs.isEmpty() || lastSongId == -1L) return
+        val queue = buildLazyQueue(songs)
+        val index = queue.indexOfFirst { it.id == lastSongId }.takeIf { it >= 0 } ?: 0
+        controller.playQueue(queue, startIndex = index, startPositionMs = lastPositionMs)
+    }
+
+    fun togglePlayPause() = controller.togglePlayPause()
+    fun next() = controller.next()
+    fun previous() = controller.previous()
+    fun seekTo(positionMs: Long) = controller.seekTo(positionMs)
+
+    fun toggleRepeatAll() {
+        _repeatAll.value = !_repeatAll.value
+        controller.setRepeatAll(_repeatAll.value)
+    }
+}
