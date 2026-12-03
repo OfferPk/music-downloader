@@ -205,8 +205,6 @@ class SearchEngine {
                     "YouTube is rate-limiting searches right now. Wait a few minutes and try again."
                 "sign in" in raw && "bot" in raw ->
                     "YouTube asked to confirm you are not a bot. Try again in a few minutes."
-                raw.isBlank() ->
-                    "Search failed. Check your connection and try again."
                 else -> "Search failed. Check your connection and try again."
             }
         }
