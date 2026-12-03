@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.Environment
 import com.farimarwat.commons.UpdateChannel
 import com.farimarwat.commons.YoutubeDLRequest
-import com.farimarwat.commons.mapper.VideoInfo
+import com.farimarwat.commons.VideoInfo
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
