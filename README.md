@@ -31,6 +31,28 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.2 — Preview / Now Playing visibility
+
+- **Root cause found:** the Preview, Now Playing and Library Detail
+  screens are shown outside the Scaffold, so there is no Surface above
+  them — and Compose's default content colour is black. Every title,
+  back arrow, play/pause and Previous/Next icon inherited that black
+  and vanished on the dark background. All three screens are now
+  wrapped in a Surface with the dark background / light content colour,
+  and every text and icon on them also carries an explicit light colour,
+  so nothing can go black-on-dark again.
+- **Previous/Next:** big white icons on light circular buttons on both
+  sides of Play/Pause — on Now Playing (the offline queue) and on
+  Preview too, where they step through the current search results
+  (hidden when a preview has no neighbours, e.g. from Discover).
+  Play/Pause is the filled green circle, dark icon on green.
+- **Download button:** pinned at the bottom of the Preview screen —
+  the artwork and controls above it scroll instead — so "Download this
+  song" is always fully visible, never cut off by the navigation bar,
+  on any screen height.
+- Nothing else changed: same downloads, search, preview streaming,
+  libraries, in-app updates, offline playback. No database change.
+
 ## In-app updates (new in v2.1)
 
 New versions arrive inside the app — no browser, no link to open.

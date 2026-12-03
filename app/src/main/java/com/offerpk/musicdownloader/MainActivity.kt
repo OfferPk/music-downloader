@@ -18,9 +18,11 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +41,7 @@ import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.search.DiscoverViewModel
+import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
@@ -124,6 +127,7 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
     val isConnected by playerViewModel.isConnected.collectAsState()
     val preview by playerViewModel.preview.collectAsState()
     val previewRequest by searchViewModel.previewRequest.collectAsState()
+    val searchState by searchViewModel.state.collectAsState()
     val downloadState by downloadViewModel.state.collectAsState()
 
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
@@ -187,39 +191,60 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
 
     if (preview != null) {
         val track = preview!!
-        PreviewScreen(
-            track = track,
-            isPlaying = isPlaying,
-            positionMs = positionMs,
-            durationMs = durationMs,
-            isDownloaded = track.videoId in downloadedVideoIds,
-            downloadState = downloadState,
-            onTogglePlayPause = { playerViewModel.togglePlayPause() },
-            onSeek = { playerViewModel.seekTo(it) },
-            onDownload = { downloadViewModel.download(track.watchUrl) },
-            onBack = { playerViewModel.stopPreview() },
-        )
+        // Previous/Next preview: step through the current search
+        // results. A preview opened from Discover (or after a new
+        // search) has no neighbour in this list, so the buttons hide.
+        val searchResults = (searchState as? SearchUiState.Results)?.results.orEmpty()
+        val previewIndex = searchResults.indexOfFirst { it.videoId == track.videoId }
+        val previousResult = if (previewIndex > 0) searchResults[previewIndex - 1] else null
+        val nextResult = if (previewIndex >= 0) searchResults.getOrNull(previewIndex + 1) else null
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            PreviewScreen(
+                track = track,
+                isPlaying = isPlaying,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                isDownloaded = track.videoId in downloadedVideoIds,
+                downloadState = downloadState,
+                onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                onSeek = { playerViewModel.seekTo(it) },
+                onDownload = { downloadViewModel.download(track.watchUrl) },
+                onBack = { playerViewModel.stopPreview() },
+                onPrevious = previousResult?.let { result -> { searchViewModel.preview(result) } },
+                onNext = nextResult?.let { result -> { searchViewModel.preview(result) } },
+            )
+        }
         return
     }
 
     if (showNowPlaying) {
-        NowPlayingScreen(
-            song = currentSong,
-            isPlaying = isPlaying,
-            positionMs = positionMs,
-            durationMs = durationMs,
-            repeatAll = repeatAll,
-            queue = queue,
-            currentIndex = currentIndex,
-            onTogglePlayPause = { playerViewModel.togglePlayPause() },
-            onNext = { playerViewModel.next() },
-            onPrevious = { playerViewModel.previous() },
-            onSeek = { playerViewModel.seekTo(it) },
-            onToggleRepeatAll = { playerViewModel.toggleRepeatAll() },
-            onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
-            onSongTap = { playerViewModel.playSong(it, songs) },
-            onBack = { showNowPlaying = false },
-        )
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            NowPlayingScreen(
+                song = currentSong,
+                isPlaying = isPlaying,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                repeatAll = repeatAll,
+                queue = queue,
+                currentIndex = currentIndex,
+                onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                onNext = { playerViewModel.next() },
+                onPrevious = { playerViewModel.previous() },
+                onSeek = { playerViewModel.seekTo(it) },
+                onToggleRepeatAll = { playerViewModel.toggleRepeatAll() },
+                onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
+                onSongTap = { playerViewModel.playSong(it, songs) },
+                onBack = { showNowPlaying = false },
+            )
+        }
         return
     }
 
@@ -237,7 +262,12 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
     val detailLibraryId = openLibraryId
     val libraryForDetail = detailLibrary
     if (detailLibraryId != null && libraryForDetail != null) {
-        LibraryDetailScreen(
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            LibraryDetailScreen(
             library = libraryForDetail,
             songs = detailSongs,
             allSongs = songs,
@@ -258,7 +288,8 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
                 openLibraryId = null
             },
             onBack = { openLibraryId = null },
-        )
+            )
+        }
         return
     }
 

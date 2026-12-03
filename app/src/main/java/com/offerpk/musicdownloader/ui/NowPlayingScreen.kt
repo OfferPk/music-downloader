@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,8 +26,10 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -48,6 +52,12 @@ import com.offerpk.musicdownloader.data.Song
  * Big controls for the car: artwork, seek bar, huge play/pause, and the
  * queue that is coming next. Playback here is always offline — the file
  * is on the phone.
+ *
+ * Visibility (v2.2): this screen is shown outside the Scaffold, so
+ * there is no Surface above it — Compose's default content colour is
+ * BLACK, which is invisible on this dark screen. Every text and icon
+ * here therefore carries an explicit light colour; never rely on the
+ * inherited default.
  */
 @Composable
 fun NowPlayingScreen(
@@ -71,6 +81,8 @@ fun NowPlayingScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -78,11 +90,13 @@ fun NowPlayingScreen(
                 Icon(
                     imageVector = Icons.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.content_back),
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
                 text = stringResource(R.string.now_playing),
                 style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 8.dp),
             )
             Spacer(modifier = Modifier.weight(1f))
@@ -112,6 +126,7 @@ fun NowPlayingScreen(
                     Text(
                         text = stringResource(R.string.now_playing_no_song),
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -139,6 +154,7 @@ fun NowPlayingScreen(
         Text(
             text = song.title,
             style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -187,22 +203,39 @@ fun NowPlayingScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Big transport controls.
+        // Big transport controls: Previous / Play-Pause / Next.
+        // Previous/Next sit on a light circular background so the
+        // white icon reads on the dark screen at a glance (driving);
+        // Play/Pause is the filled green circle, dark icon on green.
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.spacedBy(
+                24.dp,
+                Alignment.CenterHorizontally,
+            ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onPrevious, modifier = Modifier.size(64.dp)) {
+            FilledIconButton(
+                onClick = onPrevious,
+                modifier = Modifier.size(64.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            ) {
                 Icon(
                     imageVector = Icons.Filled.SkipPrevious,
                     contentDescription = stringResource(R.string.content_previous),
                     modifier = Modifier.size(44.dp),
                 )
             }
-            IconButton(
+            FilledIconButton(
                 onClick = onTogglePlayPause,
                 modifier = Modifier.size(88.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -212,7 +245,14 @@ fun NowPlayingScreen(
                     modifier = Modifier.size(64.dp),
                 )
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(64.dp)) {
+            FilledIconButton(
+                onClick = onNext,
+                modifier = Modifier.size(64.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            ) {
                 Icon(
                     imageVector = Icons.Filled.SkipNext,
                     contentDescription = stringResource(R.string.content_next),
@@ -266,6 +306,7 @@ fun NowPlayingScreen(
             Text(
                 text = stringResource(R.string.now_playing_up_next),
                 style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(8.dp))
             LazyColumn(modifier = Modifier.fillMaxWidth()) {

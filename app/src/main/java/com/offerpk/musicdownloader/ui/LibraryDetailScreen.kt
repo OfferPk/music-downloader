@@ -81,12 +81,14 @@ fun LibraryDetailScreen(
                 Icon(
                     imageVector = Icons.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.content_back),
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = library.name,
                     style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = stringResource(R.string.library_detail_count, songs.size),
@@ -104,6 +106,7 @@ fun LibraryDetailScreen(
                 Icon(
                     imageVector = Icons.Filled.Edit,
                     contentDescription = stringResource(R.string.library_rename),
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             IconButton(
@@ -113,6 +116,7 @@ fun LibraryDetailScreen(
                 Icon(
                     imageVector = Icons.Filled.Delete,
                     contentDescription = stringResource(R.string.library_delete_library),
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
         }

@@ -7,18 +7,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -42,6 +50,15 @@ import com.offerpk.musicdownloader.playback.PreviewTrack
  * Listen before you download. The song streams from YouTube — it is
  * NOT saved and does not appear in the gallery. The chip says so
  * plainly. The Download button saves it like a normal download.
+ *
+ * Visibility (v2.2): this screen is shown outside the Scaffold, so
+ * there is no Surface above it — Compose's default content colour is
+ * BLACK, which is invisible on this dark screen. Every text and icon
+ * here therefore carries an explicit light colour (onSurface /
+ * onSurfaceVariant / onPrimary); never rely on the inherited default.
+ * The Download button is pinned at the bottom of the screen (the
+ * middle scrolls instead), so it can never slide under the system
+ * navigation bar on a short phone screen.
  */
 @Composable
 fun PreviewScreen(
@@ -56,10 +73,16 @@ fun PreviewScreen(
     onDownload: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Skip to the previous search result. Null hides the button. */
+    onPrevious: (() -> Unit)? = null,
+    /** Skip to the next search result. Null hides the button. */
+    onNext: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -67,11 +90,13 @@ fun PreviewScreen(
                 Icon(
                     imageVector = Icons.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.content_back),
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
                 text = stringResource(R.string.preview_title),
                 style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 8.dp),
             )
             Spacer(modifier = Modifier.weight(1f))
@@ -88,105 +113,162 @@ fun PreviewScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        RemoteArtwork(
-            thumbnailUrl = track.thumbnailUrl,
+        // Scrollable middle: on a short screen the artwork / controls
+        // scroll, while the Download button below stays pinned in view.
+        Column(
             modifier = Modifier
-                .size(280.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .align(Alignment.CenterHorizontally),
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = track.title,
-            style = MaterialTheme.typography.headlineSmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = track.artist,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Seek bar.
-        var sliderPosition by remember { mutableStateOf<Float?>(null) }
-        val sliderValue = sliderPosition ?: positionMs.toFloat()
-        val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
-        Slider(
-            value = sliderValue.coerceIn(sliderRange),
-            onValueChange = { sliderPosition = it },
-            onValueChangeFinished = {
-                onSeek((sliderPosition ?: 0f).toLong())
-                sliderPosition = null
-            },
-            valueRange = sliderRange,
-            enabled = durationMs > 0,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = formatDurationMillis(positionMs),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = formatDurationMillis(durationMs),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Big play/pause.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            IconButton(
-                onClick = onTogglePlayPause,
-                modifier = Modifier.size(88.dp),
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(
-                        if (isPlaying) R.string.content_pause else R.string.content_play,
-                    ),
-                    modifier = Modifier.size(64.dp),
+            Spacer(modifier = Modifier.height(24.dp))
+
+            RemoteArtwork(
+                thumbnailUrl = track.thumbnailUrl,
+                modifier = Modifier
+                    .size(280.dp)
+                    .clip(RoundedCornerShape(16.dp)),
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = track.artist,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Seek bar.
+            var sliderPosition by remember { mutableStateOf<Float?>(null) }
+            val sliderValue = sliderPosition ?: positionMs.toFloat()
+            val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
+            Slider(
+                value = sliderValue.coerceIn(sliderRange),
+                onValueChange = { sliderPosition = it },
+                onValueChangeFinished = {
+                    onSeek((sliderPosition ?: 0f).toLong())
+                    sliderPosition = null
+                },
+                valueRange = sliderRange,
+                enabled = durationMs > 0,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = formatDurationMillis(positionMs),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = formatDurationMillis(durationMs),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Big transport controls: Previous / Play-Pause / Next.
+            // Previous/Next sit on a light circular background so the
+            // white icon reads on the dark screen at a glance (driving);
+            // Play/Pause is the filled green circle, dark icon on green.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(
+                    24.dp,
+                    Alignment.CenterHorizontally,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onPrevious != null) {
+                    FilledIconButton(
+                        onClick = onPrevious,
+                        modifier = Modifier.size(64.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SkipPrevious,
+                            contentDescription = stringResource(R.string.content_previous),
+                            modifier = Modifier.size(44.dp),
+                        )
+                    }
+                }
+                FilledIconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.size(88.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = stringResource(
+                            if (isPlaying) R.string.content_pause else R.string.content_play,
+                        ),
+                        modifier = Modifier.size(64.dp),
+                    )
+                }
+                if (onNext != null) {
+                    FilledIconButton(
+                        onClick = onNext,
+                        modifier = Modifier.size(64.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SkipNext,
+                            contentDescription = stringResource(R.string.content_next),
+                            modifier = Modifier.size(44.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
+        // Pinned at the bottom: always fully visible, never under the
+        // navigation bar, on any screen height.
         if (isDownloaded) {
             Text(
                 text = stringResource(R.string.preview_already_downloaded),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp),
             )
         } else {
             Button(
                 onClick = onDownload,
                 enabled = downloadState !is DownloadState.Downloading &&
                     downloadState !is DownloadState.FetchingInfo,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
             ) {
                 Text(stringResource(R.string.preview_download_button))
             }
@@ -221,6 +303,7 @@ fun PreviewScreen(
                 )
                 else -> Unit
             }
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
