@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -25,20 +27,32 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.search.DiscoverViewModel
+import com.offerpk.musicdownloader.search.SearchViewModel
+import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
+import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.MiniPlayer
 import com.offerpk.musicdownloader.ui.MusicDownloaderTheme
 import com.offerpk.musicdownloader.ui.NowPlayingScreen
 import com.offerpk.musicdownloader.ui.PlayerViewModel
+import com.offerpk.musicdownloader.ui.PreviewScreen
+import com.offerpk.musicdownloader.ui.SearchScreen
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var app: MusicApp
@@ -76,16 +90,26 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab { DOWNLOAD, LIBRARY }
+/**
+ * Four tabs, two download routes side by side (the user's own words):
+ * Download pastes a link — untouched since v1, still the way it works.
+ * Search finds a song by name, lets you listen first, then downloads.
+ * Library is your downloaded music + your own named libraries.
+ * Discover suggests new songs from what you already have.
+ */
+private enum class Tab { DOWNLOAD, SEARCH, LIBRARY, DISCOVER }
 
 @Composable
 private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
     val libraryViewModel: LibraryViewModel = viewModel(factory = factory)
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
     val playerViewModel: PlayerViewModel = viewModel(factory = factory)
+    val searchViewModel: SearchViewModel = viewModel(factory = factory)
+    val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
 
     val songs by libraryViewModel.songs.collectAsState()
     val favourites by libraryViewModel.favourites.collectAsState()
+    val libraries by libraryViewModel.libraries.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
     val positionMs by playerViewModel.positionMs.collectAsState()
@@ -94,9 +118,25 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
     val currentIndex by playerViewModel.currentIndex.collectAsState()
     val repeatAll by playerViewModel.repeatAll.collectAsState()
     val isConnected by playerViewModel.isConnected.collectAsState()
+    val preview by playerViewModel.preview.collectAsState()
+    val previewRequest by searchViewModel.previewRequest.collectAsState()
+    val downloadState by downloadViewModel.state.collectAsState()
 
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var openLibraryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val scope = rememberCoroutineScope()
+
+    val downloadedVideoIds = remember(songs) { songs.map { it.videoId }.toSet() }
+
+    // A resolved preview: hand it to the player, then clear the request.
+    LaunchedEffect(previewRequest) {
+        val track: PreviewTrack? = previewRequest
+        if (track != null) {
+            playerViewModel.playPreview(track)
+            searchViewModel.clearPreviewRequest()
+        }
+    }
 
     // Auto-resume once per launch: reopen the app and pick up where the
     // music left off (also covers opening the app while already connected
@@ -111,6 +151,30 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
         if (!resume) return@LaunchedEffect
         resumedOnce = true
         playerViewModel.resumeLast(songs, lastId, app.settings.lastPositionMs)
+    }
+
+    // Playing a downloaded song from Search / Discover.
+    fun playDownloaded(videoId: String) {
+        val song = songs.firstOrNull { it.videoId == videoId } ?: return
+        playerViewModel.playSong(song, songs)
+        showNowPlaying = true
+    }
+
+    if (preview != null) {
+        val track = preview!!
+        PreviewScreen(
+            track = track,
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            isDownloaded = track.videoId in downloadedVideoIds,
+            downloadState = downloadState,
+            onTogglePlayPause = { playerViewModel.togglePlayPause() },
+            onSeek = { playerViewModel.seekTo(it) },
+            onDownload = { downloadViewModel.download(track.watchUrl) },
+            onBack = { playerViewModel.stopPreview() },
+        )
+        return
     }
 
     if (showNowPlaying) {
@@ -130,6 +194,45 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
             onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
             onSongTap = { playerViewModel.playSong(it, songs) },
             onBack = { showNowPlaying = false },
+        )
+        return
+    }
+
+    // Library detail screen state (hoisted: hooks must not sit inside
+    // a conditional branch).
+    var detailLibrary by remember { mutableStateOf<Library?>(null) }
+    LaunchedEffect(openLibraryId) {
+        detailLibrary = openLibraryId?.let { libraryViewModel.libraryById(it) }
+    }
+    val detailSongs by remember(openLibraryId) {
+        openLibraryId?.let { libraryViewModel.librarySongs(it) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+
+    val detailLibraryId = openLibraryId
+    val libraryForDetail = detailLibrary
+    if (detailLibraryId != null && libraryForDetail != null) {
+        LibraryDetailScreen(
+            library = libraryForDetail,
+            songs = detailSongs,
+            allSongs = songs,
+            currentSongId = currentSong?.id,
+            onPlay = { playerViewModel.playSongs(it) },
+            onSongTap = {
+                playerViewModel.playSong(it, detailSongs)
+                showNowPlaying = true
+            },
+            onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
+            onRemoveFromLibrary = {
+                libraryViewModel.removeSongFromLibrary(detailLibraryId, it)
+            },
+            onAddSongs = { libraryViewModel.addSongsToLibrary(detailLibraryId, it) },
+            onRename = { libraryViewModel.renameLibrary(libraryForDetail, it) },
+            onDelete = {
+                libraryViewModel.deleteLibrary(libraryForDetail)
+                openLibraryId = null
+            },
+            onBack = { openLibraryId = null },
         )
         return
     }
@@ -158,6 +261,17 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
                         label = { Text(stringResource(R.string.tab_download)) },
                     )
                     NavigationBarItem(
+                        selected = tab == Tab.SEARCH,
+                        onClick = { tab = Tab.SEARCH },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text(stringResource(R.string.tab_search)) },
+                    )
+                    NavigationBarItem(
                         selected = tab == Tab.LIBRARY,
                         onClick = { tab = Tab.LIBRARY },
                         icon = {
@@ -167,6 +281,17 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
                             )
                         },
                         label = { Text(stringResource(R.string.tab_library)) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == Tab.DISCOVER,
+                        onClick = { tab = Tab.DISCOVER },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.Explore,
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text(stringResource(R.string.tab_discover)) },
                     )
                 }
             }
@@ -181,9 +306,19 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
                     .fillMaxSize()
                     .padding(padding),
             )
+            Tab.SEARCH -> SearchScreen(
+                viewModel = searchViewModel,
+                downloadViewModel = downloadViewModel,
+                downloadedVideoIds = downloadedVideoIds,
+                onPlayDownloaded = { playDownloaded(it) },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            )
             Tab.LIBRARY -> LibraryScreen(
                 songs = songs,
                 favourites = favourites,
+                libraries = libraries,
                 currentSongId = currentSong?.id,
                 onPlayAll = { playerViewModel.playAll(songs) },
                 onSongTap = {
@@ -192,6 +327,30 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
                 },
                 onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
                 onDelete = { libraryViewModel.deleteSong(it) },
+                onCreateLibrary = { libraryViewModel.createLibrary(it) },
+                onCreateLibraryWithSong = { name, song ->
+                    libraryViewModel.createLibraryWithSong(name, song)
+                },
+                onLibraryTap = { openLibraryId = it.id },
+                onPlayLibrary = { library ->
+                    scope.launch {
+                        val list = libraryViewModel.librarySongs(library.id).first()
+                        playerViewModel.playSongs(list)
+                    }
+                },
+                onAddSongToLibrary = { libraryId, song ->
+                    libraryViewModel.addSongToLibrary(libraryId, song)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            )
+            Tab.DISCOVER -> DiscoverScreen(
+                viewModel = discoverViewModel,
+                searchViewModel = searchViewModel,
+                downloadViewModel = downloadViewModel,
+                downloadedVideoIds = downloadedVideoIds,
+                onPlayDownloaded = { playDownloaded(it) },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

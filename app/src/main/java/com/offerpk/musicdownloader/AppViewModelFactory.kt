@@ -3,6 +3,8 @@ package com.offerpk.musicdownloader
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.search.DiscoverViewModel
+import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.PlayerViewModel
 
@@ -11,11 +13,15 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         return when {
             modelClass.isAssignableFrom(LibraryViewModel::class.java) ->
-                LibraryViewModel(app.repository) as T
+                LibraryViewModel(app.repository, app.libraryRepository) as T
             modelClass.isAssignableFrom(DownloadViewModel::class.java) ->
                 DownloadViewModel(app.downloadEngine, app.settings) as T
             modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
                 PlayerViewModel(app) as T
+            modelClass.isAssignableFrom(SearchViewModel::class.java) ->
+                SearchViewModel(app.searchEngine, app.downloadEngine) as T
+            modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
+                DiscoverViewModel(app.searchEngine, app.repository) as T
             else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
         }
     }

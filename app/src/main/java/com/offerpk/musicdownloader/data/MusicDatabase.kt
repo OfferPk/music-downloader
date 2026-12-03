@@ -4,10 +4,50 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Song::class], version = 1, exportSchema = false)
+/**
+ * v2 adds custom libraries (libraries + library_songs). The 1 → 2
+ * migration only creates the two new tables — the user's downloaded
+ * songs are never touched.
+ */
+val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `libraries` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `library_songs` (" +
+                "`libraryId` INTEGER NOT NULL, `songId` INTEGER NOT NULL, " +
+                "`addedAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`libraryId`, `songId`), " +
+                "FOREIGN KEY(`libraryId`) REFERENCES `libraries`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                "FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_library_songs_libraryId` " +
+                "ON `library_songs` (`libraryId`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_library_songs_songId` " +
+                "ON `library_songs` (`songId`)",
+        )
+    }
+}
+
+@Database(
+    entities = [Song::class, Library::class, LibrarySong::class],
+    version = 2,
+    exportSchema = false,
+)
 abstract class MusicDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
+    abstract fun libraryDao(): LibraryDao
 
     companion object {
         @Volatile
@@ -19,7 +59,8 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration().build().also { INSTANCE = it }
             }
         }
     }

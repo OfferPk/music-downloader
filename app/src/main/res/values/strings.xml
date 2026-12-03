@@ -4,6 +4,8 @@
 
     <string name="tab_download">Download</string>
     <string name="tab_library">Library</string>
+    <string name="tab_search">Search</string>
+    <string name="tab_discover">Discover</string>
 
     <string name="download_title">Download a song</string>
     <string name="download_hint">Paste a YouTube link</string>
@@ -18,6 +20,8 @@
     <string name="download_done">Downloaded — find it in your Library.</string>
     <string name="download_open_library">Open Library</string>
     <string name="download_format">Audio format</string>
+    <string name="download_error_details">Details</string>
+    <string name="download_error_hide_details">Hide details</string>
 
     <string name="settings_title">Settings</string>
     <string name="settings_bt_autoplay">Auto-play on car Bluetooth</string>
@@ -55,4 +59,52 @@
     <string name="content_delete">Delete</string>
     <string name="content_back">Back</string>
     <string name="content_thumbnail">Song artwork</string>
+    <string name="content_more_options">More options</string>
+
+    <string name="library_my_libraries">My libraries</string>
+    <string name="library_new_library">New library</string>
+    <string name="library_new_library_title">New library</string>
+    <string name="library_name_hint">Library name</string>
+    <string name="library_create">Create</string>
+    <string name="library_no_libraries">No libraries yet.\nTap “New library” and give it your own name, then add songs to it.</string>
+    <string name="library_no_libraries_short">No libraries yet — create one below.</string>
+    <string name="library_card_count">%1$d songs</string>
+    <string name="library_card_play">Play this library</string>
+    <string name="library_add_to_library">Add to library…</string>
+    <string name="library_add_to_library_title">Add to a library</string>
+    <string name="library_new_library_name_hint">New library name</string>
+    <string name="library_remove_from_library">Remove from this library</string>
+    <string name="library_rename">Rename</string>
+    <string name="library_rename_title">Rename library</string>
+    <string name="library_delete_library">Delete library</string>
+    <string name="library_delete_library_title">Delete this library?</string>
+    <string name="library_delete_library_body">“%1$s” will be deleted. Its songs stay downloaded in your Library.</string>
+    <string name="library_detail_count">%1$d songs</string>
+    <string name="library_detail_play">Play library (shuffle)</string>
+    <string name="library_detail_add_songs">Add songs</string>
+    <string name="library_detail_empty">No songs in this library yet.\nTap “Add songs” and pick from your downloads.</string>
+    <string name="library_add_selected">Add (%1$d)</string>
+    <string name="library_add_none_left">Every downloaded song is already in this library.</string>
+
+    <string name="search_title">Search songs</string>
+    <string name="search_hint">Search by song name — listen first, then download the ones you like.</string>
+    <string name="search_field_hint">Song name or artist</string>
+    <string name="search_button">Search</string>
+    <string name="search_loading">Searching YouTube…</string>
+    <string name="search_empty">Type a song name above and tap Search.\nResults come from YouTube — no account needed.</string>
+    <string name="search_retry">Try again</string>
+    <string name="search_preview">Listen to a preview</string>
+    <string name="search_download">Download this song</string>
+    <string name="search_downloaded">Already downloaded</string>
+    <string name="search_downloading">Downloading:</string>
+
+    <string name="preview_title">Preview</string>
+    <string name="preview_streaming">Preview — uses internet</string>
+    <string name="preview_download_button">Download this song</string>
+    <string name="preview_already_downloaded">Already in your Library — tap a song there to play it offline.</string>
+
+    <string name="discover_title">Discover</string>
+    <string name="discover_refresh">Refresh suggestions</string>
+    <string name="discover_how">Suggestions come from YouTube search, based on the artists and songs you already have. No server, no account — nothing about your music ever leaves your phone.</string>
+    <string name="discover_error">Could not load suggestions right now.\nCheck your connection and tap Try again.</string>
 </resources>

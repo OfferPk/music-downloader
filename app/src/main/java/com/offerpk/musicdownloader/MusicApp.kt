@@ -3,20 +3,26 @@ package com.offerpk.musicdownloader
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.MusicDatabase
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.download.DownloadEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
+import com.offerpk.musicdownloader.search.SearchEngine
 
 class MusicApp : Application() {
     lateinit var database: MusicDatabase
         private set
     lateinit var repository: SongRepository
         private set
+    lateinit var libraryRepository: LibraryRepository
+        private set
     lateinit var settings: SettingsStore
         private set
     lateinit var downloadEngine: DownloadEngine
+        private set
+    lateinit var searchEngine: SearchEngine
         private set
 
     private val bluetoothReceiver = BluetoothReceiver()
@@ -25,9 +31,11 @@ class MusicApp : Application() {
         super.onCreate()
         database = MusicDatabase.getInstance(this)
         repository = SongRepository(database.songDao())
+        libraryRepository = LibraryRepository(database.libraryDao())
         settings = SettingsStore(this)
         downloadEngine = DownloadEngine(this, settings, repository)
         downloadEngine.init()
+        searchEngine = SearchEngine()
         registerBluetoothReceiver()
     }
 

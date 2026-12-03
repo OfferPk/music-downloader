@@ -19,6 +19,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
+ * A song being previewed: streamed from YouTube, never saved to a file
+ * and never added to the gallery. The stream URL expires after a few
+ * hours — it is only ever used for this one preview session.
+ */
+data class PreviewTrack(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String?,
+    val durationSec: Long,
+    val streamUrl: String,
+) {
+    /** The video page, for downloading the previewed song. */
+    val watchUrl: String
+        get() = "https://www.youtube.com/watch?v=$videoId"
+}
+
+/**
  * The UI side of playback: connects to [PlaybackService]'s MediaSession
  * with a MediaController and exposes plain StateFlows for Compose.
  * Transport (play/pause/next/previous/seek) and the queue are set through
@@ -52,6 +70,10 @@ class PlayerController(
     private val _currentSong = MutableStateFlow<Song?>(null)
     val currentSong: StateFlow<Song?> = _currentSong.asStateFlow()
 
+    /** The preview playing right now, or null when nothing is previewing. */
+    private val _preview = MutableStateFlow<PreviewTrack?>(null)
+    val preview: StateFlow<PreviewTrack?> = _preview.asStateFlow()
+
     fun connect() {
         if (controller != null || _isConnected.value) return
         scope.launch {
@@ -84,12 +106,36 @@ class PlayerController(
     fun playQueue(songs: List<Song>, startIndex: Int = 0, startPositionMs: Long = 0L) {
         val c = controller ?: return
         if (songs.isEmpty()) return
+        _preview.value = null
         _queue.value = songs
         _currentIndex.value = startIndex
         _currentSong.value = songs.getOrNull(startIndex)
         c.setMediaItems(songs.map { it.toMediaItem() }, startIndex, startPositionMs)
         c.prepare()
         c.play()
+    }
+
+    /**
+     * Streams one song for a listen-before-download preview. It is a
+     * single item with repeat off — when it ends, it ends. Starting a
+     * local queue (or a new preview) replaces it.
+     */
+    fun playPreview(track: PreviewTrack) {
+        val c = controller ?: return
+        _preview.value = track
+        _currentSong.value = null
+        _queue.value = emptyList()
+        _currentIndex.value = 0
+        c.repeatMode = Player.REPEAT_MODE_OFF
+        c.setMediaItem(track.toPreviewMediaItem())
+        c.prepare()
+        c.play()
+    }
+
+    /** Stops a preview and clears it — nothing is left behind. */
+    fun stopPreview() {
+        _preview.value = null
+        controller?.stop()
     }
 
     fun togglePlayPause() {

@@ -1,0 +1,214 @@
+package com.offerpk.musicdownloader.search
+
+import com.farimarwat.commons.VideoInfo
+import com.farimarwat.commons.YoutubeDLRequest
+import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.download.YoutubeClients
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import kotlin.coroutines.resume
+
+/**
+ * YouTube search + preview streams, on the device with yt-dlp. No
+ * server, no API key: the phone runs the same yt-dlp it already uses
+ * for downloads.
+ *
+ * Search works through `yt-dlp --dump-json --flat-playlist
+ * "ytsearchN:query"`. The library's getInfo() cannot do this — it
+ * parses the whole output as ONE video and a search returns many JSON
+ * lines — so search goes through YoutubeDL.download(), whose response
+ * carries the raw stdout, and the JSON lines are parsed here.
+ *
+ * Preview streams come from getInfo() with `-f bestaudio`: yt-dlp puts
+ * the chosen audio stream's URL in the top-level `url` field.
+ * Stream URLs expire after a few hours — they are only ever used for
+ * one preview session, never stored.
+ */
+class SearchEngine {
+    /**
+     * Searches YouTube for [query] and returns up to [maxResults]
+     * results. Each call owns its own yt-dlp process, so several
+     * searches can run at once (Discover fills its sections in
+     * parallel); cancelling the awaiting coroutine kills its process.
+     */
+    suspend fun search(query: String, maxResults: Int = 20): Result<List<SearchResult>> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return Result.success(emptyList())
+        var lastError: Throwable? = null
+        for (client in YoutubeClients.ORDERED) {
+            val result = searchWithClient(trimmed, maxResults, client)
+            if (result.isSuccess) return result
+            val error = result.exceptionOrNull() ?: return result
+            lastError = error
+            if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
+            // Else: a player-client / format failure — try the next client.
+        }
+        return Result.failure(lastError ?: IllegalStateException("Search failed."))
+    }
+
+    private suspend fun searchWithClient(
+        query: String,
+        maxResults: Int,
+        client: String?,
+    ): Result<List<SearchResult>> {
+        return suspendCancellableCoroutine { cont ->
+            val request = YoutubeDLRequest("ytsearch$maxResults:$query")
+                .addOption("--dump-json")
+                .addOption("--flat-playlist")
+                .addOption("--ignore-errors")
+                .apply {
+                    YoutubeClients.extractorArgs(client)?.let { args ->
+                        addOption("--extractor-args", args)
+                    }
+                }
+            val job = YoutubeDL.download(
+                request = request,
+                onEndProcess = { response ->
+                    if (cont.isActive) {
+                        val parsed = parseResults(response.out)
+                        val results = parsed.getOrNull() ?: emptyList()
+                        if (results.isEmpty() && response.exitCode != 0) {
+                            // The process itself failed (e.g. a client
+                            // answered with no formats) — a failure, not
+                            // an empty result, so the caller can retry
+                            // with the next client.
+                            cont.resume(
+                                Result.failure(
+                                    IllegalStateException(
+                                        response.err.ifBlank { "Search failed." },
+                                    ),
+                                ),
+                            )
+                        } else {
+                            cont.resume(parsed)
+                        }
+                    }
+                },
+                onError = { error ->
+                    if (cont.isActive) cont.resume(Result.failure(error))
+                },
+            )
+            cont.invokeOnCancellation { job.cancel() }
+        }
+    }
+
+    /** The direct audio stream URL for one video, for preview playback. */
+    suspend fun resolveStreamUrl(videoId: String): Result<String> {
+        var lastError: Throwable? = null
+        for (client in YoutubeClients.ORDERED) {
+            val result = resolveWithClient(videoId, client)
+            if (result.isSuccess) return result
+            val error = result.exceptionOrNull() ?: return result
+            lastError = error
+            if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
+            // Else: no usable stream from this client — try the next.
+        }
+        return Result.failure(
+            lastError ?: IllegalStateException("No audio stream found for this song."),
+        )
+    }
+
+    private suspend fun resolveWithClient(
+        videoId: String,
+        client: String?,
+    ): Result<String> {
+        return suspendCancellableCoroutine { cont ->
+            val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId")
+                .addOption("-f", "bestaudio[ext=m4a]/bestaudio")
+                .apply {
+                    YoutubeClients.extractorArgs(client)?.let { args ->
+                        addOption("--extractor-args", args)
+                    }
+                }
+            YoutubeDL.getInfo(
+                request = request,
+                onSuccess = { info: VideoInfo ->
+                    val url = info.url?.takeIf { it.isNotBlank() }
+                        ?: info.formats?.firstOrNull { format ->
+                            format.acodec != "none" && !format.url.isNullOrBlank()
+                        }?.url
+                    if (cont.isActive) {
+                        if (url != null) cont.resume(Result.success(url))
+                        else cont.resume(
+                            Result.failure(
+                                IllegalStateException(
+                                    "No audio stream found for this song.",
+                                ),
+                            ),
+                        )
+                    }
+                },
+                onError = { error ->
+                    if (cont.isActive) cont.resume(Result.failure(error))
+                },
+            )
+        }
+    }
+
+    private fun parseResults(out: String): Result<List<SearchResult>> {
+        val results = mutableListOf<SearchResult>()
+        for (line in out.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || !trimmed.startsWith("{")) continue
+            try {
+                val json = JSONObject(trimmed)
+                // The playlist container object itself, if present.
+                if (json.optString("_type") == "playlist") continue
+                val id = json.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val title = json.optString("title").takeIf { it.isNotBlank() } ?: continue
+                val artist = json.optString("uploader").takeIf { it.isNotBlank() }
+                    ?: json.optString("channel").takeIf { it.isNotBlank() }
+                    ?: "Unknown artist"
+                val duration = json.optLong("duration", 0L)
+                results.add(
+                    SearchResult(
+                        videoId = id,
+                        title = title,
+                        artist = artist,
+                        durationSec = duration,
+                        thumbnailUrl = pickThumbnail(json.optJSONArray("thumbnails")),
+                    ),
+                )
+            } catch (_: JSONException) {
+                // One bad line must not kill the whole search.
+                continue
+            }
+        }
+        return Result.success(results)
+    }
+
+    /** A mid-size thumbnail when there is one, else the largest, else none. */
+    private fun pickThumbnail(thumbnails: JSONArray?): String? {
+        if (thumbnails == null) return null
+        var fallback: String? = null
+        var i = 0
+        while (i < thumbnails.length()) {
+            val thumb = thumbnails.optJSONObject(i)
+            i++
+            if (thumb == null) continue
+            val url = thumb.optString("url").takeIf { it.isNotBlank() } ?: continue
+            val width = thumb.optInt("width", 0)
+            fallback = url
+            if (width in 160..420) return url
+        }
+        return fallback
+    }
+
+    companion object {
+        /** Plain words for the errors a search can hit. */
+        fun friendlyError(error: Throwable): String {
+            val raw = (error.message ?: "").lowercase()
+            return when {
+                "429" in raw ->
+                    "YouTube is rate-limiting searches right now. Wait a few minutes and try again."
+                "sign in" in raw && "bot" in raw ->
+                    "YouTube asked to confirm you are not a bot. Try again in a few minutes."
+                raw.isBlank() ->
+                    "Search failed. Check your connection and try again."
+                else -> "Search failed. Check your connection and try again."
+            }
+        }
+    }
+}

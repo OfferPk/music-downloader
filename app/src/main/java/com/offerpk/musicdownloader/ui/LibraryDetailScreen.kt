@@ -1,0 +1,334 @@
+package com.offerpk.musicdownloader.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.Library
+import com.offerpk.musicdownloader.data.Song
+
+/**
+ * One custom library: its songs, a Play button (shuffled queue), and
+ * the tools to grow it — add songs by multi-select, rename it, or
+ * delete it. Deleting the library never deletes its songs or files;
+ * removing a song here only takes it out of this library.
+ */
+@Composable
+fun LibraryDetailScreen(
+    library: Library,
+    songs: List<Song>,
+    allSongs: List<Song>,
+    currentSongId: Long?,
+    onPlay: (List<Song>) -> Unit,
+    onSongTap: (Song) -> Unit,
+    onToggleFavourite: (Song) -> Unit,
+    onRemoveFromLibrary: (Song) -> Unit,
+    onAddSongs: (List<Song>) -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showAddPicker by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var showRename by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf(library.name) }
+    var showDelete by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, top = 8.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.content_back),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = library.name,
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Text(
+                    text = stringResource(R.string.library_detail_count, songs.size),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = {
+                    renameText = library.name
+                    showRename = true
+                },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = stringResource(R.string.library_rename),
+                )
+            }
+            IconButton(
+                onClick = { showDelete = true },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.library_delete_library),
+                )
+            }
+        }
+
+        if (showAddPicker) {
+            AddSongsPicker(
+                allSongs = allSongs,
+                alreadyInLibrary = songs.map { it.id }.toSet(),
+                selectedIds = selectedIds,
+                onToggleSelect = { id ->
+                    selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                },
+                onAdd = {
+                    onAddSongs(allSongs.filter { it.id in selectedIds })
+                    selectedIds = emptySet()
+                    showAddPicker = false
+                },
+                onCancel = {
+                    selectedIds = emptySet()
+                    showAddPicker = false
+                },
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { onPlay(songs) },
+                    enabled = songs.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.library_detail_play),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                OutlinedButton(
+                    onClick = { showAddPicker = true },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.library_detail_add_songs))
+                }
+            }
+
+            if (songs.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.library_detail_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(songs, key = { it.id }) { song ->
+                        SongRow(
+                            song = song,
+                            isCurrent = song.id == currentSongId,
+                            onTap = { onSongTap(song) },
+                            onToggleFavourite = { onToggleFavourite(song) },
+                            onDelete = { },
+                            showDelete = false,
+                            onRemoveFromLibrary = onRemoveFromLibrary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRename) {
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            title = { Text(stringResource(R.string.library_rename_title)) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text(stringResource(R.string.library_name_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (renameText.isNotBlank()) {
+                            onRename(renameText)
+                            showRename = false
+                        }
+                    },
+                    enabled = renameText.isNotBlank(),
+                ) { Text(stringResource(R.string.library_rename)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRename = false }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
+
+    if (showDelete) {
+        AlertDialog(
+            onDismissRequest = { showDelete = false },
+            title = { Text(stringResource(R.string.library_delete_library_title)) },
+            text = { Text(stringResource(R.string.library_delete_library_body, library.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete()
+                    showDelete = false
+                }) { Text(stringResource(R.string.library_delete_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDelete = false }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
+}
+
+/** Multi-select picker: every downloaded song not already in the library. */
+@Composable
+private fun AddSongsPicker(
+    allSongs: List<Song>,
+    alreadyInLibrary: Set<Long>,
+    selectedIds: Set<Long>,
+    onToggleSelect: (Long) -> Unit,
+    onAdd: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val available = allSongs.filter { it.id !in alreadyInLibrary }
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onAdd,
+                enabled = selectedIds.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.library_add_selected, selectedIds.size))
+            }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        }
+        if (available.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.library_add_none_left),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(available, key = { it.id }) { song ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleSelect(song.id) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = song.id in selectedIds,
+                            onCheckedChange = { onToggleSelect(song.id) },
+                        )
+                        SongArtwork(
+                            thumbnailPath = song.thumbnailPath,
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Column(modifier = Modifier.padding(start = 12.dp)) {
+                            Text(
+                                text = song.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = song.uploader,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}

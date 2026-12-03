@@ -36,14 +36,35 @@ newest build.
    [yt-dlp](https://github.com/yt-dlp/yt-dlp) (via the
    [youtubedl-boom](https://github.com/farimarwat/youtubedl-boom) Android
    library, which bundles yt-dlp + ffmpeg). Progress shows while it
-   downloads; a checkmark confirms it.
-2. **Library tab** — all downloaded songs, with title, artist, length and
+   downloads; a checkmark confirms it. This route is unchanged since
+   v1 — it works, so it stays exactly as it is.
+2. **Search tab** — the second route, new in v2: type a song name,
+   see the top results from YouTube, tap one to **listen to a preview**
+   first (streamed — the screen says "Preview — uses internet"), and
+   download it only if you like it. A song you already have shows a
+   checkmark; tap it to play the downloaded file.
+3. **Library tab** — all downloaded songs, with title, artist, length and
    thumbnail. Tap the heart to mark a favourite; the Favourites filter
    shows only favourites. Tap a song to play it; delete removes the file
-   and the record.
-3. **Now Playing** — big controls for the car, seek bar, and the queue
+   and the record. The **My libraries** filter holds your own named
+   libraries (see below).
+4. **Discover tab** — new in v2: suggestions built from your own
+   library — "More from" your top artists, "Because you liked" a
+   favourite song, and what's new & trending. Every suggestion is a
+   plain YouTube search; tap to preview, download to keep.
+5. **Now Playing** — big controls for the car, seek bar, and the queue
    coming next. A small **Offline** chip reminds you the file is on the
    phone.
+
+## Your own libraries (new in v2)
+
+On the Library tab, **My libraries** lets you create as many libraries
+as you want, each with your own name ("Driving", "Morning", anything).
+From a library's screen you can add downloaded songs by multi-select,
+play the whole library shuffled, rename it, or delete it. From any
+song's menu you can add it to a library — or create a new one on the
+spot. Deleting a library, or removing a song from one, never deletes
+songs or files: the music stays in your gallery.
 
 ## The lazy part (the point of the app)
 
@@ -71,6 +92,11 @@ newest build.
   player, downloads can fail until yt-dlp is updated. The app checks for
   a newer yt-dlp once a day and updates itself in the background; the
   current version shows on the Download tab.
+- **Some videos fail on the first try, then work.** YouTube sometimes
+  answers one player with formats that have no download link (its
+  SABR-only experiment). The app retries automatically with other
+  players before giving up, and a failed download says so in plain
+  words instead of showing the raw error log.
 - **Age-restricted / private / removed videos cannot be downloaded.**
   The app says so in plain words instead of crashing.
 - **Bluetooth auto-play needs the app process alive.** Open the app once
@@ -79,7 +105,12 @@ newest build.
   the car starts the music instead.
 - **No Android Auto yet.** That needs a separate declaration and review
   — a later step.
-- **Debug APK only in v1.** No release signing yet.
+- **Debug APK only (v1 + v2).** No release signing yet.
+- **Previews need the internet.** A preview streams the song from
+  YouTube; it is never saved. Downloaded songs play fully offline.
+- **Searches and previews use the same yt-dlp engine as downloads,**
+  so a YouTube change can break them the same way until yt-dlp
+  updates itself.
 
 ## Reference
 
@@ -89,12 +120,12 @@ author used for a very long time. YMusic Lite is the model for the
 behaviour only: this app is its own code, its own name and its own icon,
 with nothing copied from it, and no affiliation.
 
-## Spotify — planned for v2 (not in v1)
+## Spotify — planned (not in v2)
 
 Spotify Free does not serve audio downloads: its streams are
 DRM-protected, offline download is a Premium feature, and the free
-Spotify API gives metadata only, never audio. So v2 follows the spotDL
-pattern:
+Spotify API gives metadata only, never audio. So the Spotify step
+follows the spotDL pattern:
 
 1. Paste a Spotify track or playlist link.
 2. Resolve it to track names + artists (free Spotify Web API,

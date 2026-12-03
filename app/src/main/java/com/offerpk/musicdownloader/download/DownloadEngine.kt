@@ -31,7 +31,12 @@ sealed interface DownloadState {
         val status: String,
     ) : DownloadState
     data class Done(val title: String) : DownloadState
-    data class Error(val message: String) : DownloadState
+    /**
+     * Short plain-language [message] for the user; the raw yt-dlp log
+     * (if any) rides in [details] and is shown only behind a
+     * "Details" toggle — never dumped as the main message.
+     */
+    data class Error(val message: String, val details: String? = null) : DownloadState
 }
 
 /**
@@ -116,20 +121,45 @@ class DownloadEngine(
             return
         }
         _state.value = DownloadState.FetchingInfo(url)
+        tryClient(url, clientIndex = 0)
+    }
+
+    /**
+     * One download attempt with one player client. If the client
+     * fails with a player-client / format error (YouTube's SABR-only
+     * experiment — formats with no URL), retry with the next client
+     * instead of failing the download. Any other error (private
+     * video, age-restricted, rate-limit, no internet) fails at once.
+     */
+    private fun tryClient(url: String, clientIndex: Int) {
+        val client = YoutubeClients.ORDERED[clientIndex]
         val infoRequest = YoutubeDLRequest(url)
             .addOption("--no-playlist")
-            // Android clients do not need the JavaScript runtime that the
-            // web client now requires — without it YouTube offers fewer
-            // formats or fails outright.
-            .addOption("--extractor-args", "youtube:player_client=android,android_music")
+            .apply {
+                YoutubeClients.extractorArgs(client)?.let { args ->
+                    addOption("--extractor-args", args)
+                }
+            }
         YoutubeDL.getInfo(
             request = infoRequest,
-            onSuccess = { info -> startDownload(url, info) },
-            onError = { error -> _state.value = DownloadState.Error(friendlyError(error)) },
+            onSuccess = { info -> startDownload(url, info, clientIndex) },
+            onError = { error ->
+                val raw = error.message ?: ""
+                if (clientIndex + 1 < YoutubeClients.ORDERED.size &&
+                    YoutubeClients.isClientRelatedError(raw)
+                ) {
+                    tryClient(url, clientIndex + 1)
+                } else {
+                    _state.value = DownloadState.Error(
+                        message = friendlyError(error),
+                        details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                    )
+                }
+            },
         )
     }
 
-    private fun startDownload(url: String, info: VideoInfo) {
+    private fun startDownload(url: String, info: VideoInfo, clientIndex: Int) {
         val videoId = info.id
         if (videoId.isNullOrBlank()) {
             _state.value = DownloadState.Error("Could not read this video. Try another link.")
@@ -139,7 +169,11 @@ class DownloadEngine(
         val format = settings.audioFormat
         val request = YoutubeDLRequest(url)
             .addOption("--no-playlist")
-            .addOption("--extractor-args", "youtube:player_client=android,android_music")
+            .apply {
+                YoutubeClients.extractorArgs(YoutubeClients.ORDERED[clientIndex])?.let { args ->
+                    addOption("--extractor-args", args)
+                }
+            }
             .addOption("-x")
             .addOption("--audio-format", format)
             .addOption("--audio-quality", "0")
@@ -158,10 +192,32 @@ class DownloadEngine(
                 if (response.exitCode == 0) {
                     scope.launch { finishDownload(videoId, info, format) }
                 } else {
-                    _state.value = DownloadState.Error(friendlyErrorMessage(response.err))
+                    val raw = response.err ?: ""
+                    if (clientIndex + 1 < YoutubeClients.ORDERED.size &&
+                        YoutubeClients.isClientRelatedError(raw)
+                    ) {
+                        tryClient(url, clientIndex + 1)
+                    } else {
+                        _state.value = DownloadState.Error(
+                            message = friendlyErrorMessage(raw),
+                            details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                        )
+                    }
                 }
             },
-            onError = { error -> _state.value = DownloadState.Error(friendlyError(error)) },
+            onError = { error ->
+                val raw = error.message ?: ""
+                if (clientIndex + 1 < YoutubeClients.ORDERED.size &&
+                    YoutubeClients.isClientRelatedError(raw)
+                ) {
+                    tryClient(url, clientIndex + 1)
+                } else {
+                    _state.value = DownloadState.Error(
+                        message = friendlyError(error),
+                        details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                    )
+                }
+            },
         )
     }
 
@@ -247,7 +303,15 @@ class DownloadEngine(
                 "Could not download this video. Check your connection and try again."
             raw.isBlank() ->
                 "Download failed. Check your connection and try again."
-            else -> "Download failed: ${raw.take(200)}"
+            // Generic failure: one short line in the user's own words.
+            // The raw yt-dlp log rides in Error.details, behind a
+            // "Details" toggle — never as the main message.
+            else -> "Download nahi ho saka — dobara try karein"
         }
+    }
+
+    companion object {
+        /** Raw-log cap for Error.details (the "Details" view). */
+        private const val DETAILS_MAX_CHARS = 1000
     }
 }

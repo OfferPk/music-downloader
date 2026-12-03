@@ -1,0 +1,50 @@
+package com.offerpk.musicdownloader.data
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface LibraryDao {
+    @Query(
+        "SELECT l.*, (SELECT COUNT(*) FROM library_songs ls " +
+            "WHERE ls.libraryId = l.id) AS songCount " +
+            "FROM libraries l ORDER BY l.createdAt DESC",
+    )
+    fun getLibrariesWithCounts(): Flow<List<LibraryWithCount>>
+
+    @Query("SELECT * FROM libraries WHERE id = :id LIMIT 1")
+    suspend fun getLibraryById(id: Long): Library?
+
+    @Query(
+        "SELECT s.* FROM songs s INNER JOIN library_songs ls " +
+            "ON ls.songId = s.id WHERE ls.libraryId = :libraryId " +
+            "ORDER BY ls.addedAt DESC",
+    )
+    fun getLibrarySongs(libraryId: Long): Flow<List<Song>>
+
+    @Query("SELECT libraryId FROM library_songs WHERE songId = :songId")
+    suspend fun getLibraryIdsForSong(songId: Long): List<Long>
+
+    @Insert
+    suspend fun insertLibrary(library: Library): Long
+
+    @Update
+    suspend fun updateLibrary(library: Library)
+
+    @Delete
+    suspend fun deleteLibrary(library: Library)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addSongToLibrary(crossRef: LibrarySong)
+
+    @Query(
+        "DELETE FROM library_songs " +
+            "WHERE libraryId = :libraryId AND songId = :songId",
+    )
+    suspend fun removeSongFromLibrary(libraryId: Long, songId: Long)
+}

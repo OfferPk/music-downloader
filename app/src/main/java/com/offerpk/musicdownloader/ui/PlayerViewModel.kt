@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.playback.PlayerController
+import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.buildLazyQueue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     val currentIndex: StateFlow<Int> = controller.currentIndex
     val currentSong: StateFlow<Song?> = controller.currentSong
 
+    /** The preview playing right now, or null when nothing is previewing. */
+    val preview: StateFlow<PreviewTrack?> = controller.preview
+
     private val _repeatAll = MutableStateFlow(true)
     val repeatAll: StateFlow<Boolean> = _repeatAll.asStateFlow()
 
@@ -41,12 +45,27 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun playAll(songs: List<Song>) {
         if (songs.isEmpty()) return
         controller.playQueue(buildLazyQueue(songs))
+        controller.setRepeatAll(_repeatAll.value)
+    }
+
+    /** Play a given list (e.g. one custom library), shuffled, repeating. */
+    fun playSongs(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        controller.playQueue(songs.shuffled())
+        controller.setRepeatAll(_repeatAll.value)
     }
 
     /** Tap a song: it plays first, then the rest of the lazy queue. */
     fun playSong(song: Song, allSongs: List<Song>) {
         controller.playQueue(buildLazyQueue(allSongs, startSong = song))
+        controller.setRepeatAll(_repeatAll.value)
     }
+
+    /** Stream one song as a preview (listen before download). */
+    fun playPreview(track: PreviewTrack) = controller.playPreview(track)
+
+    /** Stop a preview — nothing is left behind. */
+    fun stopPreview() = controller.stopPreview()
 
     /** Resume the saved song + position (auto-resume / already-connected car). */
     fun resumeLast(songs: List<Song>, lastSongId: Long, lastPositionMs: Long) {
@@ -54,6 +73,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         val queue = buildLazyQueue(songs)
         val index = queue.indexOfFirst { it.id == lastSongId }.takeIf { it >= 0 } ?: 0
         controller.playQueue(queue, startIndex = index, startPositionMs = lastPositionMs)
+        controller.setRepeatAll(_repeatAll.value)
     }
 
     fun togglePlayPause() = controller.togglePlayPause()
