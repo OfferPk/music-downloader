@@ -2,7 +2,6 @@ package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +17,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -36,7 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Library
@@ -74,7 +74,7 @@ fun LibraryDetailScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, top = 8.dp, end = 8.dp),
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
@@ -171,19 +171,10 @@ fun LibraryDetailScreen(
             }
 
             if (songs.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.library_detail_empty),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                EmptyState(
+                    icon = Icons.Filled.QueueMusic,
+                    text = stringResource(R.string.library_detail_empty),
+                )
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(songs, key = { it.id }) { song ->
@@ -285,19 +276,10 @@ private fun AddSongsPicker(
             }
         }
         if (available.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.library_add_none_left),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            EmptyState(
+                icon = Icons.Filled.QueueMusic,
+                text = stringResource(R.string.library_add_none_left),
+            )
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(available, key = { it.id }) { song ->
@@ -316,17 +298,26 @@ private fun AddSongsPicker(
                             thumbnailPath = song.thumbnailPath,
                             modifier = Modifier.size(48.dp),
                         )
-                        Column(modifier = Modifier.padding(start = 12.dp)) {
+                        // weight + ellipsis: before this the text column
+                        // had neither, so a long title could push the row
+                        // out of the screen.
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 12.dp),
+                        ) {
                             Text(
                                 text = song.title,
                                 style = MaterialTheme.typography.bodyLarge,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = song.uploader,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

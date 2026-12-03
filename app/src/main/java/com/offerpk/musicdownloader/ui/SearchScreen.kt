@@ -161,18 +161,10 @@ fun SearchScreen(
 
         when (val s = state) {
             SearchUiState.Idle -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = stringResource(R.string.search_empty),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                EmptyState(
+                    icon = Icons.Filled.Search,
+                    text = stringResource(R.string.search_empty),
+                )
             }
             SearchUiState.Loading -> {
                 Box(
@@ -213,24 +205,12 @@ fun SearchScreen(
                 }
             }
             is SearchUiState.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = s.message,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(onClick = { runSearch() }) {
-                            Text(stringResource(R.string.search_retry))
-                        }
-                    }
-                }
+                EmptyState(
+                    icon = Icons.Filled.ErrorOutline,
+                    text = s.message,
+                    actionLabel = stringResource(R.string.search_retry),
+                    onAction = { runSearch() },
+                )
             }
         }
     }

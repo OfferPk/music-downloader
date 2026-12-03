@@ -1,17 +1,15 @@
 package com.offerpk.musicdownloader.ui
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -61,7 +59,7 @@ fun DiscoverScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, top = 16.dp, end = 8.dp),
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -72,7 +70,7 @@ fun DiscoverScreen(
             IconButton(
                 onClick = { viewModel.refresh() },
                 enabled = !isRefreshing,
-                modifier = Modifier.padding(4.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Refresh,
@@ -94,25 +92,13 @@ fun DiscoverScreen(
         }
 
         if (visibleSections.isEmpty() && !isRefreshing) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = stringResource(R.string.discover_error),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(onClick = { viewModel.refresh() }) {
-                        Text(stringResource(R.string.search_retry))
-                    }
-                }
-            }
+            EmptyState(
+                icon = Icons.Filled.Explore,
+                text = stringResource(R.string.discover_error),
+                actionLabel = stringResource(R.string.search_retry),
+                onAction = { viewModel.refresh() },
+                modifier = Modifier.weight(1f),
+            )
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
             visibleSections.forEach { section ->

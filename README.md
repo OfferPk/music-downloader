@@ -31,6 +31,42 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.4 — visual polish
+
+No new features, no behaviour change — the same app, tidied up
+everywhere, in one design system (colours, corner radii and type now
+live in `ui/Theme.kt` instead of being hardcoded per screen).
+
+- **One design system:** screen titles semibold, section headers
+  semibold, song titles medium weight (the title used to be the same
+  weight as the artist line); one corner-radius family — 8dp chips,
+  12dp cards and row artwork, 16dp hero artwork and primary buttons;
+  one 16dp screen padding rhythm.
+- **Bottom navigation:** the selected tab now sits in a dark-green pill
+  with a light-green icon and label — clearly distinct from the
+  unselected grey tabs (before, the pill was Material's default
+  grey-green).
+- **Mini-player:** a thin green progress bar across its top shows where
+  the song is, and play/pause is the same filled green circle as the
+  big player — one "play" treatment everywhere, easy to hit while
+  driving. Library cards use the same green play circle.
+- **Lists:** song rows and search results now have a hairline divider
+  under each row, so dense lists stay scannable while scrolling fast.
+- **Empty states:** every empty screen (no songs, no favourites, no
+  libraries, no results, Discover could not load) now shows the same
+  thing — a muted icon, the message, and a button where one helps
+  (Try again) — instead of a bare line of text in a different layout
+  on each screen.
+- **Download progress:** the downloading state on the Download tab now
+  sits in the same Card as every other status (before, it was a bare
+  column). The Discover refresh icon is aligned with the info card
+  edge, and the library-detail header lines up with the other screens.
+- **Fixed on the way:** in the "add songs to a library" picker, a long
+  song title could push the row out of the screen (the text column had
+  no width limit) — it now ellipsises like every other row.
+- Nothing else changed: same downloads, search, preview streaming,
+  libraries, in-app updates, offline playback. No database change.
+
 ## What's new in v2.3 — stuck "Allow installs from this app" dialog fixed
 
 - **The bug:** after tapping "Open settings", turning ON "Allow from
@@ -103,6 +139,25 @@ The check sends **no user data anywhere** — it only fetches a public
 version number and a public APK link from this project's own GitHub
 release (`version.json` on the download page, with the GitHub releases
 API as a fallback).
+
+### Release order — version.json goes live LAST
+
+`version.json` is a committed file served by the download page about a
+minute after a push, while Android CI takes ~10 minutes to build and
+publish the APK. So every version bump has a window where the version
+file advertises the new version but the release still holds the old
+APK — and in v2.3 a user hit exactly that: the app offered 2.3, every
+download fetched the old 2.2 APK, and the prompt came back again after
+each install.
+
+The rule, learned from that loop: **never let version.json advertise a
+version whose APK is not yet in the release.** Ship in two steps —
+(1) push the code with the new `versionCode` / `versionName` in the
+build config, wait for CI green, publish the new APK to the rolling
+`latest` release and confirm the asset (new size + notes reading the
+new version); (2) only then commit the `version.json` update and
+confirm it is live. Until the pipeline publishes `version.json` itself
+after the APK upload, the two-step is the process.
 
 ### One honest exception: the first update needs a fresh install
 
@@ -197,7 +252,7 @@ songs or files: the music stays in your gallery.
   the car starts the music instead.
 - **No Android Auto yet.** That needs a separate declaration and review
   — a later step.
-- **Debug APK only (v1–v2.1).** No release signing yet — see
+- **Debug APK only (v1–v2.4).** No release signing yet — see
   "In-app updates" for the debug-key story. Moving to v2.1 from v1.0
   or v2.0 needs a one-time fresh install (the old builds were signed
   with different keys); after v2.1, updates happen inside the app.

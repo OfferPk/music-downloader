@@ -321,6 +321,8 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
                     MiniPlayer(
                         song = currentSong!!,
                         isPlaying = isPlaying,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
                         onTogglePlayPause = { playerViewModel.togglePlayPause() },
                         onTap = { showNowPlaying = true },
                     )

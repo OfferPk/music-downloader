@@ -3,10 +3,8 @@ package com.offerpk.musicdownloader.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -152,28 +150,35 @@ fun DownloadScreen(
                 text = stringResource(R.string.download_fetching),
             )
             is DownloadState.Downloading -> {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = s.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = if (s.percent >= 0) "${s.percent.toInt()}%" else "…",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                    if (s.percent >= 0) {
-                        LinearProgressIndicator(
-                            progress = { s.percent / 100f },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    OutlinedButton(onClick = { viewModel.cancel() }) {
-                        Text(stringResource(R.string.download_cancel))
+                // Same Card shell as every other status — before this the
+                // downloading state was a bare column.
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = s.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (s.percent >= 0) "${s.percent.toInt()}%" else "…",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        if (s.percent >= 0) {
+                            LinearProgressIndicator(
+                                progress = { s.percent / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        OutlinedButton(onClick = { viewModel.cancel() }) {
+                            Text(stringResource(R.string.download_cancel))
+                        }
                     }
                 }
             }
@@ -214,8 +219,6 @@ fun DownloadScreen(
                 )
             }
         }
-
-        Spacer(modifier = Modifier.height(4.dp))
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Text(
