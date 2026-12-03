@@ -26,11 +26,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install SDK packages
-        run: |
-          echo "y" | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+        with:
+          # The action's default package list ("tools platform-tools")
+          # fails: the legacy "tools" package no longer exists in the
+          # repository, so sdkmanager exits 1. Install only real packages.
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
