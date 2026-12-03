@@ -50,10 +50,8 @@ android {
         }
     }
 
-    ndk {
-        // youtubedl-boom ships arm64-v8a and armeabi-v7a only (no x86).
-        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-    }
+    // No abiFilters block: youtubedl-boom ships arm64-v8a + armeabi-v7a
+    // native libs only, so Gradle packages exactly those two ABIs.
 }
 
 dependencies {
