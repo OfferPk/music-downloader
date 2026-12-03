@@ -50,7 +50,7 @@
     <string name="update_ready_body">The new version is downloaded. Tap Install — Android will ask you to confirm once.</string>
     <string name="update_install">Install</string>
     <string name="update_permission_title">Allow installs from this app</string>
-    <string name="update_permission_body">Android needs you to allow this app to install updates. Tap Open settings, turn on “Allow from this source”, then come back and tap Install.</string>
+    <string name="update_permission_body">Android needs you to allow this app to install updates. Tap Open settings, turn on “Allow from this source”, then come back — the installer opens by itself.</string>
     <string name="update_open_settings">Open settings</string>
     <string name="update_cancel">Cancel</string>
     <string name="update_failed_title">Update failed</string>

@@ -31,6 +31,28 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.3 — stuck "Allow installs from this app" dialog fixed
+
+- **The bug:** after tapping "Open settings", turning ON "Allow from
+  this source" and coming back, the permission dialog stayed on screen
+  forever — nothing ever re-checked the permission on return, so the
+  app still believed it was missing even though the toggle was ON.
+- **The fix:** every time the app comes back to the foreground it now
+  re-reads the LIVE install permission. If it is now ON, the dialog
+  goes away by itself and the system installer opens with the
+  already-downloaded update — no re-download, no extra tap. If it is
+  still OFF, the dialog correctly stays. If the user cancels the
+  installer, the Ready-to-install dialog is there with Install to
+  retry — never the permission dialog again.
+- **"Later" really dismisses:** the Later button (and the back button)
+  close the dialog; tapping "Check for updates" again with the toggle
+  ON goes straight to Download &amp; Install, never back to the
+  permission dialog. The Settings status line refreshes on return too
+  — it no longer says "Allow installs from this app" once the toggle
+  is ON.
+- Nothing else changed: same downloads, search, preview streaming,
+  libraries, in-app updates, offline playback. No database change.
+
 ## What's new in v2.2 — Preview / Now Playing visibility
 
 - **Root cause found:** the Preview, Now Playing and Library Detail

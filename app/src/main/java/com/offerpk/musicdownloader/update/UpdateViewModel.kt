@@ -177,6 +177,10 @@ class UpdateViewModel(
     /**
      * Hand the downloaded APK to the system installer. Android always
      * asks the user to tap "Install" once — that tap cannot be skipped.
+     *
+     * The permission is read LIVE from the PackageManager on every call
+     * — never a cached flag — so a grant made in system Settings takes
+     * effect the next time this runs.
      */
     fun installUpdate(file: File) {
         val context = getApplication<Application>()
@@ -185,6 +189,52 @@ class UpdateViewModel(
             return
         }
         launchInstaller(context, file)
+    }
+
+    /**
+     * Called every time the app comes back to the foreground
+     * (MainActivity observes ON_RESUME). This is the fix for the stuck
+     * "Allow installs from this app" dialog (v2.3):
+     *
+     * Before v2.3 nothing ever ran when the user returned from Android's
+     * "Install unknown apps" screen, so the state stayed NeedsPermission
+     * forever — the dialog sat on screen even though the toggle was ON,
+     * and the Settings status line kept saying "Allow installs from this
+     * app to finish the update".
+     *
+     * Now the live permission is re-checked on every return:
+     *  - Still off: do nothing — the dialog correctly stays.
+     *  - Now on: leave NeedsPermission (so the permission dialog goes
+     *    away and the status line refreshes), move to ReadyToInstall,
+     *    and open the system installer with the ALREADY-downloaded APK
+     *    — no re-download, no extra tap. The state change itself is the
+     *    guard: a second resume sees ReadyToInstall, not
+     *    NeedsPermission, so the installer can never launch twice.
+     *    If the user cancels the installer and comes back, the
+     *    Ready-to-install dialog is there with Install to retry.
+     *  - APK file gone (e.g. cleared while in Settings): Failed, so
+     *    the user can check for updates again and re-download.
+     *
+     * Harmless in every other state: only NeedsPermission does anything.
+     */
+    fun onReturnedFromSettings() {
+        val pending = _state.value as? UpdateState.NeedsPermission ?: return
+        val context = getApplication<Application>()
+        if (!context.packageManager.canRequestPackageInstalls()) return
+        if (!pending.file.exists()) {
+            _state.value = UpdateState.Failed(
+                "The downloaded update is gone — check for updates again.",
+            )
+            return
+        }
+        _state.value = UpdateState.ReadyToInstall(pending.file)
+        try {
+            launchInstaller(context, pending.file)
+        } catch (_: Exception) {
+            _state.value = UpdateState.Failed(
+                "Couldn't open the installer — try again.",
+            )
+        }
     }
 
     /** Opens Android's "Allow from this source" screen for this app. */
@@ -212,7 +262,16 @@ class UpdateViewModel(
         context.startActivity(intent)
     }
 
-    /** "Later" — back to nothing. The check runs again on the next launch. */
+    /**
+     * "Later" — back to nothing. The check runs again on the next launch.
+     *
+     * No re-loop: tapping "Check for updates" again re-runs the check
+     * (Available → Download → ReadyToInstall), and installUpdate()
+     * re-reads the LIVE permission — so with the toggle now ON the flow
+     * goes straight to the installer and never shows the permission
+     * dialog again. The downloaded APK is kept on disk until the next
+     * download replaces it.
+     */
     fun dismiss() {
         _state.value = UpdateState.Idle
     }
