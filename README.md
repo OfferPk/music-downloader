@@ -25,9 +25,57 @@ https://github.com/OfferPk/music-downloader/releases/download/latest/music-downl
 4. The app icon appears on your home screen — open it like any other app.
    It is a real installed app, not a browser page.
 
-The APK is the debug build for now (no signing yet). It updates whenever
-the `main` branch is pushed — the "latest" release always holds the
-newest build.
+The APK is the debug build for now. All debug builds share one
+signature (the debug keystore committed in this repo — see
+"In-app updates" below), so a new version installs over the old one.
+It updates whenever the `main` branch is pushed — the "latest" release
+always holds the newest build.
+
+## In-app updates (new in v2.1)
+
+New versions arrive inside the app — no browser, no link to open.
+
+- The app checks for a new version quietly when it opens (at most once
+  every 6 hours). If one is ready, it asks: **"New version 2.1
+  available"** with a **Download & Install** button — or **Later**.
+- There is also a visible refresh button: **Download tab → Settings →
+  App updates → Check for updates** (the round refresh icon). It shows
+  "You're up to date", "New version … available", or "Couldn't check —
+  no internet" if there is no connection. A failed background check
+  never pops up an error.
+- Tapping **Download & Install** downloads the new APK inside the app
+  (progress shows), then hands it to Android's installer. **Android
+  always asks you to tap "Install" once** — a sideloaded app cannot
+  install silently, and this app never pretends otherwise.
+- If Android says the app may not install other apps, the dialog offers
+  **Open settings** — turn on "Allow from this source" for this app,
+  come back, and tap Install again. The downloaded file is kept, so
+  there is nothing to download twice.
+- **Your music survives an update.** Installing over the same package
+  keeps the downloaded songs, libraries and favourites exactly as they
+  are (same package, same signature, no database change).
+
+The check sends **no user data anywhere** — it only fetches a public
+version number and a public APK link from this project's own GitHub
+release (`version.json` on the download page, with the GitHub releases
+API as a fallback).
+
+### One honest exception: the first update needs a fresh install
+
+v1.0 and v2.0 were built on GitHub Actions before the signing key was
+pinned, and every Actions run generated a fresh debug key — so v1.0
+and v2.0 carry *different* signatures, and Android refuses to install
+one over the other. From v2.1 on, every build is signed with the same
+debug keystore committed in this repo (`app/debug.keystore`, the
+standard Android debug key, password "android"), so all later updates
+install over the previous version. But moving **to** v2.1 from v1.0 or
+v2.0 needs a one-time fresh install: uninstall the old app, install
+v2.1, and re-download your songs (they are still on YouTube — a few
+taps). After that, updates happen inside the app.
+
+That keystore is debug-only and public by design — anyone with the repo
+can sign an APK with it, so it must never be used for a release build.
+A proper release key (kept private) is a separate later step.
 
 ## How it works
 
@@ -105,7 +153,10 @@ songs or files: the music stays in your gallery.
   the car starts the music instead.
 - **No Android Auto yet.** That needs a separate declaration and review
   — a later step.
-- **Debug APK only (v1 + v2).** No release signing yet.
+- **Debug APK only (v1–v2.1).** No release signing yet — see
+  "In-app updates" for the debug-key story. Moving to v2.1 from v1.0
+  or v2.0 needs a one-time fresh install (the old builds were signed
+  with different keys); after v2.1, updates happen inside the app.
 - **Previews need the internet.** A preview streams the song from
   YouTube; it is never saved. Downloaded songs play fully offline.
 - **Searches and previews use the same yt-dlp engine as downloads,**
@@ -152,8 +203,12 @@ installed:
 
 ## Permissions (and why)
 
-- **Internet** — downloading songs and updating yt-dlp. Playback needs
+- **Internet** — downloading songs, updating yt-dlp, and checking for
+  app updates (a public version number only). Playback needs
   no internet at all.
+- **Install packages** — hand a downloaded update APK to Android's
+  installer from inside the app. Android still asks you to confirm
+  the install once.
 - **Foreground service (media playback)** — music keeps playing with the
   screen off.
 - **Bluetooth connect** — notice when the car connects, to start the
@@ -167,6 +222,7 @@ which needs no permission on Android 10+.
 ## Privacy
 
 No account, no sync, no cloud, no analytics, no ads, no tracking. The
-app only talks to the internet to download a song you asked for and to
-check for yt-dlp updates. Your library and your settings stay on your
-phone.
+app only talks to the internet to download a song you asked for, to
+check for yt-dlp updates, and to check for app updates (it fetches a
+public version number and APK link — no user data is sent). Your
+library and your settings stay on your phone.

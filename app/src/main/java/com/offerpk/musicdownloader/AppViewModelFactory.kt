@@ -7,6 +7,7 @@ import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.PlayerViewModel
+import com.offerpk.musicdownloader.update.UpdateViewModel
 
 class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
@@ -22,6 +23,8 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
                 SearchViewModel(app.searchEngine, app.downloadEngine) as T
             modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
                 DiscoverViewModel(app.searchEngine, app.repository) as T
+            modelClass.isAssignableFrom(UpdateViewModel::class.java) ->
+                UpdateViewModel(app, app.settings) as T
             else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
         }
     }

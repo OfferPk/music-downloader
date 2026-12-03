@@ -38,6 +38,14 @@ jobs:
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk music-downloader-debug.apk
 
+      # Record which key signed this build: every build must share one
+      # signature, or Android refuses to install an update over the old
+      # version. (All builds use the debug keystore committed in the
+      # repo — see README "In-app updates".)
+      - name: Show APK signing certificate
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs music-downloader-debug.apk || echo "apksigner not found at $ANDROID_HOME/build-tools/34.0.0/apksigner"
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -46,13 +54,17 @@ jobs:
 
       # Rolling release so the APK is one tap away on the phone — no login,
       # no expiring artifact link. The landing page points at this asset.
+      # The notes carry the version (the app's update check reads it from
+      # the GitHub API when version.json is unreachable).
       - name: Publish rolling release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          VC=$(grep -m1 'versionCode' app/build.gradle.kts | grep -o '[0-9]\+')
+          VN=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
           gh release delete latest --cleanup-tag -y || true
           gh release create latest \
             --title "Latest debug build (main)" \
-            --notes "Debug APK built automatically from the main branch. Download the APK below, allow 'Install unknown apps' for your browser when asked, then open the APK to install. No account, no ads, no server — your music stays on your phone." \
+            --notes "Debug APK built automatically from the main branch. versionCode: $VC / versionName: $VN / Download the APK below, allow 'Install unknown apps' for your browser when asked, then open the APK to install. No account, no ads, no server — your music stays on your phone." \
             music-downloader-debug.apk

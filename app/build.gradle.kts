@@ -14,8 +14,23 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
+    }
+
+    // All debug builds share ONE signature, so a new version installs
+    // over the old one (Android refuses an update whose signature
+    // differs). The keystore is the standard Android debug key
+    // (alias androiddebugkey, password "android") committed in the repo
+    // — debug-only, never a release key. See README "In-app updates".
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            storeType = "PKCS12"
+        }
     }
 
     buildTypes {

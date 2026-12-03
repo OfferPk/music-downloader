@@ -51,6 +51,8 @@ import com.offerpk.musicdownloader.ui.NowPlayingScreen
 import com.offerpk.musicdownloader.ui.PlayerViewModel
 import com.offerpk.musicdownloader.ui.PreviewScreen
 import com.offerpk.musicdownloader.ui.SearchScreen
+import com.offerpk.musicdownloader.ui.UpdateDialog
+import com.offerpk.musicdownloader.update.UpdateViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -106,6 +108,8 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
     val playerViewModel: PlayerViewModel = viewModel(factory = factory)
     val searchViewModel: SearchViewModel = viewModel(factory = factory)
     val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
+    val updateViewModel: UpdateViewModel = viewModel(factory = factory)
+    val updateState by updateViewModel.state.collectAsState()
 
     val songs by libraryViewModel.songs.collectAsState()
     val favourites by libraryViewModel.favourites.collectAsState()
@@ -137,6 +141,27 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
             searchViewModel.clearPreviewRequest()
         }
     }
+
+    // In-app updates: silent check on launch (at most once every 6 hours;
+    // a failed check stays silent). The dialog below shows only when a
+    // newer version is actually available.
+    var updateCheckedOnce by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!updateCheckedOnce) {
+            updateCheckedOnce = true
+            updateViewModel.checkOnLaunch()
+        }
+    }
+
+    UpdateDialog(
+        state = updateState,
+        installedVersionName = updateViewModel.installedVersionName,
+        onDownload = { updateViewModel.downloadUpdate(it) },
+        onInstall = { updateViewModel.installUpdate(it) },
+        onOpenUnknownSources = { updateViewModel.openUnknownSourcesSettings(app) },
+        onCancelDownload = { updateViewModel.cancelDownload() },
+        onDismiss = { updateViewModel.dismiss() },
+    )
 
     // Auto-resume once per launch: reopen the app and pick up where the
     // music left off (also covers opening the app while already connected
@@ -300,6 +325,7 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
         when (tab) {
             Tab.DOWNLOAD -> DownloadScreen(
                 viewModel = downloadViewModel,
+                updateViewModel = updateViewModel,
                 settings = app.settings,
                 onOpenLibrary = { tab = Tab.LIBRARY },
                 modifier = Modifier

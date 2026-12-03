@@ -30,6 +30,32 @@
     <string name="settings_auto_resume_desc">Reopen the app and pick up from the last song and position.</string>
     <string name="settings_bt_permission">Bluetooth permission is needed so the app can notice your car connecting. Grant it when asked.</string>
 
+    <string name="settings_updates_title">App updates</string>
+    <string name="settings_updates_check">Check for updates</string>
+    <string name="settings_updates_checking">Checking for updates…</string>
+    <string name="settings_updates_version">Version %1$s</string>
+    <string name="settings_updates_uptodate">You\'re up to date — version %1$s</string>
+    <string name="settings_updates_available">New version %1$s available</string>
+    <string name="settings_updates_downloading">Downloading update… %1$d%%</string>
+    <string name="settings_updates_ready">Update downloaded — ready to install</string>
+    <string name="settings_updates_permission">Allow installs from this app to finish the update</string>
+    <string name="settings_updates_note">New versions arrive inside the app — no browser, no link. When one is ready, tap Download &amp; Install; Android asks you to confirm the install once.</string>
+
+    <string name="update_title">New version %1$s available</string>
+    <string name="update_body">You\'re on %1$s. Download and install %2$s? Your songs, libraries and favourites stay exactly as they are.\n\nAndroid will ask you to confirm the install once — tap Install.</string>
+    <string name="update_download_install">Download &amp; Install</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading_title">Downloading update…</string>
+    <string name="update_ready_title">Ready to install</string>
+    <string name="update_ready_body">The new version is downloaded. Tap Install — Android will ask you to confirm once.</string>
+    <string name="update_install">Install</string>
+    <string name="update_permission_title">Allow installs from this app</string>
+    <string name="update_permission_body">Android needs you to allow this app to install updates. Tap Open settings, turn on “Allow from this source”, then come back and tap Install.</string>
+    <string name="update_open_settings">Open settings</string>
+    <string name="update_cancel">Cancel</string>
+    <string name="update_failed_title">Update failed</string>
+    <string name="update_ok">OK</string>
+
     <string name="library_title">Your music</string>
     <string name="library_play_all">Play all (shuffle)</string>
     <string name="library_all">All songs</string>

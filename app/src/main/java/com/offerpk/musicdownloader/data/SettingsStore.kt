@@ -37,6 +37,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_YTDLP_UPDATE, 0L)
         set(value) = prefs.edit().putLong(KEY_YTDLP_UPDATE, value).apply()
 
+    /** Last time the app itself was checked for a newer version (epoch ms). */
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(KEY_APP_UPDATE_CHECK, 0L)
+        set(value) = prefs.edit().putLong(KEY_APP_UPDATE_CHECK, value).apply()
+
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
@@ -45,6 +50,7 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
+        const val KEY_APP_UPDATE_CHECK = "last_app_update_check"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }

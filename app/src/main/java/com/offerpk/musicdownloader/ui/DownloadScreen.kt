@@ -15,10 +15,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,10 +46,13 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.update.UpdateState
+import com.offerpk.musicdownloader.update.UpdateViewModel
 
 @Composable
 fun DownloadScreen(
     viewModel: DownloadViewModel,
+    updateViewModel: UpdateViewModel,
     settings: SettingsStore,
     onOpenLibrary: () -> Unit,
     modifier: Modifier = Modifier,
@@ -56,6 +61,7 @@ fun DownloadScreen(
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
     val format by viewModel.audioFormat.collectAsState()
+    val updateState by updateViewModel.state.collectAsState()
 
     var url by rememberSaveable { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
@@ -251,6 +257,50 @@ fun DownloadScreen(
         )
         Text(
             text = stringResource(R.string.settings_bt_permission),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        // App updates — the in-app refresh: check for a new version
+        // yourself, or let the app check quietly on launch.
+        Text(
+            text = stringResource(R.string.settings_updates_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_updates_check),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = updateStatusText(
+                        updateState,
+                        updateViewModel.installedVersionName,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = { updateViewModel.checkManually() },
+                enabled = updateState !is UpdateState.Checking &&
+                    updateState !is UpdateState.Downloading,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = stringResource(R.string.settings_updates_check),
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.settings_updates_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

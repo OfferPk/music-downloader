@@ -9,4 +9,5 @@
 .cxx
 local.properties
 *.keystore
+!app/debug.keystore
 *.jks
