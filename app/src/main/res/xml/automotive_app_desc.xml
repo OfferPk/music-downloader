@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto: this is a media app — the car shows the library
+     (All songs / Favourites / custom libraries) and playback controls.
+     No Automotive OS build: this is the phone app, projected to the car. -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

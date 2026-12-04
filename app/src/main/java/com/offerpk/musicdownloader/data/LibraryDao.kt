@@ -20,6 +20,18 @@ interface LibraryDao {
     @Query("SELECT * FROM libraries WHERE id = :id LIMIT 1")
     suspend fun getLibraryById(id: Long): Library?
 
+    // One-shot reads for the Android Auto browse tree (the Flow versions
+    // above serve the phone UI; the car asks once per node).
+    @Query("SELECT * FROM libraries ORDER BY createdAt DESC")
+    suspend fun getLibrariesOnce(): List<Library>
+
+    @Query(
+        "SELECT s.* FROM songs s INNER JOIN library_songs ls " +
+            "ON ls.songId = s.id WHERE ls.libraryId = :libraryId " +
+            "ORDER BY ls.addedAt DESC",
+    )
+    suspend fun getLibrarySongsOnce(libraryId: Long): List<Song>
+
     @Query(
         "SELECT s.* FROM songs s INNER JOIN library_songs ls " +
             "ON ls.songId = s.id WHERE ls.libraryId = :libraryId " +

@@ -8,6 +8,12 @@ class LibraryRepository(private val dao: LibraryDao) {
 
     suspend fun getLibraryById(id: Long): Library? = dao.getLibraryById(id)
 
+    /** One-shot reads for the Android Auto browse tree. */
+    suspend fun getLibrariesOnce(): List<Library> = dao.getLibrariesOnce()
+
+    suspend fun getLibrarySongsOnce(libraryId: Long): List<Song> =
+        dao.getLibrarySongsOnce(libraryId)
+
     fun getLibrarySongs(libraryId: Long): Flow<List<Song>> =
         dao.getLibrarySongs(libraryId)
 

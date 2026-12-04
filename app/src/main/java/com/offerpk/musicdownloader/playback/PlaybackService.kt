@@ -5,15 +5,21 @@ import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,12 +32,19 @@ import kotlinx.coroutines.launch
  * Bluetooth — with Play/Pause/Next/Previous on the lock screen and the
  * car. Audio focus is handled by ExoPlayer (pause on a call, duck on
  * navigation prompts).
+ *
+ * Android Auto: this is a MediaLibraryService, so the car shows the
+ * library itself (All songs / Favourites / one node per custom library)
+ * and plays from it. The browse tree serves the same local songs the
+ * phone UI plays — playback stays fully offline, nothing is streamed.
+ * No car or emulator is available here, so this is verified by a
+ * successful build + code review; the real-car check is the user's.
  */
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var player: ExoPlayer
-    private var mediaSession: MediaSession? = null
+    private var mediaLibrarySession: MediaLibrarySession? = null
 
     /** Guards against an endless skip loop if every file in the queue is bad. */
     private var consecutiveErrors = 0
@@ -54,13 +67,12 @@ class PlaybackService : MediaSessionService() {
                 repeatMode = Player.REPEAT_MODE_ALL
                 addListener(PlayerListener())
             }
-        mediaSession = MediaSession.Builder(this, player)
-            .setCallback(SessionCallback())
-            .build()
+        mediaLibrarySession =
+            MediaLibrarySession.Builder(this, player, LibrarySessionCallback()).build()
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
-        mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
+        mediaLibrarySession
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_AUTOPLAY_BT) {
@@ -71,11 +83,11 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         saveResumePoint()
-        mediaSession?.run {
+        mediaLibrarySession?.run {
             player.release()
             release()
         }
-        mediaSession = null
+        mediaLibrarySession = null
         super.onDestroy()
     }
 
@@ -139,8 +151,72 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    // ---- Android Auto browse tree ----
+    //
+    // Root -> All songs / Favourites / one node per custom library.
+    // Song items are the same local MediaItems as the phone UI (their
+    // media id is the numeric song id, so the resume logic keeps working).
+
+    private fun browsableNode(id: String, title: String): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(id)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setIsBrowsable(true)
+                    .build(),
+            )
+            .build()
+
+    private fun rootItem(): MediaItem =
+        browsableNode(ROOT_ID, getString(R.string.app_name))
+
+    private suspend fun rootChildren(): List<MediaItem> {
+        val nodes = mutableListOf(
+            browsableNode(NODE_ALL, getString(R.string.library_all)),
+            browsableNode(NODE_FAVOURITES, getString(R.string.library_favourites)),
+        )
+        app.libraryRepository.getLibrariesOnce().forEach { library ->
+            nodes += browsableNode(libraryNodeId(library.id), library.name)
+        }
+        return nodes
+    }
+
+    private suspend fun childrenOf(parentId: String): List<MediaItem> =
+        when {
+            parentId == ROOT_ID -> rootChildren()
+            parentId == NODE_ALL ->
+                app.repository.getAllSongsOnce().map { it.toMediaItem() }
+            parentId == NODE_FAVOURITES ->
+                app.repository.getAllSongsOnce()
+                    .filter { it.isFavourite }.map { it.toMediaItem() }
+            parentId.startsWith(LIBRARY_PREFIX) -> {
+                val id = parentId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
+                if (id == null) emptyList()
+                else app.libraryRepository.getLibrarySongsOnce(id).map { it.toMediaItem() }
+            }
+            else -> emptyList()
+        }
+
+    private suspend fun itemById(mediaId: String): MediaItem? =
+        when {
+            mediaId == ROOT_ID -> rootItem()
+            mediaId == NODE_ALL ->
+                browsableNode(NODE_ALL, getString(R.string.library_all))
+            mediaId == NODE_FAVOURITES ->
+                browsableNode(NODE_FAVOURITES, getString(R.string.library_favourites))
+            mediaId.startsWith(LIBRARY_PREFIX) -> {
+                val id = mediaId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
+                    ?: return null
+                app.libraryRepository.getLibraryById(id)
+                    ?.let { browsableNode(mediaId, it.name) }
+            }
+            else -> mediaId.toLongOrNull()
+                ?.let { app.repository.getSongById(it)?.toMediaItem() }
+        }
+
     @OptIn(UnstableApi::class)
-    private inner class SessionCallback : MediaSession.Callback {
+    private inner class LibrarySessionCallback : MediaLibrarySession.Callback {
         override fun onPlayerCommandRequest(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -185,10 +261,62 @@ class PlaybackService : MediaSessionService() {
             }
             return future
         }
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: MediaLibraryService.LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(rootItem(), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: MediaLibraryService.LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val future =
+                SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            serviceScope.launch {
+                val all = childrenOf(parentId)
+                val from = (page.toLong() * pageSize.toLong())
+                    .coerceAtMost(all.size.toLong()).toInt()
+                val to = (from + pageSize).coerceAtMost(all.size)
+                future.set(
+                    LibraryResult.ofItems(all.subList(from, to), params),
+                )
+            }
+            return future
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val future = SettableFuture.create<LibraryResult<MediaItem>>()
+            serviceScope.launch {
+                val item = itemById(mediaId)
+                future.set(
+                    if (item != null) LibraryResult.ofItem(item, null)
+                    else LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE),
+                )
+            }
+            return future
+        }
     }
 
     companion object {
         const val ACTION_AUTOPLAY_BT = "com.offerpk.musicdownloader.ACTION_AUTOPLAY_BT"
         private const val MAX_CONSECUTIVE_SKIPS = 3
+
+        /** Browse-tree ids. Song items keep their numeric song id. */
+        private const val ROOT_ID = "root"
+        private const val NODE_ALL = "all"
+        private const val NODE_FAVOURITES = "favourites"
+        private const val LIBRARY_PREFIX = "library:"
+        private fun libraryNodeId(libraryId: Long) = "$LIBRARY_PREFIX$libraryId"
     }
 }

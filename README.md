@@ -31,6 +31,30 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.5 — share from YouTube + Android Auto
+
+- **Share from YouTube:** in the YouTube app, tap **Share** on a video,
+  pick **Music Downloader** — the app opens on the Download tab with
+  the link already filled in, and the download starts by itself (no
+  paste, no extra tap). Sharing to a downloader is explicit intent, so
+  it starts right away; if a download is already running, the shared
+  one starts when it finishes. Works with watch, youtu.be, Shorts,
+  YouTube Music and embed links (the video id is pulled out of whatever
+  text YouTube shares, title line included). If the shared text holds
+  no YouTube link, it just lands in the link field for you to fix —
+  nothing starts by itself. Same downloader as the link paste, same
+  error message on failure.
+- **Android Auto:** the app now appears on the car screen. The car
+  shows your library — **All songs**, **Favourites**, and each of your
+  own named libraries — and plays from it, with the same playback
+  (favourites-first lazy queue, repeat-all, resume where you left off)
+  as on the phone. Bluetooth auto-play when the car connects is
+  unchanged. Note: no car was available to test this on — the build is
+  green and the code follows Android's own MediaLibraryService guide,
+  but please check it on a real car and say if anything looks off.
+- Nothing else changed: same downloads, search, preview, libraries,
+  in-app updates, offline playback. No database change.
+
 ## What's new in v2.4 — visual polish
 
 No new features, no behaviour change — the same app, tidied up

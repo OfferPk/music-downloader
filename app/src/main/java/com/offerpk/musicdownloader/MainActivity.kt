@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
@@ -43,6 +44,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchUiState
@@ -67,6 +69,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var app: MusicApp
     private lateinit var factory: AppViewModelFactory
 
+    // A YouTube share (ACTION_SEND): the link to prefill on the Download
+    // tab, and whether the download should start by itself (only when a
+    // real YouTube URL was found in the shared text).
+    private var sharedLink by mutableStateOf<String?>(null)
+    private var sharedAutoDownload by mutableStateOf(false)
+
     private val bluetoothPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             // Denied: Bluetooth auto-play simply does not start by itself.
@@ -77,12 +85,47 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         app = application as MusicApp
         factory = AppViewModelFactory(app)
+        handleShareIntent(intent)
         requestBluetoothPermissionIfNeeded()
         setContent {
             MusicDownloaderTheme {
-                MainScreen(app = app, factory = factory)
+                MainScreen(
+                    app = app,
+                    factory = factory,
+                    sharedLink = sharedLink,
+                    sharedAutoDownload = sharedAutoDownload,
+                    onSharedLinkConsumed = {
+                        sharedLink = null
+                        sharedAutoDownload = false
+                    },
+                )
             }
         }
+    }
+
+    // singleTop: a share while the app is already running arrives here
+    // instead of stacking a second activity on top.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    /**
+     * A YouTube share (ACTION_SEND, text/plain): the shared text holds
+     * the video link (sometimes with the title on the line above it).
+     * A real YouTube URL starts downloading by itself — sharing to a
+     * downloader is explicit intent. Anything else just lands in the
+     * link field for the user to fix.
+     */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        if (intent.type != "text/plain") return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (text.isEmpty()) return
+        val url = extractYouTubeUrl(text)
+        sharedLink = url ?: text
+        sharedAutoDownload = url != null
     }
 
     /** BLUETOOTH_CONNECT is a runtime permission on Android 12+. */
@@ -109,7 +152,13 @@ class MainActivity : ComponentActivity() {
 private enum class Tab { DOWNLOAD, SEARCH, LIBRARY, DISCOVER }
 
 @Composable
-private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
+private fun MainScreen(
+    app: MusicApp,
+    factory: AppViewModelFactory,
+    sharedLink: String?,
+    sharedAutoDownload: Boolean,
+    onSharedLinkConsumed: () -> Unit,
+) {
     val libraryViewModel: LibraryViewModel = viewModel(factory = factory)
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
     val playerViewModel: PlayerViewModel = viewModel(factory = factory)
@@ -138,6 +187,16 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var openLibraryId by rememberSaveable { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
+
+    // A YouTube share: bring the Download tab forward (and leave the Now
+    // Playing screen — the download itself is started by DownloadScreen).
+    // A preview keeps playing: sharing must not stop the audio.
+    LaunchedEffect(sharedLink) {
+        if (sharedLink != null) {
+            tab = Tab.DOWNLOAD
+            showNowPlaying = false
+        }
+    }
 
     val downloadedVideoIds = remember(songs) { songs.map { it.videoId }.toSet() }
 
@@ -381,6 +440,9 @@ private fun MainScreen(app: MusicApp, factory: AppViewModelFactory) {
                 viewModel = downloadViewModel,
                 updateViewModel = updateViewModel,
                 settings = app.settings,
+                sharedLink = sharedLink,
+                autoDownloadShared = sharedAutoDownload,
+                onSharedLinkConsumed = onSharedLinkConsumed,
                 onOpenLibrary = { tab = Tab.LIBRARY },
                 modifier = Modifier
                     .fillMaxSize()

@@ -30,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,9 @@ fun DownloadScreen(
     viewModel: DownloadViewModel,
     updateViewModel: UpdateViewModel,
     settings: SettingsStore,
+    sharedLink: String? = null,
+    autoDownloadShared: Boolean = false,
+    onSharedLinkConsumed: () -> Unit = {},
     onOpenLibrary: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -63,6 +67,27 @@ fun DownloadScreen(
 
     var url by rememberSaveable { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
+
+    // A share from the YouTube app: prefill the link field, and start
+    // the download by itself (sharing to a downloader is explicit
+    // intent). Waits for the engine to be ready and for a free slot —
+    // the effect re-runs when ready/state change, so a share that lands
+    // while a download is running starts when that download finishes.
+    // A share with no YouTube URL in it is only prefilled, never started.
+    LaunchedEffect(sharedLink, ready, state) {
+        val shared = sharedLink ?: return@LaunchedEffect
+        url = shared
+        if (!autoDownloadShared) {
+            onSharedLinkConsumed()
+            return@LaunchedEffect
+        }
+        if (!ready) return@LaunchedEffect
+        if (state is DownloadState.Downloading ||
+            state is DownloadState.FetchingInfo
+        ) return@LaunchedEffect
+        viewModel.download(shared)
+        onSharedLinkConsumed()
+    }
 
     var btAutoplay by rememberSaveable { mutableStateOf(settings.bluetoothAutoplay) }
     var autoResume by rememberSaveable { mutableStateOf(settings.autoResume) }
