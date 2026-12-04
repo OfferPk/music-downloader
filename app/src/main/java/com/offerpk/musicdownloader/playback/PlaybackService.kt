@@ -285,7 +285,8 @@ class PlaybackService : MediaLibraryService() {
                     .coerceAtMost(all.size.toLong()).toInt()
                 val to = (from + pageSize).coerceAtMost(all.size)
                 future.set(
-                    LibraryResult.ofItems(all.subList(from, to), params),
+                    // 1.4.1 names the list factory ofItemList, not ofItems.
+                    LibraryResult.ofItemList(all.subList(from, to), params),
                 )
             }
             return future
