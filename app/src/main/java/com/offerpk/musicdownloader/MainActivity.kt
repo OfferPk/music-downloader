@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +45,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.download.FacebookViewModel
+import com.offerpk.musicdownloader.download.extractFacebookUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.search.DiscoverViewModel
@@ -51,6 +54,7 @@ import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
+import com.offerpk.musicdownloader.ui.FacebookScreen
 import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
 import com.offerpk.musicdownloader.ui.LibraryViewModel
@@ -69,10 +73,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var app: MusicApp
     private lateinit var factory: AppViewModelFactory
 
-    // A YouTube share (ACTION_SEND): the link to prefill on the Download
-    // tab, and whether the download should start by itself (only when a
-    // real YouTube URL was found in the shared text).
+    // A share (ACTION_SEND): the link to prefill, which tab it belongs
+    // to, and whether the download should start by itself (only when a
+    // real YouTube or Facebook video URL was found in the shared text).
     private var sharedLink by mutableStateOf<String?>(null)
+    private var sharedTab by mutableStateOf<Tab?>(null)
     private var sharedAutoDownload by mutableStateOf(false)
 
     private val bluetoothPermissionLauncher =
@@ -93,9 +98,11 @@ class MainActivity : ComponentActivity() {
                     app = app,
                     factory = factory,
                     sharedLink = sharedLink,
+                    sharedTab = sharedTab,
                     sharedAutoDownload = sharedAutoDownload,
                     onSharedLinkConsumed = {
                         sharedLink = null
+                        sharedTab = null
                         sharedAutoDownload = false
                     },
                 )
@@ -112,20 +119,51 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * A YouTube share (ACTION_SEND, text/plain): the shared text holds
-     * the video link (sometimes with the title on the line above it).
-     * A real YouTube URL starts downloading by itself — sharing to a
-     * downloader is explicit intent. Anything else just lands in the
-     * link field for the user to fix.
+     * A share (ACTION_SEND, text/plain): the shared text holds the video
+     * link (sometimes with the title on the line above it). A real
+     * YouTube or Facebook video URL starts downloading by itself on its
+     * own tab — sharing to a downloader is explicit intent. Anything
+     * else just lands in the Download link field for the user to fix.
+     * When the text holds both kinds of link, the one that appears
+     * first wins.
      */
     private fun handleShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
         if (intent.type != "text/plain") return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         if (text.isEmpty()) return
-        val url = extractYouTubeUrl(text)
-        sharedLink = url ?: text
-        sharedAutoDownload = url != null
+        val youTubeUrl = extractYouTubeUrl(text)
+        val facebookUrl = extractFacebookUrl(text)
+        val youTubeFirst = text.indexOfFirstYouTube() <= text.indexOfFirstFacebook()
+        when {
+            youTubeUrl != null && youTubeFirst -> {
+                sharedTab = Tab.DOWNLOAD
+                sharedLink = youTubeUrl
+                sharedAutoDownload = true
+            }
+            facebookUrl != null -> {
+                sharedTab = Tab.FACEBOOK
+                sharedLink = facebookUrl
+                sharedAutoDownload = true
+            }
+            else -> {
+                sharedTab = Tab.DOWNLOAD
+                sharedLink = text
+                sharedAutoDownload = false
+            }
+        }
+    }
+
+    private fun String.indexOfFirstYouTube(): Int {
+        val idx = indexOf("youtube.com", ignoreCase = true)
+            .takeIf { it >= 0 } ?: indexOf("youtu.be", ignoreCase = true)
+        return if (idx < 0) Int.MAX_VALUE else idx
+    }
+
+    private fun String.indexOfFirstFacebook(): Int {
+        val idx = indexOf("facebook.com", ignoreCase = true)
+            .takeIf { it >= 0 } ?: indexOf("fb.watch", ignoreCase = true)
+        return if (idx < 0) Int.MAX_VALUE else idx
     }
 
     /** BLUETOOTH_CONNECT is a runtime permission on Android 12+. */
@@ -143,24 +181,26 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Four tabs, two download routes side by side (the user's own words):
- * Download pastes a link — untouched since v1, still the way it works.
- * Search finds a song by name, lets you listen first, then downloads.
- * Library is your downloaded music + your own named libraries.
- * Discover suggests new songs from what you already have.
+ * Five tabs: Download pastes a link — untouched since v1, still the
+ * way it works. Facebook downloads a public Facebook video (mp4) the
+ * same way. Search finds a song by name, lets you listen first, then
+ * downloads. Library is your downloaded music + your own named
+ * libraries. Discover suggests new songs from what you already have.
  */
-private enum class Tab { DOWNLOAD, SEARCH, LIBRARY, DISCOVER }
+private enum class Tab { DOWNLOAD, FACEBOOK, SEARCH, LIBRARY, DISCOVER }
 
 @Composable
 private fun MainScreen(
     app: MusicApp,
     factory: AppViewModelFactory,
     sharedLink: String?,
+    sharedTab: Tab?,
     sharedAutoDownload: Boolean,
     onSharedLinkConsumed: () -> Unit,
 ) {
     val libraryViewModel: LibraryViewModel = viewModel(factory = factory)
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
+    val facebookViewModel: FacebookViewModel = viewModel(factory = factory)
     val playerViewModel: PlayerViewModel = viewModel(factory = factory)
     val searchViewModel: SearchViewModel = viewModel(factory = factory)
     val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
@@ -188,12 +228,12 @@ private fun MainScreen(
     var openLibraryId by rememberSaveable { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
 
-    // A YouTube share: bring the Download tab forward (and leave the Now
-    // Playing screen — the download itself is started by DownloadScreen).
+    // A share: bring its own tab forward (and leave the Now Playing
+    // screen — the download itself is started by that tab's screen).
     // A preview keeps playing: sharing must not stop the audio.
     LaunchedEffect(sharedLink) {
         if (sharedLink != null) {
-            tab = Tab.DOWNLOAD
+            tab = sharedTab ?: Tab.DOWNLOAD
             showNowPlaying = false
         }
     }
@@ -399,6 +439,17 @@ private fun MainScreen(
                         label = { Text(stringResource(R.string.tab_download)) },
                     )
                     NavigationBarItem(
+                        selected = tab == Tab.FACEBOOK,
+                        onClick = { tab = Tab.FACEBOOK },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.Movie,
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text(stringResource(R.string.tab_facebook)) },
+                    )
+                    NavigationBarItem(
                         selected = tab == Tab.SEARCH,
                         onClick = { tab = Tab.SEARCH },
                         icon = {
@@ -440,10 +491,19 @@ private fun MainScreen(
                 viewModel = downloadViewModel,
                 updateViewModel = updateViewModel,
                 settings = app.settings,
-                sharedLink = sharedLink,
+                sharedLink = if (sharedTab == Tab.DOWNLOAD) sharedLink else null,
                 autoDownloadShared = sharedAutoDownload,
                 onSharedLinkConsumed = onSharedLinkConsumed,
                 onOpenLibrary = { tab = Tab.LIBRARY },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            )
+            Tab.FACEBOOK -> FacebookScreen(
+                viewModel = facebookViewModel,
+                sharedLink = if (sharedTab == Tab.FACEBOOK) sharedLink else null,
+                autoDownloadShared = sharedAutoDownload,
+                onSharedLinkConsumed = onSharedLinkConsumed,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

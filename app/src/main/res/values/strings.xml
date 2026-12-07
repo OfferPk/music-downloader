@@ -3,6 +3,7 @@
     <string name="app_name">Music Downloader</string>
 
     <string name="tab_download">Download</string>
+    <string name="tab_facebook">Facebook</string>
     <string name="tab_library">Library</string>
     <string name="tab_search">Search</string>
     <string name="tab_discover">Discover</string>
@@ -22,6 +23,14 @@
     <string name="download_format">Audio format</string>
     <string name="download_error_details">Details</string>
     <string name="download_error_hide_details">Hide details</string>
+
+    <string name="fb_title">Download a Facebook video</string>
+    <string name="fb_hint">Paste a Facebook video or Reel link</string>
+    <string name="fb_play">Play video</string>
+    <string name="fb_public_only_note">Only public Facebook videos download — a private or friends-only video needs login, so it will not download in this version. Works with watch, reel, videos and fb.watch links. A short fb.watch or share link sometimes needs opening in a browser first to get the full link.</string>
+    <string name="fb_downloaded_title">Downloaded videos</string>
+    <string name="fb_empty">No videos yet.\nPaste a Facebook video link above and it will appear here.</string>
+    <string name="fb_done">Downloaded — find it in the list below.</string>
 
     <string name="settings_title">Settings</string>
     <string name="settings_bt_autoplay">Auto-play on car Bluetooth</string>

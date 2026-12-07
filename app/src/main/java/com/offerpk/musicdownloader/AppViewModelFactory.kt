@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.download.FacebookViewModel
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.LibraryViewModel
@@ -17,6 +18,8 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
                 LibraryViewModel(app.repository, app.libraryRepository) as T
             modelClass.isAssignableFrom(DownloadViewModel::class.java) ->
                 DownloadViewModel(app.downloadEngine, app.settings) as T
+            modelClass.isAssignableFrom(FacebookViewModel::class.java) ->
+                FacebookViewModel(app.facebookVideoEngine) as T
             modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
                 PlayerViewModel(app) as T
             modelClass.isAssignableFrom(SearchViewModel::class.java) ->

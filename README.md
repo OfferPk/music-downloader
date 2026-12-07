@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.6
+
+- **Facebook video tab** — paste a link to a public Facebook video or
+  Reel and it downloads as an mp4 to the phone's Movies folder
+  (best quality: best video + best audio merged to mp4). Progress bar
+  with % and downloaded size, then the video appears in the tab's
+  downloaded-videos list — tap it to play it in the phone's video
+  player.
+- **Public videos only** — a private or friends-only video needs login,
+  so it shows a plain message instead of downloading. No account or
+  cookies needed.
+- **Share from the Facebook app** — share a video to Music Downloader
+  and the link lands in the Facebook tab and starts downloading by
+  itself (same as YouTube shares on the Download tab).
+- Works with watch, reel, videos and fb.watch links. A short fb.watch
+  or share link sometimes needs opening in a browser first to get the
+  full watch or reel link.
+
 ## What's new in v2.5 — share from YouTube + Android Auto
 
 - **Share from YouTube:** in the YouTube app, tap **Share** on a video,

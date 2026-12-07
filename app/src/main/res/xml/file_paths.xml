@@ -3,4 +3,6 @@
     <!-- APK updates downloaded by DownloadManager into
          getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS). -->
     <external-files-path name="updates" path="Download/" />
+    <!-- Downloaded Facebook videos, opened in the system video player. -->
+    <external-files-path name="videos" path="Movies/" />
 </paths>

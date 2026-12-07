@@ -1,0 +1,220 @@
+package com.offerpk.musicdownloader.download
+
+import android.content.Context
+import android.os.Environment
+import com.farimarwat.commons.VideoInfo
+import com.farimarwat.commons.YoutubeDLRequest
+import com.farimarwat.library.YoutubeDL
+import java.io.File
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** One downloaded Facebook video: the mp4 in the app's Movies folder. */
+data class DownloadedVideo(
+    val file: File,
+    val displayName: String,
+    val sizeBytes: Long,
+    val modifiedAt: Long,
+)
+
+/**
+ * Downloads PUBLIC Facebook videos on the device with yt-dlp
+ * (youtubedl-boom-lite) — the same downloader the YouTube tab uses.
+ * No server, no account: the phone does the work, the mp4 lands in the
+ * app's own Movies folder, and the Facebook tab lists it. Tapping a
+ * video opens it in the phone's video player.
+ *
+ * Best quality = best mp4: best video + best audio merged to mp4 (the
+ * lite ffmpeg merges and remuxes — the library README's "Full or
+ * lite?" table lists merge/remux as supported in lite). If merging
+ * ever fails, one retry downloads the best single-file mp4 instead,
+ * which needs no merging.
+ *
+ * Public videos only: a video that needs login (private, friends-only,
+ * or a short share link that hits Facebook's login wall) fails with a
+ * plain message — there is no cookie import in v2.6. A short fb.watch
+ * or /share/ link sometimes needs opening in a browser first, which
+ * expands it to the full watch or reel link; the error message says so.
+ */
+class FacebookVideoEngine(
+    private val context: Context,
+    private val downloadEngine: DownloadEngine,
+) {
+    private val _state = MutableStateFlow<DownloadState>(DownloadState.Idle)
+    val state: StateFlow<DownloadState> = _state.asStateFlow()
+
+    /** Engine readiness lives on the YouTube engine — YoutubeDL.init runs once. */
+    val engineReady: StateFlow<Boolean> = downloadEngine.engineReady
+    val ytdlpVersion: StateFlow<String?> = downloadEngine.ytdlpVersion
+
+    private val _videos = MutableStateFlow<List<DownloadedVideo>>(emptyList())
+    val videos: StateFlow<List<DownloadedVideo>> = _videos.asStateFlow()
+
+    @Volatile
+    private var currentJob: Job? = null
+
+    /** App-owned Movies folder — no storage permission needed on Android 10+. */
+    val videoDir: File
+        get() = File(
+            context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
+            "MusicDownloader",
+        ).apply { if (!exists()) mkdirs() }
+
+    /** Re-scan the Movies folder — the list is the folder, no new table. */
+    fun refreshVideos() {
+        val files = videoDir.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() == "mp4" }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        _videos.value = files.map {
+            DownloadedVideo(
+                file = it,
+                displayName = displayNameFor(it),
+                sizeBytes = it.length(),
+                modifiedAt = it.lastModified(),
+            )
+        }
+    }
+
+    fun reset() {
+        _state.value = DownloadState.Idle
+    }
+
+    fun cancelCurrent() {
+        currentJob?.cancel()
+        currentJob = null
+        _state.value = DownloadState.Idle
+    }
+
+    fun download(rawUrl: String) {
+        if (!downloadEngine.engineReady.value) {
+            _state.value = DownloadState.Error(
+                "Downloader is still starting — try again in a few seconds.",
+            )
+            return
+        }
+        val url = extractFacebookUrl(rawUrl.trim())
+        if (url == null) {
+            _state.value = DownloadState.Error(
+                "That does not look like a Facebook video link. Paste a link " +
+                    "from a public Facebook video or Reel — watch, reel, videos " +
+                    "or fb.watch.",
+            )
+            return
+        }
+        _state.value = DownloadState.FetchingInfo(url)
+        val infoRequest = YoutubeDLRequest(url).addOption("--no-playlist")
+        YoutubeDL.getInfo(
+            request = infoRequest,
+            onSuccess = { info -> startDownload(url, info, merged = true) },
+            onError = { error ->
+                _state.value = DownloadState.Error(
+                    message = friendlyError(error),
+                    details = (error.message ?: "")
+                        .take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                )
+            },
+        )
+    }
+
+    private fun startDownload(url: String, info: VideoInfo, merged: Boolean) {
+        val title = info.fulltitle ?: info.title ?: "Facebook video"
+        val request = YoutubeDLRequest(url)
+            .addOption("--no-playlist")
+            .addOption("-f", if (merged) MERGED_FORMAT else PROGRESSIVE_FORMAT)
+            .apply {
+                if (merged) addOption("--merge-output-format", "mp4")
+            }
+            // Deterministic name: <title>-<videoId>.mp4 — the list shows the title.
+            .addOption("-o", File(videoDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
+        currentJob = YoutubeDL.download(
+            request = request,
+            progressCallBack = { percent, bytes, status ->
+                // Called on a background thread; StateFlow is thread-safe.
+                _state.value = DownloadState.Downloading(title, percent, bytes, status)
+            },
+            onStartProcess = { },
+            onEndProcess = { response ->
+                if (response.exitCode == 0) {
+                    refreshVideos()
+                    _state.value = DownloadState.Done(title)
+                } else {
+                    val raw = response.err ?: ""
+                    if (merged && isMergeRelatedError(raw)) {
+                        // The merge step failed — one retry with the best
+                        // single-file mp4, which needs no merging.
+                        startDownload(url, info, merged = false)
+                    } else {
+                        _state.value = DownloadState.Error(
+                            message = friendlyErrorMessage(raw),
+                            details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                        )
+                    }
+                }
+            },
+            onError = { error ->
+                val raw = error.message ?: ""
+                if (merged && isMergeRelatedError(raw)) {
+                    startDownload(url, info, merged = false)
+                } else {
+                    _state.value = DownloadState.Error(
+                        message = friendlyError(error),
+                        details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                    )
+                }
+            },
+        )
+    }
+
+    private fun isMergeRelatedError(raw: String): Boolean {
+        val lower = raw.lowercase()
+        return listOf("ffmpeg", "merge", "remux", "postprocessing", "merger")
+            .any { it in lower }
+    }
+
+    private fun friendlyError(error: Throwable): String =
+        friendlyErrorMessage(error.message ?: "")
+
+    private fun friendlyErrorMessage(raw: String): String {
+        val lower = raw.lowercase()
+        return when {
+            "login" in lower || "cookies" in lower || "log in" in lower ||
+                "sign in" in lower || "private video" in lower ||
+                "only available" in lower ->
+                "This video needs login — only public Facebook videos download in this version."
+            "unsupported url" in lower ->
+                "That link is not a Facebook video. Paste a link from a public " +
+                    "video or Reel — if it is a short fb.watch or share link, " +
+                    "open it in a browser first and paste the full watch or reel link."
+            "video unavailable" in lower || "not found" in lower ->
+                "Video unavailable — check the link and try again."
+            "429" in raw ->
+                "Facebook is rate-limiting downloads right now. Wait a few minutes and try again."
+            "unable to download" in lower ->
+                "Could not download this video. Check your connection and try again."
+            raw.isBlank() ->
+                "Download failed. Check your connection and try again."
+            // Generic failure: one short line in the user's own words.
+            // The raw yt-dlp log rides in Error.details, behind a
+            // "Details" toggle — never as the main message.
+            else -> "Download nahi ho saka — dobara try karein"
+        }
+    }
+
+    companion object {
+        /** Raw-log cap for Error.details (the "Details" view). */
+        private const val DETAILS_MAX_CHARS = 1000
+
+        /** Best video + best audio, merged to one mp4. */
+        private const val MERGED_FORMAT = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best"
+
+        /** Best single-file mp4 — no merging needed. */
+        private const val PROGRESSIVE_FORMAT = "b[ext=mp4]/best"
+    }
+}
+
+/** "What to do during the haze-10154383743583686.mp4" -> "What to do during the haze". */
+private fun displayNameFor(file: File): String =
+    file.nameWithoutExtension.replace(Regex("-\\d+$"), "")
