@@ -40,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -201,6 +202,29 @@ class MainActivity : ComponentActivity() {
  * have.
  */
 private enum class Tab { DOWNLOAD, FACEBOOK, TIKTOK, PODCAST, SEARCH, LIBRARY, DISCOVER }
+
+/**
+ * Bottom-nav tab label. Seven tabs share one 360dp-wide bar, so each item
+ * is only (360 - 6*8)/7 = 44.6dp wide and M3 gives the label just
+ * 36.6dp after its 4dp-per-side padding — the default 12sp labelMedium
+ * ("Download" = 56.8dp incl. its 0.5sp tracking) wraps mid-word and the
+ * second line is cut by the bar's fixed 80dp height (v2.8.1 hotfix,
+ * user screenshot 2026-12-09). 8sp is the largest size that fits the
+ * longest label: "Download" in Bold measures 35.5dp at 8sp (Roboto
+ * advances, measured — Medium is the same width), inside 36.6dp with
+ * tracking removed. maxLines = 1 + softWrap = false so a label can
+ * never wrap again; colour/weight still come from the M3 item style.
+ */
+@Composable
+private fun NavLabel(text: String) {
+    Text(
+        text = text,
+        maxLines = 1,
+        softWrap = false,
+        fontSize = 8.sp,
+        letterSpacing = 0.sp,
+    )
+}
 
 @Composable
 private fun MainScreen(
@@ -495,7 +519,7 @@ private fun MainScreen(
                                 contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(R.string.tab_download)) },
+                        label = { NavLabel(stringResource(R.string.tab_download)) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.FACEBOOK,
@@ -506,7 +530,7 @@ private fun MainScreen(
                                 contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(R.string.tab_facebook)) },
+                        label = { NavLabel(stringResource(R.string.tab_facebook)) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.TIKTOK,
@@ -517,7 +541,7 @@ private fun MainScreen(
                                 contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(R.string.tab_tiktok)) },
+                        label = { NavLabel(stringResource(R.string.tab_tiktok)) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.PODCAST,
@@ -528,7 +552,7 @@ private fun MainScreen(
                                 contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(R.string.tab_podcast)) },
+                        label = { NavLabel(stringResource(R.string.tab_podcast)) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.SEARCH,
@@ -539,7 +563,7 @@ private fun MainScreen(
                                 contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(R.string.tab_search)) },
+                        label = { NavLabel(stringResource(R.string.tab_search)) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.LIBRARY,
@@ -550,7 +574,7 @@ private fun MainScreen(
                                 contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(R.string.tab_library)) },
+                        label = { NavLabel(stringResource(R.string.tab_library)) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.DISCOVER,
@@ -561,7 +585,7 @@ private fun MainScreen(
                                 contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(R.string.tab_discover)) },
+                        label = { NavLabel(stringResource(R.string.tab_discover)) },
                     )
                 }
             }

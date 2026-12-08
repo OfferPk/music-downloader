@@ -31,6 +31,15 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.8.1
+
+- **Bottom-nav labels fixed** — with seven tabs the 12sp labels wrapped
+  mid-word and the second line was cut by the bar ("Downl/oad",
+  "Faceb/ook", ...). Labels are now 8sp, single-line, no wrapping: the
+  longest label ("Download") measures 35.5dp against the 36.6dp a label
+  actually gets on a 360dp phone, so all seven fit on one line. Tab
+  names are unchanged.
+
 ## What's new in v2.8
 
 - **Podcast tab** — paste a YouTube link and its audio streams in the
