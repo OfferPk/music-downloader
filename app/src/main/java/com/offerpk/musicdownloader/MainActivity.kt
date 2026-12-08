@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +47,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.FacebookViewModel
+import com.offerpk.musicdownloader.download.TikTokViewModel
 import com.offerpk.musicdownloader.download.extractFacebookUrl
+import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.search.DiscoverViewModel
@@ -55,6 +58,7 @@ import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
 import com.offerpk.musicdownloader.ui.FacebookScreen
+import com.offerpk.musicdownloader.ui.TikTokScreen
 import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
 import com.offerpk.musicdownloader.ui.LibraryViewModel
@@ -75,7 +79,7 @@ class MainActivity : ComponentActivity() {
 
     // A share (ACTION_SEND): the link to prefill, which tab it belongs
     // to, and whether the download should start by itself (only when a
-    // real YouTube or Facebook video URL was found in the shared text).
+    // real YouTube, Facebook or TikTok URL was found in the shared text).
     private var sharedLink by mutableStateOf<String?>(null)
     private var sharedTab by mutableStateOf<Tab?>(null)
     private var sharedAutoDownload by mutableStateOf(false)
@@ -121,11 +125,11 @@ class MainActivity : ComponentActivity() {
     /**
      * A share (ACTION_SEND, text/plain): the shared text holds the video
      * link (sometimes with the title on the line above it). A real
-     * YouTube or Facebook video URL starts downloading by itself on its
-     * own tab — sharing to a downloader is explicit intent. Anything
-     * else just lands in the Download link field for the user to fix.
-     * When the text holds both kinds of link, the one that appears
-     * first wins.
+     * YouTube, Facebook or TikTok URL starts downloading by itself on
+     * its own tab — sharing to a downloader is explicit intent.
+     * Anything else just lands in the Download link field for the user
+     * to fix. When the text holds more than one kind of link, the one
+     * that appears first wins.
      */
     private fun handleShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
@@ -134,23 +138,20 @@ class MainActivity : ComponentActivity() {
         if (text.isEmpty()) return
         val youTubeUrl = extractYouTubeUrl(text)
         val facebookUrl = extractFacebookUrl(text)
-        val youTubeFirst = text.indexOfFirstYouTube() <= text.indexOfFirstFacebook()
-        when {
-            youTubeUrl != null && youTubeFirst -> {
-                sharedTab = Tab.DOWNLOAD
-                sharedLink = youTubeUrl
-                sharedAutoDownload = true
-            }
-            facebookUrl != null -> {
-                sharedTab = Tab.FACEBOOK
-                sharedLink = facebookUrl
-                sharedAutoDownload = true
-            }
-            else -> {
-                sharedTab = Tab.DOWNLOAD
-                sharedLink = text
-                sharedAutoDownload = false
-            }
+        val tikTokUrl = extractTikTokUrl(text)
+        val first = listOfNotNull(
+            youTubeUrl?.let { Triple(it, Tab.DOWNLOAD, text.indexOfFirstYouTube()) },
+            facebookUrl?.let { Triple(it, Tab.FACEBOOK, text.indexOfFirstFacebook()) },
+            tikTokUrl?.let { Triple(it, Tab.TIKTOK, text.indexOfFirstTikTok()) },
+        ).minByOrNull { it.third }
+        if (first != null) {
+            sharedTab = first.second
+            sharedLink = first.first
+            sharedAutoDownload = true
+        } else {
+            sharedTab = Tab.DOWNLOAD
+            sharedLink = text
+            sharedAutoDownload = false
         }
     }
 
@@ -163,6 +164,11 @@ class MainActivity : ComponentActivity() {
     private fun String.indexOfFirstFacebook(): Int {
         val idx = indexOf("facebook.com", ignoreCase = true)
             .takeIf { it >= 0 } ?: indexOf("fb.watch", ignoreCase = true)
+        return if (idx < 0) Int.MAX_VALUE else idx
+    }
+
+    private fun String.indexOfFirstTikTok(): Int {
+        val idx = indexOf("tiktok.com", ignoreCase = true)
         return if (idx < 0) Int.MAX_VALUE else idx
     }
 
@@ -181,13 +187,14 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Five tabs: Download pastes a link — untouched since v1, still the
+ * Six tabs: Download pastes a link — untouched since v1, still the
  * way it works. Facebook downloads a public Facebook video (mp4) the
- * same way. Search finds a song by name, lets you listen first, then
+ * same way. TikTok downloads just the song in a TikTok as an mp3.
+ * Search finds a song by name, lets you listen first, then
  * downloads. Library is your downloaded music + your own named
  * libraries. Discover suggests new songs from what you already have.
  */
-private enum class Tab { DOWNLOAD, FACEBOOK, SEARCH, LIBRARY, DISCOVER }
+private enum class Tab { DOWNLOAD, FACEBOOK, TIKTOK, SEARCH, LIBRARY, DISCOVER }
 
 @Composable
 private fun MainScreen(
@@ -201,6 +208,7 @@ private fun MainScreen(
     val libraryViewModel: LibraryViewModel = viewModel(factory = factory)
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
     val facebookViewModel: FacebookViewModel = viewModel(factory = factory)
+    val tiktokViewModel: TikTokViewModel = viewModel(factory = factory)
     val playerViewModel: PlayerViewModel = viewModel(factory = factory)
     val searchViewModel: SearchViewModel = viewModel(factory = factory)
     val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
@@ -450,6 +458,17 @@ private fun MainScreen(
                         label = { Text(stringResource(R.string.tab_facebook)) },
                     )
                     NavigationBarItem(
+                        selected = tab == Tab.TIKTOK,
+                        onClick = { tab = Tab.TIKTOK },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.MusicNote,
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text(stringResource(R.string.tab_tiktok)) },
+                    )
+                    NavigationBarItem(
                         selected = tab == Tab.SEARCH,
                         onClick = { tab = Tab.SEARCH },
                         icon = {
@@ -502,6 +521,15 @@ private fun MainScreen(
             Tab.FACEBOOK -> FacebookScreen(
                 viewModel = facebookViewModel,
                 sharedLink = if (sharedTab == Tab.FACEBOOK) sharedLink else null,
+                autoDownloadShared = sharedAutoDownload,
+                onSharedLinkConsumed = onSharedLinkConsumed,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            )
+            Tab.TIKTOK -> TikTokScreen(
+                viewModel = tiktokViewModel,
+                sharedLink = if (sharedTab == Tab.TIKTOK) sharedLink else null,
                 autoDownloadShared = sharedAutoDownload,
                 onSharedLinkConsumed = onSharedLinkConsumed,
                 modifier = Modifier

@@ -5,4 +5,6 @@
     <external-files-path name="updates" path="Download/" />
     <!-- Downloaded Facebook videos, opened in the system video player. -->
     <external-files-path name="videos" path="Movies/" />
+    <!-- Downloaded TikTok songs, opened in the system audio player. -->
+    <external-files-path name="music" path="Music/" />
 </paths>

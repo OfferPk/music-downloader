@@ -1,0 +1,368 @@
+package com.offerpk.musicdownloader.ui
+
+import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.DownloadedSong
+import com.offerpk.musicdownloader.download.TikTokViewModel
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun TikTokScreen(
+    viewModel: TikTokViewModel,
+    sharedLink: String? = null,
+    autoDownloadShared: Boolean = false,
+    onSharedLinkConsumed: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.state.collectAsState()
+    val ready by viewModel.engineReady.collectAsState()
+    val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
+    val songs by viewModel.songs.collectAsState()
+    val context = LocalContext.current
+
+    var url by rememberSaveable { mutableStateOf("") }
+    val clipboardManager = LocalClipboardManager.current
+
+    // A share from the TikTok app: prefill the link field, and start
+    // the download by itself (same as the Facebook share flow). Waits
+    // for the engine to be ready and for a free slot — the effect
+    // re-runs when ready/state change, so a share that lands while a
+    // download is running starts when that download finishes.
+    LaunchedEffect(sharedLink, ready, state) {
+        val shared = sharedLink ?: return@LaunchedEffect
+        url = shared
+        if (!autoDownloadShared) {
+            onSharedLinkConsumed()
+            return@LaunchedEffect
+        }
+        if (!ready) return@LaunchedEffect
+        if (state is DownloadState.Downloading ||
+            state is DownloadState.FetchingInfo
+        ) return@LaunchedEffect
+        viewModel.download(shared)
+        onSharedLinkConsumed()
+    }
+
+    // Re-scan the Music folder whenever the tab is shown — a song
+    // deleted outside the app disappears from the list.
+    LaunchedEffect(Unit) { viewModel.refreshSongs() }
+
+    fun playSong(file: File) {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file,
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "audio/mpeg")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(intent, context.getString(R.string.tt_play)),
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.tt_title),
+            style = MaterialTheme.typography.headlineSmall,
+        )
+
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text(stringResource(R.string.tt_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
+                    if (pasted.isNotEmpty()) url = pasted
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ContentPaste,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.download_paste),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Button(
+                onClick = { viewModel.download(url) },
+                enabled = url.isNotBlank() && ready &&
+                    state !is DownloadState.Downloading &&
+                    state !is DownloadState.FetchingInfo,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.download_button))
+            }
+        }
+
+        // Status.
+        when (val s = state) {
+            DownloadState.Preparing -> TtStatusCard(
+                icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
+                text = stringResource(R.string.download_preparing),
+            )
+            is DownloadState.FetchingInfo -> TtStatusCard(
+                icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
+                text = stringResource(R.string.download_fetching),
+            )
+            is DownloadState.Downloading -> {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = s.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (s.percent >= 0) "${s.percent.toInt()}%" else "…",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        if (s.percent >= 0) {
+                            LinearProgressIndicator(
+                                progress = { s.percent / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            text = downloadSizeText(s.downloadedBytes, s.percent),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(onClick = { viewModel.cancel() }) {
+                            Text(stringResource(R.string.download_cancel))
+                        }
+                    }
+                }
+            }
+            is DownloadState.Done -> TtStatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                text = "${stringResource(R.string.tt_done)}\n${s.title}",
+                actionLabel = stringResource(R.string.tt_play),
+                onAction = songs.firstOrNull()?.let { song ->
+                    { playSong(song.file) }
+                },
+            )
+            is DownloadState.Error -> TtStatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                text = s.message,
+                details = s.details,
+                actionLabel = stringResource(R.string.library_cancel),
+                onAction = { viewModel.clearState() },
+            )
+            DownloadState.Idle -> {
+                Text(
+                    text = if (ytdlpVersion != null) {
+                        "${stringResource(R.string.download_ready)} (yt-dlp $ytdlpVersion)"
+                    } else {
+                        stringResource(R.string.download_ready)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.tt_audio_only_note),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+
+        // Downloaded songs — the Music folder, newest first.
+        Text(
+            text = stringResource(R.string.tt_downloaded_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        if (songs.isEmpty()) {
+            Text(
+                text = stringResource(R.string.tt_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            songs.forEach { song ->
+                SongRow(song = song, onPlay = { playSong(song.file) })
+            }
+        }
+    }
+}
+
+/** "12.4 MB downloaded" — with an estimated total once the % is known. */
+private fun downloadSizeText(downloadedBytes: Long, percent: Float): String {
+    val downloaded = formatFileSize(downloadedBytes.coerceAtLeast(0L))
+    if (percent <= 0f) return "$downloaded downloaded"
+    val total = (downloadedBytes * 100f / percent).toLong()
+    return "$downloaded of ~${formatFileSize(total)} downloaded"
+}
+
+@Composable
+private fun SongRow(song: DownloadedSong, onPlay: () -> Unit) {
+    Card(
+        onClick = onPlay,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(40.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = song.displayName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 2,
+                )
+                Text(
+                    text = "${formatFileSize(song.sizeBytes)} • " +
+                        SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+                            .format(Date(song.modifiedAt)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+// Same shell as FacebookScreen.FbStatusCard — kept local so the
+// Facebook tab stays untouched. Short message first; the raw
+// downloader log only behind a "Details" toggle.
+@Composable
+private fun TtStatusCard(
+    icon: @Composable () -> Unit,
+    text: String,
+    details: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                icon()
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (actionLabel != null && onAction != null) {
+                    OutlinedButton(onClick = onAction) { Text(actionLabel) }
+                }
+            }
+            if (details != null) {
+                TextButton(onClick = { showDetails = !showDetails }) {
+                    Text(
+                        stringResource(
+                            if (showDetails) {
+                                R.string.download_error_hide_details
+                            } else {
+                                R.string.download_error_details
+                            },
+                        ),
+                    )
+                }
+                if (showDetails) {
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}

@@ -9,6 +9,7 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.download.DownloadEngine
 import com.offerpk.musicdownloader.download.FacebookVideoEngine
+import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
 import com.offerpk.musicdownloader.search.SearchEngine
 
@@ -25,6 +26,8 @@ class MusicApp : Application() {
         private set
     lateinit var facebookVideoEngine: FacebookVideoEngine
         private set
+    lateinit var tiktokAudioEngine: TikTokAudioEngine
+        private set
     lateinit var searchEngine: SearchEngine
         private set
 
@@ -39,6 +42,7 @@ class MusicApp : Application() {
         downloadEngine = DownloadEngine(this, settings, repository)
         downloadEngine.init()
         facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
+        tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
         searchEngine = SearchEngine()
         registerBluetoothReceiver()
     }

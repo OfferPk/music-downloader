@@ -19,6 +19,10 @@ private val FB_SHARE_TOKEN =
     Regex("(?:[a-z]+\\.)?facebook\\.com/share/([rv])/([A-Za-z0-9]+)")
 private val FB_WATCH_SHORT = Regex("fb\\.watch/([A-Za-z0-9_-]+)")
 
+private val TT_VIDEO_ID =
+    Regex("(?:[a-z]+\\.)?tiktok\\.com/@([^/\\s?]+)/video/(\\d+)")
+private val TT_SHORT = Regex("(v[mt]\\.tiktok\\.com)/([A-Za-z0-9]+)")
+
 /**
  * The first Facebook video URL in shared text, normalised to a plain
  * watch / reel / videos / posts URL — or the short link as-is when it
@@ -69,6 +73,35 @@ fun extractYouTubeUrl(text: String): String? {
             ?: EMBED_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: continue
         return "https://www.youtube.com/watch?v=$id"
+    }
+    return null
+}
+
+/**
+ * The first TikTok video URL in shared text, normalised to a plain
+ * tiktok.com/@user/video/<id> URL — or the short link as-is when it
+ * is a vt.tiktok.com or vm.tiktok.com wrapper (yt-dlp follows the
+ * redirect) — or null when the text holds no TikTok video link.
+ *
+ * Same pattern as [extractFacebookUrl]: TikTok shares a video as
+ * plain text, sometimes with a caption line above the link, and the
+ * link may not be the first URL in the text.
+ */
+fun extractTikTokUrl(text: String): String? {
+    for (token in URL_TOKEN.findAll(text)) {
+        val raw = token.value.trimEnd('.', ',', ')', ']', '!')
+        val lower = raw.lowercase()
+        if (!lower.contains("tiktok.com")) continue
+        val video = TT_VIDEO_ID.find(raw)?.groupValues
+        if (video != null && video.size >= 3) {
+            return "https://www.tiktok.com/@${video[1]}/video/${video[2]}"
+        }
+        val short = TT_SHORT.find(raw)?.groupValues
+        if (short != null && short.size >= 3) {
+            // Keep the original short host (vt. or vm.) — yt-dlp
+            // follows the redirect to the full video link.
+            return "https://${short[1]}/${short[2]}"
+        }
     }
     return null
 }

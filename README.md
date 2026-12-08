@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.7
+
+- **TikTok song tab** — paste a TikTok link and only the song in it
+  downloads, as an MP3 to the phone's Music folder — the video itself
+  is not downloaded. Tap a downloaded song to play it in the phone's
+  audio player. The MP3 is TikTok's own audio quality (128 kbps), so
+  nothing higher is claimed. Works with tiktok.com video links and
+  vt.tiktok.com / vm.tiktok.com short links.
+- **Share from the TikTok app** — share a TikTok video to Music
+  Downloader and the link lands in the TikTok tab and starts
+  downloading its song by itself (same as YouTube and Facebook shares).
+- **Facebook videos now play** — v2.6 downloaded Facebook's best mp4,
+  which is often AV1 video that many phones cannot decode ("Can't
+  play video"). v2.7 downloads H.264 mp4 instead, which plays on every
+  phone. A video downloaded by v2.6 in AV1 stays unplayable — just
+  download it again after updating and it is replaced with the H.264
+  file.
+
 ## What's new in v2.6
 
 - **Facebook video tab** — paste a link to a public Facebook video or

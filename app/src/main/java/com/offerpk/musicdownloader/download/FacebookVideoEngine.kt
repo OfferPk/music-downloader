@@ -26,8 +26,17 @@ data class DownloadedVideo(
  * app's own Movies folder, and the Facebook tab lists it. Tapping a
  * video opens it in the phone's video player.
  *
- * Best quality = best mp4: best video + best audio merged to mp4 (the
- * lite ffmpeg merges and remuxes — the library README's "Full or
+ * Playable everywhere, not just "best": Facebook's best mp4 is often
+ * AV1, which many Android phones cannot decode at all (the system
+ * player just says "Can't play video"). So the format strings prefer
+ * H.264 (avc1) mp4 first and only fall back to best mp4 last — an
+ * H.264 + AAC mp4 plays on every phone. Verified on desktop yt-dlp
+ * 2026.12.06 against a real reel: the H.264 selector downloads an
+ * H.264 video + AAC audio mp4. A file downloaded by v2.6 in AV1 stays
+ * unplayable; re-downloading it after v2.7 overwrites it with the
+ * H.264 file (same output name).
+ *
+ * The lite ffmpeg merges and remuxes (the library README's "Full or
  * lite?" table lists merge/remux as supported in lite). If merging
  * ever fails, one retry downloads the best single-file mp4 instead,
  * which needs no merging.
@@ -207,11 +216,15 @@ class FacebookVideoEngine(
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
 
-        /** Best video + best audio, merged to one mp4. */
-        private const val MERGED_FORMAT = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best"
+        /** H.264 video + AAC audio, merged to one mp4 — H.264 first so
+         * the file plays on every phone (Facebook's best mp4 is often
+         * AV1, which many phones cannot decode). Best mp4 only as the
+         * last fallback. */
+        private const val MERGED_FORMAT =
+            "bv*[vcodec^=avc1][ext=mp4]+ba[ext=m4a]/b[vcodec^=avc1][ext=mp4]/b[ext=mp4]/best"
 
-        /** Best single-file mp4 — no merging needed. */
-        private const val PROGRESSIVE_FORMAT = "b[ext=mp4]/best"
+        /** Best single-file H.264 mp4 — no merging needed. */
+        private const val PROGRESSIVE_FORMAT = "b[vcodec^=avc1][ext=mp4]/b[ext=mp4]/best"
     }
 }
 
