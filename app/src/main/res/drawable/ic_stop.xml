@@ -2,9 +2,11 @@
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
-    android:viewportHeight="24"
-    android:tint="?attr/colorControlNormal">
-    <!-- Stop square: the notification's Stop button for podcasts. -->
+    android:viewportHeight="24">
+    <!-- Stop square: the notification's Stop button for podcasts.
+         No tint: notification action icons are white by convention and the
+         system tints them; a ?attr/ tint does not link (no AppCompat attr
+         in this Compose-only app). -->
     <path
         android:fillColor="@android:color/white"
         android:pathData="M6,6h12v12H6z" />
