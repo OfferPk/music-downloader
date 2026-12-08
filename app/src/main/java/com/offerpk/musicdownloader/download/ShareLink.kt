@@ -5,6 +5,7 @@ private val WATCH_ID = Regex("[?&]v=([A-Za-z0-9_-]{11})")
 private val SHORT_ID = Regex("youtu\\.be/([A-Za-z0-9_-]{11})")
 private val SHORTS_ID = Regex("youtube\\.com/shorts/([A-Za-z0-9_-]{11})")
 private val EMBED_ID = Regex("youtube\\.com/embed/([A-Za-z0-9_-]{11})")
+private val LIVE_ID = Regex("youtube\\.com/live/([A-Za-z0-9_-]{11})")
 
 private val FB_WATCH_ID =
     Regex("(?:[a-z]+\\.)?facebook\\.com/watch/?\\?[^\\s]*?v=(\\d+)")
@@ -73,6 +74,28 @@ fun extractYouTubeUrl(text: String): String? {
             ?: EMBED_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: continue
         return "https://www.youtube.com/watch?v=$id"
+    }
+    return null
+}
+
+/**
+ * The video id in a YouTube URL — watch, youtu.be, shorts, embed and
+ * live forms — or null when the text holds no YouTube video link.
+ * Same token scan and punctuation trim as [extractYouTubeUrl]; a live
+ * stream's audio resolves the same way as a normal video's.
+ */
+fun extractYouTubeVideoId(text: String): String? {
+    for (token in URL_TOKEN.findAll(text)) {
+        val raw = token.value.trimEnd('.', ',', ')', ']', '!')
+        val lower = raw.lowercase()
+        if (!lower.contains("youtube.com") && !lower.contains("youtu.be")) continue
+        val id = WATCH_ID.find(raw)?.groupValues?.getOrNull(1)
+            ?: SHORT_ID.find(raw)?.groupValues?.getOrNull(1)
+            ?: SHORTS_ID.find(raw)?.groupValues?.getOrNull(1)
+            ?: EMBED_ID.find(raw)?.groupValues?.getOrNull(1)
+            ?: LIVE_ID.find(raw)?.groupValues?.getOrNull(1)
+            ?: continue
+        return id
     }
     return null
 }

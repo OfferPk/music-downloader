@@ -5,6 +5,7 @@
     <string name="tab_download">Download</string>
     <string name="tab_facebook">Facebook</string>
     <string name="tab_tiktok">TikTok</string>
+    <string name="tab_podcast">Podcast</string>
     <string name="tab_library">Library</string>
     <string name="tab_search">Search</string>
     <string name="tab_discover">Discover</string>
@@ -40,6 +41,15 @@
     <string name="tt_downloaded_title">Downloaded songs</string>
     <string name="tt_empty">No songs yet.\nPaste a TikTok link above and its song will appear here.</string>
     <string name="tt_done">Downloaded — find it in the list below.</string>
+
+    <string name="pc_title">Podcast — listen in the background</string>
+    <string name="pc_hint">Paste a YouTube link</string>
+    <string name="pc_play">Play</string>
+    <string name="pc_stop">Stop</string>
+    <string name="pc_resolving">Getting the podcast…</string>
+    <string name="pc_now_playing">Now playing</string>
+    <string name="pc_streaming_chip">Streaming</string>
+    <string name="pc_streaming_note">This tab streams — it never downloads. The audio plays from YouTube while you listen, with the screen off and in the background, until you tap Stop here or on the notification. Nothing is saved to this phone, nothing is added to your Library, and there is no offline play for podcasts. Works with watch, youtu.be, shorts and live links.</string>
 
     <string name="settings_title">Settings</string>
     <string name="settings_bt_autoplay">Auto-play on car Bluetooth</string>

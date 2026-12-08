@@ -4,6 +4,7 @@ import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.download.YoutubeClients
+import com.offerpk.musicdownloader.playback.PreviewTrack
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONException
@@ -108,6 +109,83 @@ class SearchEngine {
         return Result.failure(
             lastError ?: IllegalStateException("No audio stream found for this song."),
         )
+    }
+
+    /**
+     * The full track for one video — title, uploader, duration,
+     * thumbnail and the direct audio stream URL — for podcast playback.
+     * Same getInfo call and client loop as [resolveStreamUrl]; the
+     * thumbnail is YouTube's own deterministic URL for the video id
+     * (hqdefault always exists), so no extra fetch is needed.
+     * Stream URLs expire after a few hours — the result is only ever
+     * used for one playback session, never stored.
+     */
+    suspend fun resolveTrack(videoId: String): Result<PreviewTrack> {
+        var lastError: Throwable? = null
+        for (client in YoutubeClients.ORDERED) {
+            val result = trackWithClient(videoId, client)
+            if (result.isSuccess) return result
+            val error = result.exceptionOrNull() ?: return result
+            lastError = error
+            if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
+            // Else: no usable stream from this client — try the next.
+        }
+        return Result.failure(
+            lastError ?: IllegalStateException("No audio stream found for this video."),
+        )
+    }
+
+    private suspend fun trackWithClient(
+        videoId: String,
+        client: String?,
+    ): Result<PreviewTrack> {
+        return suspendCancellableCoroutine { cont ->
+            val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId")
+                .addOption("-f", "bestaudio[ext=m4a]/bestaudio")
+                .apply {
+                    YoutubeClients.extractorArgs(client)?.let { args ->
+                        addOption("--extractor-args", args)
+                    }
+                }
+            YoutubeDL.getInfo(
+                request = request,
+                onSuccess = { info: VideoInfo ->
+                    val url = info.url?.takeIf { it.isNotBlank() }
+                        ?: info.formats?.firstOrNull { format ->
+                            format.acodec != "none" && !format.url.isNullOrBlank()
+                        }?.url
+                    if (cont.isActive) {
+                        if (url != null) {
+                            cont.resume(
+                                Result.success(
+                                    PreviewTrack(
+                                        videoId = videoId,
+                                        title = info.fulltitle ?: info.title ?: "Unknown video",
+                                        artist = info.uploader?.takeIf { it.isNotBlank() }
+                                            ?: "Unknown channel",
+                                        thumbnailUrl =
+                                            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                                        durationSec = info.duration.toLong().coerceAtLeast(0L),
+                                        streamUrl = url,
+                                    ),
+                                ),
+                            )
+                        } else {
+                            cont.resume(
+                                Result.failure(
+                                    IllegalStateException(
+                                        "No audio stream found for this video.",
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                },
+                onError = { error ->
+                    if (cont.isActive) cont.resume(Result.failure(error))
+                },
+            )
+        }
     }
 
     private suspend fun resolveWithClient(

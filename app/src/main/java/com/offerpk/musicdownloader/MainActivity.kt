@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.FacebookViewModel
+import com.offerpk.musicdownloader.download.PodcastState
+import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.TikTokViewModel
 import com.offerpk.musicdownloader.download.extractFacebookUrl
 import com.offerpk.musicdownloader.download.extractTikTokUrl
@@ -58,6 +61,7 @@ import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
 import com.offerpk.musicdownloader.ui.FacebookScreen
+import com.offerpk.musicdownloader.ui.PodcastScreen
 import com.offerpk.musicdownloader.ui.TikTokScreen
 import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
@@ -187,14 +191,16 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Six tabs: Download pastes a link — untouched since v1, still the
+ * Seven tabs: Download pastes a link — untouched since v1, still the
  * way it works. Facebook downloads a public Facebook video (mp4) the
  * same way. TikTok downloads just the song in a TikTok as an mp3.
- * Search finds a song by name, lets you listen first, then
- * downloads. Library is your downloaded music + your own named
- * libraries. Discover suggests new songs from what you already have.
+ * Podcast streams a YouTube video's audio in the background without
+ * downloading anything. Search finds a song by name, lets you listen
+ * first, then downloads. Library is your downloaded music + your own
+ * named libraries. Discover suggests new songs from what you already
+ * have.
  */
-private enum class Tab { DOWNLOAD, FACEBOOK, TIKTOK, SEARCH, LIBRARY, DISCOVER }
+private enum class Tab { DOWNLOAD, FACEBOOK, TIKTOK, PODCAST, SEARCH, LIBRARY, DISCOVER }
 
 @Composable
 private fun MainScreen(
@@ -209,6 +215,7 @@ private fun MainScreen(
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
     val facebookViewModel: FacebookViewModel = viewModel(factory = factory)
     val tiktokViewModel: TikTokViewModel = viewModel(factory = factory)
+    val podcastViewModel: PodcastViewModel = viewModel(factory = factory)
     val playerViewModel: PlayerViewModel = viewModel(factory = factory)
     val searchViewModel: SearchViewModel = viewModel(factory = factory)
     val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
@@ -227,6 +234,10 @@ private fun MainScreen(
     val repeatAll by playerViewModel.repeatAll.collectAsState()
     val isConnected by playerViewModel.isConnected.collectAsState()
     val preview by playerViewModel.preview.collectAsState()
+    val podcast by playerViewModel.podcast.collectAsState()
+    val podcastState by podcastViewModel.state.collectAsState()
+    val podcastPlayRequest by podcastViewModel.playRequest.collectAsState()
+    val playerError by playerViewModel.playerError.collectAsState()
     val previewRequest by searchViewModel.previewRequest.collectAsState()
     val searchState by searchViewModel.state.collectAsState()
     val downloadState by downloadViewModel.state.collectAsState()
@@ -254,6 +265,46 @@ private fun MainScreen(
         if (track != null) {
             playerViewModel.playPreview(track)
             searchViewModel.clearPreviewRequest()
+        }
+    }
+
+    // A resolved podcast: hand it to the player, then clear the
+    // request. Waits for the player to be connected — the effect
+    // re-runs when the connection lands, so a request that arrives
+    // early still plays. Switching tabs never touches this: the
+    // podcast keeps playing in the background until it is stopped.
+    LaunchedEffect(podcastPlayRequest, isConnected) {
+        val request = podcastPlayRequest ?: return@LaunchedEffect
+        if (!isConnected) return@LaunchedEffect
+        playerViewModel.playPodcast(request.track, request.startPositionMs)
+        podcastViewModel.clearPlayRequest()
+    }
+
+    // A player error while a podcast streams: let the podcast tab
+    // decide — it re-resolves an expired stream URL once and resumes,
+    // or fails plainly. Errors with no podcast playing are ignored
+    // there. positionMs is where playback stopped (polled every 500 ms
+    // while playing, frozen once the error hit).
+    LaunchedEffect(playerError) {
+        val error = playerError ?: return@LaunchedEffect
+        podcastViewModel.onPlayerError(error, positionMs)
+    }
+
+    // The stream stopped outside the app (Stop from the notification,
+    // or the service going away) while the tab still thought it was
+    // playing: back to idle. The in-app Stop button clears the tab
+    // itself, so this only fires for outside stops — the remembered
+    // flag tells a stream that has not started yet (podcast still
+    // null) apart from one that just ended.
+    var podcastWasPlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(podcast) {
+        if (podcast != null) {
+            podcastWasPlaying = true
+        } else if (podcastWasPlaying) {
+            podcastWasPlaying = false
+            if (podcastState is PodcastState.Playing) {
+                podcastViewModel.onStoppedExternally()
+            }
         }
     }
 
@@ -469,6 +520,17 @@ private fun MainScreen(
                         label = { Text(stringResource(R.string.tab_tiktok)) },
                     )
                     NavigationBarItem(
+                        selected = tab == Tab.PODCAST,
+                        onClick = { tab = Tab.PODCAST },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.Podcasts,
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text(stringResource(R.string.tab_podcast)) },
+                    )
+                    NavigationBarItem(
                         selected = tab == Tab.SEARCH,
                         onClick = { tab = Tab.SEARCH },
                         icon = {
@@ -532,6 +594,13 @@ private fun MainScreen(
                 sharedLink = if (sharedTab == Tab.TIKTOK) sharedLink else null,
                 autoDownloadShared = sharedAutoDownload,
                 onSharedLinkConsumed = onSharedLinkConsumed,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            )
+            Tab.PODCAST -> PodcastScreen(
+                viewModel = podcastViewModel,
+                playerViewModel = playerViewModel,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

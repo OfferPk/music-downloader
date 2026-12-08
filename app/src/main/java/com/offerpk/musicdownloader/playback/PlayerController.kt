@@ -74,6 +74,21 @@ class PlayerController(
     private val _preview = MutableStateFlow<PreviewTrack?>(null)
     val preview: StateFlow<PreviewTrack?> = _preview.asStateFlow()
 
+    /** The podcast streaming right now, or null when none is. */
+    private val _podcast = MutableStateFlow<PreviewTrack?>(null)
+    val podcast: StateFlow<PreviewTrack?> = _podcast.asStateFlow()
+
+    /**
+     * The last player error, or null. Set when the player reports an
+     * error (e.g. a stream URL that expired mid-play); cleared when
+     * playback becomes ready or a new item is set. The Podcast tab
+     * watches this to re-resolve an expired stream URL once.
+     */
+    private val _playerError =
+        MutableStateFlow<androidx.media3.common.PlaybackException?>(null)
+    val playerError: StateFlow<androidx.media3.common.PlaybackException?> =
+        _playerError.asStateFlow()
+
     fun connect() {
         if (controller != null || _isConnected.value) return
         scope.launch {
@@ -107,6 +122,8 @@ class PlayerController(
         val c = controller ?: return
         if (songs.isEmpty()) return
         _preview.value = null
+        _podcast.value = null
+        _playerError.value = null
         _queue.value = songs
         _currentIndex.value = startIndex
         _currentSong.value = songs.getOrNull(startIndex)
@@ -123,6 +140,8 @@ class PlayerController(
     fun playPreview(track: PreviewTrack) {
         val c = controller ?: return
         _preview.value = track
+        _podcast.value = null
+        _playerError.value = null
         _currentSong.value = null
         _queue.value = emptyList()
         _currentIndex.value = 0
@@ -135,6 +154,34 @@ class PlayerController(
     /** Stops a preview and clears it — nothing is left behind. */
     fun stopPreview() {
         _preview.value = null
+        controller?.stop()
+    }
+
+    /**
+     * Streams a podcast (a long YouTube video's audio) in the
+     * background. Same single-item, repeat-off shape as a preview,
+     * but it is a podcast, not a preview: it keeps playing until the
+     * user stops it (or starts something else), and it never becomes
+     * a download. [startPositionMs] resumes a re-resolved stream
+     * after its URL expired mid-play.
+     */
+    fun playPodcast(track: PreviewTrack, startPositionMs: Long = 0L) {
+        val c = controller ?: return
+        _podcast.value = track
+        _preview.value = null
+        _playerError.value = null
+        _currentSong.value = null
+        _queue.value = emptyList()
+        _currentIndex.value = 0
+        c.repeatMode = Player.REPEAT_MODE_OFF
+        c.setMediaItem(track.toPodcastMediaItem(), startPositionMs)
+        c.prepare()
+        c.play()
+    }
+
+    /** Stops a podcast and clears it — nothing is left behind. */
+    fun stopPodcast() {
+        _podcast.value = null
         controller?.stop()
     }
 
@@ -196,6 +243,12 @@ class PlayerController(
             _currentIndex.value = c.currentMediaItemIndex.coerceAtLeast(0)
             _positionMs.value = 0L
             _durationMs.value = c.duration.coerceAtLeast(0L)
+            if (mediaItem == null) {
+                // The playlist was emptied (e.g. Stop from the
+                // notification) — no stream is playing any more.
+                _podcast.value = null
+                _preview.value = null
+            }
             val id = mediaItem?.mediaId?.toLongOrNull()
             if (id != null) {
                 scope.launch {
@@ -207,7 +260,12 @@ class PlayerController(
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
                 _durationMs.value = controller?.duration?.coerceAtLeast(0L) ?: 0L
+                _playerError.value = null
             }
+        }
+
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            _playerError.value = error
         }
     }
 

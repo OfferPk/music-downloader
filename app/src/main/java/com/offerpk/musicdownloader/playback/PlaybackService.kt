@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.playback
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -9,10 +10,12 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -93,6 +96,14 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- queue ----
 
+    /** The Stop button the notification shows while a podcast plays. */
+    private fun stopPodcastButton(): CommandButton =
+        CommandButton.Builder()
+            .setDisplayName(getString(R.string.pc_stop))
+            .setSessionCommand(SessionCommand(COMMAND_STOP_PODCAST, Bundle.EMPTY))
+            .setIconResId(R.drawable.ic_stop)
+            .build()
+
     private suspend fun buildDefaultQueue() =
         buildLazyQueue(app.repository.getAllSongsOnce())
 
@@ -128,6 +139,16 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // A podcast gets a Stop button in the notification (custom
+            // layout — the default notification only has play/pause and
+            // skip). Anything else clears it, so the button never
+            // lingers on a local song, a preview, or an empty player.
+            val id = mediaItem?.mediaId
+            if (id != null && id.startsWith(PODCAST_PREFIX)) {
+                mediaLibrarySession?.setCustomLayout(listOf(stopPodcastButton()))
+            } else {
+                mediaLibrarySession?.setCustomLayout(emptyList())
+            }
             mediaItem?.mediaId?.toLongOrNull()?.let { songId ->
                 app.settings.lastSongId = songId
                 app.settings.lastPositionMs = 0L
@@ -217,6 +238,23 @@ class PlaybackService : MediaLibraryService() {
 
     @OptIn(UnstableApi::class)
     private inner class LibrarySessionCallback : MediaLibrarySession.Callback {
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == COMMAND_STOP_PODCAST) {
+                // Stop from the notification (or the car): halt the
+                // podcast and drop the item, so the UI's podcast state
+                // clears too and the Stop button disappears.
+                player.stop()
+                player.clearMediaItems()
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            return super.onCustomCommand(session, controller, customCommand, args)
+        }
+
         override fun onPlayerCommandRequest(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -312,6 +350,12 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         const val ACTION_AUTOPLAY_BT = "com.offerpk.musicdownloader.ACTION_AUTOPLAY_BT"
         private const val MAX_CONSECUTIVE_SKIPS = 3
+
+        /** Custom command the notification's Stop button sends. */
+        const val COMMAND_STOP_PODCAST = "com.offerpk.musicdownloader.STOP_PODCAST"
+
+        /** Media id prefix for podcast items (see MediaItemMapper). */
+        private const val PODCAST_PREFIX = "podcast:"
 
         /** Browse-tree ids. Song items keep their numeric song id. */
         private const val ROOT_ID = "root"

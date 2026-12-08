@@ -29,6 +29,13 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     /** The preview playing right now, or null when nothing is previewing. */
     val preview: StateFlow<PreviewTrack?> = controller.preview
 
+    /** The podcast streaming right now, or null when none is. */
+    val podcast: StateFlow<PreviewTrack?> = controller.podcast
+
+    /** The last player error, or null (see PlayerController). */
+    val playerError: StateFlow<androidx.media3.common.PlaybackException?> =
+        controller.playerError
+
     private val _repeatAll = MutableStateFlow(true)
     val repeatAll: StateFlow<Boolean> = _repeatAll.asStateFlow()
 
@@ -66,6 +73,13 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
 
     /** Stop a preview — nothing is left behind. */
     fun stopPreview() = controller.stopPreview()
+
+    /** Stream a podcast (long YouTube audio) in the background. */
+    fun playPodcast(track: PreviewTrack, startPositionMs: Long = 0L) =
+        controller.playPodcast(track, startPositionMs)
+
+    /** Stop a podcast — nothing is left behind. */
+    fun stopPodcast() = controller.stopPodcast()
 
     /** Resume the saved song + position (auto-resume / already-connected car). */
     fun resumeLast(songs: List<Song>, lastSongId: Long, lastPositionMs: Long) {

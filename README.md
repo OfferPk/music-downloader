@@ -31,6 +31,20 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.8
+
+- **Podcast tab** — paste a YouTube link and its audio streams in the
+  background, without downloading anything. It keeps playing with the
+  screen off, in the background, and across tab switches, until you tap
+  Stop on the tab or on the notification. Nothing is saved to the phone,
+  nothing is added to your Library, and there is no offline play for
+  podcasts — the tab says so plainly. Works with watch, youtu.be, shorts
+  and live links. A new link while one plays stops the old stream and
+  starts the new one. YouTube stream links expire after a few hours, so
+  if a long podcast dies mid-play the app re-resolves the stream once
+  and resumes where it stopped; if that fails too, it says so instead of
+  stopping silently.
+
 ## What's new in v2.7
 
 - **TikTok song tab** — paste a TikTok link and only the song in it

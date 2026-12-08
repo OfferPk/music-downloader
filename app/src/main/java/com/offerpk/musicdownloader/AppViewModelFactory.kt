@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.FacebookViewModel
+import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.TikTokViewModel
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchViewModel
@@ -23,6 +24,8 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
                 FacebookViewModel(app.facebookVideoEngine) as T
             modelClass.isAssignableFrom(TikTokViewModel::class.java) ->
                 TikTokViewModel(app.tiktokAudioEngine) as T
+            modelClass.isAssignableFrom(PodcastViewModel::class.java) ->
+                PodcastViewModel(app.searchEngine, app.downloadEngine) as T
             modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
                 PlayerViewModel(app) as T
             modelClass.isAssignableFrom(SearchViewModel::class.java) ->
