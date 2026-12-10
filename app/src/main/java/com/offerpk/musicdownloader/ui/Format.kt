@@ -19,3 +19,19 @@ fun formatFileSize(bytes: Long): String {
     if (mb < 1024) return "%.1f MB".format(mb)
     return "%.2f GB".format(mb / 1024.0)
 }
+
+private fun formatCompact(value: Double, suffix: String): String {
+    if (value >= 100) return "${value.toInt()}$suffix"
+    val oneDecimal = "%.1f".format(java.util.Locale.US, value)
+    return if (oneDecimal.endsWith(".0")) "${value.toInt()}$suffix" else "$oneDecimal$suffix"
+}
+
+/** "350M" / "1.4M" / "850K" / "999" for a view count. */
+fun formatViews(views: Long): String {
+    val v = views.coerceAtLeast(0L)
+    return when {
+        v >= 1_000_000 -> formatCompact(v / 1_000_000.0, "M")
+        v >= 1_000 -> formatCompact(v / 1_000.0, "K")
+        else -> "$v"
+    }
+}

@@ -2,10 +2,12 @@ package com.offerpk.musicdownloader.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +19,10 @@ data class DiscoverSection(
     val subtitle: String? = null,
     val loading: Boolean,
     val items: List<SearchResult> = emptyList(),
+    /** True for "New & trending": it keeps its header (and its own
+     *  empty state) even when the filter leaves it with no items,
+     *  and its rows show view counts. */
+    val isTrending: Boolean = false,
 )
 
 /**
@@ -25,16 +31,26 @@ data class DiscoverSection(
  * the phone — the suggestions are plain YouTube searches for the
  * artists and songs the user already has, plus what is new and
  * trending. With an empty library, only the trending section shows.
+ *
+ * "New & trending" shows songs people actually like: only videos with
+ * more than a million views, real songs (1–10 min) first, sorted by
+ * views. The Hindi/Urdu filter (on by default) limits it to Hindi
+ * and Urdu songs; turning it off shows trending songs in any language
+ * — still over 1M views.
  */
 class DiscoverViewModel(
     private val engine: SearchEngine,
     private val repository: SongRepository,
+    private val settings: SettingsStore,
 ) : ViewModel() {
     private val _sections = MutableStateFlow<List<DiscoverSection>>(emptyList())
     val sections: StateFlow<List<DiscoverSection>> = _sections.asStateFlow()
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _hindiUrduOnly = MutableStateFlow(settings.hindiUrduOnly)
+    val hindiUrduOnly: StateFlow<Boolean> = _hindiUrduOnly.asStateFlow()
 
     private var loaded = false
 
@@ -43,6 +59,13 @@ class DiscoverViewModel(
             loaded = true
             refresh()
         }
+    }
+
+    /** Save the Hindi/Urdu filter and reload everything with it. */
+    fun setHindiUrduOnly(value: Boolean) {
+        settings.hindiUrduOnly = value
+        _hindiUrduOnly.value = value
+        refresh()
     }
 
     fun refresh() {
@@ -75,8 +98,8 @@ class DiscoverViewModel(
             shells.add(
                 DiscoverSection(
                     title = "New & trending",
-                    subtitle = "Fresh songs, from YouTube search",
                     loading = true,
+                    isTrending = true,
                 ),
             )
             _sections.value = shells
@@ -84,20 +107,23 @@ class DiscoverViewModel(
             // Fill every section in parallel; each one lands when ready.
             shells.indices.map { index ->
                 async {
-                    val query = when {
-                        index < topArtists.size -> "${topArtists[index]} songs"
-                        index < topArtists.size + topFavourites.size -> {
-                            val song = topFavourites[index - topArtists.size]
-                            "${song.title} ${song.uploader}"
+                    val items = if (index == shells.size - 1) {
+                        loadTrending(topFavourites)
+                    } else {
+                        val query = when {
+                            index < topArtists.size -> "${topArtists[index]} songs"
+                            else -> {
+                                val song = topFavourites[index - topArtists.size]
+                                "${song.title} ${song.uploader}"
+                            }
                         }
-                        else -> "trending songs"
+                        val limit = SECTION_LIMIT
+                        engine.search(query, limit).getOrNull().orEmpty()
+                            // Never suggest a song the user already has.
+                            .filter { item ->
+                                topFavourites.none { fav -> fav.videoId == item.videoId }
+                            }
                     }
-                    val limit = if (index == shells.size - 1) TRENDING_LIMIT else SECTION_LIMIT
-                    val items = engine.search(query, limit).getOrNull().orEmpty()
-                        // Never suggest a song the user already has.
-                        .filter { item ->
-                            topFavourites.none { fav -> fav.videoId == item.videoId }
-                        }
                     _sections.value = _sections.value.mapIndexed { i, section ->
                         if (i == index) section.copy(loading = false, items = items) else section
                     }
@@ -107,11 +133,107 @@ class DiscoverViewModel(
         }
     }
 
+    /**
+     * Trending candidates: fetch more than we show, then keep only
+     * songs over 1M views (see [filterTrendingResults]). Filter ON
+     * searches Hindi + Pakistani songs in parallel and merges them;
+     * filter OFF searches trending songs in general. The artist/liked
+     * sections are never filtered — they come from the user's own
+     * library.
+     */
+    private suspend fun loadTrending(owned: List<Song>): List<SearchResult> {
+        val hindiUrduOnly = _hindiUrduOnly.value
+        val candidates = if (hindiUrduOnly) {
+            coroutineScope {
+                val hindi = async {
+                    engine.search(TRENDING_HINDI_QUERY, TRENDING_FETCH).getOrNull().orEmpty()
+                }
+                val pakistani = async {
+                    engine.search(TRENDING_PAKISTANI_QUERY, TRENDING_FETCH).getOrNull().orEmpty()
+                }
+                (hindi.await() + pakistani.await()).distinctBy { it.videoId }
+            }
+        } else {
+            engine.search(TRENDING_QUERY, TRENDING_FETCH).getOrNull().orEmpty()
+        }
+        // Never suggest a song the user already has.
+        val notOwned = candidates.filter { item ->
+            owned.none { fav -> fav.videoId == item.videoId }
+        }
+        return filterTrendingResults(notOwned, hindiUrduOnly)
+    }
+
     companion object {
         private const val MAX_ARTIST_SECTIONS = 3
         private const val MAX_LIKED_SECTIONS = 2
         private const val SECTION_LIMIT = 6
-        private const val TRENDING_LIMIT = 8
+        internal const val TRENDING_LIMIT = 8
+        private const val TRENDING_FETCH = 30
+        private const val TRENDING_QUERY = "trending songs"
+        private const val TRENDING_HINDI_QUERY = "trending hindi songs"
+        private const val TRENDING_PAKISTANI_QUERY = "pakistani songs"
         private const val UNKNOWN_ARTIST = "Unknown artist"
+
+        /** A song only counts as loved when it passed a million views. */
+        internal const val TRENDING_MIN_VIEWS = 1_000_000L
+        /** Tier 1 (real songs): 1–10 minutes. Shorter is a clip,
+         *  longer is usually a compilation or jukebox. */
+        internal const val SONG_MIN_SECONDS = 60L
+        internal const val SONG_MAX_SECONDS = 600L
     }
 }
+
+/**
+ * Pure trending filter: drop unknown/too-few views, put real songs
+ * (1–10 min) first sorted by views, then everything else over 1M
+ * views (long qawwali / jukebox only fills leftover slots), apply
+ * the Hindi/Urdu detector when the filter is on, take 8.
+ */
+internal fun filterTrendingResults(
+    items: List<SearchResult>,
+    hindiUrduOnly: Boolean,
+): List<SearchResult> {
+    val loved = items.filter { (it.viewCount ?: 0L) > DiscoverViewModel.TRENDING_MIN_VIEWS }
+    val tier1 = loved.filter { it.durationSec in DiscoverViewModel.SONG_MIN_SECONDS..DiscoverViewModel.SONG_MAX_SECONDS }
+        .sortedByDescending { it.viewCount ?: 0L }
+    val tier2 = loved.filter { it.durationSec !in DiscoverViewModel.SONG_MIN_SECONDS..DiscoverViewModel.SONG_MAX_SECONDS }
+        .sortedByDescending { it.viewCount ?: 0L }
+    val ordered = tier1 + tier2
+    val languageFiltered = if (hindiUrduOnly) {
+        ordered.filter { isHindiUrdu(it.title, it.artist) }
+    } else {
+        ordered
+    }
+    return languageFiltered.take(DiscoverViewModel.TRENDING_LIMIT)
+}
+
+/** Devanagari U+0900–U+097F, Urdu/Arabic U+0600–U+06FF. */
+internal fun isHindiUrdu(title: String, uploader: String): Boolean {
+    val text = "$title $uploader"
+    if (text.any { it in '\u0900'..'\u097F' || it in '\u0600'..'\u06FF' }) return true
+    val lower = text.lowercase()
+    return HINDI_URDU_KEYWORDS.any { it in lower }
+}
+
+/**
+ * Lowercase substring match on title + uploader. "India" is
+ * deliberately NOT a keyword — it would pass English songs from
+ * Indian channels; "Sony Music India" passes via the title keywords
+ * ("Hindi Songs") instead.
+ */
+private val HINDI_URDU_KEYWORDS = listOf(
+    "hindi",
+    "urdu",
+    "bollywood",
+    "pakistani",
+    "punjabi",
+    "coke studio",
+    "lollywood",
+    "desi",
+    "ghazal",
+    "qawwali",
+    "naat",
+    "sufi",
+    "bhojpuri",
+    "haryanvi",
+)

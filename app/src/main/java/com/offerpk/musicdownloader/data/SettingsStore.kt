@@ -18,6 +18,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_RESUME, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_RESUME, value).apply()
 
+    /** Discover: show Hindi/Urdu songs only in "New & trending". Default: on. */
+    var hindiUrduOnly: Boolean
+        get() = prefs.getBoolean(KEY_HINDI_URDU_ONLY, true)
+        set(value) = prefs.edit().putBoolean(KEY_HINDI_URDU_ONLY, value).apply()
+
     /** "mp3" or "m4a". */
     var audioFormat: String
         get() = prefs.getString(KEY_FORMAT, FORMAT_MP3) ?: FORMAT_MP3
@@ -46,6 +51,7 @@ class SettingsStore(context: Context) {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
         const val KEY_AUTO_RESUME = "auto_resume"
+        const val KEY_HINDI_URDU_ONLY = "hindi_urdu_only"
         const val KEY_FORMAT = "audio_format"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"

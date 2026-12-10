@@ -3,19 +3,23 @@ package com.offerpk.musicdownloader.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
@@ -47,14 +52,17 @@ fun DiscoverScreen(
 ) {
     val sections by viewModel.sections.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val hindiUrduOnly by viewModel.hindiUrduOnly.collectAsState()
     val previewLoadingId by searchViewModel.previewLoadingId.collectAsState()
     val downloadState by downloadViewModel.state.collectAsState()
 
     LaunchedEffect(Unit) { viewModel.loadIfNeeded() }
 
-    // Sections that have nothing to show yet are hidden; the screen is
-    // empty only when every search came back with nothing.
-    val visibleSections = sections.filter { it.loading || it.items.isNotEmpty() }
+    // Trending keeps its header even when the filter leaves it empty,
+    // so its own empty state can explain why and offer the fix. The
+    // screen is empty only when every section came back with nothing.
+    val visibleSections = sections.filter { it.loading || it.items.isNotEmpty() || it.isTrending }
+    val allEmpty = sections.isNotEmpty() && sections.none { it.loading || it.items.isNotEmpty() }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -92,7 +100,33 @@ fun DiscoverScreen(
             )
         }
 
-        if (visibleSections.isEmpty() && !isRefreshing) {
+        // Hindi/Urdu filter: on by default, applies to "New & trending"
+        // only — the artist/liked sections come from the user's own
+        // library and are never filtered.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.discover_hindi_urdu_only),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = stringResource(R.string.discover_hindi_urdu_only_sub),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = hindiUrduOnly,
+                onCheckedChange = { viewModel.setHindiUrduOnly(it) },
+            )
+        }
+
+        if (allEmpty && !isRefreshing) {
             EmptyState(
                 icon = Icons.Filled.Explore,
                 text = stringResource(R.string.discover_error),
@@ -109,9 +143,19 @@ fun DiscoverScreen(
                             text = section.title,
                             style = MaterialTheme.typography.titleMedium,
                         )
-                        section.subtitle?.let { subtitle ->
+                        val subtitle = when {
+                            section.isTrending -> stringResource(
+                                if (hindiUrduOnly) {
+                                    R.string.discover_trending_sub_hindi_urdu
+                                } else {
+                                    R.string.discover_trending_sub
+                                },
+                            )
+                            else -> section.subtitle
+                        }
+                        subtitle?.let {
                             Text(
-                                text = subtitle,
+                                text = it,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -127,6 +171,42 @@ fun DiscoverScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator()
+                        }
+                    }
+                } else if (section.items.isEmpty() && section.isTrending) {
+                    // The filter left trending empty: say why, and
+                    // offer the one-tap fix (filter on) or a retry
+                    // (filter off). The whole-screen empty state above
+                    // only shows when every section is empty.
+                    item(key = "empty-${section.title}") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (hindiUrduOnly) {
+                                        R.string.discover_trending_empty_hindi_urdu
+                                    } else {
+                                        R.string.discover_trending_empty
+                                    },
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            if (hindiUrduOnly) {
+                                Button(onClick = { viewModel.setHindiUrduOnly(false) }) {
+                                    Text(stringResource(R.string.discover_show_all))
+                                }
+                            } else {
+                                Button(onClick = { viewModel.refresh() }) {
+                                    Text(stringResource(R.string.search_retry))
+                                }
+                            }
                         }
                     }
                 } else {
@@ -145,6 +225,7 @@ fun DiscoverScreen(
                                 },
                                 onPreview = { searchViewModel.preview(result) },
                                 onDownload = { downloadViewModel.download(result.watchUrl) },
+                                showViews = section.isTrending,
                             )
                         }
                     }

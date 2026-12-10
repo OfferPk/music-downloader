@@ -14,6 +14,10 @@ data class SearchResult(
     val durationSec: Long,
     /** Remote thumbnail URL, or null when there is none. */
     val thumbnailUrl: String?,
+    /** View count from the search result, or null when YouTube did
+     *  not report one (unknown — never 0). Used by Discover's
+     *  "New & trending" to show only songs people actually watch. */
+    val viewCount: Long? = null,
 ) {
     /** The video page, for downloading or resolving a preview stream. */
     val watchUrl: String

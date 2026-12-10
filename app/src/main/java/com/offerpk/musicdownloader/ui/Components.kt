@@ -322,6 +322,9 @@ fun SearchResultRow(
     onPreview: () -> Unit,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Discover's trending rows show the view count ("350M views");
+     *  the Search tab keeps the default false — visually untouched. */
+    showViews: Boolean = false,
 ) {
     // Same hairline divider as SongRow — one list look everywhere.
     Column(modifier = modifier.fillMaxWidth()) {
@@ -348,8 +351,20 @@ fun SearchResultRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Trending rows prove the song is loved: "artist • 350M views • 3:15".
+            // Unknown view counts omit the segment entirely (never "0 views").
+            val viewsText = if (showViews) {
+                result.viewCount?.let { "${formatViews(it)} views" }
+            } else {
+                null
+            }
+            val subtitle = if (viewsText != null) {
+                "${result.artist} • $viewsText • ${formatDuration(result.durationSec)}"
+            } else {
+                "${result.artist} • ${formatDuration(result.durationSec)}"
+            }
             Text(
-                text = "${result.artist} • ${formatDuration(result.durationSec)}",
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

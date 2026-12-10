@@ -240,6 +240,10 @@ class SearchEngine {
                     ?: json.optString("channel").takeIf { it.isNotBlank() }
                     ?: "Unknown artist"
                 val duration = json.optLong("duration", 0L)
+                // view_count is present in flat-search output; -1
+                // (absent) means unknown, never 0.
+                val viewCount = json.optLong("view_count", -1L)
+                    .let { if (it < 0) null else it }
                 results.add(
                     SearchResult(
                         videoId = id,
@@ -247,6 +251,7 @@ class SearchEngine {
                         artist = artist,
                         durationSec = duration,
                         thumbnailUrl = pickThumbnail(json.optJSONArray("thumbnails")),
+                        viewCount = viewCount,
                     ),
                 )
             } catch (_: JSONException) {

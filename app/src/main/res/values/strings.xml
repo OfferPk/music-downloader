@@ -161,4 +161,11 @@
     <string name="discover_refresh">Refresh suggestions</string>
     <string name="discover_how">Suggestions come from YouTube search, based on the artists and songs you already have. No server, no account — nothing about your music ever leaves your phone.</string>
     <string name="discover_error">Could not load suggestions right now.\nCheck your connection and tap Try again.</string>
+    <string name="discover_hindi_urdu_only">Hindi / Urdu songs only</string>
+    <string name="discover_hindi_urdu_only_sub">Applies to New &amp; trending</string>
+    <string name="discover_trending_sub">Most-loved songs — over 1M views</string>
+    <string name="discover_trending_sub_hindi_urdu">Most-loved Hindi / Urdu songs — over 1M views</string>
+    <string name="discover_trending_empty_hindi_urdu">No Hindi / Urdu songs over 1M views found. Turn the filter off to see all trending songs.</string>
+    <string name="discover_trending_empty">No trending songs over 1M views right now — try again.</string>
+    <string name="discover_show_all">Show all songs</string>
 </resources>

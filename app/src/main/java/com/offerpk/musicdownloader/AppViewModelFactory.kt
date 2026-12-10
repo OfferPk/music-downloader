@@ -31,7 +31,7 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
             modelClass.isAssignableFrom(SearchViewModel::class.java) ->
                 SearchViewModel(app.searchEngine, app.downloadEngine) as T
             modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
-                DiscoverViewModel(app.searchEngine, app.repository) as T
+                DiscoverViewModel(app.searchEngine, app.repository, app.settings) as T
             modelClass.isAssignableFrom(UpdateViewModel::class.java) ->
                 UpdateViewModel(app, app.settings) as T
             else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")

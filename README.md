@@ -31,6 +31,19 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.9
+
+- **Discover: songs people actually love** — "New & trending" now
+  shows songs with over 1 million views, most-viewed first, with the
+  view count on every row (e.g. "350M views"). Long compilations and
+  jukeboxes no longer crowd the top — real songs (1–10 min) come
+  first, and anything longer only fills leftover slots.
+- **Hindi / Urdu filter (on by default)** — the trending section
+  shows Hindi and Urdu songs only. Turn the switch off (right under
+  the info card on Discover) to see trending songs in any language —
+  still over 1M views. Your choice is remembered when you reopen
+  the app.
+
 ## What's new in v2.8.1
 
 - **Bottom-nav labels fixed** — with seven tabs the 12sp labels wrapped
