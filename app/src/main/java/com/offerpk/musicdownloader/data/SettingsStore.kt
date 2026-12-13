@@ -13,9 +13,15 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_BT_AUTOPLAY, true)
         set(value) = prefs.edit().putBoolean(KEY_BT_AUTOPLAY, value).apply()
 
-    /** Reopen the app and pick up from the last song and position. Default: on. */
+    /**
+     * Reopen the app and pick up from the last song and position, playing
+     * by itself. Default: off — opening the app must not start the music
+     * unasked; the user turns this on in Settings ("Resume where you left
+     * off") if they want it. A choice already saved there is kept as-is;
+     * only the never-touched default changes.
+     */
     var autoResume: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_RESUME, true)
+        get() = prefs.getBoolean(KEY_AUTO_RESUME, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_RESUME, value).apply()
 
     /** Discover: show Hindi/Urdu songs only in "New & trending". Default: on. */
