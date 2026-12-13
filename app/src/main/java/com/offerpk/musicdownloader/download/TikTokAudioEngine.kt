@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** One downloaded TikTok song: the mp3 in the app's Music folder. */
+/** One downloaded TikTok song: the mp3 in the app's TikTok folder. */
 data class DownloadedSong(
     val file: File,
     val displayName: String,
@@ -23,9 +23,11 @@ data class DownloadedSong(
  * Downloads the SONG in a TikTok as an mp3 on the device with yt-dlp
  * (youtubedl-boom-lite) — the same downloader the YouTube tab uses.
  * No server, no account: the phone does the work, the mp3 lands in the
- * app's own Music folder, and the TikTok tab lists it. Tapping a song
- * opens it in the phone's audio player. The video itself is never
- * downloaded.
+ * app's own MusicDownloader/TikTok folder, and the TikTok tab lists it.
+ * The sub-folder matters: YouTube downloads live directly in
+ * MusicDownloader, so listing that shared folder by ".mp3" alone put
+ * YouTube songs in the TikTok list. Tapping a song opens it in the
+ * phone's audio player. The video itself is never downloaded.
  *
  * Quality, honestly: TikTok serves a native audio format that is
  * already mp3 at 128 kbps / 44.1 kHz / stereo, so `-x --audio-format
@@ -66,15 +68,57 @@ class TikTokAudioEngine(
     @Volatile
     private var currentJob: Job? = null
 
-    /** App-owned Music folder — no storage permission needed on Android 10+. */
-    val musicDir: File
+    /**
+     * The shared MusicDownloader folder. YouTube downloads still live
+     * here directly; TikTok downloads used to as well (see
+     * [migrateLegacySongs]).
+     */
+    private val legacyMusicDir: File
         get() = File(
             context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
             "MusicDownloader",
         ).apply { if (!exists()) mkdirs() }
 
-    /** Re-scan the Music folder — the list is the folder, no new table. */
+    /**
+     * TikTok's own sub-folder — no storage permission needed on
+     * Android 10+. Downloads land here and the list is built from here
+     * only, so YouTube mp3s in the parent folder never show up.
+     */
+    val musicDir: File
+        get() = File(legacyMusicDir, "TikTok")
+            .apply { if (!exists()) mkdirs() }
+
+    /**
+     * Move TikTok songs downloaded before the sub-folder existed out of
+     * the shared folder. Identification is by the file name this engine
+     * has always written, "<title>-<videoId>.mp3", where a TikTok video
+     * id is a long run of digits (19 today). A YouTube download can
+     * never match: DownloadEngine names it "<videoId>.<ext>" with an
+     * 11-character id, far shorter than a hyphen plus 15+ digits. So
+     * only files this engine wrote are moved; everything else in the
+     * shared folder is left exactly as it is.
+     *
+     * Safe by construction: a file is moved only if no file of that
+     * name is already in the TikTok folder (never overwritten, never
+     * deleted), and renameTo within the same folder tree either moves
+     * it whole or leaves it in place to be retried on the next refresh.
+     */
+    private fun migrateLegacySongs() {
+        val targetDir = musicDir
+        legacyMusicDir.listFiles()
+            ?.filter { it.isFile && LEGACY_TIKTOK_FILE.matches(it.name) }
+            ?.forEach { legacy ->
+                val target = File(targetDir, legacy.name)
+                if (!target.exists()) {
+                    legacy.renameTo(target)
+                }
+            }
+    }
+
+    /** Re-scan the TikTok folder — the list is the folder, no new table. */
+    @Synchronized
     fun refreshSongs() {
+        migrateLegacySongs()
         val files = musicDir.listFiles()
             ?.filter { it.isFile && it.extension.lowercase() == "mp3" }
             ?.sortedByDescending { it.lastModified() }
@@ -204,6 +248,10 @@ class TikTokAudioEngine(
     companion object {
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
+
+        /** "<title>-<15-to-20-digit TikTok video id>.mp3" — see migrateLegacySongs. */
+        private val LEGACY_TIKTOK_FILE =
+            Regex(""".*-\d{15,20}\.mp3""", RegexOption.IGNORE_CASE)
     }
 }
 
