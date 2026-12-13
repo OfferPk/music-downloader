@@ -90,4 +90,5 @@ dependencies {
     // yt-dlp on the device (lite ffmpeg: audio extraction only, smaller APK).
     implementation(libs.youtubedl.boom.lite)
     implementation(libs.youtubedl.boom.commons)
+    testImplementation("junit:junit:4.13.2")
 }

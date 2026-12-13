@@ -32,6 +32,9 @@ jobs:
           # repository, so sdkmanager exits 1. Install only real packages.
           packages: "platform-tools platforms;android-34 build-tools;34.0.0"
 
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 
