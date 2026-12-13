@@ -7,13 +7,13 @@ plugins {
 
 android {
     namespace = "com.offerpk.musicdownloader"
-    compileSdk = 34
-    buildToolsVersion = "34.0.0"
+    compileSdk = 35
+    buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = 12
         versionName = "2.9"
     }

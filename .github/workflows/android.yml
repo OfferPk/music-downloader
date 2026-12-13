@@ -30,7 +30,7 @@ jobs:
           # The action's default package list ("tools platform-tools")
           # fails: the legacy "tools" package no longer exists in the
           # repository, so sdkmanager exits 1. Install only real packages.
-          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
@@ -44,7 +44,7 @@ jobs:
       # repo — see README "In-app updates".)
       - name: Show APK signing certificate
         run: |
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs music-downloader-debug.apk || echo "apksigner not found at $ANDROID_HOME/build-tools/34.0.0/apksigner"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs music-downloader-debug.apk || echo "apksigner not found at $ANDROID_HOME/build-tools/35.0.0/apksigner"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
