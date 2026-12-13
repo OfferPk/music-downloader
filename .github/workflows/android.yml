@@ -7,13 +7,17 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Needed so the workflow can create/update the rolling "latest" release.
+# Read-only by default. Only the publish job below (main pushes only)
+# gets contents: write, so pull-request builds can never write to the
+# repo or the release.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -52,19 +56,163 @@ jobs:
           name: music-downloader-debug
           path: music-downloader-debug.apk
 
-      # Rolling release so the APK is one tap away on the phone — no login,
-      # no expiring artifact link. The landing page points at this asset.
-      # The notes carry the version (the app's update check reads it from
-      # the GitHub API when version.json is unreachable).
+  # Rolling release so the APK is one tap away on the phone — no login,
+  # no expiring artifact link. The landing page points at this asset.
+  # The notes carry the version (the app's update check reads it from
+  # the GitHub API when version.json is unreachable).
+  # Runs only on pushes to main, and is the only job with write access.
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Serialize publishes so two quick pushes cannot interleave the
+    # asset replace and the version.json commit.
+    concurrency:
+      group: publish-latest-release
+      cancel-in-progress: false
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: music-downloader-debug
+
+      # Parse the version strictly: exactly one uncommented
+      # versionCode/versionName assignment, sane values, otherwise
+      # fail here instead of publishing a wrong version. Also check
+      # whether main has already moved to a newer versionCode while
+      # this build ran — then this APK is stale and must not replace
+      # the newer one; the newer push's own run publishes it.
+      - name: Read version from build config
+        id: version
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          def parse(text, source):
+              # Strip comments so a commented-out version cannot match.
+              text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+              text = re.sub(r"//[^\n]*", "", text)
+              codes = re.findall(r"(?m)^\s*versionCode\s*=\s*(\d+)\s*$", text)
+              names = re.findall(
+                  r"""(?m)^\s*versionName\s*=\s*["']([^"']+)["']\s*$""", text
+              )
+              if len(codes) != 1 or len(names) != 1:
+                  raise ValueError(
+                      f"{source}: expected exactly one versionCode and "
+                      f"versionName, found {codes} / {names}"
+                  )
+              code, name = int(codes[0]), names[0].strip()
+              if code <= 0 or not re.fullmatch(r"[0-9][0-9A-Za-z.\-]*", name):
+                  raise ValueError(f"{source}: bad version {code} / {name!r}")
+              return code, name
+
+          try:
+              vc, vn = parse(open("app/build.gradle.kts").read(), "build.gradle.kts")
+          except (OSError, ValueError) as e:
+              sys.exit(str(e))
+
+          superseded = False
+          subprocess.run(
+              ["git", "fetch", "--no-tags", "origin",
+               "+refs/heads/main:refs/remotes/origin/main"],
+              check=True,
+          )
+          main_text = subprocess.run(
+              ["git", "show", "origin/main:app/build.gradle.kts"],
+              capture_output=True, text=True, check=True,
+          ).stdout
+          try:
+              main_vc, _ = parse(main_text, "origin/main build.gradle.kts")
+              superseded = main_vc > vc
+          except ValueError as e:
+              print(f"::warning::{e}; publishing this build anyway")
+
+          print(f"versionCode={vc} versionName={vn} superseded={superseded}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"version_code={vc}\n")
+              f.write(f"version_name={vn}\n")
+              f.write(f"superseded={'true' if superseded else 'false'}\n")
+          PY
+
+      # Replace the asset in place with --clobber: the download link
+      # never disappears, unlike delete + recreate. Notes are edited
+      # after the upload so they never advertise a version whose APK
+      # is not in the release yet.
       - name: Publish rolling release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.version.outputs.superseded != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          VC: ${{ steps.version.outputs.version_code }}
+          VN: ${{ steps.version.outputs.version_name }}
         run: |
-          VC=$(grep -m1 'versionCode' app/build.gradle.kts | grep -o '[0-9]\+')
-          VN=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
-          gh release delete latest --cleanup-tag -y || true
-          gh release create latest \
-            --title "Latest debug build (main)" \
-            --notes "Debug APK built automatically from the main branch. versionCode: $VC / versionName: $VN / Download the APK below, allow 'Install unknown apps' for your browser when asked, then open the APK to install. No account, no ads, no server — your music stays on your phone." \
-            music-downloader-debug.apk
+          notes="Debug APK built automatically from the main branch. versionCode: $VC / versionName: $VN / Download the APK below, allow 'Install unknown apps' for your browser when asked, then open the APK to install. No account, no ads, no server — your music stays on your phone."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest music-downloader-debug.apk --clobber
+            gh release edit latest \
+              --title "Latest debug build (main)" \
+              --notes "$notes"
+          else
+            gh release create latest \
+              --title "Latest debug build (main)" \
+              --notes "$notes" \
+              music-downloader-debug.apk
+          fi
+
+      # version.json goes live LAST, only after the APK above is in
+      # the release — CI commits it itself, so it can no longer be
+      # forgotten or pushed early by hand. [skip ci] (plus the fact
+      # that GITHUB_TOKEN pushes do not retrigger workflows) keeps
+      # this commit from starting another run. If the file already
+      # matches, no commit is made. The commit is based on the
+      # current main head, retrying if main moves mid-push.
+      - name: Update version.json
+        if: steps.version.outputs.superseded != 'true'
+        env:
+          VC: ${{ steps.version.outputs.version_code }}
+          VN: ${{ steps.version.outputs.version_name }}
+          APK_URL: https://github.com/${{ github.repository }}/releases/download/latest/music-downloader-debug.apk
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            git checkout -B main origin/main
+            python3 - <<'PY'
+          import json
+          import os
+
+          try:
+              with open("version.json") as f:
+                  data = json.load(f)
+          except (OSError, ValueError):
+              data = {}
+          data["apkUrl"] = os.environ["APK_URL"]
+          data["versionCode"] = int(os.environ["VC"])
+          data["versionName"] = os.environ["VN"]
+          ordered = {k: data[k] for k in ("apkUrl", "versionCode", "versionName")}
+          ordered.update({k: v for k, v in data.items() if k not in ordered})
+          with open("version.json", "w") as f:
+              json.dump(ordered, f, separators=(",", ":"))
+              f.write("\n")
+          PY
+            if git diff --quiet -- version.json; then
+              echo "version.json already at $VC / $VN; nothing to commit."
+              exit 0
+            fi
+            git add version.json
+            git commit -m "ci: version.json $VC / $VN after APK publish [skip ci]"
+            if git push origin main; then
+              exit 0
+            fi
+            echo "Push rejected (main moved); retrying (attempt $attempt)."
+          done
+          echo "::error::Could not push version.json update after 3 attempts."
+          exit 1
