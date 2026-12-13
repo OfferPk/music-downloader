@@ -69,6 +69,12 @@ android {
     // native libs only, so Gradle packages exactly those two ABIs.
 }
 
+// Room writes the database schema here (exportSchema = true) so future
+// migrations can be tested against the real schema instead of guessed.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

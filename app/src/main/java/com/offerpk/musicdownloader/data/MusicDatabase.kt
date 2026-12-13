@@ -43,7 +43,7 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class],
     version = 2,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
@@ -60,7 +60,10 @@ abstract class MusicDatabase : RoomDatabase() {
                     MusicDatabase::class.java,
                     "music-downloader.db",
                 ).addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                    // No destructive fallback: if a future migration is
+                    // missing or wrong, opening must fail loudly instead
+                    // of deleting the user's whole library.
+                    .build().also { INSTANCE = it }
             }
         }
     }
