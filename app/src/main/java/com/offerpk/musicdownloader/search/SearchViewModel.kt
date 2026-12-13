@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed interface SearchUiState {
@@ -45,6 +46,13 @@ class SearchViewModel(
 
     private var searchJob: Job? = null
 
+    /**
+     * The stream resolve for the latest preview tap. A new tap cancels
+     * the previous one, so a slow resolve for an earlier song can never
+     * finish after a newer tap and play the wrong song.
+     */
+    private var previewJob: Job? = null
+
     fun search(query: String) {
         if (query.isBlank()) return
         if (!downloadEngine.engineReady.value) {
@@ -74,17 +82,27 @@ class SearchViewModel(
 
     fun clearSearch() {
         searchJob?.cancel()
+        previewJob?.cancel()
+        _previewLoadingId.value = null
         _state.value = SearchUiState.Idle
     }
 
     /** Resolve the stream URL for one result and ask the player to preview it. */
     fun preview(result: SearchResult) {
+        // Only the latest tap counts: cancel any resolve still running
+        // for an earlier tap before starting this one.
+        previewJob?.cancel()
         _previewError.value = null
         _previewLoadingId.value = result.videoId
-        viewModelScope.launch {
+        previewJob = viewModelScope.launch {
             engine.resolveStreamUrl(result.videoId)
                 .onSuccess { streamUrl ->
-                    _previewLoadingId.value = null
+                    // A newer tap may have superseded this resolve while
+                    // it was finishing — its result must not play.
+                    if (!isActive) return@onSuccess
+                    if (_previewLoadingId.value == result.videoId) {
+                        _previewLoadingId.value = null
+                    }
                     _previewRequest.value = PreviewTrack(
                         videoId = result.videoId,
                         title = result.title,
@@ -95,9 +113,34 @@ class SearchViewModel(
                     )
                 }
                 .onFailure { error ->
-                    _previewLoadingId.value = null
-                    _previewError.value = SearchEngine.friendlyError(error)
+                    // Cancelled because a newer tap took over: not an
+                    // error, and it must not clear the new tap's spinner.
+                    if (!isActive) return@onFailure
+                    if (_previewLoadingId.value == result.videoId) {
+                        _previewLoadingId.value = null
+                    }
+                    _previewError.value = previewErrorMessage(error)
                 }
+        }
+    }
+
+    /**
+     * Plain words for a failed preview. Deliberately NOT the search
+     * wording ("Search failed…") — the search worked, only playing
+     * this song's preview did not.
+     */
+    private fun previewErrorMessage(error: Throwable): String {
+        val raw = (error.message ?: "").lowercase()
+        return when {
+            "429" in raw ->
+                "YouTube is rate-limiting right now. " +
+                    "Wait a few minutes and tap play again."
+            "sign in" in raw && "bot" in raw ->
+                "YouTube asked to confirm you are not a bot. " +
+                    "Wait a few minutes and tap play again."
+            else ->
+                "Couldn't play this preview. " +
+                    "Check your connection and tap play again."
         }
     }
 

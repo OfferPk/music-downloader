@@ -85,8 +85,13 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun resumeLast(songs: List<Song>, lastSongId: Long, lastPositionMs: Long) {
         if (songs.isEmpty() || lastSongId == -1L) return
         val queue = buildLazyQueue(songs)
-        val index = queue.indexOfFirst { it.id == lastSongId }.takeIf { it >= 0 } ?: 0
-        controller.playQueue(queue, startIndex = index, startPositionMs = lastPositionMs)
+        val foundIndex = queue.indexOfFirst { it.id == lastSongId }
+        // The saved song may have been deleted since: then start the
+        // first song from the beginning — the old position belongs to
+        // the deleted song, not to whatever now sits at index 0.
+        val index = if (foundIndex >= 0) foundIndex else 0
+        val positionMs = if (foundIndex >= 0) lastPositionMs else 0L
+        controller.playQueue(queue, startIndex = index, startPositionMs = positionMs)
         controller.setRepeatAll(_repeatAll.value)
     }
 

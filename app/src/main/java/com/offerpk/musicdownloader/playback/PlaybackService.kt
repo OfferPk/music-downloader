@@ -114,9 +114,13 @@ class PlaybackService : MediaLibraryService() {
         val queue = buildDefaultQueue()
         if (queue.isEmpty()) return
         val lastId = app.settings.lastSongId
-        val startIndex = queue.indexOfFirst { it.id == lastId }.takeIf { it >= 0 } ?: 0
+        val foundIndex = queue.indexOfFirst { it.id == lastId }
+        // Saved song deleted since: start index 0 from the beginning.
+        // (Checking the fallback index would always pass — it is 0,
+        // never negative — and would seek the wrong song.)
+        val startIndex = if (foundIndex >= 0) foundIndex else 0
         val startPosition =
-            if (lastId != -1L && startIndex >= 0) app.settings.lastPositionMs else 0L
+            if (foundIndex >= 0) app.settings.lastPositionMs else 0L
         player.setMediaItems(queue.map { it.toMediaItem() }, startIndex, startPosition)
         player.prepare()
         player.play()
@@ -286,9 +290,12 @@ class PlaybackService : MediaLibraryService() {
             serviceScope.launch {
                 val queue = buildDefaultQueue()
                 val lastId = app.settings.lastSongId
-                val index = queue.indexOfFirst { it.id == lastId }.takeIf { it >= 0 } ?: 0
+                val foundIndex = queue.indexOfFirst { it.id == lastId }
+                // Saved song deleted since: resume at index 0 from the
+                // beginning, not at the deleted song's old position.
+                val index = if (foundIndex >= 0) foundIndex else 0
                 val position =
-                    if (lastId != -1L) app.settings.lastPositionMs else C.TIME_UNSET
+                    if (foundIndex >= 0) app.settings.lastPositionMs else 0L
                 future.set(
                     MediaSession.MediaItemsWithStartPosition(
                         queue.map { it.toMediaItem() },
