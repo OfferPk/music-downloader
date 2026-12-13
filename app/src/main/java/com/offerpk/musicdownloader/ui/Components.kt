@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -34,11 +35,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -454,6 +458,62 @@ fun EmptyState(
         if (actionLabel != null && onAction != null) {
             Spacer(modifier = Modifier.height(16.dp))
             Button(onClick = onAction) { Text(actionLabel) }
+        }
+    }
+}
+
+/** Shared status shell for the Download / Facebook / TikTok / Podcast tabs:
+ * short message first; the raw downloader log only behind a "Details" toggle. */
+@Composable
+fun StatusCard(
+    icon: @Composable () -> Unit,
+    text: String,
+    details: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                icon()
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (actionLabel != null && onAction != null) {
+                    OutlinedButton(onClick = onAction) { Text(actionLabel) }
+                }
+            }
+            // The raw downloader log, only behind a "Details" toggle —
+            // the short message above is what the user reads first.
+            if (details != null) {
+                TextButton(onClick = { showDetails = !showDetails }) {
+                    Text(
+                        stringResource(
+                            if (showDetails) {
+                                R.string.download_error_hide_details
+                            } else {
+                                R.string.download_error_details
+                            },
+                        ),
+                    )
+                }
+                if (showDetails) {
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

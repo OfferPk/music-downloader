@@ -28,7 +28,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -332,60 +331,6 @@ fun DownloadScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun StatusCard(
-    icon: @Composable () -> Unit,
-    text: String,
-    details: String? = null,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    var showDetails by rememberSaveable { mutableStateOf(false) }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                icon()
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (actionLabel != null && onAction != null) {
-                    OutlinedButton(onClick = onAction) { Text(actionLabel) }
-                }
-            }
-            // The raw downloader log, only behind a "Details" toggle —
-            // the short message above is what the user reads first.
-            if (details != null) {
-                TextButton(onClick = { showDetails = !showDetails }) {
-                    Text(
-                        stringResource(
-                            if (showDetails) {
-                                R.string.download_error_hide_details
-                            } else {
-                                R.string.download_error_details
-                            },
-                        ),
-                    )
-                }
-                if (showDetails) {
-                    Text(
-                        text = details,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
     }
 }
 

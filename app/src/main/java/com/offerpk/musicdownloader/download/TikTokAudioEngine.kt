@@ -176,30 +176,17 @@ class TikTokAudioEngine(
     private fun friendlyError(error: Throwable): String =
         friendlyErrorMessage(error.message ?: "")
 
-    private fun friendlyErrorMessage(raw: String): String {
-        val lower = raw.lowercase()
-        return when {
-            "login" in lower || "cookies" in lower || "log in" in lower ||
-                "sign in" in lower || "private" in lower ||
-                "only available" in lower ->
-                "This TikTok needs login — only public TikTok videos download in this version."
-            "unsupported url" in lower ->
-                "That link is not a TikTok video. Paste a link from a " +
-                    "TikTok video — tiktok.com, vt.tiktok.com or vm.tiktok.com."
-            "video unavailable" in lower || "not found" in lower ->
-                "TikTok unavailable — check the link and try again."
-            "429" in raw ->
-                "TikTok is rate-limiting downloads right now. Wait a few minutes and try again."
-            "unable to download" in lower ->
-                "Could not download this song. Check your connection and try again."
-            raw.isBlank() ->
-                "Download failed. Check your connection and try again."
-            // Generic failure: one short line in the user's own words.
-            // The raw yt-dlp log rides in Error.details, behind a
-            // "Details" toggle — never as the main message.
-            else -> "Download nahi ho saka — dobara try karein"
-        }
-    }
+    private fun friendlyErrorMessage(raw: String): String =
+        friendlyDownloadErrorMessage(
+            raw = raw,
+            privateNeedle = "private",
+            loginMessage = "This TikTok needs login — only public TikTok videos download in this version.",
+            unsupportedUrlMessage = "That link is not a TikTok video. Paste a link from a " +
+                "TikTok video — tiktok.com, vt.tiktok.com or vm.tiktok.com.",
+            unavailableMessage = "TikTok unavailable — check the link and try again.",
+            rateLimitMessage = "TikTok is rate-limiting downloads right now. Wait a few minutes and try again.",
+            unableToDownloadMessage = "Could not download this song. Check your connection and try again.",
+        )
 
     companion object {
         /** Raw-log cap for Error.details (the "Details" view). */
