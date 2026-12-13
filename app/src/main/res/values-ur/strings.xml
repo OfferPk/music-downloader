@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">میوزک ڈاؤن لوڈر</string>
+
+    <string name="tab_download">ڈاؤن لوڈ</string>
+    <string name="tab_facebook">فیس بک</string>
+    <string name="tab_tiktok">ٹک ٹاک</string>
+    <string name="tab_podcast">پوڈکاسٹ</string>
+    <string name="tab_library">لائبریری</string>
+    <string name="tab_search">تلاش</string>
+    <string name="tab_discover">دریافت</string>
+
+    <string name="download_title">گانا ڈاؤن لوڈ کریں</string>
+    <string name="download_hint">یوٹیوب کا لنک چسپاں کریں</string>
+    <string name="download_paste">چسپاں کریں</string>
+    <string name="download_button">ڈاؤن لوڈ کریں</string>
+    <string name="download_cancel">منسوخ کریں</string>
+    <string name="download_quality_note">بہترین دستیاب کوالٹی — یوٹیوب کی سب سے اچھی آڈیو اسٹریم (تقریباً 160 kbps تک)۔ یوٹیوب لاس لیس آڈیو فراہم نہیں کرتا، اس لیے اس سے بہتر کوالٹی ڈاؤن لوڈ کرنے کے لیے موجود ہی نہیں۔</string>
+    <string name="download_offline_note">آپ کے ڈاؤن لوڈ اسی فون میں رہتے ہیں۔ چلانا مکمل طور پر آف لائن ہے — نہ انٹرنیٹ، نہ اسٹریمنگ، نہ اکاؤنٹ۔</string>
+    <string name="download_preparing">ڈاؤن لوڈر تیار ہو رہا ہے… (پہلی بار شروع ہونے میں چند سیکنڈ لگتے ہیں)</string>
+    <string name="download_ready">ڈاؤن لوڈر تیار ہے</string>
+    <string name="download_fetching">گانے کی تفصیلات حاصل کی جا رہی ہیں…</string>
+    <string name="download_done">ڈاؤن لوڈ ہو گیا — یہ آپ کی لائبریری میں ملے گا۔</string>
+    <string name="download_open_library">لائبریری کھولیں</string>
+    <string name="download_format">آڈیو فارمیٹ</string>
+    <string name="download_error_details">تفصیلات</string>
+    <string name="download_error_hide_details">تفصیلات چھپائیں</string>
+
+    <string name="fb_title">فیس بک ویڈیو ڈاؤن لوڈ کریں</string>
+    <string name="fb_hint">فیس بک ویڈیو یا ریل کا لنک چسپاں کریں</string>
+    <string name="fb_play">ویڈیو چلائیں</string>
+    <string name="fb_public_only_note">صرف عوامی فیس بک ویڈیوز ڈاؤن لوڈ ہوتی ہیں — نجی یا صرف دوستوں کے لیے ویڈیو کے لیے لاگ ان ضروری ہے، اس لیے وہ اس ورژن میں ڈاؤن لوڈ نہیں ہوگی۔ یہ watch، reel، videos اور fb.watch لنکس کے ساتھ کام کرتا ہے۔ مختصر fb.watch یا شیئر لنک کے لیے کبھی کبھی پہلے براؤزر میں کھول کر مکمل لنک حاصل کرنا پڑتا ہے۔</string>
+    <string name="fb_downloaded_title">ڈاؤن لوڈ شدہ ویڈیوز</string>
+    <string name="fb_empty">ابھی کوئی ویڈیو نہیں۔\nاوپر فیس بک ویڈیو کا لنک چسپاں کریں، وہ یہاں نظر آئے گی۔</string>
+    <string name="fb_done">ڈاؤن لوڈ ہو گئی — یہ نیچے والی فہرست میں ملے گی۔</string>
+
+    <string name="tt_title">ٹک ٹاک کا گانا ڈاؤن لوڈ کریں</string>
+    <string name="tt_hint">ٹک ٹاک کا لنک چسپاں کریں</string>
+    <string name="tt_play">گانا چلائیں</string>
+    <string name="tt_audio_only_note">صرف گانا ڈاؤن لوڈ ہوتا ہے — ٹک ٹاک کی اپنی کوالٹی (128 kbps) میں MP3 کے طور پر، گاڑی کے لیے تیار۔ ویڈیو خود ڈاؤن لوڈ نہیں ہوتی۔ صرف عوامی ٹک ٹاک ویڈیوز ڈاؤن لوڈ ہوتی ہیں — نجی ویڈیو کے لیے لاگ ان ضروری ہے، اس لیے وہ اس ورژن میں ڈاؤن لوڈ نہیں ہوگی۔ یہ tiktok.com ویڈیو لنکس اور vt.tiktok.com / vm.tiktok.com مختصر لنکس کے ساتھ کام کرتا ہے۔</string>
+    <string name="tt_downloaded_title">ڈاؤن لوڈ شدہ گانے</string>
+    <string name="tt_empty">ابھی کوئی گانا نہیں۔\nاوپر ٹک ٹاک کا لنک چسپاں کریں، اس کا گانا یہاں نظر آئے گا۔</string>
+    <string name="tt_done">ڈاؤن لوڈ ہو گیا — یہ نیچے والی فہرست میں ملے گا۔</string>
+
+    <string name="pc_title">پوڈکاسٹ — پس منظر میں سنیں</string>
+    <string name="pc_hint">یوٹیوب کا لنک چسپاں کریں</string>
+    <string name="pc_play">چلائیں</string>
+    <string name="pc_stop">روکیں</string>
+    <string name="pc_resolving">پوڈکاسٹ حاصل کیا جا رہا ہے…</string>
+    <string name="pc_now_playing">اب چل رہا ہے</string>
+    <string name="pc_streaming_chip">اسٹریمنگ</string>
+    <string name="pc_streaming_note">یہ ٹیب اسٹریم کرتا ہے — یہ کبھی ڈاؤن لوڈ نہیں کرتا۔ جب تک آپ یہاں یا نوٹیفکیشن پر روکیں نہ دبائیں، آڈیو یوٹیوب سے چلتا رہتا ہے، اسکرین بند ہونے پر بھی اور پس منظر میں بھی۔ اس فون میں کچھ محفوظ نہیں ہوتا، آپ کی لائبریری میں کچھ شامل نہیں ہوتا، اور پوڈکاسٹ کے لیے آف لائن چلانا ممکن نہیں۔ یہ watch، youtu.be، shorts اور live لنکس کے ساتھ کام کرتا ہے۔</string>
+
+    <string name="settings_title">ترتیبات</string>
+    <string name="settings_bt_autoplay">گاڑی کے بلوٹوتھ پر خودکار چلانا</string>
+    <string name="settings_bt_autoplay_desc">جب آپ کی گاڑی منسلک ہوتی ہے تو موسیقی خود بخود شروع ہو جاتی ہے (پہلے پسندیدہ گانے، شفل کے ساتھ)۔</string>
+    <string name="settings_auto_resume">جہاں چھوڑا تھا وہیں سے جاری رکھیں</string>
+    <string name="settings_auto_resume_desc">ایپ دوبارہ کھولیں اور آخری گانے اور اسی مقام سے جاری رکھیں۔</string>
+    <string name="settings_bt_permission">بلوٹوتھ کی اجازت ضروری ہے تاکہ ایپ کو آپ کی گاڑی کے منسلک ہونے کا پتا چل سکے۔ جب مانگی جائے تو اجازت دے دیں۔</string>
+
+    <string name="settings_updates_title">ایپ کی تازہ کاریاں</string>
+    <string name="settings_updates_check">تازہ کاریاں چیک کریں</string>
+    <string name="settings_updates_checking">تازہ کاریاں چیک کی جا رہی ہیں…</string>
+    <string name="settings_updates_version">ورژن %1$s</string>
+    <string name="settings_updates_uptodate">آپ کا ورژن تازہ ترین ہے — ورژن %1$s</string>
+    <string name="settings_updates_available">نیا ورژن %1$s دستیاب ہے</string>
+    <string name="settings_updates_downloading">تازہ کاری ڈاؤن لوڈ ہو رہی ہے… %1$d%%</string>
+    <string name="settings_updates_ready">تازہ کاری ڈاؤن لوڈ ہو گئی — انسٹال کرنے کے لیے تیار ہے</string>
+    <string name="settings_updates_permission">تازہ کاری مکمل کرنے کے لیے اس ایپ سے انسٹال کرنے کی اجازت دیں</string>
+    <string name="settings_updates_note">نئے ورژن ایپ کے اندر ہی آتے ہیں — نہ براؤزر، نہ لنک۔ جب کوئی تیار ہو تو ”ڈاؤن لوڈ اور انسٹال کریں“ دبائیں؛ اینڈرائیڈ آپ سے ایک بار انسٹال کی تصدیق مانگے گا۔</string>
+
+    <string name="update_title">نیا ورژن %1$s دستیاب ہے</string>
+    <string name="update_body">آپ اس وقت %1$s پر ہیں۔ کیا %2$s ڈاؤن لوڈ اور انسٹال کریں؟ آپ کے گانے، لائبریریاں اور پسندیدہ بالکل ویسے ہی رہیں گے۔\n\nاینڈرائیڈ آپ سے ایک بار انسٹال کی تصدیق مانگے گا — ”انسٹال کریں“ دبائیں۔</string>
+    <string name="update_download_install">ڈاؤن لوڈ اور انسٹال کریں</string>
+    <string name="update_later">بعد میں</string>
+    <string name="update_downloading_title">تازہ کاری ڈاؤن لوڈ ہو رہی ہے…</string>
+    <string name="update_ready_title">انسٹال کرنے کے لیے تیار ہے</string>
+    <string name="update_ready_body">نیا ورژن ڈاؤن لوڈ ہو گیا ہے۔ ”انسٹال کریں“ دبائیں — اینڈرائیڈ آپ سے ایک بار تصدیق مانگے گا۔</string>
+    <string name="update_install">انسٹال کریں</string>
+    <string name="update_permission_title">اس ایپ سے انسٹال کرنے کی اجازت دیں</string>
+    <string name="update_permission_body">اینڈرائیڈ کو چاہیے کہ آپ اس ایپ کو تازہ کاریاں انسٹال کرنے کی اجازت دیں۔ ”ترتیبات کھولیں“ دبائیں، ”اس ذریعے سے اجازت دیں“ آن کریں، پھر واپس آئیں — انسٹالر خود بخود کھل جائے گا۔</string>
+    <string name="update_open_settings">ترتیبات کھولیں</string>
+    <string name="update_cancel">منسوخ کریں</string>
+    <string name="update_failed_title">تازہ کاری ناکام ہو گئی</string>
+    <string name="update_ok">ٹھیک ہے</string>
+
+    <string name="library_title">آپ کی موسیقی</string>
+    <string name="library_play_all">سب چلائیں (شفل)</string>
+    <string name="library_all">تمام گانے</string>
+    <string name="library_favourites">پسندیدہ</string>
+    <string name="library_empty">ابھی کوئی گانا نہیں۔\nڈاؤن لوڈ ٹیب پر یوٹیوب کا لنک چسپاں کریں، وہ یہاں نظر آئے گا۔</string>
+    <string name="library_empty_favourites">ابھی کوئی پسندیدہ گانا نہیں۔\nکسی گانے پر دل کے نشان کو دبا کر اسے یہاں شامل کریں۔</string>
+    <string name="library_delete_title">کیا یہ گانا حذف کریں؟</string>
+    <string name="library_delete_body">ڈاؤن لوڈ شدہ فائل اس فون سے ہٹا دی جائے گی۔</string>
+    <string name="library_delete_confirm">حذف کریں</string>
+    <string name="library_cancel">منسوخ کریں</string>
+    <string name="library_unknown_artist">نامعلوم گلوکار</string>
+
+    <string name="now_playing">اب چل رہا ہے</string>
+    <string name="now_playing_offline">آف لائن</string>
+    <string name="now_playing_up_next">اگلا گانا</string>
+    <string name="now_playing_shuffle">شفل</string>
+    <string name="now_playing_repeat_all">سب دہرائیں</string>
+    <string name="now_playing_no_song">ابھی کچھ نہیں چل رہا</string>
+    <string name="now_playing_no_song_hint">اپنی لائبریری کھولیں اور کسی گانے کو دبائیں — یا ”سب چلائیں“ دبائیں اور اسے چلنے دیں۔</string>
+
+    <string name="content_play">چلائیں</string>
+    <string name="content_pause">روک کر ٹھہرائیں</string>
+    <string name="content_next">اگلا</string>
+    <string name="content_previous">پچھلا</string>
+    <string name="content_favourite">پسندیدہ</string>
+    <string name="content_not_favourite">پسندیدہ نہیں</string>
+    <string name="content_delete">حذف کریں</string>
+    <string name="content_back">واپس</string>
+    <string name="content_thumbnail">گانے کی تصویر</string>
+    <string name="content_more_options">مزید اختیارات</string>
+
+    <string name="library_my_libraries">میری لائبریریاں</string>
+    <string name="library_new_library">نئی لائبریری</string>
+    <string name="library_new_library_title">نئی لائبریری</string>
+    <string name="library_name_hint">لائبریری کا نام</string>
+    <string name="library_create">بنائیں</string>
+    <string name="library_no_libraries">ابھی کوئی لائبریری نہیں۔\n”نئی لائبریری“ دبائیں اور اسے اپنا نام دیں، پھر اس میں گانے شامل کریں۔</string>
+    <string name="library_no_libraries_short">ابھی کوئی لائبریری نہیں — نیچے ایک بنائیں۔</string>
+    <string name="library_card_count">%1$d گانے</string>
+    <string name="library_card_play">یہ لائبریری چلائیں</string>
+    <string name="library_add_to_library">لائبریری میں شامل کریں…</string>
+    <string name="library_add_to_library_title">لائبریری میں شامل کریں</string>
+    <string name="library_new_library_name_hint">نئی لائبریری کا نام</string>
+    <string name="library_remove_from_library">اس لائبریری سے ہٹائیں</string>
+    <string name="library_rename">نام بدلیں</string>
+    <string name="library_rename_title">لائبریری کا نام بدلیں</string>
+    <string name="library_delete_library">لائبریری حذف کریں</string>
+    <string name="library_delete_library_title">کیا یہ لائبریری حذف کریں؟</string>
+    <string name="library_delete_library_body">”%1$s“ حذف کر دی جائے گی۔ اس کے گانے آپ کی لائبریری میں ڈاؤن لوڈ شدہ رہیں گے۔</string>
+    <string name="library_detail_count">%1$d گانے</string>
+    <string name="library_detail_play">لائبریری چلائیں (شفل)</string>
+    <string name="library_detail_add_songs">گانے شامل کریں</string>
+    <string name="library_detail_empty">اس لائبریری میں ابھی کوئی گانا نہیں۔\n”گانے شامل کریں“ دبائیں اور اپنے ڈاؤن لوڈ میں سے منتخب کریں۔</string>
+    <string name="library_add_selected">شامل کریں (%1$d)</string>
+    <string name="library_add_none_left">ہر ڈاؤن لوڈ شدہ گانا پہلے ہی اس لائبریری میں ہے۔</string>
+
+    <string name="search_title">گانے تلاش کریں</string>
+    <string name="search_hint">گانے کے نام سے تلاش کریں — پہلے سنیں، پھر جو پسند آئیں وہ ڈاؤن لوڈ کریں۔</string>
+    <string name="search_field_hint">گانے کا نام یا گلوکار</string>
+    <string name="search_button">تلاش کریں</string>
+    <string name="search_loading">یوٹیوب پر تلاش ہو رہی ہے…</string>
+    <string name="search_empty">اوپر گانے کا نام لکھیں اور ”تلاش کریں“ دبائیں۔\nنتائج یوٹیوب سے آتے ہیں — اکاؤنٹ کی ضرورت نہیں۔</string>
+    <string name="search_retry">دوبارہ کوشش کریں</string>
+    <string name="search_preview">جھلک سنیں</string>
+    <string name="search_download">یہ گانا ڈاؤن لوڈ کریں</string>
+    <string name="search_downloaded">پہلے ہی ڈاؤن لوڈ شدہ ہے</string>
+    <string name="search_downloading">ڈاؤن لوڈ ہو رہا ہے:</string>
+
+    <string name="preview_title">جھلک</string>
+    <string name="preview_streaming">جھلک — انٹرنیٹ استعمال ہوتا ہے</string>
+    <string name="preview_download_button">یہ گانا ڈاؤن لوڈ کریں</string>
+    <string name="preview_already_downloaded">یہ پہلے ہی آپ کی لائبریری میں ہے — آف لائن چلانے کے لیے وہاں کسی گانے کو دبائیں۔</string>
+
+    <string name="discover_title">دریافت</string>
+    <string name="discover_refresh">تجاویز تازہ کریں</string>
+    <string name="discover_how">تجاویز یوٹیوب کی تلاش سے آتی ہیں، ان گلوکاروں اور گانوں کی بنیاد پر جو آپ کے پاس پہلے سے ہیں۔ نہ سرور، نہ اکاؤنٹ — آپ کی موسیقی کے بارے میں کچھ بھی کبھی آپ کے فون سے باہر نہیں جاتا۔</string>
+    <string name="discover_error">اس وقت تجاویز لوڈ نہیں ہو سکیں۔\nاپنا کنکشن چیک کریں اور ”دوبارہ کوشش کریں“ دبائیں۔</string>
+    <string name="discover_hindi_urdu_only">صرف ہندی / اردو گانے</string>
+    <string name="discover_hindi_urdu_only_sub">یہ ”نئے اور مقبول“ پر لاگو ہوتا ہے</string>
+    <string name="discover_trending_sub">سب سے پسندیدہ گانے — 1M سے زیادہ ویوز</string>
+    <string name="discover_trending_sub_hindi_urdu">سب سے پسندیدہ ہندی / اردو گانے — 1M سے زیادہ ویوز</string>
+    <string name="discover_trending_empty_hindi_urdu">1M سے زیادہ ویوز والے ہندی / اردو گانے نہیں ملے۔ تمام مقبول گانے دیکھنے کے لیے فلٹر بند کر دیں۔</string>
+    <string name="discover_trending_empty">اس وقت 1M سے زیادہ ویوز والے مقبول گانے نہیں ہیں — دوبارہ کوشش کریں۔</string>
+    <string name="discover_show_all">تمام گانے دکھائیں</string>
+</resources>
