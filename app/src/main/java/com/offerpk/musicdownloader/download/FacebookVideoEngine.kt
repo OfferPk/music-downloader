@@ -87,6 +87,19 @@ class FacebookVideoEngine(
         }
     }
 
+    /**
+     * Delete one downloaded video's file and refresh the list. The
+     * file is deleted by its own path, whatever folder it sits in —
+     * the path is never rebuilt from [videoDir]. A file that is
+     * already gone counts as deleted; the refresh drops it from the
+     * list either way.
+     */
+    fun deleteVideo(video: DownloadedVideo): Boolean {
+        val deleted = deleteDownloadedFile(video.file)
+        refreshVideos()
+        return deleted
+    }
+
     fun reset() {
         _state.value = DownloadState.Idle
     }
@@ -231,3 +244,20 @@ class FacebookVideoEngine(
 /** "What to do during the haze-10154383743583686.mp4" -> "What to do during the haze". */
 private fun displayNameFor(file: File): String =
     file.nameWithoutExtension.replace(Regex("-\\d+$"), "")
+
+/** Delete [file] by its own path; already-gone counts as deleted. */
+private fun deleteDownloadedFile(file: File): Boolean =
+    !file.exists() || file.delete()
+
+/**
+ * Delete one downloaded video and refresh the list, for the Facebook
+ * tab. FacebookViewModel does not expose the engine's delete yet, so
+ * this bridge lives with the engine and uses only the ViewModel's
+ * public refresh — the file is removed by its own path, whatever
+ * folder it is in.
+ */
+fun FacebookViewModel.deleteVideo(video: DownloadedVideo): Boolean {
+    val deleted = deleteDownloadedFile(video.file)
+    refreshVideos()
+    return deleted
+}
