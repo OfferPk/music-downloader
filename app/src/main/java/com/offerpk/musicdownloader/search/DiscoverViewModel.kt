@@ -5,12 +5,15 @@ import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** One row of suggestions on the Discover tab. */
@@ -54,6 +57,9 @@ class DiscoverViewModel(
 
     private var loaded = false
 
+    /** The in-flight [refresh], so a new one can cancel the old. */
+    private var refreshJob: Job? = null
+
     fun loadIfNeeded() {
         if (!loaded) {
             loaded = true
@@ -69,67 +75,86 @@ class DiscoverViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        // A new refresh supersedes the old one: cancel it so its
+        // results can never land on top of the newer sections.
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _isRefreshing.value = true
-            val songs = repository.getAllSongsOnce()
-            val topArtists = songs.map { it.uploader }
-                .filter { it.isNotBlank() && it != UNKNOWN_ARTIST }
-                .groupingBy { it }.eachCount()
-                .entries.sortedByDescending { it.value }
-                .take(MAX_ARTIST_SECTIONS)
-                .map { it.key }
-            val topFavourites: List<Song> = songs.filter { it.isFavourite }
-                .sortedByDescending { it.dateAdded }
-                .take(MAX_LIKED_SECTIONS)
+            try {
+                val songs = repository.getAllSongsOnce()
+                // Never suggest a song the user already has — every
+                // downloaded song counts, not just the favourites.
+                val ownedVideoIds = songs.map { it.videoId }.toSet()
+                val topArtists = songs.map { it.uploader }
+                    .filter { it.isNotBlank() && it != UNKNOWN_ARTIST }
+                    .groupingBy { it }.eachCount()
+                    .entries.sortedByDescending { it.value }
+                    .take(MAX_ARTIST_SECTIONS)
+                    .map { it.key }
+                val topFavourites: List<Song> = songs.filter { it.isFavourite }
+                    .sortedByDescending { it.dateAdded }
+                    .take(MAX_LIKED_SECTIONS)
 
-            val shells = mutableListOf<DiscoverSection>()
-            topArtists.forEach { artist ->
-                shells.add(DiscoverSection(title = "More from $artist", loading = true))
-            }
-            topFavourites.forEach { song ->
+                val shells = mutableListOf<DiscoverSection>()
+                topArtists.forEach { artist ->
+                    shells.add(DiscoverSection(title = "More from $artist", loading = true))
+                }
+                topFavourites.forEach { song ->
+                    shells.add(
+                        DiscoverSection(
+                            title = "Because you liked ${song.title}",
+                            subtitle = song.uploader,
+                            loading = true,
+                        ),
+                    )
+                }
                 shells.add(
                     DiscoverSection(
-                        title = "Because you liked ${song.title}",
-                        subtitle = song.uploader,
+                        title = "New & trending",
                         loading = true,
+                        isTrending = true,
                     ),
                 )
-            }
-            shells.add(
-                DiscoverSection(
-                    title = "New & trending",
-                    loading = true,
-                    isTrending = true,
-                ),
-            )
-            _sections.value = shells
+                _sections.value = shells
 
-            // Fill every section in parallel; each one lands when ready.
-            shells.indices.map { index ->
-                async {
-                    val items = if (index == shells.size - 1) {
-                        loadTrending(topFavourites)
-                    } else {
-                        val query = when {
-                            index < topArtists.size -> "${topArtists[index]} songs"
-                            else -> {
-                                val song = topFavourites[index - topArtists.size]
-                                "${song.title} ${song.uploader}"
+                // Fill every section in parallel; each one lands when ready.
+                shells.indices.map { index ->
+                    async {
+                        val items = if (index == shells.size - 1) {
+                            loadTrending(ownedVideoIds)
+                        } else {
+                            val query = when {
+                                index < topArtists.size -> "${topArtists[index]} songs"
+                                else -> {
+                                    val song = topFavourites[index - topArtists.size]
+                                    "${song.title} ${song.uploader}"
+                                }
                             }
+                            val limit = SECTION_LIMIT
+                            engine.search(query, limit).getOrNull().orEmpty()
+                                .filter { item -> item.videoId !in ownedVideoIds }
                         }
-                        val limit = SECTION_LIMIT
-                        engine.search(query, limit).getOrNull().orEmpty()
-                            // Never suggest a song the user already has.
-                            .filter { item ->
-                                topFavourites.none { fav -> fav.videoId == item.videoId }
-                            }
+                        // Superseded by a newer refresh while searching:
+                        // drop these results instead of overwriting its
+                        // sections.
+                        if (!isActive) return@async
+                        _sections.value = _sections.value.mapIndexed { i, section ->
+                            if (i == index) section.copy(loading = false, items = items) else section
+                        }
                     }
-                    _sections.value = _sections.value.mapIndexed { i, section ->
-                        if (i == index) section.copy(loading = false, items = items) else section
-                    }
+                }.awaitAll()
+            } catch (e: CancellationException) {
+                // Superseded by a newer refresh (or the ViewModel is
+                // going away) — not an error.
+                throw e
+            } finally {
+                // Only the current refresh clears the spinner: a
+                // cancelled older one must not switch it off while
+                // its replacement is still running.
+                if (refreshJob === coroutineContext[Job]) {
+                    _isRefreshing.value = false
                 }
-            }.awaitAll()
-            _isRefreshing.value = false
+            }
         }
     }
 
@@ -141,7 +166,7 @@ class DiscoverViewModel(
      * sections are never filtered — they come from the user's own
      * library.
      */
-    private suspend fun loadTrending(owned: List<Song>): List<SearchResult> {
+    private suspend fun loadTrending(ownedVideoIds: Set<String>): List<SearchResult> {
         val hindiUrduOnly = _hindiUrduOnly.value
         val candidates = if (hindiUrduOnly) {
             coroutineScope {
@@ -157,9 +182,7 @@ class DiscoverViewModel(
             engine.search(TRENDING_QUERY, TRENDING_FETCH).getOrNull().orEmpty()
         }
         // Never suggest a song the user already has.
-        val notOwned = candidates.filter { item ->
-            owned.none { fav -> fav.videoId == item.videoId }
-        }
+        val notOwned = candidates.filter { item -> item.videoId !in ownedVideoIds }
         return filterTrendingResults(notOwned, hindiUrduOnly)
     }
 
