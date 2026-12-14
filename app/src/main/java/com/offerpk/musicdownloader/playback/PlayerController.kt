@@ -241,6 +241,16 @@ class PlayerController(
             if (enabled) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
     }
 
+    /** Set the player's repeat mode directly (off / all / one). */
+    fun setRepeatMode(mode: Int) {
+        controller?.repeatMode = mode
+    }
+
+    /** Turn the player's own shuffle order on or off. */
+    fun setShuffleEnabled(enabled: Boolean) {
+        controller?.shuffleModeEnabled = enabled
+    }
+
     /**
      * A song was deleted from the library: take it out of the queue
      * so it does not stay stuck in the mini-player. If it is the one
