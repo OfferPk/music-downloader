@@ -72,6 +72,7 @@ fun extractYouTubeUrl(text: String): String? {
             ?: SHORT_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: SHORTS_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: EMBED_ID.find(raw)?.groupValues?.getOrNull(1)
+            ?: LIVE_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: continue
         return "https://www.youtube.com/watch?v=$id"
     }
