@@ -111,6 +111,13 @@ fun DownloadScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
+        Text(
+            text = "A playlist link downloads all its songs one by one — " +
+                "songs already in your library are skipped.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -171,7 +178,14 @@ fun DownloadScreen(
             )
             is DownloadState.FetchingInfo -> StatusCard(
                 icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
-                text = stringResource(R.string.download_fetching),
+                // A playlist link first fetches the song list; the
+                // count then shows in the Downloading card's title
+                // ("Playlist 3/20: …") with the same Cancel button.
+                text = if (s.url.contains("list=")) {
+                    "Getting playlist songs…"
+                } else {
+                    stringResource(R.string.download_fetching)
+                },
             )
             is DownloadState.Downloading -> {
                 // Same Card shell as every other status — before this the

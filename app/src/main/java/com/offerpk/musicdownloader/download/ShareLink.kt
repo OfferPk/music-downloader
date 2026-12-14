@@ -6,6 +6,9 @@ private val SHORT_ID = Regex("youtu\\.be/([A-Za-z0-9_-]{11})")
 private val SHORTS_ID = Regex("youtube\\.com/shorts/([A-Za-z0-9_-]{11})")
 private val EMBED_ID = Regex("youtube\\.com/embed/([A-Za-z0-9_-]{11})")
 private val LIVE_ID = Regex("youtube\\.com/live/([A-Za-z0-9_-]{11})")
+private val PLAYLIST_ID = Regex("[?&]list=([A-Za-z0-9_-]+)")
+private val PLAYLIST_ID_NO_SCHEME =
+    Regex("youtube\\.com/[^\\s]*?[?&]list=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
 
 private val FB_WATCH_ID =
     Regex("(?:[a-z]+\\.)?facebook\\.com/watch/?\\?[^\\s]*?v=(\\d+)")
@@ -73,11 +76,42 @@ fun extractYouTubeUrl(text: String): String? {
             ?: SHORTS_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: EMBED_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: LIVE_ID.find(raw)?.groupValues?.getOrNull(1)
-            ?: continue
-        return "https://www.youtube.com/watch?v=$id"
+        if (id != null) return "https://www.youtube.com/watch?v=$id"
+        // A pure playlist link (no video id in it) — sharing a
+        // playlist means the whole playlist. A watch link that also
+        // carries list= stays a single song here: sharing a song from
+        // inside a playlist is about that song. Pasting the same link
+        // into the Download field and pressing Download does treat
+        // list= as a playlist (see DownloadEngine).
+        val playlistId = playlistIdIn(raw)
+        if (playlistId != null) {
+            return "https://www.youtube.com/playlist?list=$playlistId"
+        }
     }
     return null
 }
+
+/**
+ * The playlist id in a YouTube link's `list=` parameter — playlist,
+ * watch and youtu.be forms, with or without the https:// scheme (a
+ * hand-pasted link often has none) — or null when there is none.
+ * Watch Later (WL) and Liked videos (LL) are not playlists yt-dlp can
+ * read without a sign-in, so they do not count.
+ */
+fun extractYouTubePlaylistId(text: String): String? {
+    for (token in URL_TOKEN.findAll(text)) {
+        val raw = token.value.trimEnd('.', ',', ')', ']', '!')
+        val lower = raw.lowercase()
+        if (!lower.contains("youtube.com") && !lower.contains("youtu.be")) continue
+        playlistIdIn(raw)?.let { return it }
+    }
+    val noScheme = PLAYLIST_ID_NO_SCHEME.find(text)?.groupValues?.getOrNull(1)
+    return noScheme?.takeUnless { it == "WL" || it == "LL" }
+}
+
+private fun playlistIdIn(url: String): String? =
+    PLAYLIST_ID.find(url)?.groupValues?.getOrNull(1)
+        ?.takeUnless { it == "WL" || it == "LL" }
 
 /**
  * The video id in a YouTube URL — watch, youtu.be, shorts, embed and
