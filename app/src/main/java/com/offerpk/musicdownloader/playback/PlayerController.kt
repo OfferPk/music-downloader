@@ -8,6 +8,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -49,6 +51,12 @@ class PlayerController(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controller: MediaController? = null
+
+    /** The in-flight [connect] attempt, if any — the connect guard. */
+    private var connectJob: Job? = null
+
+    /** The position polling loop, so [disconnect] can stop it. */
+    private var pollingJob: Job? = null
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
@@ -108,29 +116,70 @@ class PlayerController(
 
     fun connect() {
         startDeleteWatcher()
-        if (controller != null || _isConnected.value) return
-        scope.launch {
+        // Guard against a second connect while one is already in
+        // flight: controller/_isConnected only flip after buildAsync
+        // completes, so checking those alone let two connect() calls
+        // build two controllers and start two polling loops.
+        if (controller != null || connectJob?.isActive == true) return
+        connectJob = scope.launch {
+            var built: MediaController? = null
+            var handedOff = false
             try {
                 val token = SessionToken(
                     context,
                     ComponentName(context, PlaybackService::class.java),
                 )
                 val future = MediaController.Builder(context, token).buildAsync()
-                val built = withContext(Dispatchers.IO) { future.get() }
-                controller = built
-                built.addListener(ControllerListener())
+                // Assign inside the IO block: if disconnect() cancels
+                // us while future.get() blocks, withContext throws
+                // instead of returning the controller, and a plain
+                // `val built = withContext(...)` would leak it
+                // unreleased.
+                withContext(Dispatchers.IO) { built = future.get() }
+                val newController = built ?: return@launch
+                if (!isActive) {
+                    // disconnect() ran while connecting — do not
+                    // resurrect the connection behind its back.
+                    newController.release()
+                    return@launch
+                }
+                controller = newController
+                handedOff = true
+                newController.addListener(ControllerListener())
                 _isConnected.value = true
                 refreshFromController()
                 startPositionPolling()
+            } catch (e: CancellationException) {
+                // disconnect() during connect: release whatever was
+                // built but never handed off (a handed-off controller
+                // is released by disconnect() itself) and stay down.
+                if (!handedOff) built?.release()
+                throw e
             } catch (_: Exception) {
                 // The service could not start (e.g. first launch race) —
                 // the next connect attempt retries. Nothing to show the user.
+                built?.let {
+                    if (controller === it) controller = null
+                    it.release()
+                }
                 _isConnected.value = false
+            } finally {
+                // Only clear our own job: after a disconnect/reconnect
+                // this slot may already hold the newer attempt.
+                if (connectJob === coroutineContext[Job]) connectJob = null
             }
         }
     }
 
     fun disconnect() {
+        // Cancel first: a connect still in flight must not complete
+        // after this, and the polling loop must not outlive the
+        // connection (it used to spin forever on a null controller,
+        // and every reconnect added another loop).
+        connectJob?.cancel()
+        connectJob = null
+        pollingJob?.cancel()
+        pollingJob = null
         deleteWatcherJob?.cancel()
         deleteWatcherJob = null
         controller?.release()
@@ -373,10 +422,16 @@ class PlayerController(
     }
 
     private fun startPositionPolling() {
-        scope.launch {
-            while (true) {
+        // One loop only: a reconnect must not stack a second loop on
+        // top of a still-running one.
+        if (pollingJob?.isActive == true) return
+        pollingJob = scope.launch {
+            while (isActive) {
                 delay(POSITION_POLL_MS)
-                val c = controller ?: continue
+                // No controller means disconnected — stop instead of
+                // spinning forever. disconnect() also cancels this
+                // job; this is the safety net for any other path.
+                val c = controller ?: break
                 if (c.isPlaying) {
                     _positionMs.value = c.currentPosition.coerceAtLeast(0L)
                     _durationMs.value = c.duration.coerceAtLeast(0L)
