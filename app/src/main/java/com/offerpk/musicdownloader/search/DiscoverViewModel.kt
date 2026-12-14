@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** One row of suggestions on the Discover tab. */
 data class DiscoverSection(
@@ -59,6 +61,29 @@ class DiscoverViewModel(
 
     /** The in-flight [refresh], so a new one can cancel the old. */
     private var refreshJob: Job? = null
+
+    /** One cached search: when it ran, and the raw results it got. */
+    private data class CachedSearch(val fetchedAtMs: Long, val items: List<SearchResult>)
+
+    /**
+     * In-memory cache of raw search results, keyed by query + limit,
+     * kept for [CACHE_TTL_MS]. A refresh inside that window reuses
+     * these instead of re-running every yt-dlp search; the owned-song
+     * and trending filters still run on top, so library or filter
+     * changes apply immediately even on cached results. Only
+     * successful searches are cached — a failed section is retried on
+     * the next refresh while the sections that worked stay cached.
+     * Guarded by [cacheLock]: sections fill in parallel.
+     */
+    private val searchCache = mutableMapOf<Pair<String, Int>, CachedSearch>()
+    private val cacheLock = Any()
+
+    /**
+     * Caps how many yt-dlp searches run at once. A full Discover
+     * refresh needs up to 7 (3 artists + 2 liked + 2 trending);
+     * running them all together spawns 7 processes on the phone.
+     */
+    private val searchSemaphore = Semaphore(MAX_CONCURRENT_SEARCHES)
 
     fun loadIfNeeded() {
         if (!loaded) {
@@ -131,7 +156,7 @@ class DiscoverViewModel(
                                 }
                             }
                             val limit = SECTION_LIMIT
-                            engine.search(query, limit).getOrNull().orEmpty()
+                            searchCached(query, limit)
                                 .filter { item -> item.videoId !in ownedVideoIds }
                         }
                         // Superseded by a newer refresh while searching:
@@ -159,6 +184,42 @@ class DiscoverViewModel(
     }
 
     /**
+     * Search through the cache and the concurrency cap. A fresh
+     * cached result returns at once without touching the semaphore;
+     * otherwise the search waits for a free slot, re-checks the cache
+     * (a twin query may have filled it while waiting), and caches
+     * only on success — failures stay uncached so the next refresh
+     * retries just the sections that failed.
+     */
+    private suspend fun searchCached(query: String, limit: Int): List<SearchResult> {
+        val key = query to limit
+        freshCached(key)?.let { return it }
+        return searchSemaphore.withPermit {
+            freshCached(key)?.let { return@withPermit it }
+            val result = engine.search(query, limit)
+            result.getOrNull()?.let { items ->
+                synchronized(cacheLock) {
+                    searchCache[key] = CachedSearch(System.currentTimeMillis(), items)
+                }
+            }
+            result.getOrNull().orEmpty()
+        }
+    }
+
+    /** Cached items for [key] if still inside the TTL, else null
+     *  (dropping the stale entry so it cannot be served later). */
+    private fun freshCached(key: Pair<String, Int>): List<SearchResult>? =
+        synchronized(cacheLock) {
+            val cached = searchCache[key] ?: return null
+            if (System.currentTimeMillis() - cached.fetchedAtMs < CACHE_TTL_MS) {
+                cached.items
+            } else {
+                searchCache.remove(key)
+                null
+            }
+        }
+
+    /**
      * Trending candidates: fetch more than we show, then keep only
      * songs over 1M views (see [filterTrendingResults]). Filter ON
      * searches Hindi + Pakistani songs in parallel and merges them;
@@ -171,15 +232,15 @@ class DiscoverViewModel(
         val candidates = if (hindiUrduOnly) {
             coroutineScope {
                 val hindi = async {
-                    engine.search(TRENDING_HINDI_QUERY, TRENDING_FETCH).getOrNull().orEmpty()
+                    searchCached(TRENDING_HINDI_QUERY, TRENDING_FETCH)
                 }
                 val pakistani = async {
-                    engine.search(TRENDING_PAKISTANI_QUERY, TRENDING_FETCH).getOrNull().orEmpty()
+                    searchCached(TRENDING_PAKISTANI_QUERY, TRENDING_FETCH)
                 }
                 (hindi.await() + pakistani.await()).distinctBy { it.videoId }
             }
         } else {
-            engine.search(TRENDING_QUERY, TRENDING_FETCH).getOrNull().orEmpty()
+            searchCached(TRENDING_QUERY, TRENDING_FETCH)
         }
         // Never suggest a song the user already has.
         val notOwned = candidates.filter { item -> item.videoId !in ownedVideoIds }
@@ -196,6 +257,10 @@ class DiscoverViewModel(
         private const val TRENDING_HINDI_QUERY = "trending hindi songs"
         private const val TRENDING_PAKISTANI_QUERY = "pakistani songs"
         private const val UNKNOWN_ARTIST = "Unknown artist"
+        /** How long a search result is reused before re-searching. */
+        private const val CACHE_TTL_MS = 3L * 60 * 60 * 1000
+        /** At most this many yt-dlp searches run at the same time. */
+        private const val MAX_CONCURRENT_SEARCHES = 3
 
         /** A song only counts as loved when it passed a million views. */
         internal const val TRENDING_MIN_VIEWS = 1_000_000L
