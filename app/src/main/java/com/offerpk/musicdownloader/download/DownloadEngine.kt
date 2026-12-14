@@ -229,9 +229,15 @@ class DownloadEngine(
             )
             return
         }
-        val thumb = listOf("$videoId.jpg", "$videoId.webp")
-            .map { File(musicDir, it) }
-            .firstOrNull { it.exists() }
+        // Newest thumbnail wins (jpg breaks ties): on a re-download the
+        // old .webp can still be sitting next to the fresh .jpg.
+        val thumb = THUMBNAIL_EXTENSIONS
+            .map { File(musicDir, "$videoId.$it") }
+            .filter { it.exists() }
+            .maxWithOrNull(
+                compareBy<File> { it.lastModified() }
+                    .thenBy { it.extension.lowercase() == "jpg" },
+            )
         val existing = repository.getSongByVideoId(videoId)
         val song = Song(
             id = existing?.id ?: 0,
@@ -243,20 +249,55 @@ class DownloadEngine(
             thumbnailPath = thumb?.absolutePath,
             isFavourite = existing?.isFavourite ?: false,
             dateAdded = existing?.dateAdded ?: System.currentTimeMillis(),
+            // Re-download must not lose the resume point.
+            lastPositionMs = existing?.lastPositionMs ?: 0L,
         )
         repository.addSong(song)
+        // Only now — new file found and the row points at it — remove
+        // leftovers from a previous download in another format. A
+        // failed download never reaches here, so the old file stays.
+        deleteStaleFiles(videoId, keepAudio = audioFile, keepThumb = thumb)
         _state.value = DownloadState.Done(song.title)
     }
 
     private fun findAudioFile(videoId: String, format: String): File? {
-        val exact = File(musicDir, "$videoId.$format")
-        if (exact.exists()) return exact
-        // yt-dlp may keep a different container (e.g. m4a instead of mp4).
+        // Newest match wins, exact format breaks ties. On a format
+        // change (mp3 -> m4a) the old file is still in the folder
+        // until cleanup, so "first match" could hand back the old
+        // file — and cleanup would then delete the new one. yt-dlp
+        // may also keep a different container than requested, hence
+        // the wider extension set.
         return musicDir.listFiles()
-            ?.firstOrNull {
-                it.name.startsWith("$videoId.") &&
-                    it.extension.lowercase() in setOf("mp3", "m4a", "aac", "opus", "ogg")
+            ?.filter {
+                it.nameWithoutExtension == videoId &&
+                    it.extension.lowercase() in AUDIO_EXTENSIONS
             }
+            ?.maxWithOrNull(
+                compareBy<File> { it.lastModified() }
+                    .thenBy { it.extension.equals(format, ignoreCase = true) },
+            )
+    }
+
+    /**
+     * Deletes this song's audio/thumbnail files in other formats
+     * (e.g. the old .mp3 and .webp after an .m4a re-download).
+     * [keepAudio] and [keepThumb] — the files just downloaded and
+     * now referenced by the library row — are never deleted.
+     * Best effort: a file that cannot be deleted is just a leftover.
+     */
+    private fun deleteStaleFiles(videoId: String, keepAudio: File, keepThumb: File?) {
+        val keepNames = setOfNotNull(keepAudio.name, keepThumb?.name)
+        musicDir.listFiles()?.forEach { file ->
+            if (file.name in keepNames || file.nameWithoutExtension != videoId) {
+                return@forEach
+            }
+            val extension = file.extension.lowercase()
+            val staleAudio = extension in AUDIO_EXTENSIONS
+            // Only prune thumbnails when a fresh one is in hand; if
+            // none was saved, whatever is there stays untouched.
+            val staleThumb = keepThumb != null && extension in THUMBNAIL_EXTENSIONS
+            if (staleAudio || staleThumb) file.delete()
+        }
     }
 
     /** YouTube changes its player often — check for a newer yt-dlp once a day. */
@@ -313,5 +354,11 @@ class DownloadEngine(
     companion object {
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
+
+        /** Containers yt-dlp may leave for a song's audio file. */
+        private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "opus", "ogg")
+
+        /** Thumbnail files yt-dlp may leave (converted jpg, or raw webp). */
+        private val THUMBNAIL_EXTENSIONS = listOf("jpg", "webp")
     }
 }
