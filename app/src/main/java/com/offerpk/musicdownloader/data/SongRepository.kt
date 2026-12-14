@@ -1,9 +1,23 @@
 package com.offerpk.musicdownloader.data
 
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
 
 class SongRepository(private val dao: SongDao) {
+    /**
+     * Ids of songs deleted from the library. The player listens to this
+     * so a deleted song also leaves the queue / mini-player instead of
+     * staying stuck there. Buffered so a delete is never lost just
+     * because the player was busy for a moment.
+     */
+    private val _deletedSongIds = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+    val deletedSongIds: SharedFlow<Long> = _deletedSongIds.asSharedFlow()
+
     fun getAllSongs(): Flow<List<Song>> = dao.getAllSongs()
     fun getFavouriteSongs(): Flow<List<Song>> = dao.getFavouriteSongs()
     suspend fun getAllSongsOnce(): List<Song> = dao.getAllSongsOnce()
@@ -20,12 +34,36 @@ class SongRepository(private val dao: SongDao) {
         dao.savePosition(songId, positionMs)
     }
 
+    /** True when the song's audio file is really on the phone. */
+    fun audioFileExists(song: Song): Boolean =
+        File(song.filePath).let { it.isFile && it.length() > 0L }
+
+    /**
+     * Ids of songs whose audio file is gone (deleted outside the app,
+     * storage cleared, ...). This only reports them — the rows are
+     * left alone, because the file might only be temporarily
+     * unavailable and silently deleting the user's library entries
+     * (favourites, libraries, resume points) would lose data. The UI
+     * marks these songs; removing one stays the user's own choice
+     * through the normal delete.
+     */
+    suspend fun findMissingFileSongIds(songs: List<Song>): Set<Long> =
+        withContext(Dispatchers.IO) {
+            songs.filterNot { audioFileExists(it) }.map { it.id }.toSet()
+        }
+
     /** Deletes the record and the audio + thumbnail files from the phone. */
     suspend fun deleteSong(song: Song) {
+        // Tell the player first, so it drops the song from the queue
+        // (and moves on if it was playing) before the file disappears.
+        // tryEmit never blocks the delete on the player.
+        _deletedSongIds.tryEmit(song.id)
         dao.delete(song)
-        File(song.filePath).takeIf { it.exists() }?.delete()
-        song.thumbnailPath?.let { path ->
-            File(path).takeIf { it.exists() }?.delete()
+        withContext(Dispatchers.IO) {
+            File(song.filePath).takeIf { it.exists() }?.delete()
+            song.thumbnailPath?.let { path ->
+                File(path).takeIf { it.exists() }?.delete()
+            }
         }
     }
 }

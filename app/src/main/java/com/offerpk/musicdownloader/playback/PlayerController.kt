@@ -10,6 +10,7 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,7 +90,24 @@ class PlayerController(
     val playerError: StateFlow<androidx.media3.common.PlaybackException?> =
         _playerError.asStateFlow()
 
+    /** Watches library deletes so the queue never keeps a deleted song. */
+    private var deleteWatcherJob: Job? = null
+
+    init {
+        startDeleteWatcher()
+    }
+
+    private fun startDeleteWatcher() {
+        if (deleteWatcherJob?.isActive == true) return
+        deleteWatcherJob = scope.launch {
+            repository.deletedSongIds.collect { songId ->
+                removeSongFromQueue(songId)
+            }
+        }
+    }
+
     fun connect() {
+        startDeleteWatcher()
         if (controller != null || _isConnected.value) return
         scope.launch {
             try {
@@ -113,6 +131,8 @@ class PlayerController(
     }
 
     fun disconnect() {
+        deleteWatcherJob?.cancel()
+        deleteWatcherJob = null
         controller?.release()
         controller = null
         _isConnected.value = false
@@ -120,14 +140,34 @@ class PlayerController(
 
     fun playQueue(songs: List<Song>, startIndex: Int = 0, startPositionMs: Long = 0L) {
         val c = controller ?: return
-        if (songs.isEmpty()) return
+        // Songs whose file was deleted outside the app can never
+        // play — keep them out of the queue so playback does not get
+        // stuck on one. Their library rows stay (marked in the UI).
+        val playable = songs.filter { repository.audioFileExists(it) }
+        if (playable.isEmpty()) return
+        val startSong = songs.getOrNull(startIndex)
+        val newStartIndex = startSong
+            ?.let { song -> playable.indexOfFirst { it.id == song.id } }
+            ?.takeIf { it >= 0 } ?: 0
+        // The resume position only belongs to the requested start
+        // song; if that song is missing, start the next one cleanly.
+        val newStartPositionMs =
+            if (playable.getOrNull(newStartIndex)?.id == startSong?.id) {
+                startPositionMs
+            } else {
+                0L
+            }
         _preview.value = null
         _podcast.value = null
         _playerError.value = null
-        _queue.value = songs
-        _currentIndex.value = startIndex
-        _currentSong.value = songs.getOrNull(startIndex)
-        c.setMediaItems(songs.map { it.toMediaItem() }, startIndex, startPositionMs)
+        _queue.value = playable
+        _currentIndex.value = newStartIndex
+        _currentSong.value = playable.getOrNull(newStartIndex)
+        c.setMediaItems(
+            playable.map { it.toMediaItem() },
+            newStartIndex,
+            newStartPositionMs,
+        )
         c.prepare()
         c.play()
     }
@@ -201,6 +241,127 @@ class PlayerController(
             if (enabled) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
     }
 
+    /**
+     * A song was deleted from the library: take it out of the queue
+     * so it does not stay stuck in the mini-player. If it is the one
+     * playing, move to the next song (wrapping to the first when
+     * repeat-all is on); if there is no next song, stop cleanly
+     * instead of leaving a dead song on screen. A preview / podcast
+     * or an unrelated queue is never disturbed.
+     */
+    private fun removeSongFromQueue(songId: Long) {
+        val c = controller
+        val playlistIndices = c?.let { ctrl ->
+            (0 until ctrl.mediaItemCount).filter { index ->
+                ctrl.getMediaItemAt(index).mediaId == songId.toString()
+            }
+        }.orEmpty()
+        val inQueue = _queue.value.any { it.id == songId }
+        if (!inQueue && playlistIndices.isEmpty()) return
+
+        if (c == null || playlistIndices.isEmpty()) {
+            // Not connected, or the service queue does not hold this
+            // song (e.g. a preview is playing): only fix the UI
+            // state. Anything stale in the service queue is pruned
+            // on the next connect (see refreshFromController).
+            val remaining = _queue.value.filterNot { it.id == songId }
+            _queue.value = remaining
+            if (_currentSong.value?.id == songId) {
+                val next = remaining.getOrNull(_currentIndex.value)
+                    ?: remaining.lastOrNull()
+                _currentSong.value = next
+                _currentIndex.value =
+                    next?.let { remaining.indexOf(it) } ?: 0
+                _positionMs.value = 0L
+                if (next == null) clearQueueState()
+            } else {
+                _currentSong.value?.let { current ->
+                    _currentIndex.value =
+                        remaining.indexOfFirst { it.id == current.id }
+                            .takeIf { it >= 0 } ?: _currentIndex.value
+                }
+            }
+            return
+        }
+
+        val wasCurrent = c.currentMediaItemIndex in playlistIndices
+        val wasLast = wasCurrent &&
+            c.currentMediaItemIndex == c.mediaItemCount - 1
+        val wasPlaying = c.playWhenReady
+        // Set when this removal is recovering from a player error
+        // (e.g. the file vanished mid-queue): the player then needs
+        // a fresh prepare() before the next song can play.
+        val hadError = c.playerError != null
+        val stopAtEnd = wasLast && c.repeatMode != Player.REPEAT_MODE_ALL
+        when {
+            // The deleted song is the whole queue: stop and clear,
+            // so the mini-player disappears with it.
+            playlistIndices.size == c.mediaItemCount -> {
+                c.stop()
+                c.clearMediaItems()
+                clearQueueState()
+                return
+            }
+            // Playing the last song with repeat-all: wrap to the
+            // first song, then remove the deleted one behind it.
+            wasLast && c.repeatMode == Player.REPEAT_MODE_ALL -> {
+                c.seekTo(0, 0L)
+                playlistIndices.sortedDescending()
+                    .forEach { c.removeMediaItem(it) }
+                if (wasPlaying) c.play()
+            }
+            // Playing the last song, no next song: remove it and
+            // land paused at the start of the previous song rather
+            // than replaying it or leaving the deleted one showing.
+            wasLast -> {
+                playlistIndices.sortedDescending()
+                    .forEach { c.removeMediaItem(it) }
+                c.pause()
+                c.seekTo(c.currentMediaItemIndex, 0L)
+                _isPlaying.value = false
+            }
+            // Any other position: removing the current item makes
+            // the player advance to the next song by itself, keeping
+            // its play/pause state; removing another item just
+            // shifts the queue.
+            else -> {
+                playlistIndices.sortedDescending()
+                    .forEach { c.removeMediaItem(it) }
+            }
+        }
+        if (hadError && c.mediaItemCount > 0) {
+            c.prepare()
+            if (wasPlaying && !stopAtEnd) c.play()
+        }
+
+        val remaining = _queue.value.filterNot { it.id == songId }
+        if (remaining.isEmpty()) {
+            // The UI queue was not built yet (e.g. Bluetooth started
+            // playback) — rebuild it from the service queue.
+            if (c.mediaItemCount == 0) clearQueueState()
+            else refreshFromController()
+            return
+        }
+        _queue.value = remaining
+        _currentIndex.value =
+            c.currentMediaItemIndex.coerceIn(0, remaining.lastIndex)
+        _currentSong.value = remaining.getOrNull(_currentIndex.value)
+        if (wasCurrent) {
+            _positionMs.value = 0L
+            _durationMs.value = c.duration.coerceAtLeast(0L)
+        }
+    }
+
+    /** No queue, no current song — the mini-player hides itself. */
+    private fun clearQueueState() {
+        _queue.value = emptyList()
+        _currentSong.value = null
+        _currentIndex.value = 0
+        _isPlaying.value = false
+        _positionMs.value = 0L
+        _durationMs.value = 0L
+    }
+
     private fun startPositionPolling() {
         scope.launch {
             while (true) {
@@ -221,14 +382,45 @@ class PlayerController(
         _positionMs.value = c.currentPosition.coerceAtLeast(0L)
         _durationMs.value = c.duration.coerceAtLeast(0L)
         _currentIndex.value = c.currentMediaItemIndex.coerceAtLeast(0)
+        if (c.mediaItemCount == 0) {
+            _preview.value = null
+            _podcast.value = null
+            clearQueueState()
+            return
+        }
+        val mediaIds = (0 until c.mediaItemCount)
+            .map { c.getMediaItemAt(it).mediaId }
+        // A preview / podcast has a non-numeric id and no queue —
+        // leave its state alone.
+        if (mediaIds.none { it.toLongOrNull() != null }) return
         scope.launch {
-            val songs = (0 until c.mediaItemCount).mapNotNull { index ->
-                c.getMediaItemAt(index).mediaId.toLongOrNull()
-                    ?.let { repository.getSongById(it) }
+            val songsById = mediaIds.mapNotNull { it.toLongOrNull() }
+                .distinct()
+                .mapNotNull { id ->
+                    repository.getSongById(id)?.let { id to it }
+                }
+                .toMap()
+            // Songs deleted from the library while this controller
+            // was not connected are still in the service queue —
+            // prune them the same way as a live delete.
+            mediaIds.mapNotNull { it.toLongOrNull() }
+                .filter { it !in songsById }
+                .distinct()
+                .forEach { removeSongFromQueue(it) }
+            val ctrl = controller ?: return@launch
+            if (ctrl.mediaItemCount == 0) {
+                clearQueueState()
+                return@launch
+            }
+            val songs = (0 until ctrl.mediaItemCount).mapNotNull { index ->
+                ctrl.getMediaItemAt(index).mediaId.toLongOrNull()
+                    ?.let { songsById[it] }
             }
             if (songs.isNotEmpty()) {
                 _queue.value = songs
-                _currentSong.value = songs.getOrNull(c.currentMediaItemIndex)
+                _currentIndex.value = ctrl.currentMediaItemIndex
+                    .coerceIn(0, songs.lastIndex)
+                _currentSong.value = songs.getOrNull(_currentIndex.value)
             }
         }
     }
@@ -245,14 +437,30 @@ class PlayerController(
             _durationMs.value = c.duration.coerceAtLeast(0L)
             if (mediaItem == null) {
                 // The playlist was emptied (e.g. Stop from the
-                // notification) — no stream is playing any more.
-                _podcast.value = null
-                _preview.value = null
+                // notification) — no stream is playing any more,
+                // and no song should stay stuck in the mini-player.
+                // Guard on the playlist really being empty, in case
+                // a new queue was set before this callback arrived.
+                if (c.mediaItemCount == 0) {
+                    _podcast.value = null
+                    _preview.value = null
+                    clearQueueState()
+                }
+                return
             }
-            val id = mediaItem?.mediaId?.toLongOrNull()
-            if (id != null) {
-                scope.launch {
-                    _currentSong.value = repository.getSongById(id)
+            val id = mediaItem.mediaId.toLongOrNull() ?: return
+            scope.launch {
+                val song = repository.getSongById(id)
+                // Playback may have moved on while the lookup ran.
+                if (controller?.currentMediaItem?.mediaId != id.toString()) {
+                    return@launch
+                }
+                if (song == null) {
+                    // Deleted from the library but still in the
+                    // service queue — drop it and move on.
+                    removeSongFromQueue(id)
+                } else {
+                    _currentSong.value = song
                 }
             }
         }
@@ -265,7 +473,18 @@ class PlayerController(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            _playerError.value = error
+            val song = _currentSong.value
+            if (song != null && !repository.audioFileExists(song)) {
+                // The file was deleted outside the app while this
+                // song sat in the queue — drop it and move on
+                // instead of leaving the player stuck on it. (A
+                // preview / podcast has no current song, so its
+                // error handling below is untouched.)
+                _playerError.value = null
+                removeSongFromQueue(song.id)
+            } else {
+                _playerError.value = error
+            }
         }
     }
 
