@@ -420,16 +420,32 @@ private fun MainScreen(
 
     // Auto-resume once per launch: reopen the app and pick up where the
     // music left off (also covers opening the app while already connected
-    // to the car — e.g. the app was force-stopped earlier).
+    // to the car — e.g. the app was force-stopped earlier). Only when the
+    // player is truly idle, though: if something is already playing, or a
+    // queue / preview / podcast is already loaded (paused counts — the
+    // service outlives the activity), resuming would restart that queue
+    // from the saved point and throw away what the user is hearing.
+    // durationMs is part of the check because the controller refresh sets
+    // it synchronously on connect, while the queue/current-song flows are
+    // rebuilt from the database a moment later — a paused queue can still
+    // look empty here, but its duration is already known.
     var resumedOnce by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(isConnected, songs) {
         if (!isConnected || resumedOnce || songs.isEmpty()) return@LaunchedEffect
+        // One decision per launch, whatever it is: later song-list changes
+        // (a download finishing, a settings toggle mid-session) must not
+        // start the music on their own.
+        resumedOnce = true
+        if (isPlaying || currentSong != null || queue.isNotEmpty() ||
+            preview != null || podcast != null || durationMs > 0L
+        ) {
+            return@LaunchedEffect
+        }
         val lastId = app.settings.lastSongId
         if (lastId == -1L) return@LaunchedEffect
         val resume = app.settings.autoResume ||
             (app.settings.bluetoothAutoplay && isCarConnected(app))
         if (!resume) return@LaunchedEffect
-        resumedOnce = true
         playerViewModel.resumeLast(songs, lastId, app.settings.lastPositionMs)
     }
 
