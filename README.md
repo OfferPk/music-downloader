@@ -295,7 +295,18 @@ A proper release key (kept private) is a separate later step.
    library — "More from" your top artists, "Because you liked" a
    favourite song, and what's new & trending. Every suggestion is a
    plain YouTube search; tap to preview, download to keep.
-5. **Now Playing** — big controls for the car, seek bar, and the queue
+5. **Facebook tab** — paste a public Facebook video or Reel link and
+   it downloads as an mp4 to the Movies folder; tap it in the list to
+   play it. Private videos need a login, so they show a plain message
+   instead. Sharing a video from the Facebook app to Music Downloader
+   starts the download by itself.
+6. **TikTok tab** — paste a TikTok link and only the song in it
+   downloads, as an MP3; the video itself is not downloaded. Sharing
+   from the TikTok app works the same way.
+7. **Podcast tab** — paste a YouTube link and its audio streams in the
+   background (screen off, across tabs) without downloading anything.
+   Nothing is saved and there is no offline play for podcasts.
+8. **Now Playing** — big controls for the car, seek bar, and the queue
    coming next. A small **Offline** chip reminds you the file is on the
    phone.
 
@@ -318,8 +329,8 @@ songs or files: the music stays in your gallery.
 - **Auto-play on car Bluetooth** — get in the car, the phone connects,
   the music starts by itself (last song, favourites first). A setting
   turns this off.
-- **Auto-resume** — reopen the app and it picks up from the last song and
-  position.
+- **Auto-resume** — optionally, reopening the app picks up from the
+  last song and position (Settings toggle, off by default).
 - **Background playback** — the music keeps playing with the screen off,
   in the background, and over car Bluetooth (Media3 ExoPlayer +
   MediaSession + foreground service). The lock screen / car shows
@@ -346,9 +357,9 @@ songs or files: the music stays in your gallery.
   after install; after that it stays cached and the car trigger works.
   If the app was force-stopped, opening it while already connected to
   the car starts the music instead.
-- **No Android Auto yet.** That needs a separate declaration and review
-  — a later step.
-- **Debug APK only (v1–v2.4).** No release signing yet — see
+- **Android Auto** shows your library on the car screen (All songs,
+  Favourites, and each of your own libraries) since v2.5.
+- **Debug APK only (still, at v2.9).** No release signing yet — see
   "In-app updates" for the debug-key story. Moving to v2.1 from v1.0
   or v2.0 needs a one-time fresh install (the old builds were signed
   with different keys); after v2.1, updates happen inside the app.
