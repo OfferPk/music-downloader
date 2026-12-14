@@ -31,7 +31,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -141,7 +140,7 @@ fun PodcastScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            is PodcastState.Resolving -> PcStatusCard(
+            is PodcastState.Resolving -> StatusCard(
                 icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
                 text = stringResource(R.string.pc_resolving),
             )
@@ -160,7 +159,7 @@ fun PodcastScreen(
                     },
                 )
             }
-            is PodcastState.Error -> PcStatusCard(
+            is PodcastState.Error -> StatusCard(
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.ErrorOutline,
@@ -327,57 +326,3 @@ private fun PodcastNowPlayingCard(
     }
 }
 
-// Same shell as TikTokScreen.TtStatusCard — kept local so the TikTok
-// tab stays untouched. Short message first; the raw downloader log
-// only behind a "Details" toggle.
-@Composable
-private fun PcStatusCard(
-    icon: @Composable () -> Unit,
-    text: String,
-    details: String? = null,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    var showDetails by rememberSaveable { mutableStateOf(false) }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                icon()
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (actionLabel != null && onAction != null) {
-                    OutlinedButton(onClick = onAction) { Text(actionLabel) }
-                }
-            }
-            if (details != null) {
-                TextButton(onClick = { showDetails = !showDetails }) {
-                    Text(
-                        stringResource(
-                            if (showDetails) {
-                                R.string.download_error_hide_details
-                            } else {
-                                R.string.download_error_details
-                            },
-                        ),
-                    )
-                }
-                if (showDetails) {
-                    Text(
-                        text = details,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}

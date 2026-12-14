@@ -27,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -164,11 +163,11 @@ fun FacebookScreen(
 
         // Status.
         when (val s = state) {
-            DownloadState.Preparing -> FbStatusCard(
+            DownloadState.Preparing -> StatusCard(
                 icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
                 text = stringResource(R.string.download_preparing),
             )
-            is DownloadState.FetchingInfo -> FbStatusCard(
+            is DownloadState.FetchingInfo -> StatusCard(
                 icon = { CircularProgressIndicator(modifier = Modifier.size(24.dp)) },
                 text = stringResource(R.string.download_fetching),
             )
@@ -208,7 +207,7 @@ fun FacebookScreen(
                     }
                 }
             }
-            is DownloadState.Done -> FbStatusCard(
+            is DownloadState.Done -> StatusCard(
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
@@ -222,7 +221,7 @@ fun FacebookScreen(
                     { playVideo(video.file) }
                 },
             )
-            is DownloadState.Error -> FbStatusCard(
+            is DownloadState.Error -> StatusCard(
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.ErrorOutline,
@@ -371,57 +370,3 @@ private fun VideoRow(
     }
 }
 
-// Same shell as DownloadScreen.StatusCard — kept local so the Download
-// tab stays untouched. Short message first; the raw downloader log
-// only behind a "Details" toggle.
-@Composable
-private fun FbStatusCard(
-    icon: @Composable () -> Unit,
-    text: String,
-    details: String? = null,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    var showDetails by rememberSaveable { mutableStateOf(false) }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                icon()
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (actionLabel != null && onAction != null) {
-                    OutlinedButton(onClick = onAction) { Text(actionLabel) }
-                }
-            }
-            if (details != null) {
-                TextButton(onClick = { showDetails = !showDetails }) {
-                    Text(
-                        stringResource(
-                            if (showDetails) {
-                                R.string.download_error_hide_details
-                            } else {
-                                R.string.download_error_details
-                            },
-                        ),
-                    )
-                }
-                if (showDetails) {
-                    Text(
-                        text = details,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
