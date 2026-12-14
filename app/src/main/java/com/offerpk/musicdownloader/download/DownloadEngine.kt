@@ -10,14 +10,22 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONException
+import org.json.JSONObject
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 sealed interface DownloadState {
     data object Idle : DownloadState
@@ -43,6 +51,8 @@ sealed interface DownloadState {
  * Downloads YouTube audio on the device with yt-dlp (youtubedl-boom-lite).
  * No server, no account: the phone does the work, the files land in the
  * app's own music folder, and the song is added to the local library.
+ * A playlist link (list= parameter) downloads every song in it one by
+ * one, skipping songs that are already in the library.
  *
  * Best quality = YouTube's best audio stream (up to about 160 kbps). There
  * is no lossless audio on YouTube — the UI must never promise it.
@@ -63,6 +73,7 @@ class DownloadEngine(
     private val _ytdlpVersion = MutableStateFlow<String?>(null)
     val ytdlpVersion: StateFlow<String?> = _ytdlpVersion.asStateFlow()
 
+    /** The yt-dlp process of the song downloading right now. */
     @Volatile
     private var currentJob: Job? = null
 
@@ -75,6 +86,10 @@ class DownloadEngine(
      */
     @Volatile
     private var generation = 0
+
+    /** The coroutine running the single download / whole playlist. */
+    @Volatile
+    private var activeJob: Job? = null
 
     /** App-owned music folder — no storage permission needed on Android 10+. */
     val musicDir: File
@@ -118,6 +133,8 @@ class DownloadEngine(
     fun cancelCurrent() {
         if (!DownloadQueue.cancel(OWNER)) {
             generation++
+            activeJob?.cancel()
+            activeJob = null
             currentJob?.cancel()
             currentJob = null
             _state.value = DownloadState.Idle
@@ -128,6 +145,10 @@ class DownloadEngine(
     /** Queue callback: cancel the download that is actually running. */
     private fun cancelActiveDownload() {
         generation++
+        // Cancelling the coroutine stops a playlist between songs;
+        // cancelling the process job stops the song in flight.
+        activeJob?.cancel()
+        activeJob = null
         currentJob?.cancel()
         currentJob = null
         _state.value = DownloadState.Idle
@@ -148,7 +169,7 @@ class DownloadEngine(
             // look like that download finished — ignore the bad call.
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    "That does not look like a YouTube link. Paste a full YouTube video link.",
+                    "That does not look like a YouTube link. Paste a full YouTube video or playlist link.",
                 )
             }
             return
@@ -177,18 +198,239 @@ class DownloadEngine(
 
     private fun beginDownload(url: String) {
         val gen = ++generation
+        // A link carrying list= is a playlist: download all of it.
+        // The whole playlist is one queue task, so other engines
+        // wait for it and Cancel stops it between songs.
+        val playlistId = extractYouTubePlaylistId(url)
+        activeJob = scope.launch {
+            try {
+                if (playlistId != null) downloadPlaylist(playlistId, gen)
+                else downloadSingle(url, gen)
+            } catch (_: CancellationException) {
+                // cancelCurrent() already put the state back to Idle.
+            }
+        }
+    }
+
+    private suspend fun downloadSingle(url: String, gen: Int) {
         _state.value = DownloadState.FetchingInfo(url)
-        tryClient(url, clientIndex = 0, gen = gen)
+        try {
+            val title = downloadOne(url, progressPrefix = null, gen = gen)
+            if (gen == generation) _state.value = DownloadState.Done(title)
+        } catch (e: DownloadFailure) {
+            if (gen == generation) _state.value = e.toErrorState()
+        }
     }
 
     /**
-     * One download attempt with one player client. If the client
-     * fails with a player-client / format error (YouTube's SABR-only
-     * experiment — formats with no URL), retry with the next client
-     * instead of failing the download. Any other error (private
-     * video, age-restricted, rate-limit, no internet) fails at once.
+     * Playlist download: read the entries with yt-dlp's flat playlist
+     * (ids + titles only, no per-video fetch), show the count, then
+     * download the songs one by one. Songs already in the library are
+     * skipped, and one failed song does not stop the rest. Progress
+     * rides in the normal Downloading state as "Playlist 3/20: title",
+     * so every screen that watches downloads keeps working unchanged.
      */
-    private fun tryClient(url: String, clientIndex: Int, gen: Int) {
+    private suspend fun downloadPlaylist(playlistId: String, gen: Int) {
+        val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
+        _state.value = DownloadState.FetchingInfo(playlistUrl)
+        val entries = try {
+            fetchPlaylistEntries(playlistUrl)
+        } catch (e: DownloadFailure) {
+            if (gen == generation) _state.value = e.toErrorState()
+            return
+        }
+        if (entries.isEmpty()) {
+            _state.value = DownloadState.Error(
+                "No songs found in this playlist — check the link and try again.",
+            )
+            return
+        }
+        // The count, before the first song starts.
+        _state.value = DownloadState.Downloading(
+            title = "Playlist: ${entries.size} songs",
+            percent = -1f,
+            downloadedBytes = 0L,
+            status = "",
+        )
+        var downloaded = 0
+        var skipped = 0
+        var failed = 0
+        entries.forEachIndexed { index, entry ->
+            currentCoroutineContext().ensureActive()
+            val prefix = "Playlist ${index + 1}/${entries.size}: "
+            if (repository.getSongByVideoId(entry.videoId) != null) {
+                skipped++
+                _state.value = DownloadState.Downloading(
+                    title = "$prefix${entry.title} — already in library, skipped",
+                    percent = -1f,
+                    downloadedBytes = 0L,
+                    status = "",
+                )
+                return@forEachIndexed
+            }
+            _state.value = DownloadState.Downloading(
+                title = "$prefix${entry.title}",
+                percent = -1f,
+                downloadedBytes = 0L,
+                status = "",
+            )
+            try {
+                downloadOne(
+                    "https://www.youtube.com/watch?v=${entry.videoId}",
+                    progressPrefix = prefix,
+                    gen = gen,
+                )
+                downloaded++
+            } catch (_: DownloadFailure) {
+                // Private, removed or age-restricted song — count it
+                // and move on to the next one.
+                failed++
+            }
+        }
+        val summary = "Playlist (${entries.size} songs): $downloaded downloaded" +
+            (if (skipped > 0) ", $skipped already in library (skipped)" else "") +
+            (if (failed > 0) ", $failed failed" else "")
+        if (gen != generation) return
+        _state.value = if (downloaded == 0 && skipped == 0) {
+            DownloadState.Error("$summary — check your connection and try again.")
+        } else {
+            DownloadState.Done(summary)
+        }
+    }
+
+    private data class PlaylistEntry(val videoId: String, val title: String)
+
+    /** One failed attempt: plain [message] for the user, raw log in [details]. */
+    private class DownloadFailure(message: String, val details: String?) :
+        Exception(message)
+
+    private fun DownloadFailure.toErrorState(): DownloadState.Error =
+        DownloadState.Error(
+            message = message
+                ?: "Download failed. Check your connection and try again.",
+            details = details?.take(DETAILS_MAX_CHARS)?.takeIf { it.isNotBlank() },
+        )
+
+    /**
+     * The playlist's entries via `yt-dlp --dump-json --flat-playlist`,
+     * the same route SearchEngine uses: getInfo() parses the whole
+     * output as ONE video, so the raw JSON lines are read here.
+     * Player-client failures retry with the next client, like a
+     * single download does.
+     */
+    private suspend fun fetchPlaylistEntries(playlistUrl: String): List<PlaylistEntry> {
+        var lastFailure: DownloadFailure? = null
+        for (client in YoutubeClients.ORDERED) {
+            try {
+                return fetchPlaylistEntriesWithClient(playlistUrl, client)
+            } catch (e: DownloadFailure) {
+                lastFailure = e
+                if (!YoutubeClients.isClientRelatedError(e.details ?: e.message ?: "")) {
+                    throw e
+                }
+            }
+        }
+        throw lastFailure
+            ?: DownloadFailure("Could not read this playlist. Try again.", null)
+    }
+
+    private suspend fun fetchPlaylistEntriesWithClient(
+        playlistUrl: String,
+        client: String?,
+    ): List<PlaylistEntry> = suspendCancellableCoroutine { cont ->
+        val request = YoutubeDLRequest(playlistUrl)
+            .addOption("--dump-json")
+            .addOption("--flat-playlist")
+            .addOption("--ignore-errors")
+            .apply {
+                YoutubeClients.extractorArgs(client)?.let { args ->
+                    addOption("--extractor-args", args)
+                }
+            }
+        val job = YoutubeDL.download(
+            request = request,
+            onEndProcess = { response ->
+                if (cont.isActive) {
+                    val entries = parsePlaylistEntries(response.out)
+                    if (entries.isEmpty() && response.exitCode != 0) {
+                        val raw = response.err ?: ""
+                        cont.resumeWithException(
+                            DownloadFailure(friendlyErrorMessage(raw), raw),
+                        )
+                    } else {
+                        cont.resume(entries)
+                    }
+                }
+            },
+            onError = { error ->
+                if (cont.isActive) {
+                    cont.resumeWithException(
+                        DownloadFailure(friendlyError(error), error.message),
+                    )
+                }
+            },
+        )
+        cont.invokeOnCancellation { job.cancel() }
+    }
+
+    private fun parsePlaylistEntries(out: String): List<PlaylistEntry> {
+        val entries = mutableListOf<PlaylistEntry>()
+        for (line in out.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || !trimmed.startsWith("{")) continue
+            try {
+                val json = JSONObject(trimmed)
+                // The playlist container object itself, if present.
+                if (json.optString("_type") == "playlist") continue
+                val id = json.optString("id").takeIf { VIDEO_ID.matches(it) }
+                    ?: continue
+                val title = json.optString("title").takeIf { it.isNotBlank() }
+                    ?: continue
+                // Gone from the playlist — nothing to download.
+                if (title == "[Private video]" || title == "[Deleted video]") continue
+                entries.add(PlaylistEntry(id, title))
+            } catch (_: JSONException) {
+                // One bad line must not kill the whole playlist.
+                continue
+            }
+        }
+        return entries.distinctBy { it.videoId }
+    }
+
+    /**
+     * Downloads one video and adds it to the library; returns its
+     * title. If a player client fails with a player-client / format
+     * error (YouTube's SABR-only experiment — formats with no URL),
+     * retry with the next client instead of failing. Any other error
+     * (private video, age-restricted, rate-limit, no internet) fails
+     * at once. [progressPrefix] (the playlist position) rides in
+     * front of the title in progress updates.
+     */
+    private suspend fun downloadOne(url: String, progressPrefix: String?, gen: Int): String {
+        var lastFailure: DownloadFailure? = null
+        for (clientIndex in YoutubeClients.ORDERED.indices) {
+            try {
+                return attemptDownload(url, clientIndex, progressPrefix, gen)
+            } catch (e: DownloadFailure) {
+                lastFailure = e
+                val raw = e.details ?: e.message ?: ""
+                val canRetry = clientIndex + 1 < YoutubeClients.ORDERED.size &&
+                    YoutubeClients.isClientRelatedError(raw)
+                if (!canRetry) throw e
+            }
+        }
+        throw lastFailure ?: DownloadFailure(
+            "Download failed. Check your connection and try again.",
+            null,
+        )
+    }
+
+    private suspend fun attemptDownload(
+        url: String,
+        clientIndex: Int,
+        progressPrefix: String?,
+        gen: Int,
+    ): String {
         val client = YoutubeClients.ORDERED[clientIndex]
         val infoRequest = YoutubeDLRequest(url)
             .addOption("--no-playlist")
@@ -197,40 +439,17 @@ class DownloadEngine(
                     addOption("--extractor-args", args)
                 }
             }
-        YoutubeDL.getInfo(
-            request = infoRequest,
-            onSuccess = { info ->
-                if (gen == generation) startDownload(url, info, clientIndex, gen)
-            },
-            onError = { error ->
-                if (gen != generation) return@getInfo
-                val raw = error.message ?: ""
-                if (clientIndex + 1 < YoutubeClients.ORDERED.size &&
-                    YoutubeClients.isClientRelatedError(raw)
-                ) {
-                    tryClient(url, clientIndex + 1, gen)
-                } else {
-                    _state.value = DownloadState.Error(
-                        message = friendlyError(error),
-                        details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
-                    )
-                }
-            },
-        )
-    }
-
-    private fun startDownload(url: String, info: VideoInfo, clientIndex: Int, gen: Int) {
+        val info = fetchInfo(infoRequest)
         val videoId = info.id
         if (videoId.isNullOrBlank()) {
-            _state.value = DownloadState.Error("Could not read this video. Try another link.")
-            return
+            throw DownloadFailure("Could not read this video. Try another link.", null)
         }
         val title = info.fulltitle ?: info.title ?: "Unknown song"
         val format = settings.audioFormat
         val request = YoutubeDLRequest(url)
             .addOption("--no-playlist")
             .apply {
-                YoutubeClients.extractorArgs(YoutubeClients.ORDERED[clientIndex])?.let { args ->
+                YoutubeClients.extractorArgs(client)?.let { args ->
                     addOption("--extractor-args", args)
                 }
             }
@@ -254,66 +473,86 @@ class DownloadEngine(
                 // mp3/m4a hain (dono supported), lekin agar kabhi koi
                 // aur format aa jaye to bina tag ke download ho jaye,
                 // fail na ho.
-                if (format.lowercase() in setOf("mp3", "m4a")) {
+                // Embed only for a single song, not playlist songs.
+                if (progressPrefix == null && format.lowercase() in setOf("mp3", "m4a")) {
                     addOption("--embed-metadata")
                     addOption("--embed-thumbnail")
                 }
             }
             // Deterministic name: <videoId>.mp3 / <videoId>.jpg — easy to find again.
             .addOption("-o", File(musicDir, "%(id)s.%(ext)s").absolutePath)
-        currentJob = YoutubeDL.download(
+        val (exitCode, rawError) = runDownload(request, (progressPrefix ?: "") + title, gen)
+        if (exitCode != 0) {
+            throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
+        }
+        return finishDownload(videoId, info, format, gen)
+    }
+
+    private suspend fun fetchInfo(request: YoutubeDLRequest): VideoInfo =
+        suspendCancellableCoroutine { cont ->
+            // getInfo hands back no process handle to cancel; the
+            // isActive guard drops a late callback, and a cancelled
+            // coroutine never goes on to start the download.
+            YoutubeDL.getInfo(
+                request = request,
+                onSuccess = { info -> if (cont.isActive) cont.resume(info) },
+                onError = { error ->
+                    if (cont.isActive) {
+                        cont.resumeWithException(
+                            DownloadFailure(friendlyError(error), error.message),
+                        )
+                    }
+                },
+            )
+        }
+
+    /** Runs one yt-dlp download; returns its exit code and raw stderr. */
+    private suspend fun runDownload(
+        request: YoutubeDLRequest,
+        progressTitle: String,
+        gen: Int,
+    ): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+        val job = YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->
                 // Called on a background thread; StateFlow is thread-safe.
+                // The generation guard keeps a late progress tick
+                // from reviving the Downloading state after a cancel.
                 if (gen == generation) {
-                    _state.value = DownloadState.Downloading(title, percent, bytes, status)
+                    _state.value =
+                        DownloadState.Downloading(progressTitle, percent, bytes, status)
                 }
             },
             onStartProcess = { },
             onEndProcess = { response ->
-                if (gen != generation) return@download
-                if (response.exitCode == 0) {
-                    scope.launch { finishDownload(videoId, info, format, gen) }
-                } else {
-                    val raw = response.err ?: ""
-                    if (clientIndex + 1 < YoutubeClients.ORDERED.size &&
-                        YoutubeClients.isClientRelatedError(raw)
-                    ) {
-                        tryClient(url, clientIndex + 1, gen)
-                    } else {
-                        _state.value = DownloadState.Error(
-                            message = friendlyErrorMessage(raw),
-                            details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
-                        )
-                    }
+                if (cont.isActive) {
+                    cont.resume(response.exitCode to (response.err ?: ""))
                 }
             },
             onError = { error ->
-                if (gen != generation) return@download
-                val raw = error.message ?: ""
-                if (clientIndex + 1 < YoutubeClients.ORDERED.size &&
-                    YoutubeClients.isClientRelatedError(raw)
-                ) {
-                    tryClient(url, clientIndex + 1, gen)
-                } else {
-                    _state.value = DownloadState.Error(
-                        message = friendlyError(error),
-                        details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                if (cont.isActive) {
+                    cont.resumeWithException(
+                        DownloadFailure(friendlyError(error), error.message),
                     )
                 }
             },
         )
+        currentJob = job
+        cont.invokeOnCancellation { job.cancel() }
     }
 
-    private suspend fun finishDownload(videoId: String, info: VideoInfo, format: String, gen: Int) {
-        if (gen != generation) return
+    /** Adds the downloaded file to the library; returns the song title. */
+    private suspend fun finishDownload(
+        videoId: String,
+        info: VideoInfo,
+        format: String,
+        gen: Int,
+    ): String {
         val audioFile = findAudioFile(videoId, format)
-        if (audioFile == null) {
-            _state.value = DownloadState.Error(
+            ?: throw DownloadFailure(
                 "Download finished but the audio file was not found.",
+                null,
             )
-            return
-        }
         // Newest thumbnail wins (jpg breaks ties): on a re-download the
         // old .webp can still be sitting next to the fresh .jpg.
         val thumb = THUMBNAIL_EXTENSIONS
@@ -337,15 +576,15 @@ class DownloadEngine(
             // Re-download must not lose the resume point.
             lastPositionMs = existing?.lastPositionMs ?: 0L,
         )
-        // Cancelled while finishing: do not flip the state to Done
-        // over whatever the queue started next.
-        if (gen != generation) return
+        // Cancelled while finishing: do not add the song or flip
+        // the state over whatever the queue started next.
+        if (gen != generation) throw CancellationException()
         repository.addSong(song)
         // Only now — new file found and the row points at it — remove
         // leftovers from a previous download in another format. A
         // failed download never reaches here, so the old file stays.
         deleteStaleFiles(videoId, keepAudio = audioFile, keepThumb = thumb)
-        if (gen == generation) _state.value = DownloadState.Done(song.title)
+        return song.title
     }
 
     private fun findAudioFile(videoId: String, format: String): File? {
@@ -422,6 +661,9 @@ class DownloadEngine(
         return when {
             "age" in lower && ("confirm" in lower || "sign in" in lower) ->
                 "This video is age-restricted and needs a YouTube sign-in, so it cannot be downloaded. Try another song."
+            "playlist does not exist" in lower ||
+                ("playlist" in lower && "private" in lower) ->
+                "This playlist is private or does not exist. Check the link and try again."
             "private video" in lower ->
                 "This video is private."
             "video unavailable" in lower ->
@@ -450,5 +692,8 @@ class DownloadEngine(
 
         /** Thumbnail files yt-dlp may leave (converted jpg, or raw webp). */
         private val THUMBNAIL_EXTENSIONS = listOf("jpg", "webp")
+
+        /** A YouTube video id, as it appears in flat-playlist entries. */
+        private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
     }
 }

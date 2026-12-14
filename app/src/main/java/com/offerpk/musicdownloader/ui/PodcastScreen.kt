@@ -1,7 +1,12 @@
 package com.offerpk.musicdownloader.ui
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -32,32 +38,46 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastViewModel
+import com.offerpk.musicdownloader.download.SavedPodcast
+import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import kotlin.math.abs
 
 /**
  * Podcast: paste a YouTube link and its audio streams in the
- * background — nothing is downloaded, nothing is saved, nothing is
- * added to the Library. It keeps playing with the screen off, in the
- * background, and across tab switches, until the user taps Stop here
- * or on the notification. Switching tabs never stops it; starting a
- * local song or a preview does (the player holds one thing at a time).
+ * background — nothing is downloaded and nothing is added to the
+ * Library. It keeps playing with the screen off, in the background,
+ * and across tab switches, until the user taps Stop here or on the
+ * notification. Switching tabs never stops it; starting a local
+ * song or a preview does (the player holds one thing at a time).
+ *
+ * Long podcasts get speed control (1x / 1.25x / 1.5x / 2x) and
+ * ±15s / ±30s jump buttons. The last link, position and speed are
+ * saved in SharedPreferences (never any audio) so reopening this
+ * tab offers to resume where the user left off instead of
+ * starting the podcast over.
  */
 @Composable
 fun PodcastScreen(
@@ -72,10 +92,113 @@ fun PodcastScreen(
     val positionMs by playerViewModel.positionMs.collectAsState()
     val durationMs by playerViewModel.durationMs.collectAsState()
 
-    var url by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
+    // Resume point (link + position + speed) in SharedPreferences.
+    val prefs = remember {
+        context.getSharedPreferences(PODCAST_PREFS, Context.MODE_PRIVATE)
+    }
+    var savedPodcast by remember { mutableStateOf(readSavedPodcast(prefs)) }
+
+    // Speed / jump transport. PlayerViewModel does not expose
+    // setPlaybackSpeed/seekBy, and this tab may not change it, so
+    // the screen holds its own PlayerController on the same
+    // playback session (Media3 allows several controllers) purely
+    // for speed and ±jump. Play/pause/stop/seek-bar still go
+    // through PlayerViewModel as before. If PlayerViewModel grows
+    // speed forwarding later, this second controller can go.
+    val app = context.applicationContext as? MusicApp
+    val transport = remember(app) {
+        app?.let { PlayerController(it, it.repository) }
+    }
+    DisposableEffect(transport) {
+        transport?.connect()
+        onDispose { transport?.disconnect() }
+    }
+    // transport never changes for a given app, so this conditional
+    // collect is stable across recompositions.
+    val speed: Float = if (transport != null) {
+        val collected by transport.playbackSpeed.collectAsState()
+        collected
+    } else {
+        1f
+    }
+
+    var url by rememberSaveable { mutableStateOf(savedPodcast?.url ?: "") }
+
     val resolving = state is PodcastState.Resolving
+    val playingTrack = (state as? PodcastState.Playing)?.track
+
+    // A saved point too early / too close to the end is not worth
+    // offering — drop it so it does not linger forever.
+    LaunchedEffect(Unit) {
+        val saved = savedPodcast
+        if (saved != null && !saved.isResumable()) {
+            clearSavedPodcast(prefs)
+            savedPodcast = null
+        }
+    }
+
+    // Save the resume point while this screen is open: every ~5s
+    // of movement, and immediately on pause. Near the end counts
+    // as finished, so the saved point is cleared instead.
+    var lastSavedPositionMs by remember(playingTrack?.videoId) {
+        mutableStateOf(-1L)
+    }
+    LaunchedEffect(playingTrack?.videoId, positionMs, isPlaying) {
+        val track = playingTrack ?: return@LaunchedEffect
+        when {
+            durationMs > 0 &&
+                positionMs >= durationMs - SavedPodcast.RESUME_END_MARGIN_MS -> {
+                clearSavedPodcast(prefs)
+                savedPodcast = null
+                lastSavedPositionMs = -1L
+            }
+            positionMs >= SAVE_MIN_POSITION_MS &&
+                (abs(positionMs - lastSavedPositionMs) >= SAVE_EVERY_MS ||
+                    !isPlaying) -> {
+                val saved = SavedPodcast(
+                    url = track.watchUrl,
+                    title = track.title,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    speed = speed,
+                )
+                writeSavedPodcast(prefs, saved)
+                savedPodcast = saved
+                lastSavedPositionMs = positionMs
+            }
+        }
+    }
+
+    // Leaving the tab (podcast keeps playing in the background):
+    // save the latest known point on the way out.
+    val latestTrack by rememberUpdatedState(playingTrack)
+    val latestPositionMs by rememberUpdatedState(positionMs)
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestSpeed by rememberUpdatedState(speed)
+    DisposableEffect(Unit) {
+        onDispose {
+            val track = latestTrack
+            if (track != null && latestPositionMs >= SAVE_MIN_POSITION_MS &&
+                !(latestDurationMs > 0 &&
+                    latestPositionMs >=
+                    latestDurationMs - SavedPodcast.RESUME_END_MARGIN_MS)
+            ) {
+                writeSavedPodcast(
+                    prefs,
+                    SavedPodcast(
+                        url = track.watchUrl,
+                        title = track.title,
+                        positionMs = latestPositionMs,
+                        durationMs = latestDurationMs,
+                        speed = latestSpeed,
+                    ),
+                )
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -127,6 +250,65 @@ fun PodcastScreen(
             }
         }
 
+        // Resume offer: a podcast was left part-way through.
+        val saved = savedPodcast
+        if (state is PodcastState.Idle && saved != null && saved.isResumable()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Resume podcast",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (saved.title.isNotBlank()) {
+                        Text(
+                            text = saved.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = "Left at ${formatDurationMillis(saved.positionMs)}" +
+                            if (saved.durationMs > 0) {
+                                " of ${formatDurationMillis(saved.durationMs)}"
+                            } else {
+                                ""
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                url = saved.url
+                                transport?.setPlaybackSpeed(saved.speed)
+                                viewModel.play(saved.url, saved.positionMs)
+                            },
+                            enabled = ready && !resolving,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Resume")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                clearSavedPodcast(prefs)
+                                savedPodcast = null
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Start over")
+                        }
+                    }
+                }
+            }
+        }
+
         // Status.
         when (val s = state) {
             PodcastState.Idle -> {
@@ -151,9 +333,46 @@ fun PodcastScreen(
                     isPlaying = isPlaying,
                     positionMs = positionMs,
                     durationMs = durationMs,
+                    speed = speed,
                     onTogglePlayPause = { playerViewModel.togglePlayPause() },
                     onSeek = { playerViewModel.seekTo(it) },
+                    onJump = { deltaMs ->
+                        if (transport != null) {
+                            transport.seekBy(deltaMs)
+                        } else {
+                            playerViewModel.seekTo(
+                                (positionMs + deltaMs).coerceIn(
+                                    0L,
+                                    durationMs.coerceAtLeast(0L),
+                                ),
+                            )
+                        }
+                    },
+                    onSpeedSelected = { selected ->
+                        transport?.setPlaybackSpeed(selected)
+                        // Keep the saved speed in step, so a later
+                        // resume comes back at this speed.
+                        prefs.edit().putFloat(KEY_SPEED, selected).apply()
+                        savedPodcast = savedPodcast?.copy(speed = selected)
+                    },
                     onStop = {
+                        // Save the resume point before stopping, so
+                        // reopening the tab offers to continue here.
+                        if (positionMs >= SAVE_MIN_POSITION_MS &&
+                            !(durationMs > 0 &&
+                                positionMs >=
+                                durationMs - SavedPodcast.RESUME_END_MARGIN_MS)
+                        ) {
+                            val toSave = SavedPodcast(
+                                url = track.watchUrl,
+                                title = track.title,
+                                positionMs = positionMs,
+                                durationMs = durationMs,
+                                speed = speed,
+                            )
+                            writeSavedPodcast(prefs, toSave)
+                            savedPodcast = toSave
+                        }
                         playerViewModel.stopPodcast()
                         viewModel.clear()
                     },
@@ -175,10 +394,22 @@ fun PodcastScreen(
         }
 
         // The honest bit, always visible: this tab streams, it never
-        // downloads. No offline play, no file, no Library entry.
+        // downloads. No offline play, no file, no Library entry —
+        // only the link, position and speed are kept for resume.
+        // (Hardcoded for now: R.string.pc_streaming_note still says
+        // "nothing is saved", which the resume point made untrue.
+        // Move this text into strings.xml with the next strings pass.)
         Card(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = stringResource(R.string.pc_streaming_note),
+                text = "This tab streams — it never downloads. The audio " +
+                    "plays from YouTube while you listen, with the screen " +
+                    "off and in the background, until you tap Stop here or " +
+                    "on the notification. No audio is saved to this phone, " +
+                    "nothing is added to your Library, and there is no " +
+                    "offline play for podcasts. Only the link, your " +
+                    "position and speed are remembered on this phone so " +
+                    "you can resume where you left off. Works with watch, " +
+                    "youtu.be, shorts and live links.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
@@ -186,15 +417,22 @@ fun PodcastScreen(
     }
 }
 
-/** The podcast that is streaming now: artwork, title, seek, pause, Stop. */
+/**
+ * The podcast that is streaming now: artwork, title, seek bar,
+ * ±15s / ±30s jump, speed (1x / 1.25x / 1.5x / 2x), pause, Stop.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PodcastNowPlayingCard(
     track: PreviewTrack,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
+    speed: Float,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
+    onJump: (Long) -> Unit,
+    onSpeedSelected: (Float) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -280,6 +518,54 @@ private fun PodcastNowPlayingCard(
                 )
             }
 
+            // Jump back / forward — the buttons a long podcast
+            // needs when something was missed or is worth skipping.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(-30_000L, -15_000L, 15_000L, 30_000L).forEach { deltaMs ->
+                    OutlinedButton(
+                        onClick = { onJump(deltaMs) },
+                        enabled = durationMs > 0,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            if (deltaMs < 0) {
+                                "-${-deltaMs / 1000}s"
+                            } else {
+                                "+${deltaMs / 1000}s"
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Playback speed. FlowRow so the chips wrap instead of
+            // clipping on a narrow phone.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(
+                    8.dp,
+                    Alignment.CenterHorizontally,
+                ),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "Speed",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SavedPodcast.SPEEDS.forEach { option ->
+                    FilterChip(
+                        selected = speed == option,
+                        onClick = { onSpeedSelected(option) },
+                        label = { Text(formatSpeed(option)) },
+                    )
+                }
+            }
+
             // Pause/Play + Stop. Stop is the only way to end the
             // stream (besides the notification's Stop button) — it is
             // a full button, not a small icon, so it is easy to hit.
@@ -326,3 +612,52 @@ private fun PodcastNowPlayingCard(
     }
 }
 
+/** "1x", "1.25x", "1.5x", "2x" — no trailing ".0". */
+private fun formatSpeed(speed: Float): String =
+    if (speed == speed.toInt().toFloat()) {
+        "${speed.toInt()}x"
+    } else {
+        "${speed}x"
+    }
+
+// Resume point storage. SharedPreferences only, on-device: the
+// link, title, position, duration and speed of the last podcast.
+// No audio is ever stored.
+private const val PODCAST_PREFS = "podcast-resume"
+private const val KEY_URL = "url"
+private const val KEY_TITLE = "title"
+private const val KEY_POSITION_MS = "position_ms"
+private const val KEY_DURATION_MS = "duration_ms"
+private const val KEY_SPEED = "speed"
+
+/** Do not bother saving a point this close to the start. */
+private const val SAVE_MIN_POSITION_MS = 5_000L
+
+/** While playing, refresh the saved point after this much movement. */
+private const val SAVE_EVERY_MS = 5_000L
+
+private fun readSavedPodcast(prefs: SharedPreferences): SavedPodcast? {
+    val url = prefs.getString(KEY_URL, null)?.takeIf { it.isNotBlank() }
+        ?: return null
+    return SavedPodcast(
+        url = url,
+        title = prefs.getString(KEY_TITLE, "") ?: "",
+        positionMs = prefs.getLong(KEY_POSITION_MS, 0L),
+        durationMs = prefs.getLong(KEY_DURATION_MS, 0L),
+        speed = prefs.getFloat(KEY_SPEED, 1f),
+    )
+}
+
+private fun writeSavedPodcast(prefs: SharedPreferences, saved: SavedPodcast) {
+    prefs.edit()
+        .putString(KEY_URL, saved.url)
+        .putString(KEY_TITLE, saved.title)
+        .putLong(KEY_POSITION_MS, saved.positionMs)
+        .putLong(KEY_DURATION_MS, saved.durationMs)
+        .putFloat(KEY_SPEED, saved.speed)
+        .apply()
+}
+
+private fun clearSavedPodcast(prefs: SharedPreferences) {
+    prefs.edit().clear().apply()
+}
