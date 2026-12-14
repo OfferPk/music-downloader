@@ -9,24 +9,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Podcasts
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,12 +25,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadViewModel
@@ -67,12 +53,13 @@ import com.offerpk.musicdownloader.ui.TikTokScreen
 import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
 import com.offerpk.musicdownloader.ui.LibraryViewModel
-import com.offerpk.musicdownloader.ui.MiniPlayer
+import com.offerpk.musicdownloader.ui.MainBottomBar
 import com.offerpk.musicdownloader.ui.MusicDownloaderTheme
 import com.offerpk.musicdownloader.ui.NowPlayingScreen
 import com.offerpk.musicdownloader.ui.PlayerViewModel
 import com.offerpk.musicdownloader.ui.PreviewScreen
 import com.offerpk.musicdownloader.ui.SearchScreen
+import com.offerpk.musicdownloader.ui.Tab
 import com.offerpk.musicdownloader.ui.UpdateDialog
 import com.offerpk.musicdownloader.update.UpdateViewModel
 import kotlinx.coroutines.flow.first
@@ -249,41 +236,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/**
- * Seven tabs: Download pastes a link — untouched since v1, still the
- * way it works. Facebook downloads a public Facebook video (mp4) the
- * same way. TikTok downloads just the song in a TikTok as an mp3.
- * Podcast streams a YouTube video's audio in the background without
- * downloading anything. Search finds a song by name, lets you listen
- * first, then downloads. Library is your downloaded music + your own
- * named libraries. Discover suggests new songs from what you already
- * have.
- */
-private enum class Tab { DOWNLOAD, FACEBOOK, TIKTOK, PODCAST, SEARCH, LIBRARY, DISCOVER }
-
-/**
- * Bottom-nav tab label. Seven tabs share one 360dp-wide bar, so each item
- * is only (360 - 6*8)/7 = 44.6dp wide and M3 gives the label just
- * 36.6dp after its 4dp-per-side padding — the default 12sp labelMedium
- * ("Download" = 56.8dp incl. its 0.5sp tracking) wraps mid-word and the
- * second line is cut by the bar's fixed 80dp height (v2.8.1 hotfix,
- * user screenshot 2026-12-09). 8sp is the largest size that fits the
- * longest label: "Download" in Bold measures 35.5dp at 8sp (Roboto
- * advances, measured — Medium is the same width), inside 36.6dp with
- * tracking removed. maxLines = 1 + softWrap = false so a label can
- * never wrap again; colour/weight still come from the M3 item style.
- */
-@Composable
-private fun NavLabel(text: String) {
-    Text(
-        text = text,
-        maxLines = 1,
-        softWrap = false,
-        fontSize = 8.sp,
-        letterSpacing = 0.sp,
-    )
-}
-
 @Composable
 private fun MainScreen(
     app: MusicApp,
@@ -302,27 +254,35 @@ private fun MainScreen(
     val searchViewModel: SearchViewModel = viewModel(factory = factory)
     val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
     val updateViewModel: UpdateViewModel = viewModel(factory = factory)
-    val updateState by updateViewModel.state.collectAsState()
+    // UI-only state is collected lifecycle-aware: collection pauses
+    // while the app is in the background and resumes with the latest
+    // value on return. The flows below that stay on plain
+    // collectAsState() drive background machinery — a podcast or
+    // preview request resolving, a player error mid-stream (its
+    // recovery reads positionMs), the player connection, and the
+    // external-stop sync must all keep working with the app
+    // backgrounded, so pausing them would change behaviour.
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
 
-    val songs by libraryViewModel.songs.collectAsState()
-    val favourites by libraryViewModel.favourites.collectAsState()
-    val libraries by libraryViewModel.libraries.collectAsState()
-    val currentSong by playerViewModel.currentSong.collectAsState()
-    val isPlaying by playerViewModel.isPlaying.collectAsState()
+    val songs by libraryViewModel.songs.collectAsStateWithLifecycle()
+    val favourites by libraryViewModel.favourites.collectAsStateWithLifecycle()
+    val libraries by libraryViewModel.libraries.collectAsStateWithLifecycle()
+    val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
+    val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
-    val durationMs by playerViewModel.durationMs.collectAsState()
-    val queue by playerViewModel.queue.collectAsState()
-    val currentIndex by playerViewModel.currentIndex.collectAsState()
-    val repeatAll by playerViewModel.repeatAll.collectAsState()
+    val durationMs by playerViewModel.durationMs.collectAsStateWithLifecycle()
+    val queue by playerViewModel.queue.collectAsStateWithLifecycle()
+    val currentIndex by playerViewModel.currentIndex.collectAsStateWithLifecycle()
+    val repeatAll by playerViewModel.repeatAll.collectAsStateWithLifecycle()
     val isConnected by playerViewModel.isConnected.collectAsState()
-    val preview by playerViewModel.preview.collectAsState()
+    val preview by playerViewModel.preview.collectAsStateWithLifecycle()
     val podcast by playerViewModel.podcast.collectAsState()
     val podcastState by podcastViewModel.state.collectAsState()
     val podcastPlayRequest by podcastViewModel.playRequest.collectAsState()
     val playerError by playerViewModel.playerError.collectAsState()
     val previewRequest by searchViewModel.previewRequest.collectAsState()
-    val searchState by searchViewModel.state.collectAsState()
-    val downloadState by downloadViewModel.state.collectAsState()
+    val searchState by searchViewModel.state.collectAsStateWithLifecycle()
+    val downloadState by downloadViewModel.state.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
@@ -534,7 +494,7 @@ private fun MainScreen(
     val detailSongs by remember(openLibraryId) {
         openLibraryId?.let { libraryViewModel.librarySongs(it) }
             ?: kotlinx.coroutines.flow.flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val detailLibraryId = openLibraryId
     val libraryForDetail = detailLibrary
@@ -572,97 +532,16 @@ private fun MainScreen(
 
     Scaffold(
         bottomBar = {
-            Column {
-                if (currentSong != null) {
-                    MiniPlayer(
-                        song = currentSong!!,
-                        isPlaying = isPlaying,
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                        onTap = { showNowPlaying = true },
-                    )
-                }
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = tab == Tab.DOWNLOAD,
-                        onClick = { tab = Tab.DOWNLOAD },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = null,
-                            )
-                        },
-                        label = { NavLabel(stringResource(R.string.tab_download)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == Tab.FACEBOOK,
-                        onClick = { tab = Tab.FACEBOOK },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Movie,
-                                contentDescription = null,
-                            )
-                        },
-                        label = { NavLabel(stringResource(R.string.tab_facebook)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == Tab.TIKTOK,
-                        onClick = { tab = Tab.TIKTOK },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.MusicNote,
-                                contentDescription = null,
-                            )
-                        },
-                        label = { NavLabel(stringResource(R.string.tab_tiktok)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == Tab.PODCAST,
-                        onClick = { tab = Tab.PODCAST },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Podcasts,
-                                contentDescription = null,
-                            )
-                        },
-                        label = { NavLabel(stringResource(R.string.tab_podcast)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == Tab.SEARCH,
-                        onClick = { tab = Tab.SEARCH },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = null,
-                            )
-                        },
-                        label = { NavLabel(stringResource(R.string.tab_search)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == Tab.LIBRARY,
-                        onClick = { tab = Tab.LIBRARY },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.LibraryMusic,
-                                contentDescription = null,
-                            )
-                        },
-                        label = { NavLabel(stringResource(R.string.tab_library)) },
-                    )
-                    NavigationBarItem(
-                        selected = tab == Tab.DISCOVER,
-                        onClick = { tab = Tab.DISCOVER },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Explore,
-                                contentDescription = null,
-                            )
-                        },
-                        label = { NavLabel(stringResource(R.string.tab_discover)) },
-                    )
-                }
-            }
+            MainBottomBar(
+                tab = tab,
+                onTabSelected = { tab = it },
+                currentSong = currentSong,
+                isPlaying = isPlaying,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                onMiniPlayerTap = { showNowPlaying = true },
+            )
         },
     ) { padding ->
         when (tab) {
