@@ -8,6 +8,7 @@ import com.offerpk.musicdownloader.data.MusicDatabase
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.download.DownloadEngine
+import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
@@ -44,6 +45,15 @@ class MusicApp : Application() {
         facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
         tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
         searchEngine = SearchEngine()
+        // Half-written files from a download that died with the
+        // process last time — clear them before anything new starts.
+        DownloadQueue.cleanStalePartFiles(
+            listOf(
+                downloadEngine.musicDir,
+                facebookVideoEngine.videoDir,
+                tiktokAudioEngine.musicDir,
+            ),
+        )
         registerBluetoothReceiver()
     }
 

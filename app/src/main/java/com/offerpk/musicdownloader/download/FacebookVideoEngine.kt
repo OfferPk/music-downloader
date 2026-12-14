@@ -64,6 +64,10 @@ class FacebookVideoEngine(
     @Volatile
     private var currentJob: Job? = null
 
+    /** See DownloadEngine: stale yt-dlp callbacks after a cancel are ignored. */
+    @Volatile
+    private var generation = 0
+
     /** App-owned Movies folder — no storage permission needed on Android 10+. */
     val videoDir: File
         get() = File(
@@ -101,10 +105,27 @@ class FacebookVideoEngine(
     }
 
     fun reset() {
+        // Never reset out from under a running or queued download:
+        // the queue reads Idle as "finished".
+        if (_state.value is DownloadState.Downloading ||
+            _state.value is DownloadState.FetchingInfo
+        ) return
         _state.value = DownloadState.Idle
     }
 
     fun cancelCurrent() {
+        if (!DownloadQueue.cancel(OWNER)) {
+            generation++
+            currentJob?.cancel()
+            currentJob = null
+            _state.value = DownloadState.Idle
+            DownloadQueue.cleanStalePartFiles(listOf(videoDir))
+        }
+    }
+
+    /** Queue callback: cancel the download that is actually running. */
+    private fun cancelActiveDownload() {
+        generation++
         currentJob?.cancel()
         currentJob = null
         _state.value = DownloadState.Idle
@@ -112,26 +133,55 @@ class FacebookVideoEngine(
 
     fun download(rawUrl: String) {
         if (!downloadEngine.engineReady.value) {
-            _state.value = DownloadState.Error(
-                "Downloader is still starting — try again in a few seconds.",
-            )
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    "Downloader is still starting — try again in a few seconds.",
+                )
+            }
             return
         }
         val url = extractFacebookUrl(rawUrl.trim())
         if (url == null) {
-            _state.value = DownloadState.Error(
-                "That does not look like a Facebook video link. Paste a link " +
-                    "from a public Facebook video or Reel — watch, reel, videos " +
-                    "or fb.watch.",
-            )
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    "That does not look like a Facebook video link. Paste a link " +
+                        "from a public Facebook video or Reel — watch, reel, videos " +
+                        "or fb.watch.",
+                )
+            }
             return
         }
+        _state.value = DownloadState.Downloading(
+            title = "Queued — waiting to download",
+            percent = -1f,
+            downloadedBytes = 0L,
+            status = "Queued",
+        )
+        DownloadQueue.enqueue(
+            context,
+            DownloadQueue.Task(
+                owner = OWNER,
+                label = "Facebook download",
+                state = _state,
+                cleanupDirs = listOf(videoDir),
+                start = { beginDownload(url) },
+                cancelActive = { cancelActiveDownload() },
+                onRemovedFromQueue = { _state.value = DownloadState.Idle },
+            ),
+        )
+    }
+
+    private fun beginDownload(url: String) {
+        val gen = ++generation
         _state.value = DownloadState.FetchingInfo(url)
         val infoRequest = YoutubeDLRequest(url).addOption("--no-playlist")
         YoutubeDL.getInfo(
             request = infoRequest,
-            onSuccess = { info -> startDownload(url, info, merged = true) },
+            onSuccess = { info ->
+                if (gen == generation) startDownload(url, info, merged = true, gen = gen)
+            },
             onError = { error ->
+                if (gen != generation) return@getInfo
                 _state.value = DownloadState.Error(
                     message = friendlyError(error),
                     details = (error.message ?: "")
@@ -141,7 +191,7 @@ class FacebookVideoEngine(
         )
     }
 
-    private fun startDownload(url: String, info: VideoInfo, merged: Boolean) {
+    private fun startDownload(url: String, info: VideoInfo, merged: Boolean, gen: Int) {
         val title = info.fulltitle ?: info.title ?: "Facebook video"
         val request = YoutubeDLRequest(url)
             .addOption("--no-playlist")
@@ -155,10 +205,13 @@ class FacebookVideoEngine(
             request = request,
             progressCallBack = { percent, bytes, status ->
                 // Called on a background thread; StateFlow is thread-safe.
-                _state.value = DownloadState.Downloading(title, percent, bytes, status)
+                if (gen == generation) {
+                    _state.value = DownloadState.Downloading(title, percent, bytes, status)
+                }
             },
             onStartProcess = { },
             onEndProcess = { response ->
+                if (gen != generation) return@download
                 if (response.exitCode == 0) {
                     refreshVideos()
                     _state.value = DownloadState.Done(title)
@@ -167,7 +220,7 @@ class FacebookVideoEngine(
                     if (merged && isMergeRelatedError(raw)) {
                         // The merge step failed — one retry with the best
                         // single-file mp4, which needs no merging.
-                        startDownload(url, info, merged = false)
+                        startDownload(url, info, merged = false, gen = gen)
                     } else {
                         _state.value = DownloadState.Error(
                             message = friendlyErrorMessage(raw),
@@ -177,9 +230,10 @@ class FacebookVideoEngine(
                 }
             },
             onError = { error ->
+                if (gen != generation) return@download
                 val raw = error.message ?: ""
                 if (merged && isMergeRelatedError(raw)) {
-                    startDownload(url, info, merged = false)
+                    startDownload(url, info, merged = false, gen = gen)
                 } else {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
@@ -213,6 +267,8 @@ class FacebookVideoEngine(
         )
 
     companion object {
+        private const val OWNER = "facebook"
+
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
 

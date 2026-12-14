@@ -68,6 +68,10 @@ class TikTokAudioEngine(
     @Volatile
     private var currentJob: Job? = null
 
+    /** See DownloadEngine: stale yt-dlp callbacks after a cancel are ignored. */
+    @Volatile
+    private var generation = 0
+
     /**
      * The shared MusicDownloader folder. YouTube downloads still live
      * here directly; TikTok downloads used to as well (see
@@ -148,10 +152,27 @@ class TikTokAudioEngine(
     }
 
     fun reset() {
+        // Never reset out from under a running or queued download:
+        // the queue reads Idle as "finished".
+        if (_state.value is DownloadState.Downloading ||
+            _state.value is DownloadState.FetchingInfo
+        ) return
         _state.value = DownloadState.Idle
     }
 
     fun cancelCurrent() {
+        if (!DownloadQueue.cancel(OWNER)) {
+            generation++
+            currentJob?.cancel()
+            currentJob = null
+            _state.value = DownloadState.Idle
+            DownloadQueue.cleanStalePartFiles(listOf(musicDir))
+        }
+    }
+
+    /** Queue callback: cancel the download that is actually running. */
+    private fun cancelActiveDownload() {
+        generation++
         currentJob?.cancel()
         currentJob = null
         _state.value = DownloadState.Idle
@@ -159,26 +180,55 @@ class TikTokAudioEngine(
 
     fun download(rawUrl: String) {
         if (!downloadEngine.engineReady.value) {
-            _state.value = DownloadState.Error(
-                "Downloader is still starting — try again in a few seconds.",
-            )
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    "Downloader is still starting — try again in a few seconds.",
+                )
+            }
             return
         }
         val url = extractTikTokUrl(rawUrl.trim())
         if (url == null) {
-            _state.value = DownloadState.Error(
-                "That does not look like a TikTok link. Paste a link " +
-                    "from a TikTok video — tiktok.com, vt.tiktok.com " +
-                    "or vm.tiktok.com.",
-            )
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    "That does not look like a TikTok link. Paste a link " +
+                        "from a TikTok video — tiktok.com, vt.tiktok.com " +
+                        "or vm.tiktok.com.",
+                )
+            }
             return
         }
+        _state.value = DownloadState.Downloading(
+            title = "Queued — waiting to download",
+            percent = -1f,
+            downloadedBytes = 0L,
+            status = "Queued",
+        )
+        DownloadQueue.enqueue(
+            context,
+            DownloadQueue.Task(
+                owner = OWNER,
+                label = "TikTok download",
+                state = _state,
+                cleanupDirs = listOf(musicDir),
+                start = { beginDownload(url) },
+                cancelActive = { cancelActiveDownload() },
+                onRemovedFromQueue = { _state.value = DownloadState.Idle },
+            ),
+        )
+    }
+
+    private fun beginDownload(url: String) {
+        val gen = ++generation
         _state.value = DownloadState.FetchingInfo(url)
         val infoRequest = YoutubeDLRequest(url).addOption("--no-playlist")
         YoutubeDL.getInfo(
             request = infoRequest,
-            onSuccess = { info -> startDownload(url, info) },
+            onSuccess = { info ->
+                if (gen == generation) startDownload(url, info, gen)
+            },
             onError = { error ->
+                if (gen != generation) return@getInfo
                 _state.value = DownloadState.Error(
                     message = friendlyError(error),
                     details = (error.message ?: "")
@@ -188,7 +238,7 @@ class TikTokAudioEngine(
         )
     }
 
-    private fun startDownload(url: String, info: VideoInfo) {
+    private fun startDownload(url: String, info: VideoInfo, gen: Int) {
         val title = info.fulltitle ?: info.title ?: "TikTok song"
         val request = YoutubeDLRequest(url)
             .addOption("--no-playlist")
@@ -218,10 +268,13 @@ class TikTokAudioEngine(
             request = request,
             progressCallBack = { percent, bytes, status ->
                 // Called on a background thread; StateFlow is thread-safe.
-                _state.value = DownloadState.Downloading(title, percent, bytes, status)
+                if (gen == generation) {
+                    _state.value = DownloadState.Downloading(title, percent, bytes, status)
+                }
             },
             onStartProcess = { },
             onEndProcess = { response ->
+                if (gen != generation) return@download
                 if (response.exitCode == 0) {
                     refreshSongs()
                     _state.value = DownloadState.Done(title)
@@ -234,6 +287,7 @@ class TikTokAudioEngine(
                 }
             },
             onError = { error ->
+                if (gen != generation) return@download
                 val raw = error.message ?: ""
                 _state.value = DownloadState.Error(
                     message = friendlyError(error),
@@ -259,6 +313,8 @@ class TikTokAudioEngine(
         )
 
     companion object {
+        private const val OWNER = "tiktok"
+
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
 

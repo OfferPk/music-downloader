@@ -1,0 +1,226 @@
+package com.offerpk.musicdownloader.download
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * The one shared download queue for all three engines (YouTube,
+ * Facebook, TikTok). One download runs at a time; the rest wait in
+ * line in the order they were asked for. Before this, each engine
+ * ran on its own — three yt-dlp processes could run at once, and a
+ * second call into the same engine orphaned the first job so it
+ * could not even be cancelled.
+ *
+ * A task is finished when its engine's state reaches Done, Error or
+ * Idle (cancelled). The engines set FetchingInfo synchronously when
+ * a task starts, so a leftover Done/Error from the previous task is
+ * never mistaken for this task finishing.
+ *
+ * While the queue is non-empty, [DownloadService] runs as a
+ * foreground service so Android does not kill the process (and the
+ * download with it) when the user leaves the app.
+ */
+object DownloadQueue {
+
+    class Task(
+        /** Which engine owns this task: "youtube", "facebook", "tiktok". */
+        val owner: String,
+        /** Short label for the notification before the title is known. */
+        val label: String,
+        val state: StateFlow<DownloadState>,
+        /** Folders whose leftover .part files are cleaned on cancel/fail. */
+        val cleanupDirs: List<File>,
+        /** Starts the download; must set FetchingInfo synchronously. */
+        val start: () -> Unit,
+        /** Cancels the running download and puts the state back to Idle. */
+        val cancelActive: () -> Unit,
+        /** Called when a still-queued task is removed by a cancel. */
+        val onRemovedFromQueue: () -> Unit,
+    )
+
+    data class Status(
+        val label: String,
+        val state: DownloadState,
+        val queuedCount: Int,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val lock = Any()
+    private val pending = ArrayDeque<Task>()
+    private var active: Task? = null
+    private var runner: Job? = null
+
+    private val _status = MutableStateFlow<Status?>(null)
+
+    /** Null when nothing is downloading or queued. The service watches this. */
+    val status: StateFlow<Status?> = _status.asStateFlow()
+
+    fun enqueue(context: Context, task: Task) {
+        synchronized(lock) {
+            pending.addLast(task)
+            if (runner?.isActive != true) {
+                runner = scope.launch { runLoop() }
+            }
+        }
+        publishStatus()
+        startService(context)
+    }
+
+    /** True while [owner] has a running or queued download. */
+    fun isBusy(owner: String): Boolean = synchronized(lock) {
+        active?.owner == owner || pending.any { it.owner == owner }
+    }
+
+    /**
+     * Cancel [owner]'s running download and drop its queued ones.
+     * Returns false when the owner had nothing in the queue.
+     */
+    fun cancel(owner: String): Boolean {
+        val removed = mutableListOf<Task>()
+        var toCancel: Task? = null
+        synchronized(lock) {
+            val iterator = pending.iterator()
+            while (iterator.hasNext()) {
+                val task = iterator.next()
+                if (task.owner == owner) {
+                    removed.add(task)
+                    iterator.remove()
+                }
+            }
+            if (active?.owner == owner) toCancel = active
+        }
+        removed.forEach { it.onRemovedFromQueue() }
+        toCancel?.cancelActive()
+        publishStatus()
+        return removed.isNotEmpty() || toCancel != null
+    }
+
+    /** Cancel everything — the notification's Cancel button. */
+    fun cancelAll() {
+        val removed: List<Task>
+        val toCancel: Task?
+        synchronized(lock) {
+            removed = pending.toList()
+            pending.clear()
+            toCancel = active
+        }
+        removed.forEach { it.onRemovedFromQueue() }
+        toCancel?.cancelActive()
+        publishStatus()
+    }
+
+    private suspend fun runLoop() {
+        while (true) {
+            val task = synchronized(lock) {
+                val next = pending.removeFirstOrNull()
+                active = next
+                if (next == null) runner = null
+                next
+            } ?: break
+            publishStatus()
+            try {
+                task.start()
+            } catch (_: Exception) {
+                // Never leave the queue stuck on a task that failed to
+                // start: cancelling puts its state to Idle, which the
+                // wait below reads as finished.
+                task.cancelActive()
+            }
+            val terminal = task.state.first { state ->
+                publishStatus()
+                state is DownloadState.Done ||
+                    state is DownloadState.Error ||
+                    state is DownloadState.Idle
+            }
+            if (terminal !is DownloadState.Done) {
+                // Cancelled or failed: remove the half-written .part
+                // files before the next download starts, so the sweep
+                // can never touch the next download's files. The short
+                // wait lets the killed yt-dlp process actually stop
+                // writing first.
+                delay(PART_CLEANUP_DELAY_MS)
+                val cutoff = System.currentTimeMillis()
+                withContext(Dispatchers.IO) { sweepPartFiles(task.cleanupDirs, cutoff) }
+            }
+            synchronized(lock) {
+                if (active === task) active = null
+            }
+            publishStatus()
+        }
+        _status.value = null
+    }
+
+    private fun publishStatus() {
+        val (act, next, queued) = synchronized(lock) {
+            Triple(active, pending.firstOrNull(), pending.size)
+        }
+        _status.value = when {
+            act != null -> Status(act.label, act.state.value, queued)
+            next != null -> Status(next.label, next.state.value, queued)
+            else -> null
+        }
+    }
+
+    private fun startService(context: Context) {
+        try {
+            val intent = Intent(context, DownloadService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        } catch (_: Exception) {
+            // Android 12+ refuses to start a foreground service from
+            // the background. Downloads are started from the screen or
+            // a share, so this should not happen; if it does, the
+            // download still runs in the process, just unprotected.
+        }
+    }
+
+    /**
+     * Delete leftover .part files older than now — used at app start
+     * for files orphaned by a killed process, and after a cancel that
+     * happened outside the queue. Files a new download is writing
+     * have a newer timestamp and are left alone.
+     */
+    fun cleanStalePartFiles(dirs: List<File>) {
+        val cutoff = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) {
+            sweepPartFiles(dirs, cutoff)
+            // A process that was still flushing when the first sweep
+            // ran may leave a file behind; sweep once more.
+            delay(PART_CLEANUP_DELAY_MS)
+            sweepPartFiles(dirs, cutoff)
+        }
+    }
+
+    private fun sweepPartFiles(dirs: List<File>, modifiedBefore: Long) {
+        dirs.distinctBy { it.absolutePath }.forEach { dir ->
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile &&
+                    file.lastModified() <= modifiedBefore &&
+                    isPartFile(file.name)
+                ) {
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    /** yt-dlp partials: "<name>.mp3.part", "<name>.part-Frag0", "<name>.ytdl". */
+    internal fun isPartFile(name: String): Boolean {
+        val lower = name.lowercase()
+        return ".part" in lower || lower.endsWith(".ytdl")
+    }
+
+    private const val PART_CLEANUP_DELAY_MS = 700L
+}
