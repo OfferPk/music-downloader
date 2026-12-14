@@ -17,15 +17,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Song
 
@@ -76,6 +81,13 @@ fun NowPlayingScreen(
     onToggleFavourite: (Song) -> Unit,
     onSongTap: (Song) -> Unit,
     onBack: () -> Unit,
+    // Repeat mode (off / all / one); defaults to the older repeatAll
+    // flag until the caller passes the real mode.
+    repeatMode: Int = if (repeatAll) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF,
+    shuffleEnabled: Boolean = true,
+    onToggleShuffle: () -> Unit = {},
+    sleepTimerMinutes: Int? = null,
+    onSetSleepTimer: (Int?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -172,6 +184,8 @@ fun NowPlayingScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
+        var showSleepTimer by remember { mutableStateOf(false) }
+
         // Seek bar.
         var sliderPosition by remember { mutableStateOf<Float?>(null) }
         val sliderValue = sliderPosition ?: positionMs.toFloat()
@@ -263,20 +277,45 @@ fun NowPlayingScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        // Shuffle / repeat (off -> all -> one) / favourite / sleep timer.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
+                onClick = onToggleShuffle,
+                modifier = Modifier.size(56.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Shuffle,
+                    contentDescription = stringResource(R.string.now_playing_shuffle),
+                    tint = if (shuffleEnabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            IconButton(
                 onClick = onToggleRepeatAll,
                 modifier = Modifier.size(56.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Repeat,
-                    contentDescription = stringResource(R.string.now_playing_repeat_all),
-                    tint = if (repeatAll) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
+                        Icons.Filled.RepeatOne
+                    } else {
+                        Icons.Filled.Repeat
+                    },
+                    contentDescription = when (repeatMode) {
+                        Player.REPEAT_MODE_ONE -> "Repeat one"
+                        Player.REPEAT_MODE_ALL ->
+                            stringResource(R.string.now_playing_repeat_all)
+                        else -> "Repeat off"
+                    },
+                    tint = if (repeatMode != Player.REPEAT_MODE_OFF) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier.size(30.dp),
                 )
             }
@@ -294,6 +333,52 @@ fun NowPlayingScreen(
                     tint = if (song.isFavourite) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(30.dp),
+                )
+            }
+            IconButton(
+                onClick = { showSleepTimer = !showSleepTimer },
+                modifier = Modifier.size(56.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Bedtime,
+                    contentDescription = "Sleep timer",
+                    tint = if (sleepTimerMinutes != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+        }
+
+        // Sleep timer choices: pause playback after 15 / 30 / 60 minutes.
+        if (showSleepTimer) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(
+                    8.dp,
+                    Alignment.CenterHorizontally,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Sleep",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                listOf(15, 30, 60).forEach { minutes ->
+                    FilterChip(
+                        selected = sleepTimerMinutes == minutes,
+                        onClick = { onSetSleepTimer(minutes) },
+                        label = { Text("$minutes min") },
+                    )
+                }
+                FilterChip(
+                    selected = sleepTimerMinutes == null,
+                    onClick = { onSetSleepTimer(null) },
+                    label = { Text("Off") },
                 )
             }
         }
