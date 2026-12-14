@@ -26,6 +26,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.withContext
 
 sealed interface DownloadState {
     data object Idle : DownloadState
@@ -49,8 +50,11 @@ sealed interface DownloadState {
 
 /**
  * Downloads YouTube audio on the device with yt-dlp (youtubedl-boom-lite).
- * No server, no account: the phone does the work, the files land in the
- * app's own music folder, and the song is added to the local library.
+ * No server, no account: the phone does the work, the file lands in the
+ * app's own music folder, then is published to the public
+ * Music/MusicDownloader folder (see [MediaStorePublisher]) so other
+ * players see it and uninstalling does not delete it. If publishing
+ * fails, the private file is kept and used exactly as before.
  * A playlist link (list= parameter) downloads every song in it one by
  * one, skipping songs that are already in the library.
  *
@@ -562,14 +566,27 @@ class DownloadEngine(
                 compareBy<File> { it.lastModified() }
                     .thenBy { it.extension.lowercase() == "jpg" },
             )
+        val title = info.fulltitle ?: info.title ?: audioFile.nameWithoutExtension
+        val uploader = info.uploader?.takeIf { it.isNotBlank() } ?: "Unknown artist"
+        // Publish to public Music/MusicDownloader so other players see
+        // the song and uninstalling the app does not delete it. The copy
+        // runs on IO (this coroutine is on Main). On any failure the
+        // publisher returns null and the private file is used as before
+        // — the song is never lost. The thumbnail stays private; it is
+        // only this app's artwork.
+        val published = withContext(Dispatchers.IO) {
+            MediaStorePublisher.publish(
+                context, audioFile, isVideo = false, title = title, artist = uploader,
+            )
+        }
         val existing = repository.getSongByVideoId(videoId)
         val song = Song(
             id = existing?.id ?: 0,
             videoId = videoId,
-            title = info.fulltitle ?: info.title ?: audioFile.nameWithoutExtension,
-            uploader = info.uploader?.takeIf { it.isNotBlank() } ?: "Unknown artist",
+            title = title,
+            uploader = uploader,
             durationSec = info.duration.toLong().coerceAtLeast(0L),
-            filePath = audioFile.absolutePath,
+            filePath = (published ?: audioFile).absolutePath,
             thumbnailPath = thumb?.absolutePath,
             isFavourite = existing?.isFavourite ?: false,
             dateAdded = existing?.dateAdded ?: System.currentTimeMillis(),
@@ -584,6 +601,9 @@ class DownloadEngine(
         // leftovers from a previous download in another format. A
         // failed download never reaches here, so the old file stays.
         deleteStaleFiles(videoId, keepAudio = audioFile, keepThumb = thumb)
+        // Library now points at the public file — the private original
+        // is only deleted after that, so no failure above can lose it.
+        if (published != null) audioFile.delete()
         return song.title
     }
 

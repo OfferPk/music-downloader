@@ -6,10 +6,14 @@ import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** One downloaded Facebook video: the mp4 in the app's Movies folder. */
 data class DownloadedVideo(
@@ -23,7 +27,9 @@ data class DownloadedVideo(
  * Downloads PUBLIC Facebook videos on the device with yt-dlp
  * (youtubedl-boom-lite) — the same downloader the YouTube tab uses.
  * No server, no account: the phone does the work, the mp4 lands in the
- * app's own Movies folder, and the Facebook tab lists it. Tapping a
+ * app's own Movies folder, a copy is published to the public
+ * Movies/MusicDownloader folder (see [MediaStorePublisher]), and the
+ * Facebook tab lists the private file. Tapping a
  * video opens it in the phone's video player.
  *
  * Playable everywhere, not just "best": Facebook's best mp4 is often
@@ -67,6 +73,9 @@ class FacebookVideoEngine(
     /** See DownloadEngine: stale yt-dlp callbacks after a cancel are ignored. */
     @Volatile
     private var generation = 0
+
+    /** For the MediaStore publish copy after a download (IO work). */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** App-owned Movies folder — no storage permission needed on Android 10+. */
     val videoDir: File
@@ -213,8 +222,19 @@ class FacebookVideoEngine(
             onEndProcess = { response ->
                 if (gen != generation) return@download
                 if (response.exitCode == 0) {
-                    refreshVideos()
-                    _state.value = DownloadState.Done(title)
+                    // Publish a copy to public Movies/MusicDownloader so
+                    // other players see the video and uninstalling does
+                    // not delete it. The private file stays: this tab's
+                    // tap-to-play opens it through the FileProvider,
+                    // whose configured roots cover only the app folder
+                    // (res/xml/file_paths.xml) — moving the file would
+                    // crash that tap. Publish failure changes nothing:
+                    // the private video is listed and plays as before.
+                    scope.launch {
+                        publishDownloaded(info.id, title)
+                        refreshVideos()
+                        _state.value = DownloadState.Done(title)
+                    }
                 } else {
                     val raw = response.err ?: ""
                     if (merged && isMergeRelatedError(raw)) {
@@ -242,6 +262,20 @@ class FacebookVideoEngine(
                 }
             },
         )
+    }
+
+    /**
+     * Copy the just-downloaded mp4 (named <title>-<videoId>.mp4) into
+     * the public video library. Best-effort only: any failure leaves
+     * the private file as the one this tab lists and plays.
+     */
+    private fun publishDownloaded(videoId: String?, title: String) {
+        if (videoId.isNullOrBlank()) return
+        val file = videoDir.listFiles()?.firstOrNull {
+            it.isFile && it.extension.lowercase() == "mp4" &&
+                it.nameWithoutExtension.endsWith("-$videoId")
+        } ?: return
+        MediaStorePublisher.publish(context, file, isVideo = true, title = title)
     }
 
     private fun isMergeRelatedError(raw: String): Boolean {
