@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,17 +11,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,10 +37,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Library
@@ -42,6 +50,10 @@ import com.offerpk.musicdownloader.data.LibraryWithCount
 import com.offerpk.musicdownloader.data.Song
 
 private enum class LibraryFilter { ALL, FAVOURITES, LIBRARIES }
+
+/** How the song list is ordered. Applied in the UI — the database
+ *  keeps returning newest first and never changes for a sort choice. */
+private enum class LibrarySort { NEWEST, TITLE, ARTIST }
 
 @Composable
 fun LibraryScreen(
@@ -61,6 +73,8 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
     var songToAdd by remember { mutableStateOf<Song?>(null) }
     var showNewLibrary by remember { mutableStateOf(false) }
@@ -72,6 +86,37 @@ fun LibraryScreen(
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
         )
+
+        // Search filters the song tabs by title or artist, right here in
+        // the UI. The libraries tab has its own names, so the box hides
+        // there instead of sitting dead.
+        if (filter != LibraryFilter.LIBRARIES) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text(stringResource(R.string.search_field_hint)) },
+                leadingIcon = {
+                    Icon(imageVector = Icons.Filled.Search, contentDescription = null)
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear search",
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp),
+            )
+        }
 
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -96,7 +141,57 @@ fun LibraryScreen(
 
         when (filter) {
             LibraryFilter.ALL, LibraryFilter.FAVOURITES -> {
-                val shown = if (filter == LibraryFilter.FAVOURITES) favourites else songs
+                val base = if (filter == LibraryFilter.FAVOURITES) favourites else songs
+                // Case-insensitive title/artist match, then the chosen
+                // order. All in memory: no database query, no migration.
+                val shown = remember(base, searchQuery, sort) {
+                    val query = searchQuery.trim()
+                    val matched = if (query.isEmpty()) {
+                        base
+                    } else {
+                        base.filter { song ->
+                            song.title.contains(query, ignoreCase = true) ||
+                                song.uploader.contains(query, ignoreCase = true)
+                        }
+                    }
+                    when (sort) {
+                        LibrarySort.NEWEST ->
+                            matched.sortedByDescending { it.dateAdded }
+                        LibrarySort.TITLE -> matched.sortedWith(
+                            compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
+                                .thenByDescending { it.dateAdded },
+                        )
+                        LibrarySort.ARTIST -> matched.sortedWith(
+                            compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.uploader }
+                                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+                        )
+                    }
+                }
+
+                // Sort labels are plain text for now — strings.xml is out of
+                // this change's scope; move them there on the next string pass.
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = sort == LibrarySort.NEWEST,
+                        onClick = { sort = LibrarySort.NEWEST },
+                        label = { Text("Newest first") },
+                    )
+                    FilterChip(
+                        selected = sort == LibrarySort.TITLE,
+                        onClick = { sort = LibrarySort.TITLE },
+                        label = { Text("Title A\u2013Z") },
+                    )
+                    FilterChip(
+                        selected = sort == LibrarySort.ARTIST,
+                        onClick = { sort = LibrarySort.ARTIST },
+                        label = { Text("Artist A\u2013Z") },
+                    )
+                }
                 Button(
                     onClick = onPlayAll,
                     enabled = songs.isNotEmpty(),
@@ -111,7 +206,15 @@ fun LibraryScreen(
                     )
                 }
 
-                if (shown.isEmpty()) {
+                if (shown.isEmpty() && base.isNotEmpty()) {
+                    // Songs exist, the search just matched none of them.
+                    EmptyState(
+                        icon = Icons.Filled.Search,
+                        text = "No songs match \"${searchQuery.trim()}\".",
+                        actionLabel = "Clear search",
+                        onAction = { searchQuery = "" },
+                    )
+                } else if (shown.isEmpty()) {
                     EmptyState(
                         icon = if (filter == LibraryFilter.FAVOURITES) {
                             Icons.Filled.Favorite
