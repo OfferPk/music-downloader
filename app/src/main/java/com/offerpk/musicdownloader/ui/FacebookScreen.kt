@@ -13,12 +13,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +47,7 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadedVideo
 import com.offerpk.musicdownloader.download.FacebookViewModel
+import com.offerpk.musicdownloader.download.deleteVideo
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -64,6 +69,7 @@ fun FacebookScreen(
 
     var url by rememberSaveable { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
+    var videoToDelete by remember { mutableStateOf<DownloadedVideo?>(null) }
 
     // A share from the Facebook app: prefill the link field, and start
     // the download by itself (same as the YouTube share flow). Waits for
@@ -251,10 +257,21 @@ fun FacebookScreen(
         }
 
         // Downloaded videos — the Movies folder, newest first.
-        Text(
-            text = stringResource(R.string.fb_downloaded_title),
-            style = MaterialTheme.typography.titleMedium,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = stringResource(R.string.fb_downloaded_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (videos.isNotEmpty()) {
+                Text(
+                    text = "${videos.size} " +
+                        "${if (videos.size == 1) "video" else "videos"} • " +
+                        "${formatFileSize(videos.sumOf { it.sizeBytes })} total",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (videos.isEmpty()) {
             Text(
                 text = stringResource(R.string.fb_empty),
@@ -263,9 +280,40 @@ fun FacebookScreen(
             )
         } else {
             videos.forEach { video ->
-                VideoRow(video = video, onPlay = { playVideo(video.file) })
+                VideoRow(
+                    video = video,
+                    onPlay = { playVideo(video.file) },
+                    onDelete = { videoToDelete = video },
+                )
             }
         }
+    }
+
+    // Same confirm as the Library delete — file gone only after Delete.
+    videoToDelete?.let { video ->
+        AlertDialog(
+            onDismissRequest = { videoToDelete = null },
+            // No string resource for a video yet (the Library one says
+            // "song"); the body, Delete and Cancel reuse the Library's.
+            title = { Text("Delete this video?") },
+            text = {
+                Text(
+                    "${stringResource(R.string.library_delete_body)}\n" +
+                        "${video.displayName} (${formatFileSize(video.sizeBytes)})",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteVideo(video)
+                    videoToDelete = null
+                }) { Text(stringResource(R.string.library_delete_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { videoToDelete = null }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -278,7 +326,11 @@ private fun downloadSizeText(downloadedBytes: Long, percent: Float): String {
 }
 
 @Composable
-private fun VideoRow(video: DownloadedVideo, onPlay: () -> Unit) {
+private fun VideoRow(
+    video: DownloadedVideo,
+    onPlay: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Card(
         onClick = onPlay,
         modifier = Modifier.fillMaxWidth(),
@@ -306,6 +358,13 @@ private fun VideoRow(video: DownloadedVideo, onPlay: () -> Unit) {
                             .format(Date(video.modifiedAt)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.content_delete),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

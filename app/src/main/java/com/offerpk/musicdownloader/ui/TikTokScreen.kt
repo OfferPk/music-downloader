@@ -13,12 +13,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +47,7 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadedSong
 import com.offerpk.musicdownloader.download.TikTokViewModel
+import com.offerpk.musicdownloader.download.deleteSong
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -64,6 +69,7 @@ fun TikTokScreen(
 
     var url by rememberSaveable { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
+    var songToDelete by remember { mutableStateOf<DownloadedSong?>(null) }
 
     // A share from the TikTok app: prefill the link field, and start
     // the download by itself (same as the Facebook share flow). Waits
@@ -251,10 +257,21 @@ fun TikTokScreen(
         }
 
         // Downloaded songs — the Music folder, newest first.
-        Text(
-            text = stringResource(R.string.tt_downloaded_title),
-            style = MaterialTheme.typography.titleMedium,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = stringResource(R.string.tt_downloaded_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (songs.isNotEmpty()) {
+                Text(
+                    text = "${songs.size} " +
+                        "${if (songs.size == 1) "song" else "songs"} • " +
+                        "${formatFileSize(songs.sumOf { it.sizeBytes })} total",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (songs.isEmpty()) {
             Text(
                 text = stringResource(R.string.tt_empty),
@@ -263,9 +280,38 @@ fun TikTokScreen(
             )
         } else {
             songs.forEach { song ->
-                SongRow(song = song, onPlay = { playSong(song.file) })
+                SongRow(
+                    song = song,
+                    onPlay = { playSong(song.file) },
+                    onDelete = { songToDelete = song },
+                )
             }
         }
+    }
+
+    // Same confirm as the Library delete — file gone only after Delete.
+    songToDelete?.let { song ->
+        AlertDialog(
+            onDismissRequest = { songToDelete = null },
+            title = { Text(stringResource(R.string.library_delete_title)) },
+            text = {
+                Text(
+                    "${stringResource(R.string.library_delete_body)}\n" +
+                        "${song.displayName} (${formatFileSize(song.sizeBytes)})",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteSong(song)
+                    songToDelete = null
+                }) { Text(stringResource(R.string.library_delete_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { songToDelete = null }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -278,7 +324,11 @@ private fun downloadSizeText(downloadedBytes: Long, percent: Float): String {
 }
 
 @Composable
-private fun SongRow(song: DownloadedSong, onPlay: () -> Unit) {
+private fun SongRow(
+    song: DownloadedSong,
+    onPlay: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Card(
         onClick = onPlay,
         modifier = Modifier.fillMaxWidth(),
@@ -306,6 +356,13 @@ private fun SongRow(song: DownloadedSong, onPlay: () -> Unit) {
                             .format(Date(song.modifiedAt)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.content_delete),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

@@ -133,6 +133,20 @@ class TikTokAudioEngine(
         }
     }
 
+    /**
+     * Delete one downloaded song's file and refresh the list. The
+     * file is deleted by its own path, whatever folder it sits in —
+     * the path is never rebuilt from [musicDir], so this keeps
+     * working if the download folder ever moves. A file that is
+     * already gone counts as deleted; the refresh drops it from the
+     * list either way.
+     */
+    fun deleteSong(song: DownloadedSong): Boolean {
+        val deleted = deleteDownloadedFile(song.file)
+        refreshSongs()
+        return deleted
+    }
+
     fun reset() {
         _state.value = DownloadState.Idle
     }
@@ -258,3 +272,20 @@ class TikTokAudioEngine(
 /** "30km WiFi+ 2km WiFi-7711652147909250318.mp3" -> "30km WiFi+ 2km WiFi". */
 private fun displayNameFor(file: File): String =
     file.nameWithoutExtension.replace(Regex("-\\d+$"), "")
+
+/** Delete [file] by its own path; already-gone counts as deleted. */
+private fun deleteDownloadedFile(file: File): Boolean =
+    !file.exists() || file.delete()
+
+/**
+ * Delete one downloaded song and refresh the list, for the TikTok
+ * tab. TikTokViewModel does not expose the engine's delete yet, so
+ * this bridge lives with the engine and uses only the ViewModel's
+ * public refresh — the file is removed by its own path, whatever
+ * folder it is in, so a future folder move cannot break delete.
+ */
+fun TikTokViewModel.deleteSong(song: DownloadedSong): Boolean {
+    val deleted = deleteDownloadedFile(song.file)
+    refreshSongs()
+    return deleted
+}
