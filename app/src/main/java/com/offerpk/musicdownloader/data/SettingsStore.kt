@@ -14,6 +14,15 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_BT_AUTOPLAY, value).apply()
 
     /**
+     * BLUETOOTH_CONNECT has been asked for once (granted or denied).
+     * After a denial the app must not nag on every launch; the user can
+     * still grant it later from system Settings.
+     */
+    var bluetoothPermissionAsked: Boolean
+        get() = prefs.getBoolean(KEY_BT_PERMISSION_ASKED, false)
+        set(value) = prefs.edit().putBoolean(KEY_BT_PERMISSION_ASKED, value).apply()
+
+    /**
      * Reopen the app and pick up from the last song and position, playing
      * by itself. Default: off — opening the app must not start the music
      * unasked; the user turns this on in Settings ("Resume where you left
@@ -56,6 +65,7 @@ class SettingsStore(context: Context) {
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
+        const val KEY_BT_PERMISSION_ASKED = "bluetooth_permission_asked"
         const val KEY_AUTO_RESUME = "auto_resume"
         const val KEY_HINDI_URDU_ONLY = "hindi_urdu_only"
         const val KEY_FORMAT = "audio_format"
