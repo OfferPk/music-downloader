@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.playback
 import android.content.ComponentName
 import android.content.Context
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -69,6 +70,23 @@ class PlayerController(
 
     private val _durationMs = MutableStateFlow(0L)
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+
+    /**
+     * Current playback speed (1f = normal). The podcast tab sets
+     * 1x / 1.25x / 1.5x / 2x; local songs and previews always reset
+     * it to 1x so a fast podcast never makes the music fast too.
+     */
+    private val _playbackSpeed = MutableStateFlow(1f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
+    /**
+     * A speed chosen before the controller connected (e.g. resuming
+     * a podcast at its saved speed). Applied as soon as the
+     * connection lands instead of being overwritten by the player's
+     * current speed.
+     */
+    private var desiredSpeed: Float? = null
+
 
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
@@ -212,6 +230,7 @@ class PlayerController(
         _queue.value = playable
         _currentIndex.value = newStartIndex
         _currentSong.value = playable.getOrNull(newStartIndex)
+        setPlaybackSpeed(1f)
         c.setMediaItems(
             playable.map { it.toMediaItem() },
             newStartIndex,
@@ -234,6 +253,7 @@ class PlayerController(
         _currentSong.value = null
         _queue.value = emptyList()
         _currentIndex.value = 0
+        setPlaybackSpeed(1f)
         c.repeatMode = Player.REPEAT_MODE_OFF
         c.setMediaItem(track.toPreviewMediaItem())
         c.prepare()
@@ -262,6 +282,10 @@ class PlayerController(
         _currentSong.value = null
         _queue.value = emptyList()
         _currentIndex.value = 0
+        // Keep the current speed: a resumed podcast (or one whose
+        // expired stream was just re-resolved) stays at the speed
+        // the user picked instead of snapping back to 1x.
+        _playbackSpeed.value = c.playbackParameters.speed
         c.repeatMode = Player.REPEAT_MODE_OFF
         c.setMediaItem(track.toPodcastMediaItem(), startPositionMs)
         c.prepare()
@@ -283,7 +307,38 @@ class PlayerController(
     fun pause() = controller?.pause()
     fun next() = controller?.seekToNextMediaItem()
     fun previous() = controller?.seekToPreviousMediaItem()
-    fun seekTo(positionMs: Long) = controller?.seekTo(positionMs)
+    fun seekTo(positionMs: Long) {
+        val target = positionMs.coerceAtLeast(0L)
+        controller?.seekTo(target)
+        _positionMs.value = target
+    }
+
+    /**
+     * Jump forward/back from where playback actually is right now
+     * (podcast ±15s / ±30s buttons). Clamped to the start and, when
+     * the duration is known, to the end. Uses the player's own
+     * position, so it is exact even while paused.
+     */
+    fun seekBy(deltaMs: Long) {
+        val c = controller ?: return
+        val duration = c.duration
+        var target = (c.currentPosition + deltaMs).coerceAtLeast(0L)
+        if (duration > 0) target = target.coerceAtMost(duration)
+        c.seekTo(target)
+        _positionMs.value = target
+    }
+
+    /**
+     * Set playback speed (podcast 1x / 1.25x / 1.5x / 2x). Safe to
+     * call before the controller connects — the speed is remembered
+     * and applied when the connection lands.
+     */
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(MIN_SPEED, MAX_SPEED)
+        desiredSpeed = clamped
+        _playbackSpeed.value = clamped
+        controller?.setPlaybackSpeed(clamped)
+    }
 
     fun setRepeatAll(enabled: Boolean) {
         controller?.repeatMode =
@@ -444,6 +499,13 @@ class PlayerController(
     private fun refreshFromController() {
         val c = controller ?: return
         _isPlaying.value = c.isPlaying
+        val desired = desiredSpeed
+        if (desired != null) {
+            c.setPlaybackSpeed(desired)
+            _playbackSpeed.value = desired
+        } else {
+            _playbackSpeed.value = c.playbackParameters.speed
+        }
         _positionMs.value = c.currentPosition.coerceAtLeast(0L)
         _durationMs.value = c.duration.coerceAtLeast(0L)
         _currentIndex.value = c.currentMediaItemIndex.coerceAtLeast(0)
@@ -493,6 +555,12 @@ class PlayerController(
     private inner class ControllerListener : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
+        }
+
+        override fun onPlaybackParametersChanged(
+            playbackParameters: PlaybackParameters,
+        ) {
+            _playbackSpeed.value = playbackParameters.speed
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -555,5 +623,7 @@ class PlayerController(
 
     companion object {
         private const val POSITION_POLL_MS = 500L
+        private const val MIN_SPEED = 0.25f
+        private const val MAX_SPEED = 4f
     }
 }

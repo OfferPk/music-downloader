@@ -27,6 +27,41 @@ sealed interface PodcastState {
 data class PodcastPlayRequest(val track: PreviewTrack, val startPositionMs: Long)
 
 /**
+ * The last podcast the user was listening to, saved on the phone
+ * (SharedPreferences, written by PodcastScreen) so reopening the
+ * tab can offer to resume where they left off. Only the link,
+ * title, position and speed are kept — never any audio.
+ */
+data class SavedPodcast(
+    val url: String,
+    val title: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val speed: Float,
+) {
+    /**
+     * Worth offering a resume for: far enough in that starting
+     * over would lose something, and not so close to the end that
+     * it is effectively finished.
+     */
+    fun isResumable(): Boolean =
+        url.isNotBlank() &&
+            positionMs >= RESUME_MIN_POSITION_MS &&
+            (durationMs <= 0 || positionMs < durationMs - RESUME_END_MARGIN_MS)
+
+    companion object {
+        /** Speeds offered on the podcast tab. */
+        val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f)
+
+        /** Below this, a resume offer is pointless — just start over. */
+        const val RESUME_MIN_POSITION_MS = 10_000L
+
+        /** This close to the end counts as finished. */
+        const val RESUME_END_MARGIN_MS = 10_000L
+    }
+}
+
+/**
  * Podcast: stream a YouTube video's audio in the background, without
  * downloading anything. The user pastes a link, the stream URL is
  * resolved on the device with yt-dlp (the same downloader the rest of
@@ -42,9 +77,11 @@ data class PodcastPlayRequest(val track: PreviewTrack, val startPositionMs: Long
  *
  * A new link while one plays stops the old stream and starts the new
  * one (the player holds one item; handing it a new track replaces
- * the old one). Nothing is ever saved to a file and nothing is added
+ * the old one). No audio is ever saved to a file and nothing is added
  * to the Library — a podcast is streaming only, and the UI must never
- * claim download or offline play for it.
+ * claim download or offline play for it. The one thing kept on the
+ * phone is the last link + position + speed ([SavedPodcast], saved
+ * by the screen), purely so the tab can offer to resume.
  */
 class PodcastViewModel(
     private val searchEngine: SearchEngine,
@@ -67,8 +104,12 @@ class PodcastViewModel(
     /** True once the current stream URL has already been re-resolved. */
     private var retryUsed: Boolean = false
 
-    /** Resolve the link and ask the player to stream it. */
-    fun play(rawUrl: String) {
+    /**
+     * Resolve the link and ask the player to stream it.
+     * [startPositionMs] resumes a saved podcast where the user
+     * left off; 0 starts from the beginning.
+     */
+    fun play(rawUrl: String, startPositionMs: Long = 0L) {
         val url = rawUrl.trim()
         val videoId = extractYouTubeVideoId(url)
         if (videoId == null) {
@@ -94,7 +135,10 @@ class PodcastViewModel(
                 .onSuccess { track ->
                     currentTrack = track
                     _state.value = PodcastState.Playing(track)
-                    _playRequest.value = PodcastPlayRequest(track, 0L)
+                    _playRequest.value = PodcastPlayRequest(
+                        track,
+                        startPositionMs.coerceAtLeast(0L),
+                    )
                 }
                 .onFailure { error ->
                     _state.value = PodcastState.Error(
@@ -153,8 +197,8 @@ class PodcastViewModel(
     /**
      * The stream stopped outside the app (Stop from the notification,
      * or the service going away) while this screen still thought it
-     * was playing. Back to idle — the link field still holds the URL,
-     * so Play starts it again.
+     * was playing. Back to idle — the saved link + position stay, so
+     * the tab can offer to resume instead of starting over.
      */
     fun onStoppedExternally() {
         resolveJob?.cancel()
@@ -164,7 +208,7 @@ class PodcastViewModel(
         _state.value = PodcastState.Idle
     }
 
-    /** Stop: back to idle, nothing left behind. */
+    /** Stop: back to idle. The saved resume point stays for next time. */
     fun clear() {
         resolveJob?.cancel()
         currentVideoId = null
