@@ -95,12 +95,25 @@ class MainActivity : ComponentActivity() {
             // Everything else keeps working.
         }
 
+    // Guards the Bluetooth ask below: it can be reached both from
+    // onCreate and from the notification result (e.g. the process died
+    // with the notification dialog up), but must launch only once.
+    private var bluetoothPermissionRequested = false
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+            // Denied: playback still works, only the media notification /
+            // lock-screen controls stay hidden. Bluetooth is asked next,
+            // once this dialog has settled, so the two never overlap.
+            requestBluetoothPermissionIfNeeded()
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as MusicApp
         factory = AppViewModelFactory(app)
         handleShareIntent(intent)
-        requestBluetoothPermissionIfNeeded()
+        requestNotificationPermissionOnce()
         setContent {
             MusicDownloaderTheme {
                 MainScreen(
@@ -177,17 +190,52 @@ class MainActivity : ComponentActivity() {
         return if (idx < 0) Int.MAX_VALUE else idx
     }
 
+    /**
+     * POST_NOTIFICATIONS is a runtime permission on Android 13+; without
+     * it the media notification and lock-screen controls never show.
+     * Asked only once ever (remembered in SharedPreferences) so a "no"
+     * is respected on every later launch — playback works either way.
+     * When there is nothing to ask (older Android, already granted, or
+     * already asked once), Bluetooth is asked straight away instead.
+     */
+    private fun requestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            requestBluetoothPermissionIfNeeded()
+            return
+        }
+        val prefs = getSharedPreferences(PERMISSION_PREFS, Context.MODE_PRIVATE)
+        val alreadyGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (alreadyGranted || prefs.getBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, false)) {
+            requestBluetoothPermissionIfNeeded()
+            return
+        }
+        // Remember before launching: if the process dies with the dialog
+        // up, the next launch must not ask again.
+        prefs.edit().putBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, true).apply()
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     /** BLUETOOTH_CONNECT is a runtime permission on Android 12+. */
     private fun requestBluetoothPermissionIfNeeded() {
+        if (bluetoothPermissionRequested) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (ContextCompat.checkSelfPermission(
                     this,
                     Manifest.permission.BLUETOOTH_CONNECT,
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
+                bluetoothPermissionRequested = true
                 bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
             }
         }
+    }
+
+    private companion object {
+        const val PERMISSION_PREFS = "permission_requests"
+        const val KEY_NOTIFICATION_PERMISSION_ASKED = "notification_permission_asked"
     }
 }
 
