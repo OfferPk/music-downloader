@@ -35,7 +35,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 shrink + obfuscate, and drop unused resources. This is
+            // also what keeps material-icons-extended affordable: only
+            // the ~28 icons actually referenced survive (see below).
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -83,6 +87,12 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
+    // material-icons-extended stays: of the 28 Filled icons the UI uses,
+    // most (Cloud, Download, LibraryMusic, MusicNote, Pause, Podcasts,
+    // QueueMusic, SkipNext, Stop, ...) are not in material-icons-core,
+    // so swapping to core would not compile; hand-writing 28 ImageVector
+    // copies is the only alternative. With minify on, R8 strips every
+    // unreferenced icon class, so the APK only carries the used ones.
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
