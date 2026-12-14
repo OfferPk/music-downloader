@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -55,6 +54,7 @@ import com.offerpk.musicdownloader.download.TikTokViewModel
 import com.offerpk.musicdownloader.download.extractFacebookUrl
 import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
+import com.offerpk.musicdownloader.playback.BluetoothReceiver
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchUiState
@@ -91,8 +91,12 @@ class MainActivity : ComponentActivity() {
 
     private val bluetoothPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            // Denied: Bluetooth auto-play simply does not start by itself.
-            // Everything else keeps working.
+            // Asked once, whatever the answer: a denial must not turn
+            // into a prompt on every launch. Denied simply means
+            // Bluetooth auto-play does not start by itself; everything
+            // else keeps working, and the permission can still be
+            // granted later from system Settings.
+            app.settings.bluetoothPermissionAsked = true
         }
 
     // Guards the Bluetooth ask below: it can be reached both from
@@ -218,18 +222,24 @@ class MainActivity : ComponentActivity() {
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    /** BLUETOOTH_CONNECT is a runtime permission on Android 12+. */
+    /**
+     * BLUETOOTH_CONNECT is a runtime permission on Android 12+. Ask at
+     * most once, and only while car auto-play is switched on: if the
+     * user said no (or turned the feature off), never nag again on
+     * later launches.
+     */
     private fun requestBluetoothPermissionIfNeeded() {
         if (bluetoothPermissionRequested) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.BLUETOOTH_CONNECT,
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                bluetoothPermissionRequested = true
-                bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (!app.settings.bluetoothAutoplay) return
+        if (app.settings.bluetoothPermissionAsked) return
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            bluetoothPermissionRequested = true
+            bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
         }
     }
 
@@ -746,9 +756,9 @@ private fun MainScreen(
     }
 }
 
-/** True when an A2DP (car / speaker) device is connected right now. */
-@Suppress("DEPRECATION")
-private fun isCarConnected(context: Context): Boolean {
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    return audioManager?.isBluetoothA2dpOn == true
-}
+/**
+ * True when a car (not just any A2DP device — earbuds and speakers
+ * count too) is connected right now.
+ */
+private fun isCarConnected(context: Context): Boolean =
+    BluetoothReceiver.isCarAudioConnected(context)
