@@ -200,6 +200,18 @@ class TikTokAudioEngine(
             .addOption("-x")
             .addOption("--audio-format", "mp3")
             .addOption("--audio-quality", "128K")
+            // Naam/artist aur tasveer mp3 ke ANDAR embed karo, taake
+            // phone ke doosre player mein bhi dikhay. Format yahan
+            // hamesha mp3 hai, jo thumbnail embed support karta hai,
+            // is liye koi guard nahi chahiye. Thumbnail jpg mein
+            // convert karo — webp cover mp3 mein embed nahi hota.
+            // --write-thumbnail jaan boojh kar nahi: alag .jpg folder
+            // mein nahi chhorni, tasveer sirf file ke andar jaye.
+            // Audio stream copy rehta hai (re-encode nahi); sirf
+            // tags/cover likhne ke liye file dobara likhi jati hai.
+            .addOption("--embed-metadata")
+            .addOption("--embed-thumbnail")
+            .addOption("--convert-thumbnails", "jpg")
             // Deterministic name: <title>-<videoId>.mp3 — the list shows the title.
             .addOption("-o", File(musicDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
         currentJob = YoutubeDL.download(

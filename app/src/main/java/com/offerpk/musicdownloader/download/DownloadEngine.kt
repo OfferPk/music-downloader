@@ -179,6 +179,26 @@ class DownloadEngine(
             .addOption("--audio-quality", "0")
             .addOption("--write-thumbnail")
             .addOption("--convert-thumbnails", "jpg")
+            .apply {
+                // Naam/artist aur tasveer file ke ANDAR bhi embed karo,
+                // taake doosre player mein khulay to wahan bhi dikhay —
+                // sirf app ki library tak mehdood na rahay. Upar wala
+                // --write-thumbnail phir bhi rehne do: write+embed dono
+                // hon to alag .jpg disk par rehti hai, jo finishDownload
+                // library ke liye dhoondta hai; aur jpg mein convert
+                // shuda thumbnail hi mp3/m4a cover art ban sakta hai.
+                // Guard: thumbnail embed sirf kuch formats mein hota
+                // hai (mp3, m4a/mp4, ogg/opus/flac, mkv/mka) — kisi
+                // aur format par yt-dlp postprocessing error de kar
+                // poora download fail kar deta hai. Settings mein sirf
+                // mp3/m4a hain (dono supported), lekin agar kabhi koi
+                // aur format aa jaye to bina tag ke download ho jaye,
+                // fail na ho.
+                if (format.lowercase() in setOf("mp3", "m4a")) {
+                    addOption("--embed-metadata")
+                    addOption("--embed-thumbnail")
+                }
+            }
             // Deterministic name: <videoId>.mp3 / <videoId>.jpg — easy to find again.
             .addOption("-o", File(musicDir, "%(id)s.%(ext)s").absolutePath)
         currentJob = YoutubeDL.download(
