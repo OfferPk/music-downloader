@@ -9,6 +9,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,7 @@ import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
+import com.offerpk.musicdownloader.ui.DownloadsQueueScreen
 import com.offerpk.musicdownloader.ui.FacebookScreen
 import com.offerpk.musicdownloader.ui.PodcastScreen
 import com.offerpk.musicdownloader.ui.TikTokScreen
@@ -291,6 +293,7 @@ private fun MainScreen(
 
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var showDownloads by rememberSaveable { mutableStateOf(false) }
     var openLibraryId by rememberSaveable { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -547,6 +550,37 @@ private fun MainScreen(
         return
     }
 
+    if (showDownloads) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.material3.TextButton(
+                    onClick = { showDownloads = false },
+                ) { androidx.compose.material3.Text("← Back") }
+                DownloadsQueueScreen(
+                    onRetry = { job ->
+                        when (job.owner) {
+                            "facebook" -> facebookViewModel.download(job.url)
+                            "tiktok" -> tiktokViewModel.download(job.url)
+                            else -> downloadViewModel.downloadAnyway(job.url)
+                        }
+                    },
+                    onCancelOwner = { owner ->
+                        when (owner) {
+                            "facebook" -> facebookViewModel.cancel()
+                            "tiktok" -> tiktokViewModel.cancel()
+                            else -> downloadViewModel.cancel()
+                        }
+                    },
+                )
+            }
+        }
+        return
+    }
+
     Scaffold(
         bottomBar = {
             MainBottomBar(
@@ -577,6 +611,26 @@ private fun MainScreen(
                     }
                 },
                 onCleanupBroken = { libraryViewModel.cleanupBrokenEntries() },
+                onOpenDownloads = { showDownloads = true },
+                onBatchDownload = { urls ->
+                    urls.forEach { link ->
+                        val shared =
+                            com.offerpk.musicdownloader.download.extractSharedDownload(link)
+                        when (shared?.source) {
+                            com.offerpk.musicdownloader.download.ShareSource.TIKTOK ->
+                                tiktokViewModel.download(shared.url)
+                            com.offerpk.musicdownloader.download.ShareSource.FACEBOOK ->
+                                facebookViewModel.download(shared.url)
+                            com.offerpk.musicdownloader.download.ShareSource.INSTAGRAM,
+                            com.offerpk.musicdownloader.download.ShareSource.WEB ->
+                                app.downloadEngine.downloadSharedAudio(
+                                    shared.url, shared.source.label,
+                                )
+                            else -> downloadViewModel.download(link)
+                        }
+                    }
+                    showDownloads = true
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

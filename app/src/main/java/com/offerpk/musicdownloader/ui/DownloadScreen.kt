@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +59,8 @@ fun DownloadScreen(
     onOpenLibrary: () -> Unit,
     onPlaySongId: (Long) -> Unit = {},
     onCleanupBroken: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    onBatchDownload: (List<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
@@ -103,21 +106,28 @@ fun DownloadScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            text = stringResource(R.string.download_title),
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.download_title),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(onClick = onOpenDownloads) { Text("Downloads") }
+        }
 
         OutlinedTextField(
             value = url,
             onValueChange = { url = it },
             label = { Text(stringResource(R.string.download_hint)) },
-            singleLine = true,
+            singleLine = false,
+            minLines = 1,
+            maxLines = 4,
             modifier = Modifier.fillMaxWidth(),
         )
 
         Text(
-            text = "A playlist link downloads all its songs one by one — " +
+            text = "Paste one link, a playlist link, or many links (one per line). " +
+                "A playlist link downloads all its songs one by one — " +
                 "songs already in your library are skipped.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -145,7 +155,15 @@ fun DownloadScreen(
                 )
             }
             Button(
-                onClick = { viewModel.download(url) },
+                onClick = {
+                    val urls = url.lines().map { it.trim() }
+                        .filter { it.startsWith("http") }
+                    when {
+                        urls.size > 1 -> onBatchDownload(urls)
+                        url.contains("list=") -> viewModel.previewPlaylist(url)
+                        else -> viewModel.download(url)
+                    }
+                },
                 enabled = url.isNotBlank() && ready &&
                     state !is DownloadState.Downloading &&
                     state !is DownloadState.FetchingInfo,
@@ -349,6 +367,79 @@ fun DownloadScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        val preview by viewModel.playlistPreview.collectAsState()
+        preview?.let { entries ->
+            var selected by rememberSaveable(entries) {
+                mutableStateOf(entries.map { it.videoId }.toSet())
+            }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { viewModel.clearPlaylistPreview() },
+                title = { Text("Playlist — ${entries.size} songs") },
+                text = {
+                    Column {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                selected = entries.map { it.videoId }.toSet()
+                            }) { Text("Select All") }
+                            androidx.compose.material3.TextButton(onClick = {
+                                selected = emptySet()
+                            }) { Text("Deselect All") }
+                        }
+                        androidx.compose.foundation.lazy.LazyColumn(
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            items(
+                                entries,
+                                key = { it.videoId },
+                            ) { entry ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = entry.videoId in selected,
+                                        onCheckedChange = { checked ->
+                                            selected = if (checked) {
+                                                selected + entry.videoId
+                                            } else {
+                                                selected - entry.videoId
+                                            }
+                                        },
+                                    )
+                                    Text(
+                                        text = entry.title +
+                                            if (entry.durationSec > 0) {
+                                                " · ${entry.durationSec / 60}:" +
+                                                    "%02d".format(entry.durationSec % 60)
+                                            } else {
+                                                ""
+                                            },
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        enabled = selected.isNotEmpty(),
+                        onClick = {
+                            val chosen = entries.filter { it.videoId in selected }
+                            viewModel.clearPlaylistPreview()
+                            onBatchDownload(
+                                chosen.map {
+                                    "https://www.youtube.com/watch?v=${it.videoId}"
+                                },
+                            )
+                        },
+                    ) { Text("Download ${selected.size}") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.clearPlaylistPreview() },
+                    ) { Text(stringResource(R.string.library_cancel)) }
+                },
+            )
+        }
 
         StorageManagerSection(onCleanupBroken = onCleanupBroken)
 

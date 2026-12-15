@@ -49,6 +49,18 @@ object DownloadQueue {
         val cancelActive: () -> Unit,
         /** Called when a still-queued task is removed by a cancel. */
         val onRemovedFromQueue: () -> Unit,
+        /** Source URL, for the queue screen, retry and persistence. */
+        val url: String = "",
+    )
+
+    enum class JobStatus { ACTIVE, QUEUED, DONE, FAILED, CANCELLED }
+
+    data class Snapshot(
+        val owner: String,
+        val label: String,
+        val url: String,
+        val status: JobStatus,
+        val state: DownloadState,
     )
 
     data class Status(
@@ -67,6 +79,28 @@ object DownloadQueue {
 
     /** Null when nothing is downloading or queued. The service watches this. */
     val status: StateFlow<Status?> = _status.asStateFlow()
+
+    private val _snapshots = MutableStateFlow<List<Snapshot>>(emptyList())
+    /** Active + queued + finished jobs, for the Downloads screen. */
+    val snapshots: StateFlow<List<Snapshot>> = _snapshots.asStateFlow()
+    private val history = mutableListOf<Snapshot>()
+
+    fun clearCompleted() {
+        synchronized(lock) { history.removeAll { it.status == JobStatus.DONE } }
+        publishStatus()
+    }
+
+    /** Remove one queued job by URL (queue screen Cancel/Pause). */
+    fun removeQueued(url: String): Boolean {
+        var removed: Task? = null
+        synchronized(lock) {
+            val task = pending.firstOrNull { it.url == url }
+            if (task != null) { pending.remove(task); removed = task }
+        }
+        removed?.onRemovedFromQueue()
+        publishStatus()
+        return removed != null
+    }
 
     fun enqueue(context: Context, task: Task) {
         synchronized(lock) {
@@ -145,6 +179,22 @@ object DownloadQueue {
                     state is DownloadState.Error ||
                     state is DownloadState.Idle
             }
+            synchronized(lock) {
+                history.add(
+                    0,
+                    Snapshot(
+                        task.owner, task.label, task.url,
+                        when (terminal) {
+                            is DownloadState.Done -> JobStatus.DONE
+                            is DownloadState.Error -> JobStatus.FAILED
+                            else -> JobStatus.CANCELLED
+                        },
+                        terminal,
+                    ),
+                )
+                while (history.size > 50) history.removeLast()
+            }
+            publishStatus()
             if (terminal !is DownloadState.Done) {
                 // Cancelled or failed: remove the half-written .part
                 // files before the next download starts, so the sweep
@@ -166,6 +216,13 @@ object DownloadQueue {
     private fun publishStatus() {
         val (act, next, queued) = synchronized(lock) {
             Triple(active, pending.firstOrNull(), pending.size)
+        }
+        _snapshots.value = synchronized(lock) {
+            listOfNotNull(active?.let {
+                Snapshot(it.owner, it.label, it.url, JobStatus.ACTIVE, it.state.value)
+            }) + pending.map {
+                Snapshot(it.owner, it.label, it.url, JobStatus.QUEUED, it.state.value)
+            } + history.toList()
         }
         _status.value = when {
             act != null -> Status(act.label, act.state.value, queued)

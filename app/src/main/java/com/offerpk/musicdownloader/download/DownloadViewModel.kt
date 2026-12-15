@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.download
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import com.offerpk.musicdownloader.data.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +21,23 @@ class DownloadViewModel(
 
     fun download(url: String) = engine.download(url)
     fun downloadAnyway(url: String) = engine.downloadAnyway(url)
+
+    private val _playlistPreview =
+        MutableStateFlow<List<DownloadEngine.PlaylistEntry>?>(null)
+    val playlistPreview: StateFlow<List<DownloadEngine.PlaylistEntry>?> =
+        _playlistPreview.asStateFlow()
+
+    fun previewPlaylist(url: String) {
+        viewModelScope.launch {
+            _playlistPreview.value = runCatching {
+                engine.previewPlaylist(url)
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    fun clearPlaylistPreview() {
+        _playlistPreview.value = null
+    }
     fun cancel() = engine.cancelCurrent()
     fun clearState() = engine.reset()
 
