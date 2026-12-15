@@ -6,10 +6,14 @@ import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** One downloaded TikTok song: the mp3 in the app's TikTok folder. */
 data class DownloadedSong(
@@ -23,11 +27,13 @@ data class DownloadedSong(
  * Downloads the SONG in a TikTok as an mp3 on the device with yt-dlp
  * (youtubedl-boom-lite) — the same downloader the YouTube tab uses.
  * No server, no account: the phone does the work, the mp3 lands in the
- * app's own MusicDownloader/TikTok folder, and the TikTok tab lists it.
- * The sub-folder matters: YouTube downloads live directly in
- * MusicDownloader, so listing that shared folder by ".mp3" alone put
- * YouTube songs in the TikTok list. Tapping a song opens it in the
- * phone's audio player. The video itself is never downloaded.
+ * app's own MusicDownloader/TikTok folder, a copy is published to the
+ * public Music/MusicDownloader folder (see [MediaStorePublisher]), and
+ * the TikTok tab lists the private file. The sub-folder matters:
+ * YouTube downloads live directly in MusicDownloader, so listing that
+ * shared folder by ".mp3" alone put YouTube songs in the TikTok list.
+ * Tapping a song opens it in the phone's audio player. The video itself
+ * is never downloaded.
  *
  * Quality, honestly: TikTok serves a native audio format that is
  * already mp3 at 128 kbps / 44.1 kHz / stereo, so `-x --audio-format
@@ -71,6 +77,9 @@ class TikTokAudioEngine(
     /** See DownloadEngine: stale yt-dlp callbacks after a cancel are ignored. */
     @Volatile
     private var generation = 0
+
+    /** For the MediaStore publish copy after a download (IO work). */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * The shared MusicDownloader folder. YouTube downloads still live
@@ -276,8 +285,19 @@ class TikTokAudioEngine(
             onEndProcess = { response ->
                 if (gen != generation) return@download
                 if (response.exitCode == 0) {
-                    refreshSongs()
-                    _state.value = DownloadState.Done(title)
+                    // Publish a copy to public Music/MusicDownloader so
+                    // other players see the song and uninstalling does
+                    // not delete it. The private file stays: this tab's
+                    // tap-to-play opens it through the FileProvider,
+                    // whose configured roots cover only the app folder
+                    // (res/xml/file_paths.xml) — moving the file would
+                    // crash that tap. Publish failure changes nothing:
+                    // the private song is listed and plays as before.
+                    scope.launch {
+                        publishDownloaded(info.id, title)
+                        refreshSongs()
+                        _state.value = DownloadState.Done(title)
+                    }
                 } else {
                     val raw = response.err ?: ""
                     _state.value = DownloadState.Error(
@@ -295,6 +315,20 @@ class TikTokAudioEngine(
                 )
             },
         )
+    }
+
+    /**
+     * Copy the just-downloaded mp3 (named <title>-<videoId>.mp3) into
+     * the public music library. Best-effort only: any failure leaves
+     * the private file as the one this tab lists and plays.
+     */
+    private fun publishDownloaded(videoId: String?, title: String) {
+        if (videoId.isNullOrBlank()) return
+        val file = musicDir.listFiles()?.firstOrNull {
+            it.isFile && it.extension.lowercase() == "mp3" &&
+                it.nameWithoutExtension.endsWith("-$videoId")
+        } ?: return
+        MediaStorePublisher.publish(context, file, isVideo = false, title = title)
     }
 
     private fun friendlyError(error: Throwable): String =
