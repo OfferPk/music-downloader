@@ -163,3 +163,91 @@ fun extractTikTokUrl(text: String): String? {
     }
     return null
 }
+
+/** Where a shared link came from — decides which engine downloads it. */
+enum class ShareSource(val label: String) {
+    YOUTUBE("YouTube"),
+    FACEBOOK("Facebook"),
+    TIKTOK("TikTok"),
+    INSTAGRAM("Instagram"),
+    WEB("Web link"),
+}
+
+/** A clean, downloadable link pulled out of messy share text. */
+data class SharedDownload(val url: String, val source: ShareSource)
+
+private val IG_MEDIA_ID =
+    Regex("(?:[a-z]+\\.)?instagram\\.com/(reel|reels|p|tv)/([A-Za-z0-9_-]+)")
+
+/**
+ * The first Instagram post/reel/tv URL in shared text, normalised to
+ * a plain instagram.com/<kind>/<id> URL (tracking query dropped), or
+ * null when the text holds no Instagram media link. Profile links do
+ * not count — there is nothing to download from a profile page.
+ */
+fun extractInstagramUrl(text: String): String? {
+    for (token in URL_TOKEN.findAll(text)) {
+        val raw = token.value.trimEnd('.', ',', ')', ']', '!')
+        if (!raw.lowercase().contains("instagram.com")) continue
+        val media = IG_MEDIA_ID.find(raw)?.groupValues
+        if (media != null && media.size >= 3) {
+            val kind = if (media[1] == "reels") "reel" else media[1]
+            return "https://www.instagram.com/$kind/${media[2]}/"
+        }
+    }
+    return null
+}
+
+/**
+ * The first plain http/https URL in shared text, with surrounding
+ * caption punctuation stripped — or null when there is no URL, or
+ * the "URL" has no real host (no dot in it). This is the browser /
+ * other-app fallback: yt-dlp tries it as a generic media link.
+ */
+fun extractFirstUrl(text: String): String? {
+    for (token in URL_TOKEN.findAll(text)) {
+        val raw = token.value.trimEnd('.', ',', ')', ']', '!', '"', '\'')
+        val host = raw.substringAfter("://").substringBefore('/').substringBefore('?')
+        if (host.contains('.') && !host.startsWith(".") && !host.endsWith(".")) {
+            return raw
+        }
+    }
+    return null
+}
+
+/**
+ * The download a share asks for: the first supported link in the
+ * text wins, whichever app it came from (a caption may hold several
+ * links; the one the user actually shared comes first). YouTube,
+ * Facebook and TikTok keep their existing normalised forms and
+ * engines — TikTok in particular still lands in its own folder.
+ * Instagram and any other web link go to the shared-audio path.
+ * Null when the text holds no usable link at all.
+ */
+fun extractSharedDownload(text: String): SharedDownload? {
+    val candidates = listOfNotNull(
+        extractYouTubeUrl(text)?.let {
+            SharedDownload(it, ShareSource.YOUTUBE) to
+                indexOfFirstHost(text, "youtube.com", "youtu.be")
+        },
+        extractFacebookUrl(text)?.let {
+            SharedDownload(it, ShareSource.FACEBOOK) to
+                indexOfFirstHost(text, "facebook.com", "fb.watch")
+        },
+        extractTikTokUrl(text)?.let {
+            SharedDownload(it, ShareSource.TIKTOK) to
+                indexOfFirstHost(text, "tiktok.com")
+        },
+        extractInstagramUrl(text)?.let {
+            SharedDownload(it, ShareSource.INSTAGRAM) to
+                indexOfFirstHost(text, "instagram.com")
+        },
+    )
+    candidates.minByOrNull { it.second }?.let { return it.first }
+    return extractFirstUrl(text)?.let { SharedDownload(it, ShareSource.WEB) }
+}
+
+private fun indexOfFirstHost(text: String, vararg hosts: String): Int =
+    hosts.map { text.indexOf(it, ignoreCase = true) }
+        .filter { it >= 0 }
+        .minOrNull() ?: Int.MAX_VALUE

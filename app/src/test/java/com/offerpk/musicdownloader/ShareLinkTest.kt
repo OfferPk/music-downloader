@@ -1,6 +1,10 @@
 package com.offerpk.musicdownloader
 
+import com.offerpk.musicdownloader.download.ShareSource
 import com.offerpk.musicdownloader.download.extractFacebookUrl
+import com.offerpk.musicdownloader.download.extractFirstUrl
+import com.offerpk.musicdownloader.download.extractInstagramUrl
+import com.offerpk.musicdownloader.download.extractSharedDownload
 import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.download.extractYouTubeVideoId
@@ -71,5 +75,58 @@ class ShareLinkTest {
             extractTikTokUrl("https://vm.tiktok.com/ZMxyz789"),
         )
         assertNull(extractTikTokUrl("https://www.tiktok.com/@user.name"))
+    }
+
+    @Test
+    fun instagramForms() {
+        assertEquals(
+            "https://www.instagram.com/reel/Cabc123_-X/",
+            extractInstagramUrl(
+                "Check this reel! https://www.instagram.com/reel/Cabc123_-X/?igsh=xyz",
+            ),
+        )
+        assertEquals(
+            "https://www.instagram.com/p/Cxyz789/",
+            extractInstagramUrl("https://www.instagram.com/p/Cxyz789/?utm_source=share"),
+        )
+        assertEquals(
+            "https://www.instagram.com/reel/Cabc123/",
+            extractInstagramUrl("https://www.instagram.com/reels/Cabc123/"),
+        )
+        assertNull(extractInstagramUrl("https://www.instagram.com/some.user/"))
+    }
+
+    @Test
+    fun messyShareStrings() {
+        val tiktok = extractSharedDownload(
+            "Punjabi song #music #fyp\nhttps://vt.tiktok.com/ZSabc123/\nShared via TikTok",
+        )
+        assertEquals(ShareSource.TIKTOK, tiktok?.source)
+        assertEquals("https://vt.tiktok.com/ZSabc123", tiktok?.url)
+        val youtube = extractSharedDownload(
+            "Song Name - Artist (Official Video)\nhttps://youtu.be/dQw4w9WgXcQ?si=abc",
+        )
+        assertEquals(ShareSource.YOUTUBE, youtube?.source)
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", youtube?.url)
+        val instagram = extractSharedDownload(
+            "Watch this reel by @some.user\nhttps://www.instagram.com/reel/Cabc123/?igsh=MWxyz",
+        )
+        assertEquals(ShareSource.INSTAGRAM, instagram?.source)
+        val web = extractSharedDownload("Some video page\nhttps://example.com/videos/123.")
+        assertEquals(ShareSource.WEB, web?.source)
+        assertEquals("https://example.com/videos/123", web?.url)
+        val first = extractSharedDownload(
+            "https://vt.tiktok.com/ZSabc123/ and https://youtu.be/dQw4w9WgXcQ",
+        )
+        assertEquals(ShareSource.TIKTOK, first?.source)
+    }
+
+    @Test
+    fun malformedShareStrings() {
+        assertNull(extractSharedDownload(""))
+        assertNull(extractSharedDownload("just some text, no link"))
+        assertNull(extractSharedDownload("https://nodot/path"))
+        assertNull(extractFirstUrl("www.example.com/no-scheme"))
+        assertEquals("https://example.com/a", extractFirstUrl("(see https://example.com/a)"))
     }
 }

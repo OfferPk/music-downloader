@@ -200,6 +200,96 @@ class DownloadEngine(
         )
     }
 
+    /**
+     * Share-to-download for links that are not YouTube — Instagram
+     * reels/posts and generic web media links from a browser. Same
+     * queue, same foreground service, same library: yt-dlp extracts
+     * the best audio in the saved format and the song lands in the
+     * Library like a YouTube download. The library id is prefixed
+     * ("ig-…", "web-…") so it can never collide with a YouTube id or
+     * another site's id. A link yt-dlp cannot read fails with the
+     * usual plain-language error, never a crash.
+     */
+    fun downloadSharedAudio(url: String, sourceLabel: String) {
+        if (!_engineReady.value) {
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    "Downloader is still starting — try again in a few seconds.",
+                )
+            }
+            return
+        }
+        _state.value = DownloadState.Downloading(
+            title = "Queued — waiting to download",
+            percent = -1f,
+            downloadedBytes = 0L,
+            status = "Queued",
+        )
+        DownloadQueue.enqueue(
+            context,
+            DownloadQueue.Task(
+                owner = OWNER,
+                label = "$sourceLabel download",
+                state = _state,
+                cleanupDirs = listOf(musicDir),
+                start = { beginSharedAudioDownload(url, sourceLabel) },
+                cancelActive = { cancelActiveDownload() },
+                onRemovedFromQueue = { _state.value = DownloadState.Idle },
+            ),
+        )
+    }
+
+    private fun beginSharedAudioDownload(url: String, sourceLabel: String) {
+        val gen = ++generation
+        activeJob = scope.launch {
+            _state.value = DownloadState.FetchingInfo(url)
+            try {
+                val info = fetchInfo(
+                    YoutubeDLRequest(url).addOption("--no-playlist"),
+                )
+                val rawId = info.id?.takeIf { it.isNotBlank() }
+                    ?: throw DownloadFailure(
+                        "Could not read this link. It may need a login, " +
+                            "or the site is not supported. Try another link.",
+                        null,
+                    )
+                val prefix = if (sourceLabel == "Instagram") "ig" else "web"
+                val libraryId = "$prefix-$rawId"
+                val title = info.fulltitle ?: info.title ?: "$sourceLabel audio"
+                val format = settings.audioFormat
+                val request = YoutubeDLRequest(url)
+                    .addOption("--no-playlist")
+                    .addOption("-f", "bestaudio/best")
+                    .addOption("-x")
+                    .addOption("--audio-format", format)
+                    .addOption("--audio-quality", "0")
+                    .addOption("--write-thumbnail")
+                    .addOption("--convert-thumbnails", "jpg")
+                    .apply {
+                        if (format.lowercase() in setOf("mp3", "m4a")) {
+                            addOption("--embed-metadata")
+                            addOption("--embed-thumbnail")
+                        }
+                    }
+                    // Same deterministic name finishDownload looks for.
+                    .addOption(
+                        "-o",
+                        File(musicDir, "$libraryId.%(ext)s").absolutePath,
+                    )
+                val (exitCode, rawError) = runDownload(request, title, gen)
+                if (exitCode != 0) {
+                    throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
+                }
+                val doneTitle = finishDownload(libraryId, info, format, gen)
+                if (gen == generation) _state.value = DownloadState.Done(doneTitle)
+            } catch (_: CancellationException) {
+                // cancelCurrent() already put the state back to Idle.
+            } catch (e: DownloadFailure) {
+                if (gen == generation) _state.value = e.toErrorState()
+            }
+        }
+    }
+
     private fun beginDownload(url: String) {
         val gen = ++generation
         // A link carrying list= is a playlist: download all of it.

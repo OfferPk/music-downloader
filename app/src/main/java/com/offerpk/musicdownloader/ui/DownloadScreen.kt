@@ -90,6 +90,9 @@ fun DownloadScreen(
 
     var btAutoplay by rememberSaveable { mutableStateOf(settings.bluetoothAutoplay) }
     var autoResume by rememberSaveable { mutableStateOf(settings.autoResume) }
+    var autoStartShare by rememberSaveable {
+        mutableStateOf(settings.autoStartShareDownloads)
+    }
 
     Column(
         modifier = modifier
@@ -294,6 +297,15 @@ fun DownloadScreen(
             onCheckedChange = {
                 autoResume = it
                 settings.autoResume = it
+            },
+        )
+        SettingRow(
+            title = stringResource(R.string.settings_auto_start_share),
+            description = stringResource(R.string.settings_auto_start_share_desc),
+            checked = autoStartShare,
+            onCheckedChange = {
+                autoStartShare = it
+                settings.autoStartShareDownloads = it
             },
         )
         Text(

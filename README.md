@@ -31,6 +31,19 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.10
+
+- **Share-to-download** — share a TikTok, YouTube, Instagram or
+  Facebook link (or any web media link from a browser) straight to
+  Music Downloader. A small sheet shows the source, link and format
+  (MP3/M4A, your saved choice) before anything downloads; turn on
+  **Auto-start share downloads** in Settings to skip the sheet and
+  start at once with a Toast. Either way you stay in the app you
+  shared from — the download runs in the background queue with
+  notification progress. TikTok shares still land in the TikTok
+  folder, Facebook shares download the video, and Instagram/web
+  audio joins your Library.
+
 ## What's new in v2.9
 
 - **Discover: songs people actually love** — "New & trending" now
