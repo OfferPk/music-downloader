@@ -168,4 +168,14 @@
     <string name="discover_trending_empty_hindi_urdu">1M سے زیادہ ویوز والے ہندی / اردو گانے نہیں ملے۔ تمام مقبول گانے دیکھنے کے لیے فلٹر بند کر دیں۔</string>
     <string name="discover_trending_empty">اس وقت 1M سے زیادہ ویوز والے مقبول گانے نہیں ہیں — دوبارہ کوشش کریں۔</string>
     <string name="discover_show_all">تمام گانے دکھائیں</string>
+    <string name="settings_auto_start_share">Share download khud shuru karo</string>
+    <string name="settings_auto_start_share_desc">Jab aap koi link is app mein share karein, download foran shuru ho jaye — confirmation sheet nahi aayegi.</string>
+    <string name="share_title">%1$s se download karo</string>
+    <string name="share_format_video">Video — MP4, sab se achi chalti quality</string>
+    <string name="share_format_tiktok">Sirf gaana — MP3, TikTok quality (128 kbps)</string>
+    <string name="share_started">Download shuru ho gaya — progress notification mein hai</string>
+    <string name="share_no_network">Internet nahi hai — connect karke link dobara share karein.</string>
+    <string name="share_engine_failed">Downloader shuru nahi ho saka — app ek dafa khol kar dobara try karein.</string>
+    <string name="share_unsupported_title">Download link nahi mila</string>
+    <string name="share_unsupported_body">Is share mein koi video ya gaane ka link nahi tha. TikTok, YouTube, Instagram ya Facebook ka link share karein, yahan download ho jayega.</string>
 </resources>

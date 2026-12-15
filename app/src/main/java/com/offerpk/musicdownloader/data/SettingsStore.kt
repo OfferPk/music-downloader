@@ -38,6 +38,17 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_HINDI_URDU_ONLY, true)
         set(value) = prefs.edit().putBoolean(KEY_HINDI_URDU_ONLY, value).apply()
 
+    /**
+     * Share-to-download: start the download the moment a link is
+     * shared into the app, skipping the quick-action sheet.
+     * Default: off — the sheet shows the link and format first, so a
+     * mistaken share downloads nothing. The user turns this on in
+     * Settings ("Auto-start share downloads") for one-tap shares.
+     */
+    var autoStartShareDownloads: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_START_SHARE, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_START_SHARE, value).apply()
+
     /** "mp3" or "m4a". */
     var audioFormat: String
         get() = prefs.getString(KEY_FORMAT, FORMAT_MP3) ?: FORMAT_MP3
@@ -68,6 +79,7 @@ class SettingsStore(context: Context) {
         const val KEY_BT_PERMISSION_ASKED = "bluetooth_permission_asked"
         const val KEY_AUTO_RESUME = "auto_resume"
         const val KEY_HINDI_URDU_ONLY = "hindi_urdu_only"
+        const val KEY_AUTO_START_SHARE = "auto_start_share_downloads"
         const val KEY_FORMAT = "audio_format"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
