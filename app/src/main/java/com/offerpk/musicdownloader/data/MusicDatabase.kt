@@ -84,14 +84,27 @@ val MIGRATION_4_5: Migration = object : Migration(4, 5) {
     }
 }
 
+/** v6: track_lyrics cache table (additive only). */
+val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `track_lyrics` (" +
+                "`songId` INTEGER NOT NULL, `syncedLrc` TEXT, " +
+                "`plainLyrics` TEXT, `fetchedAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`songId`))",
+        )
+    }
+}
+
 @Database(
-    entities = [Song::class, Library::class, LibrarySong::class],
-    version = 5,
+    entities = [Song::class, Library::class, LibrarySong::class, TrackLyrics::class],
+    version = 6,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun libraryDao(): LibraryDao
+    abstract fun lyricsDao(): LyricsDao
 
     companion object {
         @Volatile
@@ -103,7 +116,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.
