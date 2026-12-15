@@ -61,7 +61,7 @@ fun DownloadScreen(
     val state by viewModel.state.collectAsState()
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
-    val format by viewModel.audioFormat.collectAsState()
+    val quality by viewModel.quality.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
 
     var url by rememberSaveable { mutableStateOf("") }
@@ -156,20 +156,25 @@ fun DownloadScreen(
         // Format choice.
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = stringResource(R.string.download_format),
+                text = stringResource(R.string.download_quality),
                 style = MaterialTheme.typography.labelLarge,
             )
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
-                    selected = format == SettingsStore.FORMAT_MP3,
-                    onClick = { viewModel.setAudioFormat(SettingsStore.FORMAT_MP3) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                ) { Text("MP3") }
+                    selected = quality == SettingsStore.QUALITY_MP3_128,
+                    onClick = { viewModel.setQuality(SettingsStore.QUALITY_MP3_128) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                ) { Text("MP3 128k") }
                 SegmentedButton(
-                    selected = format == SettingsStore.FORMAT_M4A,
-                    onClick = { viewModel.setAudioFormat(SettingsStore.FORMAT_M4A) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                ) { Text("M4A") }
+                    selected = quality == SettingsStore.QUALITY_MP3_320,
+                    onClick = { viewModel.setQuality(SettingsStore.QUALITY_MP3_320) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                ) { Text("MP3 320k") }
+                SegmentedButton(
+                    selected = quality == SettingsStore.QUALITY_M4A_BEST,
+                    onClick = { viewModel.setQuality(SettingsStore.QUALITY_M4A_BEST) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                ) { Text("M4A Best") }
             }
         }
 

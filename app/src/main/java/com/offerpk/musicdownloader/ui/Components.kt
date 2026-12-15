@@ -105,7 +105,8 @@ fun SongRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "${song.uploader} • ${formatDuration(song.durationSec)}",
+                text = "${song.uploader} • ${formatDuration(song.durationSec)}" +
+                    (song.qualityLabel?.let { " • $it" } ?: ""),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

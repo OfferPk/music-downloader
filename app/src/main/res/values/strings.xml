@@ -178,4 +178,5 @@
     <string name="share_engine_failed">Downloader could not start — open the app once and try again.</string>
     <string name="share_unsupported_title">No download link found</string>
     <string name="share_unsupported_body">This share did not hold a video or song link. Share a TikTok, YouTube, Instagram or Facebook link and it will download here.</string>
+    <string name="download_quality">Download quality</string>
 </resources>
