@@ -21,6 +21,8 @@ fun Song.toMediaItem(): MediaItem {
             MediaMetadata.Builder()
                 .setTitle(title)
                 .setArtist(uploader)
+                .setAlbumTitle(uploader)
+                .setDurationMs(durationSec * 1000)
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
                 .build(),

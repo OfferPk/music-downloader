@@ -361,6 +361,10 @@ class PlayerController(
         if (c.isPlaying) c.pause() else c.play()
     }
 
+    fun setVolume(volume: Float) {
+        controller?.volume = volume.coerceIn(0f, 1f)
+    }
+
     fun play() = controller?.play()
     fun pause() = controller?.pause()
     fun next() = controller?.seekToNextMediaItem()
