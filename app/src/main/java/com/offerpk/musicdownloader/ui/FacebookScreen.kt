@@ -248,6 +248,18 @@ fun FacebookScreen(
                 actionLabel = stringResource(R.string.library_cancel),
                 onAction = { viewModel.clearState() },
             )
+            is DownloadState.QueuedForWifi -> StatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                text = "Queued for Wi-Fi",
+                actionLabel = stringResource(R.string.library_cancel),
+                onAction = { viewModel.clearState() },
+            )
             DownloadState.Idle -> {
                 Text(
                     text = if (ytdlpVersion != null) {

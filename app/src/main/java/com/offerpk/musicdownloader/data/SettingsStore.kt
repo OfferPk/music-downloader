@@ -73,6 +73,19 @@ class SettingsStore(context: Context) {
                 .apply()
         }
 
+    var wifiOnlyDownloads: Boolean
+        get() = prefs.getBoolean(KEY_WIFI_ONLY, false)
+        set(value) = prefs.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
+
+    var maxConcurrentDownloads: Int
+        get() = prefs.getInt(KEY_MAX_CONCURRENT, 2).coerceIn(1, 3)
+        set(value) = prefs.edit()
+            .putInt(KEY_MAX_CONCURRENT, value.coerceIn(1, 3)).apply()
+
+    var autoRetryDownloads: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_RETRY, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_RETRY, value).apply()
+
     var eqEnabled: Boolean
         get() = prefs.getBoolean(KEY_EQ_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_EQ_ENABLED, value).apply()
@@ -130,6 +143,9 @@ class SettingsStore(context: Context) {
         const val QUALITY_MP3_128 = "mp3_128"
         const val QUALITY_MP3_320 = "mp3_320"
         const val QUALITY_M4A_BEST = "m4a_best"
+        const val KEY_WIFI_ONLY = "wifi_only"
+        const val KEY_MAX_CONCURRENT = "max_concurrent"
+        const val KEY_AUTO_RETRY = "auto_retry"
         const val KEY_EQ_ENABLED = "eq_enabled"
         const val KEY_EQ_PRESET = "eq_preset"
         const val KEY_EQ_BANDS = "eq_bands"

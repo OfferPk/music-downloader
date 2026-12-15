@@ -61,6 +61,7 @@ fun DownloadScreen(
     onCleanupBroken: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onBatchDownload: (List<String>) -> Unit = {},
+    backupManager: com.offerpk.musicdownloader.data.BackupManager? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
@@ -302,6 +303,18 @@ fun DownloadScreen(
                     },
                 )
             }
+            is DownloadState.QueuedForWifi -> StatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                text = "Queued for Wi-Fi",
+                actionLabel = stringResource(R.string.library_cancel),
+                onAction = { viewModel.clearState() },
+            )
             DownloadState.Idle -> {
                 Text(
                     text = if (ytdlpVersion != null) {
@@ -367,6 +380,29 @@ fun DownloadScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        (state as? DownloadState.QueuedForWifi)?.let { queued ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { viewModel.clearState() },
+                title = { Text("Queued for Wi-Fi") },
+                text = {
+                    Text(
+                        "Wi-Fi Only is on and this connection uses mobile " +
+                            "data. Download now anyway?",
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.downloadNowAnyway(queued.url) },
+                    ) { Text("Download Now Anyway") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.clearState() },
+                    ) { Text(stringResource(R.string.library_cancel)) }
+                },
+            )
+        }
 
         val preview by viewModel.playlistPreview.collectAsState()
         preview?.let { entries ->
@@ -440,6 +476,8 @@ fun DownloadScreen(
                 },
             )
         }
+
+        NetworkBackupSection(settings = settings, backupManager = backupManager)
 
         StorageManagerSection(onCleanupBroken = onCleanupBroken)
 

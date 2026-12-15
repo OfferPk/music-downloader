@@ -52,6 +52,9 @@ sealed interface DownloadState {
     data class Done(val title: String) : DownloadState
 
     /** Already in the library: UI asks Play / Download anyway / Cancel. */
+    /** Wi-Fi Only is on and this connection is metered. */
+    data class QueuedForWifi(val url: String) : DownloadState
+
     data class Duplicate(
         val title: String,
         val songId: Long,
@@ -175,7 +178,7 @@ class DownloadEngine(
         _state.value = DownloadState.Idle
     }
 
-    fun download(rawUrl: String) {
+    fun download(rawUrl: String, ignoreWifiGate: Boolean = false) {
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -192,6 +195,15 @@ class DownloadEngine(
                 _state.value = DownloadState.Error(
                     "That does not look like a YouTube link. Paste a full YouTube video or playlist link.",
                 )
+            }
+            return
+        }
+        // Wi-Fi Only: on a metered connection, hold the download and
+        // let the UI offer "Download Now Anyway" instead of silently
+        // spending mobile data.
+        if (!ignoreWifiGate && settings.wifiOnlyDownloads && isMeteredConnection()) {
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.QueuedForWifi(url)
             }
             return
         }
@@ -220,6 +232,17 @@ class DownloadEngine(
     }
 
     /** Download anyway from the duplicate dialog (keeps both rows' file). */
+    fun downloadNowAnyway(url: String) = download(url, ignoreWifiGate = true)
+
+    private fun isMeteredConnection(): Boolean = try {
+        val manager = context.getSystemService(
+            android.net.ConnectivityManager::class.java,
+        )
+        manager?.isActiveNetworkMetered == true
+    } catch (_: Exception) {
+        false
+    }
+
     fun downloadAnyway(url: String) {
         _state.value = DownloadState.Idle
         enqueueDownload(url)

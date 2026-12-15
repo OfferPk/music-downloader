@@ -656,6 +656,9 @@ private fun MainScreen(
                 },
                 onCleanupBroken = { libraryViewModel.cleanupBrokenEntries() },
                 onOpenDownloads = { showDownloads = true },
+                backupManager = com.offerpk.musicdownloader.data.BackupManager(
+                    app.repository, app.libraryRepository,
+                ),
                 onBatchDownload = { urls ->
                     urls.forEach { link ->
                         val shared =

@@ -72,7 +72,13 @@ object DownloadQueue {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val lock = Any()
     private val pending = ArrayDeque<Task>()
-    private var active: Task? = null
+    private val activeTasks = mutableListOf<Task>()
+    private var workers = 0
+    /** Max parallel downloads (distinct engines), set from Settings. */
+    var maxConcurrent: Int = 2
+    /** Auto-retry failed jobs up to 3 times with backoff. */
+    var autoRetry: Boolean = false
+    private val retryCounts = mutableMapOf<String, Int>()
     private var runner: Job? = null
 
     private val _status = MutableStateFlow<Status?>(null)
@@ -105,7 +111,9 @@ object DownloadQueue {
     fun enqueue(context: Context, task: Task) {
         synchronized(lock) {
             pending.addLast(task)
-            if (runner?.isActive != true) {
+            val wanted = maxConcurrent.coerceIn(1, 3)
+            while (workers < wanted) {
+                workers++
                 runner = scope.launch { runLoop() }
             }
         }
@@ -115,7 +123,7 @@ object DownloadQueue {
 
     /** True while [owner] has a running or queued download. */
     fun isBusy(owner: String): Boolean = synchronized(lock) {
-        active?.owner == owner || pending.any { it.owner == owner }
+        activeTasks.any { it.owner == owner } || pending.any { it.owner == owner }
     }
 
     /**
@@ -134,7 +142,7 @@ object DownloadQueue {
                     iterator.remove()
                 }
             }
-            if (active?.owner == owner) toCancel = active
+toCancel = activeTasks.firstOrNull { it.owner == owner }
         }
         removed.forEach { it.onRemovedFromQueue() }
         toCancel?.cancelActive()
@@ -149,7 +157,8 @@ object DownloadQueue {
         synchronized(lock) {
             removed = pending.toList()
             pending.clear()
-            toCancel = active
+            toCancel = activeTasks.firstOrNull()
+            activeTasks.drop(1).forEach { it.cancelActive() }
         }
         removed.forEach { it.onRemovedFromQueue() }
         toCancel?.cancelActive()
@@ -159,11 +168,25 @@ object DownloadQueue {
     private suspend fun runLoop() {
         while (true) {
             val task = synchronized(lock) {
-                val next = pending.removeFirstOrNull()
-                active = next
-                if (next == null) runner = null
+                // One active task per engine (shared state), up to
+                // maxConcurrent engines in parallel.
+                val busyOwners = activeTasks.map { it.owner }.toSet()
+                val next = pending.firstOrNull { it.owner !in busyOwners }
+                if (next != null) {
+                    pending.remove(next)
+                    activeTasks.add(next)
+                }
                 next
-            } ?: break
+            }
+            if (task == null) {
+                val moreWaiting = synchronized(lock) { pending.isNotEmpty() }
+                if (moreWaiting) {
+                    delay(500)
+                    continue
+                }
+                synchronized(lock) { workers-- }
+                break
+            }
             publishStatus()
             try {
                 task.start()
@@ -205,8 +228,18 @@ object DownloadQueue {
                 val cutoff = System.currentTimeMillis()
                 withContext(Dispatchers.IO) { sweepPartFiles(task.cleanupDirs, cutoff) }
             }
-            synchronized(lock) {
-                if (active === task) active = null
+            synchronized(lock) { activeTasks.remove(task) }
+            // Auto-retry: requeue failed jobs, max 3, backoff.
+            if (terminal is DownloadState.Error && autoRetry && task.url.isNotBlank()) {
+                val count = synchronized(lock) {
+                    val next = (retryCounts[task.url] ?: 0) + 1
+                    retryCounts[task.url] = next
+                    next
+                }
+                if (count <= 3) {
+                    delay(count * 5_000L)
+                    synchronized(lock) { pending.addLast(task) }
+                }
             }
             publishStatus()
         }
@@ -215,12 +248,12 @@ object DownloadQueue {
 
     private fun publishStatus() {
         val (act, next, queued) = synchronized(lock) {
-            Triple(active, pending.firstOrNull(), pending.size)
+            Triple(activeTasks.firstOrNull(), pending.firstOrNull(), pending.size)
         }
         _snapshots.value = synchronized(lock) {
-            listOfNotNull(active?.let {
+            activeTasks.map {
                 Snapshot(it.owner, it.label, it.url, JobStatus.ACTIVE, it.state.value)
-            }) + pending.map {
+            } + pending.map {
                 Snapshot(it.owner, it.label, it.url, JobStatus.QUEUED, it.state.value)
             } + history.toList()
         }
