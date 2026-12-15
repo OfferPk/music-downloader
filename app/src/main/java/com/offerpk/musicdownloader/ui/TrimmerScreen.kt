@@ -1,0 +1,253 @@
+package com.offerpk.musicdownloader.ui
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.download.AudioTrimmer
+import com.offerpk.musicdownloader.download.MetadataCleaner
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Trimmer + ringtone maker. The original track is never modified;
+ * clips are new WAV files under Music/Ringtones.
+ */
+@Composable
+fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val durationMs = song.durationSec * 1000L
+    var range by remember(song.id) {
+        mutableStateOf(0f..minOf(durationMs, 30_000L).toFloat())
+    }
+    var playing by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var askWriteSettings by remember { mutableStateOf(false) }
+    var pendingRingtoneType by remember { mutableStateOf<Int?>(null) }
+    val player = remember(song.id) { MediaPlayer() }
+
+    DisposableEffect(song.id) {
+        runCatching {
+            player.setDataSource(song.filePath)
+            player.prepare()
+        }
+        onDispose { runCatching { player.release() } }
+    }
+    // Loop preview inside the selected range.
+    LaunchedEffect(playing, range) {
+        while (playing) {
+            if (player.currentPosition >= range.endInclusive) {
+                player.seekTo(range.start.toInt())
+            }
+            delay(200)
+        }
+    }
+
+    fun saveClip(): File? {
+        val dir = File(
+            context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
+            "Ringtones",
+        )
+        val out = File(
+            dir,
+            "${MetadataCleaner.safeFileStem(song.title)} (Clip).wav",
+        )
+        val ok = AudioTrimmer.trimToWav(
+            File(song.filePath),
+            range.start.toLong(),
+            range.endInclusive.toLong(),
+            out,
+        )
+        return if (ok) out else null
+    }
+
+    fun assignRingtone(type: Int) {
+        if (!Settings.System.canWrite(context)) {
+            pendingRingtoneType = type
+            askWriteSettings = true
+            return
+        }
+        busy = true
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                val clip = saveClip() ?: return@withContext null
+                publishToMediaStore(context, clip, song.title, type)
+            }
+            busy = false
+            if (uri != null) {
+                runCatching {
+                    RingtoneManager.setActualDefaultRingtoneUri(context, type, uri)
+                }
+                Toast.makeText(context, "Done ✓", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Could not make clip", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Trim / Ringtone", style = MaterialTheme.typography.headlineSmall)
+        Text(song.title, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "Start ${AudioTrimmer.formatTimestamp(range.start.toLong())} · " +
+                "End ${AudioTrimmer.formatTimestamp(range.endInclusive.toLong())} · " +
+                "Selected ${AudioTrimmer.formatTimestamp(
+                    (range.endInclusive - range.start).toLong(),
+                )}",
+        )
+        if (durationMs > 0) {
+            RangeSlider(
+                value = range,
+                onValueChange = { range = it },
+                valueRange = 0f..durationMs.toFloat(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = {
+                if (playing) {
+                    player.pause()
+                    playing = false
+                } else {
+                    player.seekTo(range.start.toInt())
+                    player.start()
+                    playing = true
+                }
+            }) { Text(if (playing) "Pause" else "▶ Loop preview") }
+        }
+        OutlinedButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                val clip = withContext(Dispatchers.IO) { saveClip() }
+                busy = false
+                Toast.makeText(
+                    context,
+                    if (clip != null) "Saved: ${clip.name}" else "Could not make clip",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }) { Text("Save Trimmed Clip") }
+        OutlinedButton(enabled = !busy, onClick = {
+            assignRingtone(RingtoneManager.TYPE_RINGTONE)
+        }) { Text("Set as Ringtone") }
+        OutlinedButton(enabled = !busy, onClick = {
+            assignRingtone(RingtoneManager.TYPE_NOTIFICATION)
+        }) { Text("Set as Notification Sound") }
+        OutlinedButton(enabled = !busy, onClick = {
+            assignRingtone(RingtoneManager.TYPE_ALARM)
+        }) { Text("Set as Alarm Tone") }
+        Text(
+            "Original track stays untouched; the clip is a new file.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (askWriteSettings) {
+        AlertDialog(
+            onDismissRequest = { askWriteSettings = false },
+            title = { Text("Permission needed") },
+            text = {
+                Text(
+                    "Android needs \"Modify system settings\" permission " +
+                        "to set a ringtone. Allow it, come back, and tap " +
+                        "Set as Ringtone again.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askWriteSettings = false
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                            Uri.parse("package:${context.packageName}"),
+                        ),
+                    )
+                }) { Text("Open Settings") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askWriteSettings = false }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+/** Publish the clip to MediaStore so system pickers see it. */
+private fun publishToMediaStore(
+    context: Context,
+    clip: File,
+    title: String,
+    type: Int,
+): Uri? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return Uri.fromFile(clip)
+    val values = ContentValues().apply {
+        put(MediaStore.Audio.Media.DISPLAY_NAME, clip.name)
+        put(MediaStore.Audio.Media.TITLE, "$title (Clip)")
+        put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+        put(
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            when (type) {
+                RingtoneManager.TYPE_NOTIFICATION -> Environment.DIRECTORY_NOTIFICATIONS
+                RingtoneManager.TYPE_ALARM -> Environment.DIRECTORY_ALARMS
+                else -> Environment.DIRECTORY_RINGTONES
+            },
+        )
+        put(MediaStore.Audio.Media.IS_RINGTONE, type == RingtoneManager.TYPE_RINGTONE)
+        put(
+            MediaStore.Audio.Media.IS_NOTIFICATION,
+            type == RingtoneManager.TYPE_NOTIFICATION,
+        )
+        put(MediaStore.Audio.Media.IS_ALARM, type == RingtoneManager.TYPE_ALARM)
+        put(MediaStore.Audio.Media.IS_PENDING, 1)
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values,
+    ) ?: return null
+    resolver.openOutputStream(uri)?.use { out ->
+        clip.inputStream().use { it.copyTo(out) }
+    } ?: return null
+    values.clear()
+    values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+    resolver.update(uri, values, null, null)
+    return uri
+}
