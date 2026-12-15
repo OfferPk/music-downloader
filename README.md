@@ -31,6 +31,14 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.16
+
+- **Equalizer, bass & speed** — full player gains an Equalizer /
+  Speed screen: 5-band vertical sliders, presets (Normal, Bass
+  Boost, Club / Desi Beat, Pop, Rock, Vocal, Custom), bass boost
+  slider, reset, and 0.5x–2x playback speed. Settings persist and
+  auto-apply; phones without hardware effects just play normally.
+
 ## What's new in v2.15
 
 - **Batch & queue** — paste many links (one per line) or a playlist

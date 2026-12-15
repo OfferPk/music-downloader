@@ -73,6 +73,27 @@ class SettingsStore(context: Context) {
                 .apply()
         }
 
+    var eqEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EQ_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_EQ_ENABLED, value).apply()
+
+    var eqPreset: String
+        get() = prefs.getString(KEY_EQ_PRESET, "Normal") ?: "Normal"
+        set(value) = prefs.edit().putString(KEY_EQ_PRESET, value).apply()
+
+    var eqCustomBands: String
+        get() = prefs.getString(KEY_EQ_BANDS, "0,0,0,0,0") ?: "0,0,0,0,0"
+        set(value) = prefs.edit().putString(KEY_EQ_BANDS, value).apply()
+
+    /** Bass boost strength 0..1000. */
+    var bassBoost: Int
+        get() = prefs.getInt(KEY_BASS, 0)
+        set(value) = prefs.edit().putInt(KEY_BASS, value.coerceIn(0, 1000)).apply()
+
+    var musicSpeed: Float
+        get() = prefs.getFloat(KEY_MUSIC_SPEED, 1f)
+        set(value) = prefs.edit().putFloat(KEY_MUSIC_SPEED, value).apply()
+
     /** Pending download jobs "owner|url" lines, restored on launch. */
     var pendingDownloads: String
         get() = prefs.getString(KEY_PENDING_DOWNLOADS, "") ?: ""
@@ -109,6 +130,11 @@ class SettingsStore(context: Context) {
         const val QUALITY_MP3_128 = "mp3_128"
         const val QUALITY_MP3_320 = "mp3_320"
         const val QUALITY_M4A_BEST = "m4a_best"
+        const val KEY_EQ_ENABLED = "eq_enabled"
+        const val KEY_EQ_PRESET = "eq_preset"
+        const val KEY_EQ_BANDS = "eq_bands"
+        const val KEY_BASS = "bass_boost"
+        const val KEY_MUSIC_SPEED = "music_speed"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
