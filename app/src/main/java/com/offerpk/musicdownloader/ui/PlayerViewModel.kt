@@ -63,6 +63,14 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      */
     private val _sleepTimerMinutes = MutableStateFlow<Int?>(null)
     val sleepTimerMinutes: StateFlow<Int?> = _sleepTimerMinutes.asStateFlow()
+
+    /** Live countdown for the player badge, null when no timer. */
+    private val _sleepRemainingMs = MutableStateFlow<Long?>(null)
+    val sleepRemainingMs: StateFlow<Long?> = _sleepRemainingMs.asStateFlow()
+
+    /** Sleep at the end of the current track instead of a duration. */
+    private val _sleepEndOfTrack = MutableStateFlow(false)
+    val sleepEndOfTrack: StateFlow<Boolean> = _sleepEndOfTrack.asStateFlow()
     private var sleepTimerJob: Job? = null
 
     init {
@@ -184,14 +192,55 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun setSleepTimer(minutes: Int?) {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        _sleepEndOfTrack.value = false
+        controller.setVolume(1f)
         _sleepTimerMinutes.value = minutes?.takeIf { it > 0 }
+        _sleepRemainingMs.value = _sleepTimerMinutes.value?.let { it * 60_000L }
         val length = _sleepTimerMinutes.value ?: return
         sleepTimerJob = viewModelScope.launch {
-            delay(length * 60_000L)
+            var remaining = length * 60_000L
+            while (remaining > 0) {
+                delay(500L)
+                remaining -= 500L
+                _sleepRemainingMs.value = remaining.coerceAtLeast(0L)
+                // Smooth fade over the last 3 seconds.
+                if (remaining in 1..3_000L) {
+                    controller.setVolume(remaining / 3_000f)
+                }
+            }
             controller.pause()
+            controller.setVolume(1f)
             _sleepTimerMinutes.value = null
+            _sleepRemainingMs.value = null
         }
     }
+
+    /** Pause (with the same fade) when the current track ends. */
+    fun setSleepEndOfTrack() {
+        sleepTimerJob?.cancel()
+        _sleepTimerMinutes.value = null
+        _sleepEndOfTrack.value = true
+        val startSongId = controller.currentSong.value?.id
+        sleepTimerJob = viewModelScope.launch {
+            while (true) {
+                delay(500L)
+                val duration = controller.durationMs.value
+                val position = controller.positionMs.value
+                if (duration > 0) {
+                    _sleepRemainingMs.value = (duration - position).coerceAtLeast(0L)
+                    val left = duration - position
+                    if (left in 1..3_000L) controller.setVolume(left / 3_000f)
+                }
+                if (controller.currentSong.value?.id != startSongId) break
+            }
+            controller.pause()
+            controller.setVolume(1f)
+            _sleepEndOfTrack.value = false
+            _sleepRemainingMs.value = null
+        }
+    }
+
+    fun cancelSleepTimer() = setSleepTimer(null)
 
     /** Push the current repeat/shuffle choices to the player. */
     private fun applyModes() {

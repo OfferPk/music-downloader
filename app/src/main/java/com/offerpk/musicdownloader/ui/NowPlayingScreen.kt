@@ -92,6 +92,9 @@ fun NowPlayingScreen(
     onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onRemoveQueueItem: (Int) -> Unit = {},
     onClearUpcoming: () -> Unit = {},
+    sleepRemainingMs: Long? = null,
+    sleepEndOfTrack: Boolean = false,
+    onSleepEndOfTrack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -372,7 +375,7 @@ fun NowPlayingScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                listOf(15, 30, 60).forEach { minutes ->
+                listOf(15, 30, 45, 60).forEach { minutes ->
                     FilterChip(
                         selected = sleepTimerMinutes == minutes,
                         onClick = { onSetSleepTimer(minutes) },
@@ -380,11 +383,52 @@ fun NowPlayingScreen(
                     )
                 }
                 FilterChip(
-                    selected = sleepTimerMinutes == null,
+                    selected = sleepEndOfTrack,
+                    onClick = { onSleepEndOfTrack() },
+                    label = { Text("End of track") },
+                )
+                FilterChip(
+                    selected = sleepTimerMinutes == null && !sleepEndOfTrack,
                     onClick = { onSetSleepTimer(null) },
-                    label = { Text("Off") },
+                    label = { Text("Cancel") },
                 )
             }
+        }
+
+        if (showSleepTimer) {
+            var customMinutes by remember { mutableStateOf("") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(
+                    8.dp,
+                    Alignment.CenterHorizontally,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = customMinutes,
+                    onValueChange = { customMinutes = it.filter { c -> c.isDigit() } },
+                    label = { Text("Custom min") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.Button(
+                    onClick = {
+                        customMinutes.toIntOrNull()?.takeIf { it > 0 }
+                            ?.let { onSetSleepTimer(it) }
+                    },
+                ) { Text("Set") }
+            }
+        }
+
+        if (sleepRemainingMs != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Sleep in ${formatDurationMillis(sleepRemainingMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))

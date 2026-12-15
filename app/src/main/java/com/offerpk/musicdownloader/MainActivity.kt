@@ -274,6 +274,11 @@ private fun MainScreen(
     val queue by playerViewModel.queue.collectAsStateWithLifecycle()
     val currentIndex by playerViewModel.currentIndex.collectAsStateWithLifecycle()
     val repeatAll by playerViewModel.repeatAll.collectAsStateWithLifecycle()
+    val repeatMode by playerViewModel.repeatMode.collectAsStateWithLifecycle()
+    val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsStateWithLifecycle()
+    val sleepTimerMinutes by playerViewModel.sleepTimerMinutes.collectAsStateWithLifecycle()
+    val sleepRemainingMs by playerViewModel.sleepRemainingMs.collectAsStateWithLifecycle()
+    val sleepEndOfTrack by playerViewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
     val isConnected by playerViewModel.isConnected.collectAsState()
     val preview by playerViewModel.preview.collectAsStateWithLifecycle()
     val podcast by playerViewModel.podcast.collectAsState()
@@ -483,6 +488,14 @@ private fun MainScreen(
                 onMoveQueueItem = { from, to -> playerViewModel.moveQueueItem(from, to) },
                 onRemoveQueueItem = { playerViewModel.removeQueueItem(it) },
                 onClearUpcoming = { playerViewModel.clearUpcoming() },
+                repeatMode = repeatMode,
+                shuffleEnabled = shuffleEnabled,
+                onToggleShuffle = { playerViewModel.toggleShuffle() },
+                sleepTimerMinutes = sleepTimerMinutes,
+                sleepRemainingMs = sleepRemainingMs,
+                sleepEndOfTrack = sleepEndOfTrack,
+                onSetSleepTimer = { playerViewModel.setSleepTimer(it) },
+                onSleepEndOfTrack = { playerViewModel.setSleepEndOfTrack() },
                 onBack = { showNowPlaying = false },
             )
         }

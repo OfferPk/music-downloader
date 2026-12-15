@@ -31,6 +31,16 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.13
+
+- **Playback & sleep timer** — lock-screen/notification metadata
+  now carries album and duration; unplugging headphones or
+  Bluetooth pauses instead of blasting the speaker; calls pause
+  and navigation ducks via audio focus (already in Media3). Sleep
+  timer: 15/30/45/60 min, end of track, or custom minutes, with a
+  live countdown and a smooth 3-second fade-out. Shuffle and
+  sleep buttons are wired up for real.
+
 ## What's new in v2.12
 
 - **Playlists, Favourites & Queue** — every track's menu now has

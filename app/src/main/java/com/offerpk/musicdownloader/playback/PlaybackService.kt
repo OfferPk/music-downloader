@@ -1,6 +1,9 @@
 package com.offerpk.musicdownloader.playback
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
@@ -54,6 +57,15 @@ class PlaybackService : MediaLibraryService() {
 
     private val app get() = applicationContext as MusicApp
 
+    /** Headphones/Bluetooth unplugged: pause instead of blasting the speaker. */
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                if (::player.isInitialized && player.isPlaying) player.pause()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         player = ExoPlayer.Builder(this)
@@ -72,6 +84,10 @@ class PlaybackService : MediaLibraryService() {
             }
         mediaLibrarySession =
             MediaLibrarySession.Builder(this, player, LibrarySessionCallback()).build()
+        registerReceiver(
+            noisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
@@ -85,6 +101,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(noisyReceiver) }
         saveResumePoint()
         mediaLibrarySession?.run {
             player.release()
