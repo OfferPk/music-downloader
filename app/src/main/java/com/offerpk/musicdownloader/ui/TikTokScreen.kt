@@ -235,6 +235,19 @@ fun TikTokScreen(
                 actionLabel = stringResource(R.string.library_cancel),
                 onAction = { viewModel.clearState() },
             )
+            is DownloadState.Duplicate -> StatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                text = "${stringResource(R.string.duplicate_title)}\n" +
+                    stringResource(R.string.duplicate_body, s.title),
+                actionLabel = stringResource(R.string.library_cancel),
+                onAction = { viewModel.clearState() },
+            )
             DownloadState.Idle -> {
                 Text(
                     text = if (ytdlpVersion != null) {

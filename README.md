@@ -31,6 +31,15 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.14
+
+- **Duplicate check + Storage Manager** — downloading a song that
+  is already in your Library asks first: Play Now, Download
+  Anyway, or Cancel. A record whose file was deleted outside the
+  app is cleaned so re-download just works. Settings gains
+  Storage & Downloads: Music/TikTok/cache sizes, one-tap Clear
+  Cache (audio untouched) and Clean Up Broken Entries.
+
 ## What's new in v2.13
 
 - **Playback & sleep timer** — lock-screen/notification metadata

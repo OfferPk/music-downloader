@@ -32,6 +32,12 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.withContext
 
+/** SHA-256 hex of a normalised source id/URL (duplicate detection). */
+fun sourceHashFor(normalised: String): String =
+    java.security.MessageDigest.getInstance("SHA-256")
+        .digest(normalised.trim().lowercase().toByteArray())
+        .joinToString("") { "%02x".format(it) }
+
 sealed interface DownloadState {
     data object Idle : DownloadState
     data object Preparing : DownloadState
@@ -44,6 +50,13 @@ sealed interface DownloadState {
         val status: String,
     ) : DownloadState
     data class Done(val title: String) : DownloadState
+
+    /** Already in the library: UI asks Play / Download anyway / Cancel. */
+    data class Duplicate(
+        val title: String,
+        val songId: Long,
+        val url: String,
+    ) : DownloadState
     /**
      * Short plain-language [message] for the user; the raw yt-dlp log
      * (if any) rides in [details] and is shown only behind a
@@ -182,6 +195,37 @@ class DownloadEngine(
             }
             return
         }
+        // Duplicate check first (single songs; playlists already
+        // skip owned songs). A stale row whose file was deleted
+        // outside the app is cleaned so re-download just works.
+        val videoId = extractYouTubeVideoId(url)
+        if (videoId != null && extractYouTubePlaylistId(url) == null) {
+            scope.launch {
+                val existing = repository.getSongByVideoId(videoId)
+                when {
+                    existing == null -> enqueueDownload(url)
+                    repository.audioFileExists(existing) ->
+                        _state.value = DownloadState.Duplicate(
+                            existing.title, existing.id, url,
+                        )
+                    else -> {
+                        repository.deleteSong(existing)
+                        enqueueDownload(url)
+                    }
+                }
+            }
+            return
+        }
+        enqueueDownload(url)
+    }
+
+    /** Download anyway from the duplicate dialog (keeps both rows' file). */
+    fun downloadAnyway(url: String) {
+        _state.value = DownloadState.Idle
+        enqueueDownload(url)
+    }
+
+    private fun enqueueDownload(url: String) {
         // One download at a time across all engines; this one waits
         // in line if another is running.
         _state.value = DownloadState.Downloading(
@@ -700,6 +744,7 @@ class DownloadEngine(
             // Re-download must not lose the resume point.
             lastPositionMs = existing?.lastPositionMs ?: 0L,
             qualityLabel = qualityLabel(),
+            sourceHash = sourceHashFor(videoId),
         )
         // Cancelled while finishing: do not add the song or flip
         // the state over whatever the queue started next.
