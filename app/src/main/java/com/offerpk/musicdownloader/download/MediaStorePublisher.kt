@@ -42,13 +42,14 @@ object MediaStorePublisher {
         isVideo: Boolean,
         title: String? = null,
         artist: String? = null,
+        subfolder: String? = null,
     ): File? {
         if (!source.isFile || source.length() == 0L) return null
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                publishScoped(context, source, isVideo, title, artist)
+                publishScoped(context, source, isVideo, title, artist, subfolder)
             } else {
-                publishLegacy(context, source, isVideo)
+                publishLegacy(context, source, isVideo, subfolder)
             }
         } catch (_: Exception) {
             null
@@ -62,6 +63,7 @@ object MediaStorePublisher {
         isVideo: Boolean,
         title: String?,
         artist: String?,
+        subfolder: String?,
     ): File? {
         val resolver = context.applicationContext.contentResolver
         val collection = if (isVideo) {
@@ -71,7 +73,8 @@ object MediaStorePublisher {
         }
         val relativePath =
             (if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC) +
-                "/" + FOLDER
+                "/" + FOLDER +
+                (subfolder?.takeIf { it.isNotBlank() }?.let { "/$it" } ?: "")
 
         // Re-download of the same item: replace our own earlier published
         // copy instead of piling up "name (1).mp3" duplicates. Only rows
@@ -117,7 +120,9 @@ object MediaStorePublisher {
                     if (isVideo) Environment.DIRECTORY_MOVIES
                     else Environment.DIRECTORY_MUSIC,
                 ),
-                "$FOLDER/${source.name}",
+                FOLDER +
+                    (subfolder?.takeIf { it.isNotBlank() }?.let { "/$it" } ?: "") +
+                    "/${source.name}",
             ).absolutePath
         val published = File(path)
         // Published but path does not check out: report failure so the
@@ -132,7 +137,7 @@ object MediaStorePublisher {
      * private file is used. If the user granted it in Settings, copy the
      * file across and let the media scanner index it.
      */
-    private fun publishLegacy(context: Context, source: File, isVideo: Boolean): File? {
+    private fun publishLegacy(context: Context, source: File, isVideo: Boolean, subfolder: String?): File? {
         val granted = context.checkSelfPermission(
             Manifest.permission.WRITE_EXTERNAL_STORAGE,
         ) == PackageManager.PERMISSION_GRANTED
@@ -143,7 +148,7 @@ object MediaStorePublisher {
                 if (isVideo) Environment.DIRECTORY_MOVIES
                 else Environment.DIRECTORY_MUSIC,
             ),
-            FOLDER,
+            FOLDER + (subfolder?.takeIf { it.isNotBlank() }?.let { "/$it" } ?: ""),
         )
         if (!publicDir.exists() && !publicDir.mkdirs()) return null
         val dest = File(publicDir, source.name)

@@ -31,6 +31,17 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.20
+
+- **Songs / Naat / Qawwali sections** — downloads are auto-sorted
+  by title/artist keywords (English, Roman Urdu, Urdu script) into
+  Songs/, Naat/ and Qawwali/ folders. Library has section tabs
+  with counts, Move Category in the track menu, and playback is
+  strictly section-scoped: Naat/Qawwali never mix into Songs, even
+  on shuffle or car Next. Naat/Qawwali sections get One by One /
+  Repeat controls with exact N-times repeat (3x/5x/10x/∞) and a
+  live counter badge.
+
 ## What's new in v2.19
 
 - **Smart network + backup** — Download on Wi-Fi Only (with

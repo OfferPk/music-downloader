@@ -275,6 +275,9 @@ private fun MainScreen(
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
     val durationMs by playerViewModel.durationMs.collectAsStateWithLifecycle()
+    LaunchedEffect(positionMs, durationMs) {
+        playerViewModel.onPlaybackPosition(positionMs, durationMs)
+    }
     val queue by playerViewModel.queue.collectAsStateWithLifecycle()
     val currentIndex by playerViewModel.currentIndex.collectAsStateWithLifecycle()
     val repeatAll by playerViewModel.repeatAll.collectAsStateWithLifecycle()
@@ -296,6 +299,7 @@ private fun MainScreen(
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
+    val repeatBadge by playerViewModel.repeatBadge.collectAsState()
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var trimSong by remember { mutableStateOf<com.offerpk.musicdownloader.data.Song?>(null) }
     var musicSpeed by rememberSaveable { mutableStateOf(app.settings.musicSpeed) }
@@ -745,6 +749,11 @@ private fun MainScreen(
                 onPlayNext = { playerViewModel.playNext(it) },
                 onAddToQueue = { playerViewModel.addToQueue(it) },
                 onTrim = { trimSong = it },
+                onMoveCategory = { song, cat ->
+                    libraryViewModel.moveCategory(song, cat)
+                },
+                repeatBadge = repeatBadge,
+                onRepeatTarget = { playerViewModel.setRepeatTarget(it) },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

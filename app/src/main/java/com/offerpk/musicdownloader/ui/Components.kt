@@ -78,6 +78,7 @@ fun SongRow(
     onAddToQueue: ((Song) -> Unit)? = null,
     onShareFile: ((Song) -> Unit)? = null,
     onTrim: ((Song) -> Unit)? = null,
+    onMoveCategory: ((Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -199,6 +200,19 @@ fun SongRow(
                         text = { Text("Trim / Set as Ringtone") },
                         onClick = { showMenu = false; onTrim(song) },
                     )
+                    if (onMoveCategory != null) {
+                        com.offerpk.musicdownloader.data.ContentCategory.entries
+                            .filter { it.name != song.category }
+                            .forEach { cat ->
+                                DropdownMenuItem(
+                                    text = { Text("Move to ${cat.label}") },
+                                    onClick = {
+                                        showMenu = false
+                                        onMoveCategory(song, cat)
+                                    },
+                                )
+                            }
+                    }
                     if (showDelete) DropdownMenuItem(
                         text = { Text(stringResource(R.string.content_delete)) },
                         onClick = { showMenu = false; onDelete() },

@@ -31,4 +31,6 @@ data class Song(
     val favoritedAt: Long? = null,
     /** SHA-256 of the normalised source id/URL, for duplicate checks. */
     val sourceHash: String? = null,
+    /** SONGS / NAAT / QAWWALI — strict playback isolation. */
+    val category: String = "SONGS",
 )
