@@ -49,6 +49,7 @@ import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
 import com.offerpk.musicdownloader.ui.DownloadsQueueScreen
+import com.offerpk.musicdownloader.ui.EqualizerScreen
 import com.offerpk.musicdownloader.ui.FacebookScreen
 import com.offerpk.musicdownloader.ui.PodcastScreen
 import com.offerpk.musicdownloader.ui.TikTokScreen
@@ -294,6 +295,8 @@ private fun MainScreen(
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
+    var showEqualizer by rememberSaveable { mutableStateOf(false) }
+    var musicSpeed by rememberSaveable { mutableStateOf(app.settings.musicSpeed) }
     var openLibraryId by rememberSaveable { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -550,6 +553,30 @@ private fun MainScreen(
         return
     }
 
+    if (showEqualizer) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.material3.TextButton(
+                    onClick = { showEqualizer = false },
+                ) { androidx.compose.material3.Text("← Back") }
+                EqualizerScreen(
+                    settings = app.settings,
+                    speed = musicSpeed,
+                    onSpeedChange = { value ->
+                        musicSpeed = value
+                        app.settings.musicSpeed = value
+                        playerViewModel.setSpeed(value)
+                    },
+                    onApply = { playerViewModel.applyEqualizer() },
+                )
+            }
+        }
+        return
+    }
     if (showDownloads) {
         Surface(
             color = MaterialTheme.colorScheme.background,

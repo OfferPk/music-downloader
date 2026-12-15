@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
 import android.media.AudioManager
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
 import android.content.Intent
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
@@ -51,6 +53,9 @@ class PlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var player: ExoPlayer
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var eqSessionId: Int = 0
 
     /** Guards against an endless skip loop if every file in the queue is bad. */
     private var consecutiveErrors = 0
@@ -84,6 +89,7 @@ class PlaybackService : MediaLibraryService() {
             }
         mediaLibrarySession =
             MediaLibrarySession.Builder(this, player, LibrarySessionCallback()).build()
+        applyEqualizer()
         registerReceiver(
             noisyReceiver,
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
@@ -100,7 +106,51 @@ class PlaybackService : MediaLibraryService() {
         return super.onStartCommand(intent, flags, startId)
     }
 
+    /**
+     * Bind Android's Equalizer/BassBoost to the player's audio
+     * session. Rebinds when the session changes; hardware without
+     * effects simply leaves them off (never a crash).
+     */
+    private fun applyEqualizer() {
+        try {
+            val sessionId = player.audioSessionId
+            if (sessionId == 0) return
+            if (sessionId != eqSessionId) {
+                equalizer?.release(); bassBoost?.release()
+                equalizer = Equalizer(0, sessionId)
+                bassBoost = BassBoost(0, sessionId)
+                eqSessionId = sessionId
+            }
+            val settings = app.settings
+            val eq = equalizer ?: return
+            eq.enabled = settings.eqEnabled
+            if (settings.eqEnabled) {
+                val levels = EqualizerPresets.levelsFor(
+                    settings.eqPreset, settings.eqCustomBands,
+                )
+                val range = eq.bandLevelRange
+                for (band in 0 until minOf(eq.numberOfBands.toInt(), levels.size)) {
+                    eq.setBandLevel(
+                        band.toShort(),
+                        levels[band].coerceIn(range[0].toInt(), range[1].toInt())
+                            .toShort(),
+                    )
+                }
+            }
+            bassBoost?.let { bass ->
+                bass.enabled = settings.eqEnabled && settings.bassBoost > 0
+                if (bass.enabled && bass.strengthSupported) {
+                    bass.setStrength(settings.bassBoost.toShort())
+                }
+            }
+        } catch (_: Exception) {
+            // No hardware effects on this phone: playback continues plain.
+            equalizer = null; bassBoost = null
+        }
+    }
+
     override fun onDestroy() {
+        runCatching { equalizer?.release(); bassBoost?.release() }
         runCatching { unregisterReceiver(noisyReceiver) }
         saveResumePoint()
         mediaLibrarySession?.run {
@@ -154,6 +204,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class PlayerListener : Player.Listener {
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            applyEqualizer()
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             // Save the resume point whenever playback pauses or stops.
             if (!isPlaying) saveResumePoint()
@@ -265,6 +319,10 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == COMMAND_APPLY_EQ) {
+                applyEqualizer()
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             if (customCommand.customAction == COMMAND_STOP_PODCAST) {
                 // Stop from the notification (or the car): halt the
                 // podcast and drop the item, so the UI's podcast state
@@ -377,6 +435,7 @@ class PlaybackService : MediaLibraryService() {
 
         /** Custom command the notification's Stop button sends. */
         const val COMMAND_STOP_PODCAST = "com.offerpk.musicdownloader.STOP_PODCAST"
+        const val COMMAND_APPLY_EQ = "com.offerpk.musicdownloader.APPLY_EQ"
 
         /** Media id prefix for podcast items (see MediaItemMapper). */
         private const val PODCAST_PREFIX = "podcast:"

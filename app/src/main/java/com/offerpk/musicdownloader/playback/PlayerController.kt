@@ -361,6 +361,15 @@ class PlayerController(
         if (c.isPlaying) c.pause() else c.play()
     }
 
+    fun applyEqualizer() {
+        controller?.sendCustomCommand(
+            androidx.media3.session.SessionCommand(
+                PlaybackService.COMMAND_APPLY_EQ, android.os.Bundle.EMPTY,
+            ),
+            android.os.Bundle.EMPTY,
+        )
+    }
+
     fun setVolume(volume: Float) {
         controller?.volume = volume.coerceIn(0f, 1f)
     }

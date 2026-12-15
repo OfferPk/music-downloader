@@ -116,6 +116,12 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     /** Stop a podcast — nothing is left behind. */
     fun stopPodcast() = controller.stopPodcast()
 
+    /** Music playback speed from the Equalizer screen. */
+    fun setSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
+
+    /** Re-apply saved equalizer/bass settings in the service. */
+    fun applyEqualizer() = controller.applyEqualizer()
+
     /** Resume the saved song + position (auto-resume / already-connected car). */
     fun resumeLast(songs: List<Song>, lastSongId: Long, lastPositionMs: Long) {
         if (songs.isEmpty() || lastSongId == -1L) return

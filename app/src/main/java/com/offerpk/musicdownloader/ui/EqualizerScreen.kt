@@ -1,0 +1,156 @@
+package com.offerpk.musicdownloader.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.playback.EqualizerPresets
+
+/**
+ * 5-band equalizer + bass boost + playback speed. Every change is
+ * persisted and pushed to the playback service at once.
+ */
+@Composable
+fun EqualizerScreen(
+    settings: SettingsStore,
+    speed: Float,
+    onSpeedChange: (Float) -> Unit,
+    onApply: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var enabled by remember { mutableStateOf(settings.eqEnabled) }
+    var preset by remember { mutableStateOf(settings.eqPreset) }
+    var bands by remember {
+        mutableStateOf(
+            EqualizerPresets.levelsFor(settings.eqPreset, settings.eqCustomBands),
+        )
+    }
+    var bass by remember { mutableStateOf(settings.bassBoost.toFloat()) }
+
+    fun save() {
+        settings.eqEnabled = enabled
+        settings.eqPreset = preset
+        settings.eqCustomBands = bands.joinToString(",")
+        settings.bassBoost = bass.toInt()
+        onApply()
+    }
+
+    Column(
+        modifier = modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Equalizer", style = MaterialTheme.typography.headlineSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Equalizer on",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Switch(checked = enabled, onCheckedChange = { enabled = it; save() })
+        }
+        // Preset chips, two rows.
+        EqualizerPresets.PRESETS.keys.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { name ->
+                    FilterChip(
+                        selected = preset == name,
+                        onClick = {
+                            preset = name
+                            if (name != "Custom") {
+                                bands = EqualizerPresets.PRESETS.getValue(name)
+                            }
+                            save()
+                        },
+                        label = { Text(name) },
+                    )
+                }
+            }
+        }
+        // Vertical band sliders.
+        Row(
+            modifier = Modifier.fillMaxWidth().height(220.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            bands.forEachIndexed { index, level ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.height(170.dp).width(48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Slider(
+                            value = level.toFloat(),
+                            onValueChange = { value ->
+                                bands = bands.toMutableList().apply {
+                                    this[index] = value.toInt()
+                                }
+                                preset = "Custom"
+                            },
+                            onValueChangeFinished = { save() },
+                            valueRange = -1500f..1500f,
+                            enabled = enabled,
+                            modifier = Modifier
+                                .width(160.dp)
+                                .graphicsLayer { rotationZ = -90f },
+                        )
+                    }
+                    Text(
+                        EqualizerPresets.BAND_LABELS[index],
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+        Text("Bass Boost", style = MaterialTheme.typography.titleMedium)
+        Slider(
+            value = bass,
+            onValueChange = { bass = it },
+            onValueChangeFinished = { save() },
+            valueRange = 0f..1000f,
+            enabled = enabled,
+        )
+        OutlinedButton(onClick = {
+            preset = "Normal"
+            bands = EqualizerPresets.PRESETS.getValue("Normal")
+            bass = 0f
+            save()
+        }) { Text("Reset") }
+
+        Text("Playback speed", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
+                FilterChip(
+                    selected = speed == value,
+                    onClick = { onSpeedChange(value) },
+                    label = { Text("${value}x") },
+                )
+            }
+        }
+        Text(
+            "If this phone has no hardware equalizer, these controls " +
+                "simply do nothing — playback stays normal.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
