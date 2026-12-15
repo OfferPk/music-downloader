@@ -28,14 +28,14 @@ interface LibraryDao {
     @Query(
         "SELECT s.* FROM songs s INNER JOIN library_songs ls " +
             "ON ls.songId = s.id WHERE ls.libraryId = :libraryId " +
-            "ORDER BY ls.addedAt DESC",
+            "ORDER BY ls.sortOrder ASC, ls.addedAt ASC",
     )
     suspend fun getLibrarySongsOnce(libraryId: Long): List<Song>
 
     @Query(
         "SELECT s.* FROM songs s INNER JOIN library_songs ls " +
             "ON ls.songId = s.id WHERE ls.libraryId = :libraryId " +
-            "ORDER BY ls.addedAt DESC",
+            "ORDER BY ls.sortOrder ASC, ls.addedAt ASC",
     )
     fun getLibrarySongs(libraryId: Long): Flow<List<Song>>
 
@@ -53,6 +53,12 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addSongToLibrary(crossRef: LibrarySong)
+
+    @Query(
+        "UPDATE library_songs SET sortOrder = :sortOrder " +
+            "WHERE libraryId = :libraryId AND songId = :songId",
+    )
+    suspend fun setSortOrder(libraryId: Long, songId: Long, sortOrder: Long)
 
     @Query(
         "DELETE FROM library_songs " +

@@ -34,8 +34,12 @@ interface SongDao {
     @Delete
     suspend fun delete(song: Song)
 
-    @Query("UPDATE songs SET isFavourite = :favourite WHERE id = :id")
-    suspend fun setFavourite(id: Long, favourite: Boolean)
+    @Query(
+        "UPDATE songs SET isFavourite = :favourite, " +
+            "favoritedAt = CASE WHEN :favourite THEN :now ELSE NULL END " +
+            "WHERE id = :id",
+    )
+    suspend fun setFavourite(id: Long, favourite: Boolean, now: Long)
 
     @Query("UPDATE songs SET lastPositionMs = :positionMs WHERE id = :id")
     suspend fun savePosition(id: Long, positionMs: Long)

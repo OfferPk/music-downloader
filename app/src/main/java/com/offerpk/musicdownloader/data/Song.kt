@@ -26,4 +26,6 @@ data class Song(
     val lastPositionMs: Long = 0L,
     /** Quality badge label, e.g. "320k MP3" / "M4A". Null on old rows. */
     val qualityLabel: String? = null,
+    /** When favourited (epoch ms), null when not a favourite. */
+    val favoritedAt: Long? = null,
 )

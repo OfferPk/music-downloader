@@ -122,6 +122,13 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         applyModes()
     }
 
+    fun playNext(song: Song) = controller.playNext(song)
+    fun addToQueue(song: Song) = controller.addToQueue(song)
+    fun moveQueueItem(from: Int, to: Int) = controller.moveQueueItem(from, to)
+    fun removeQueueItem(index: Int) = controller.removeQueueItem(index)
+    fun clearUpcoming() = controller.clearUpcoming()
+    fun jumpToQueueIndex(index: Int) = controller.jumpToQueueIndex(index)
+
     fun togglePlayPause() = controller.togglePlayPause()
     fun next() = controller.next()
     fun previous() = controller.previous()

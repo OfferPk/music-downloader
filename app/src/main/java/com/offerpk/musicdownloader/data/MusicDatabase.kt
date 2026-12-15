@@ -50,9 +50,28 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
     }
 }
 
+/**
+ * v4: playlists gain updatedAt + per-track sortOrder, songs gain
+ * favoritedAt. Additive columns only, sortOrder backfilled from
+ * addedAt so existing playlist order is preserved exactly.
+ */
+val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `songs` ADD COLUMN `favoritedAt` INTEGER")
+        db.execSQL(
+            "ALTER TABLE `libraries` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0",
+        )
+        db.execSQL("UPDATE `libraries` SET `updatedAt` = `createdAt`")
+        db.execSQL(
+            "ALTER TABLE `library_songs` ADD COLUMN `sortOrder` INTEGER NOT NULL DEFAULT 0",
+        )
+        db.execSQL("UPDATE `library_songs` SET `sortOrder` = `addedAt`")
+    }
+}
+
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -69,7 +88,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

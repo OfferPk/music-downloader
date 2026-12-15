@@ -31,6 +31,14 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.12
+
+- **Playlists, Favourites & Queue** — every track's menu now has
+  Play Next, Add to Queue, Add to Playlist, Favourite, Share File
+  and Delete. The player's Up Next list reorders with arrows,
+  removes tracks and clears the queue. Playlists keep their track
+  order; deleting a playlist never deletes audio files.
+
 ## What's new in v2.11
 
 - **Quality picker + clean tags** — choose MP3 128k, MP3 320k or

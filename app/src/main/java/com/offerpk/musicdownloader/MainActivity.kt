@@ -479,6 +479,10 @@ private fun MainScreen(
                 onToggleRepeatAll = { playerViewModel.toggleRepeatAll() },
                 onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
                 onSongTap = { playerViewModel.playSong(it, songs) },
+                onQueueTap = { playerViewModel.jumpToQueueIndex(it) },
+                onMoveQueueItem = { from, to -> playerViewModel.moveQueueItem(from, to) },
+                onRemoveQueueItem = { playerViewModel.removeQueueItem(it) },
+                onClearUpcoming = { playerViewModel.clearUpcoming() },
                 onBack = { showNowPlaying = false },
             )
         }
@@ -617,6 +621,8 @@ private fun MainScreen(
                 onAddSongToLibrary = { libraryId, song ->
                     libraryViewModel.addSongToLibrary(libraryId, song)
                 },
+                onPlayNext = { playerViewModel.playNext(it) },
+                onAddToQueue = { playerViewModel.addToQueue(it) },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

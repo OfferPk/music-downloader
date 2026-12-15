@@ -16,6 +16,7 @@ data class Library(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
 )
 
 /** Which songs belong to which library. Deleting a song or a library
@@ -43,6 +44,8 @@ data class LibrarySong(
     val libraryId: Long,
     val songId: Long,
     val addedAt: Long = System.currentTimeMillis(),
+    /** Playlist order; lower plays first. Backfilled from addedAt. */
+    val sortOrder: Long = System.currentTimeMillis(),
 )
 
 /** A library plus how many songs it holds, for the library cards. */

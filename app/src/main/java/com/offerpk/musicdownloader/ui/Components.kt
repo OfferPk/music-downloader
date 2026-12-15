@@ -74,7 +74,11 @@ fun SongRow(
     onAddToLibrary: ((Song) -> Unit)? = null,
     /** When set, a remove button takes the song out of its library (file stays). */
     onRemoveFromLibrary: ((Song) -> Unit)? = null,
+    onPlayNext: ((Song) -> Unit)? = null,
+    onAddToQueue: ((Song) -> Unit)? = null,
+    onShareFile: ((Song) -> Unit)? = null,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
     // A hairline under each row (inset to the text column) so dense
     // lists stay scannable while scrolling fast in the car.
@@ -143,7 +147,7 @@ fun SongRow(
                 )
             }
         }
-        if (onAddToLibrary != null) {
+        if (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null) {
             Box {
                 IconButton(onClick = { showMenu = true }) {
                     Icon(
@@ -156,12 +160,43 @@ fun SongRow(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false },
                 ) {
-                    DropdownMenuItem(
+                    if (onPlayNext != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.queue_play_next)) },
+                        onClick = { showMenu = false; onPlayNext(song) },
+                    )
+                    if (onAddToQueue != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.queue_add)) },
+                        onClick = { showMenu = false; onAddToQueue(song) },
+                    )
+                    if (onAddToLibrary != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.library_add_to_library)) },
                         onClick = {
                             showMenu = false
                             onAddToLibrary(song)
                         },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (song.isFavourite) R.string.queue_unfavourite
+                                    else R.string.queue_favourite,
+                                ),
+                            )
+                        },
+                        onClick = { showMenu = false; onToggleFavourite() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.queue_share_file)) },
+                        onClick = {
+                            showMenu = false
+                            if (onShareFile != null) onShareFile(song)
+                            else shareSongFile(context, song)
+                        },
+                    )
+                    if (showDelete) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.content_delete)) },
+                        onClick = { showMenu = false; onDelete() },
                     )
                 }
             }
@@ -517,4 +552,23 @@ fun StatusCard(
             }
         }
     }
+}
+
+/** Share the downloaded audio file itself via the system chooser. */
+fun shareSongFile(context: android.content.Context, song: Song) {
+    val file = File(song.filePath)
+    if (!file.exists()) return
+    val uri = androidx.core.content.FileProvider.getUriForFile(
+        context,
+        context.packageName + ".fileprovider",
+        file,
+    )
+    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "audio/*"
+        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(
+        android.content.Intent.createChooser(intent, song.title),
+    )
 }
