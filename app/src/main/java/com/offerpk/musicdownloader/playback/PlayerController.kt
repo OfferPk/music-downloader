@@ -298,6 +298,64 @@ class PlayerController(
         controller?.stop()
     }
 
+    /** Insert [song] right after the current track (Play Next). */
+    fun playNext(song: Song) {
+        val c = controller ?: return
+        if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
+            playQueue(listOf(song)); return
+        }
+        val at = (_currentIndex.value + 1).coerceAtMost(_queue.value.size)
+        c.addMediaItem(at, song.toMediaItem())
+        _queue.value = _queue.value.toMutableList().apply { add(at, song) }
+    }
+
+    /** Append [song] to the end of the queue (Add to Queue). */
+    fun addToQueue(song: Song) {
+        val c = controller ?: return
+        if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
+            playQueue(listOf(song)); return
+        }
+        c.addMediaItem(song.toMediaItem())
+        _queue.value = _queue.value + song
+    }
+
+    /** Move a queued track (queue sheet reorder). Current track stays. */
+    fun moveQueueItem(from: Int, to: Int) {
+        val c = controller ?: return
+        val queue = _queue.value
+        if (from !in queue.indices || to !in queue.indices || from == to) return
+        if (from == _currentIndex.value) return
+        c.moveMediaItem(from, to)
+        _queue.value = queue.toMutableList().apply { add(to, removeAt(from)) }
+        _currentIndex.value = c.currentMediaItemIndex
+    }
+
+    /** Remove a queued track by position (not the playing one). */
+    fun removeQueueItem(index: Int) {
+        val c = controller ?: return
+        if (index !in _queue.value.indices || index == _currentIndex.value) return
+        c.removeMediaItem(index)
+        _queue.value = _queue.value.toMutableList().apply { removeAt(index) }
+        _currentIndex.value = c.currentMediaItemIndex
+    }
+
+    /** Drop everything after the current track. */
+    fun clearUpcoming() {
+        val c = controller ?: return
+        val keep = _currentIndex.value + 1
+        if (_queue.value.size <= keep) return
+        c.removeMediaItems(keep, c.mediaItemCount)
+        _queue.value = _queue.value.take(keep)
+    }
+
+    /** Jump to a queue position without rebuilding the queue. */
+    fun jumpToQueueIndex(index: Int) {
+        val c = controller ?: return
+        if (index !in _queue.value.indices) return
+        c.seekTo(index, 0L)
+        c.play()
+    }
+
     fun togglePlayPause() {
         val c = controller ?: return
         if (c.isPlaying) c.pause() else c.play()

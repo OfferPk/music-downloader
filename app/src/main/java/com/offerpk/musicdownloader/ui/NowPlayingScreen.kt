@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -88,6 +88,10 @@ fun NowPlayingScreen(
     onToggleShuffle: () -> Unit = {},
     sleepTimerMinutes: Int? = null,
     onSetSleepTimer: (Int?) -> Unit = {},
+    onQueueTap: (Int) -> Unit = {},
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
+    onRemoveQueueItem: (Int) -> Unit = {},
+    onClearUpcoming: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -394,16 +398,46 @@ fun NowPlayingScreen(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.queue_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.TextButton(onClick = onClearUpcoming) {
+                    Text(stringResource(R.string.queue_clear))
+                }
+            }
             LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                items(upcoming, key = { it.id }) { nextSong ->
-                    SongRow(
-                        song = nextSong,
-                        isCurrent = false,
-                        showDelete = false,
-                        onTap = { onSongTap(nextSong) },
-                        onToggleFavourite = { onToggleFavourite(nextSong) },
-                        onDelete = { },
-                    )
+                itemsIndexed(upcoming, key = { index, _ -> index }) { index, nextSong ->
+                    val queueIndex = currentIndex + 1 + index
+                    Column {
+                        SongRow(
+                            song = nextSong,
+                            isCurrent = false,
+                            showDelete = false,
+                            onTap = { onQueueTap(queueIndex) },
+                            onToggleFavourite = { onToggleFavourite(nextSong) },
+                            onDelete = { },
+                        )
+                        Row(
+                            modifier = Modifier.padding(start = 84.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            androidx.compose.material3.TextButton(
+                                onClick = { onMoveQueueItem(queueIndex, queueIndex - 1) },
+                                enabled = index > 0,
+                            ) { Text("↑") }
+                            androidx.compose.material3.TextButton(
+                                onClick = { onMoveQueueItem(queueIndex, queueIndex + 1) },
+                                enabled = index < upcoming.lastIndex,
+                            ) { Text("↓") }
+                            androidx.compose.material3.TextButton(
+                                onClick = { onRemoveQueueItem(queueIndex) },
+                            ) { Text(stringResource(R.string.queue_remove)) }
+                        }
+                    }
                 }
             }
         }

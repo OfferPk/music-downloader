@@ -179,4 +179,12 @@
     <string name="share_unsupported_title">Download link nahi mila</string>
     <string name="share_unsupported_body">Is share mein koi video ya gaane ka link nahi tha. TikTok, YouTube, Instagram ya Facebook ka link share karein, yahan download ho jayega.</string>
     <string name="download_quality">Download quality</string>
+    <string name="queue_play_next">Agla chalao</string>
+    <string name="queue_add">Queue mein dalo</string>
+    <string name="queue_favourite">Favourites mein dalo</string>
+    <string name="queue_unfavourite">Favourites se nikalo</string>
+    <string name="queue_share_file">File share karo</string>
+    <string name="queue_remove">Nikalo</string>
+    <string name="queue_clear">Queue saaf karo</string>
+    <string name="queue_hint">Chalane ke liye tap karein</string>
 </resources>

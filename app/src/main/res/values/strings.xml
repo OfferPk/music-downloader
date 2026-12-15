@@ -179,4 +179,12 @@
     <string name="share_unsupported_title">No download link found</string>
     <string name="share_unsupported_body">This share did not hold a video or song link. Share a TikTok, YouTube, Instagram or Facebook link and it will download here.</string>
     <string name="download_quality">Download quality</string>
+    <string name="queue_play_next">Play Next</string>
+    <string name="queue_add">Add to Queue</string>
+    <string name="queue_favourite">Add to Favourites</string>
+    <string name="queue_unfavourite">Remove from Favourites</string>
+    <string name="queue_share_file">Share File</string>
+    <string name="queue_remove">Remove</string>
+    <string name="queue_clear">Clear queue</string>
+    <string name="queue_hint">Tap to play · arrows reorder</string>
 </resources>

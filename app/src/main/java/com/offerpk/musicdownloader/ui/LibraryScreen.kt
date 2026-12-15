@@ -70,6 +70,8 @@ fun LibraryScreen(
     onLibraryTap: (Library) -> Unit,
     onPlayLibrary: (Library) -> Unit,
     onAddSongToLibrary: (Long, Song) -> Unit,
+    onPlayNext: (Song) -> Unit = {},
+    onAddToQueue: (Song) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -236,6 +238,8 @@ fun LibraryScreen(
                                 onToggleFavourite = { onToggleFavourite(song) },
                                 onDelete = { songToDelete = song },
                                 onAddToLibrary = { songToAdd = it },
+                                onPlayNext = onPlayNext,
+                                onAddToQueue = onAddToQueue,
                             )
                         }
                     }
