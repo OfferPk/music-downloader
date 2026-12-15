@@ -69,9 +69,24 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
     }
 }
 
+/**
+ * v5: songs.sourceHash for duplicate detection, backfilled with the
+ * videoId itself (the normalised source id old rows already carry).
+ */
+val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `songs` ADD COLUMN `sourceHash` TEXT")
+        db.execSQL("UPDATE `songs` SET `sourceHash` = `videoId`")
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_songs_sourceHash` " +
+                "ON `songs` (`sourceHash`)",
+        )
+    }
+}
+
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -88,7 +103,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

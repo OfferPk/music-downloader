@@ -570,6 +570,13 @@ private fun MainScreen(
                 autoDownloadShared = sharedAutoDownload,
                 onSharedLinkConsumed = onSharedLinkConsumed,
                 onOpenLibrary = { tab = Tab.LIBRARY },
+                onPlaySongId = { id ->
+                    songs.firstOrNull { it.id == id }?.let { song ->
+                        playerViewModel.playSong(song, songs)
+                        showNowPlaying = true
+                    }
+                },
+                onCleanupBroken = { libraryViewModel.cleanupBrokenEntries() },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

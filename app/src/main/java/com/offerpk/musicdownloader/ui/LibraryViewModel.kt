@@ -57,6 +57,15 @@ class LibraryViewModel(
         viewModelScope.launch { repository.toggleFavourite(song) }
     }
 
+    /** Remove only dead references whose files are gone (confirmed UI). */
+    fun cleanupBrokenEntries() {
+        viewModelScope.launch {
+            val all = repository.getAllSongsOnce()
+            val missing = repository.findMissingFileSongIds(all)
+            all.filter { it.id in missing }.forEach { repository.deleteSong(it) }
+        }
+    }
+
     fun deleteSong(song: Song) {
         viewModelScope.launch { repository.deleteSong(song) }
     }

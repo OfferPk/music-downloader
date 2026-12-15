@@ -1,13 +1,14 @@
 package com.offerpk.musicdownloader.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
  * One downloaded song. The audio is a local file on the phone — playback is
  * fully offline, so the row only points at files, never at a stream.
  */
-@Entity(tableName = "songs")
+@Entity(tableName = "songs", indices = [Index("sourceHash")])
 data class Song(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** YouTube video id (11 chars) — also the audio file's basename. */
@@ -28,4 +29,6 @@ data class Song(
     val qualityLabel: String? = null,
     /** When favourited (epoch ms), null when not a favourite. */
     val favoritedAt: Long? = null,
+    /** SHA-256 of the normalised source id/URL, for duplicate checks. */
+    val sourceHash: String? = null,
 )

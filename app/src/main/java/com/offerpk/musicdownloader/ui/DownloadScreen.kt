@@ -56,6 +56,8 @@ fun DownloadScreen(
     autoDownloadShared: Boolean = false,
     onSharedLinkConsumed: () -> Unit = {},
     onOpenLibrary: () -> Unit,
+    onPlaySongId: (Long) -> Unit = {},
+    onCleanupBroken: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
@@ -253,6 +255,35 @@ fun DownloadScreen(
                 actionLabel = stringResource(R.string.library_cancel),
                 onAction = { viewModel.clearState() },
             )
+            is DownloadState.Duplicate -> {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { viewModel.clearState() },
+                    title = { Text(stringResource(R.string.duplicate_title)) },
+                    text = {
+                        Text(
+                            stringResource(R.string.duplicate_body, s.title),
+                        )
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                viewModel.clearState()
+                                onPlaySongId(s.songId)
+                            },
+                        ) { Text(stringResource(R.string.duplicate_play)) }
+                    },
+                    dismissButton = {
+                        Row {
+                            androidx.compose.material3.TextButton(
+                                onClick = { viewModel.downloadAnyway(s.url) },
+                            ) { Text(stringResource(R.string.duplicate_anyway)) }
+                            androidx.compose.material3.TextButton(
+                                onClick = { viewModel.clearState() },
+                            ) { Text(stringResource(R.string.library_cancel)) }
+                        }
+                    },
+                )
+            }
             DownloadState.Idle -> {
                 Text(
                     text = if (ytdlpVersion != null) {
@@ -318,6 +349,8 @@ fun DownloadScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        StorageManagerSection(onCleanupBroken = onCleanupBroken)
 
         // App updates — the in-app refresh: check for a new version
         // yourself, or let the app check quietly on launch.
@@ -386,5 +419,81 @@ private fun SettingRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * Storage & Downloads: sizes for the music library, TikTok folder
+ * and cache, one-tap cache clear (audio/library never touched) and
+ * broken-entry cleanup (confirmed in the dialog).
+ */
+@Composable
+private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var refresh by rememberSaveable { mutableStateOf(0) }
+    var message by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmCleanup by rememberSaveable { mutableStateOf(false) }
+    val sizes = androidx.compose.runtime.remember(refresh) {
+        fun dirSize(file: java.io.File?): Long =
+            file?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+        val music = java.io.File(
+            context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC),
+            "MusicDownloader",
+        )
+        val tiktok = java.io.File(music, "TikTok")
+        Triple(
+            dirSize(music) - dirSize(tiktok),
+            dirSize(tiktok),
+            dirSize(context.cacheDir) + dirSize(context.externalCacheDir),
+        )
+    }
+    fun mb(bytes: Long): String = "%.1f MB".format(bytes / 1_000_000.0)
+    Text(
+        text = stringResource(R.string.storage_title),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Text(
+        text = stringResource(
+            R.string.storage_breakdown,
+            mb(sizes.first),
+            mb(sizes.second),
+            mb(sizes.third),
+        ),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedButton(onClick = {
+            val before = sizes.third
+            context.cacheDir.deleteRecursively()
+            context.externalCacheDir?.deleteRecursively()
+            message = "Freed " + mb(before)
+            refresh++
+        }) { Text(stringResource(R.string.storage_clear_cache)) }
+        OutlinedButton(onClick = { confirmCleanup = true }) {
+            Text(stringResource(R.string.storage_cleanup_broken))
+        }
+    }
+    message?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall)
+    }
+    if (confirmCleanup) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmCleanup = false },
+            title = { Text(stringResource(R.string.storage_cleanup_broken)) },
+            text = { Text(stringResource(R.string.storage_cleanup_body)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmCleanup = false
+                    onCleanupBroken()
+                    refresh++
+                }) { Text(stringResource(R.string.storage_cleanup_confirm)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { confirmCleanup = false },
+                ) { Text(stringResource(R.string.library_cancel)) }
+            },
+        )
     }
 }

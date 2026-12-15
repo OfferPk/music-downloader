@@ -18,6 +18,7 @@ class DownloadViewModel(
     val audioFormat: StateFlow<String> = _audioFormat.asStateFlow()
 
     fun download(url: String) = engine.download(url)
+    fun downloadAnyway(url: String) = engine.downloadAnyway(url)
     fun cancel() = engine.cancelCurrent()
     fun clearState() = engine.reset()
 
