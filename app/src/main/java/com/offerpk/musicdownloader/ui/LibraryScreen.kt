@@ -73,12 +73,19 @@ fun LibraryScreen(
     onPlayNext: (Song) -> Unit = {},
     onAddToQueue: (Song) -> Unit = {},
     onTrim: (Song) -> Unit = {},
+    onMoveCategory: (Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit = { _, _ -> },
+    repeatBadge: String = "Repeat: Off",
+    onRepeatTarget: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
+    var section by rememberSaveable {
+        mutableStateOf(com.offerpk.musicdownloader.data.ContentCategory.SONGS)
+    }
+    var showRepeatPicker by remember { mutableStateOf(false) }
     var songToAdd by remember { mutableStateOf<Song?>(null) }
     var showNewLibrary by remember { mutableStateOf(false) }
     var newLibraryName by remember { mutableStateOf("") }
@@ -125,6 +132,58 @@ fun LibraryScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            com.offerpk.musicdownloader.data.ContentCategory.entries.forEach { cat ->
+                FilterChip(
+                    selected = section == cat,
+                    onClick = { section = cat },
+                    label = {
+                        Text("${cat.label} (${songs.count { it.category == cat.name }})")
+                    },
+                )
+            }
+        }
+        if (section != com.offerpk.musicdownloader.data.ContentCategory.SONGS) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = { onRepeatTarget(0) }) {
+                    Text("One by One")
+                }
+                Button(onClick = { showRepeatPicker = true }) {
+                    Text(repeatBadge)
+                }
+            }
+        }
+        if (showRepeatPicker) {
+            AlertDialog(
+                onDismissRequest = { showRepeatPicker = false },
+                title = { Text("Repeat current track") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "1x (Off)" to 0, "3x" to 3, "5x" to 5,
+                            "10x" to 10, "∞ Unlimited" to -1,
+                        ).forEach { (label, value) ->
+                            TextButton(onClick = {
+                                onRepeatTarget(value)
+                                showRepeatPicker = false
+                            }) { Text(label) }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showRepeatPicker = false }) {
+                        Text("Cancel")
+                    }
+                },
+            )
+        }
+
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             FilterChip(
                 selected = filter == LibraryFilter.ALL,
                 onClick = { filter = LibraryFilter.ALL },
@@ -144,7 +203,8 @@ fun LibraryScreen(
 
         when (filter) {
             LibraryFilter.ALL, LibraryFilter.FAVOURITES -> {
-                val base = if (filter == LibraryFilter.FAVOURITES) favourites else songs
+                val base = (if (filter == LibraryFilter.FAVOURITES) favourites else songs)
+                    .filter { it.category == section.name }
                 // Case-insensitive title/artist match, then the chosen
                 // order. All in memory: no database query, no migration.
                 val shown = remember(base, searchQuery, sort) {
@@ -242,6 +302,7 @@ fun LibraryScreen(
                                 onPlayNext = onPlayNext,
                                 onAddToQueue = onAddToQueue,
                                 onTrim = onTrim,
+                                onMoveCategory = onMoveCategory,
                             )
                         }
                     }

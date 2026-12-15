@@ -26,6 +26,8 @@ class SongRepository(private val dao: SongDao) {
 
     suspend fun addSong(song: Song): Long = dao.insert(song)
 
+    suspend fun updateSong(song: Song) = dao.update(song)
+
     suspend fun toggleFavourite(song: Song) {
         dao.setFavourite(song.id, !song.isFavourite, System.currentTimeMillis())
     }

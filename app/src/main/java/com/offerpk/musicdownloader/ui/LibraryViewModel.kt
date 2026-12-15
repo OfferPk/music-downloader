@@ -57,6 +57,54 @@ class LibraryViewModel(
         viewModelScope.launch { repository.toggleFavourite(song) }
     }
 
+    /** Move a track to another section + its folder, safely. */
+    fun moveCategory(
+        song: Song,
+        category: com.offerpk.musicdownloader.data.ContentCategory,
+    ) {
+        viewModelScope.launch {
+            val file = java.io.File(song.filePath)
+            var newPath = song.filePath
+            if (file.exists()) {
+                val musicRoot = file.parentFile?.let { parent ->
+                    if (parent.name in listOf("Songs", "Naat", "Qawwali")) {
+                        parent.parentFile
+                    } else {
+                        parent
+                    }
+                }
+                val dir = java.io.File(musicRoot, category.folder)
+                    .apply { mkdirs() }
+                val target = java.io.File(dir, file.name)
+                if (target.absolutePath != file.absolutePath &&
+                    runCatching {
+                        file.copyTo(target, overwrite = true)
+                        file.delete()
+                    }.isSuccess
+                ) {
+                    newPath = target.absolutePath
+                }
+            }
+            repository.updateSong(
+                song.copy(category = category.name, filePath = newPath),
+            )
+        }
+    }
+
+    /** Auto-sort preview counts + apply for existing library. */
+    fun autoSortExisting() {
+        viewModelScope.launch {
+            repository.getAllSongsOnce().forEach { song ->
+                val detected =
+                    com.offerpk.musicdownloader.data.ContentCategoryClassifier
+                        .classify(song.title, song.uploader)
+                if (detected.name != song.category) {
+                    moveCategory(song, detected)
+                }
+            }
+        }
+    }
+
     /** Remove only dead references whose files are gone (confirmed UI). */
     fun cleanupBrokenEntries() {
         viewModelScope.launch {

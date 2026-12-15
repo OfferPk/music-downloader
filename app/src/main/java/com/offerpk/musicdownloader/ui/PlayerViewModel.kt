@@ -86,7 +86,11 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     /** One tap: the whole library, favourites first, playing forever. */
     fun playAll(songs: List<Song>) {
         if (songs.isEmpty()) return
-        controller.playQueue(lazyQueue(songs))
+        // Strict category isolation: queue only the first track's
+        // section (Songs/Naat/Qawwali never mix, even on shuffle
+        // or car Next).
+        val section = songs.filter { it.category == songs.first().category }
+        controller.playQueue(lazyQueue(section))
         applyModes()
     }
 
@@ -99,7 +103,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
 
     /** Tap a song: it plays first, then the rest of the lazy queue. */
     fun playSong(song: Song, allSongs: List<Song>) {
-        controller.playQueue(lazyQueue(allSongs, startSong = song))
+        val section = allSongs.filter { it.category == song.category }
+            .ifEmpty { listOf(song) }
+        controller.playQueue(lazyQueue(section, startSong = song))
         applyModes()
     }
 
@@ -134,6 +140,60 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         val positionMs = if (foundIndex >= 0) lastPositionMs else 0L
         controller.playQueue(queue, startIndex = index, startPositionMs = positionMs)
         applyModes()
+    }
+
+    private val repeatCounter =
+        com.offerpk.musicdownloader.data.RepeatCounter()
+    private val _repeatBadge = MutableStateFlow(repeatCounter.badge())
+    val repeatBadge: StateFlow<String> = _repeatBadge.asStateFlow()
+    private var lastCountedSongId: Long? = null
+    private var wasNearEnd = false
+
+    /**
+     * Set N-times repeat for the current track. target: 0 off,
+     * -1 infinite, N exact plays. Uses repeat-one under the hood;
+     * completion is counted when playback wraps to the start.
+     */
+    fun setRepeatTarget(target: Int) {
+        repeatCounter.setTarget(target, controller.currentSong.value?.id)
+        lastCountedSongId = controller.currentSong.value?.id
+        wasNearEnd = false
+        controller.setRepeatMode(
+            if (target != 0) {
+                androidx.media3.common.Player.REPEAT_MODE_ONE
+            } else {
+                _repeatMode.value
+            },
+        )
+        _repeatBadge.value = repeatCounter.badge()
+    }
+
+    /** Called from UI position updates to count completed plays. */
+    fun onPlaybackPosition(positionMs: Long, durationMs: Long) {
+        if (repeatCounter.target <= 0) return
+        val currentId = controller.currentSong.value?.id
+        if (currentId != lastCountedSongId) {
+            // Manual track change resets the counter.
+            repeatCounter.onTrackChanged(currentId)
+            lastCountedSongId = currentId
+            wasNearEnd = false
+            _repeatBadge.value = repeatCounter.badge()
+            return
+        }
+        if (durationMs <= 0) return
+        val nearEnd = positionMs >= durationMs - 1500
+        if (nearEnd) wasNearEnd = true
+        if (wasNearEnd && positionMs < 2000) {
+            wasNearEnd = false
+            val done = repeatCounter.onPlayCompleted()
+            _repeatBadge.value = repeatCounter.badge()
+            if (done) {
+                // Target reached: back to one-by-one / pause at end.
+                controller.setRepeatMode(_repeatMode.value)
+                repeatCounter.reset()
+                _repeatBadge.value = "Completed plays ✓"
+            }
+        }
     }
 
     fun playNext(song: Song) = controller.playNext(song)

@@ -96,9 +96,19 @@ val MIGRATION_5_6: Migration = object : Migration(5, 6) {
     }
 }
 
+/** v7: songs.category, existing tracks default SONGS. */
+val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `songs` ADD COLUMN `category` TEXT NOT NULL " +
+                "DEFAULT 'SONGS'",
+        )
+    }
+}
+
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class, TrackLyrics::class],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -116,7 +126,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

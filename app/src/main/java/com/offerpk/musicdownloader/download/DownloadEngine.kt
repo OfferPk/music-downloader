@@ -10,6 +10,8 @@ import com.farimarwat.commons.UpdateChannel
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.commons.VideoInfo
 import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
@@ -232,6 +234,10 @@ class DownloadEngine(
     }
 
     /** Download anyway from the duplicate dialog (keeps both rows' file). */
+    /** User override from the category chips; null = auto-classify. */
+    @Volatile
+    var nextDownloadCategory: ContentCategory? = null
+
     fun downloadNowAnyway(url: String) = download(url, ignoreWifiGate = true)
 
     private fun isMeteredConnection(): Boolean = try {
@@ -757,25 +763,47 @@ class DownloadEngine(
             info.fulltitle ?: info.title ?: audioFile.nameWithoutExtension,
         )
         val uploader = MetadataCleaner.cleanArtist(info.uploader)
-        // Publish to public Music/MusicDownloader so other players see
-        // the song and uninstalling the app does not delete it. The copy
-        // runs on IO (this coroutine is on Main). On any failure the
-        // publisher returns null and the private file is used as before
-        // — the song is never lost. The thumbnail stays private; it is
-        // only this app's artwork.
+        val existing = repository.getSongByVideoId(videoId)
+        val category = nextDownloadCategory
+            ?: existing?.let { ContentCategory.fromName(it.category) }
+                ?.takeIf { existing.category != "SONGS" }
+            ?: ContentCategoryClassifier.classify(
+                info.fulltitle ?: info.title ?: "",
+                info.uploader ?: "",
+            )
+        nextDownloadCategory = null
+        // Category subfolder (Songs/Naat/Qawwali) so car USB/media
+        // browsers never mix sections. Move is best-effort.
+        val categoryDir = File(musicDir, category.folder).apply { mkdirs() }
+        val movedAudio = File(categoryDir, audioFile.name)
+        val finalAudio = if (audioFile.parentFile != categoryDir &&
+            runCatching {
+                audioFile.copyTo(movedAudio, overwrite = true)
+                audioFile.delete()
+            }.isSuccess
+        ) {
+            movedAudio
+        } else {
+            audioFile
+        }
+        // Publish to public Music/MusicDownloader/<Category> so other
+        // players see the song, sections never mix in external
+        // browsers, and uninstalling the app does not delete it. On
+        // any failure the publisher returns null and the private
+        // category file is used — the song is never lost.
         val published = withContext(Dispatchers.IO) {
             MediaStorePublisher.publish(
-                context, audioFile, isVideo = false, title = title, artist = uploader,
+                context, finalAudio, isVideo = false,
+                title = title, artist = uploader, subfolder = category.folder,
             )
         }
-        val existing = repository.getSongByVideoId(videoId)
         val song = Song(
             id = existing?.id ?: 0,
             videoId = videoId,
             title = title,
             uploader = uploader,
             durationSec = info.duration.toLong().coerceAtLeast(0L),
-            filePath = (published ?: audioFile).absolutePath,
+            filePath = (published ?: finalAudio).absolutePath,
             thumbnailPath = thumb?.absolutePath,
             isFavourite = existing?.isFavourite ?: false,
             dateAdded = existing?.dateAdded ?: System.currentTimeMillis(),
@@ -783,6 +811,7 @@ class DownloadEngine(
             lastPositionMs = existing?.lastPositionMs ?: 0L,
             qualityLabel = qualityLabel(),
             sourceHash = sourceHashFor(videoId),
+            category = category.name,
         )
         // Cancelled while finishing: do not add the song or flip
         // the state over whatever the queue started next.
@@ -795,17 +824,19 @@ class DownloadEngine(
         thumb?.let { squareThumbnail(it) }
         MediaScannerConnection.scanFile(
             context,
-            arrayOf(audioFile.absolutePath),
+            arrayOf(finalAudio.absolutePath),
             null,
             null,
         )
         // Only now — new file found and the row points at it — remove
         // leftovers from a previous download in another format. A
         // failed download never reaches here, so the old file stays.
-        deleteStaleFiles(videoId, keepAudio = audioFile, keepThumb = thumb)
+        deleteStaleFiles(videoId, keepAudio = finalAudio, keepThumb = thumb)
         // Library now points at the public file — the private original
         // is only deleted after that, so no failure above can lose it.
-        if (published != null) audioFile.delete()
+        if (published != null && published.absolutePath != finalAudio.absolutePath) {
+            finalAudio.delete()
+        }
         return song.title
     }
 
