@@ -40,9 +40,19 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     }
 }
 
+/**
+ * v3 adds songs.qualityLabel (the "320k MP3" badge). One nullable
+ * column — existing rows keep every value, nothing is rewritten.
+ */
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `songs` ADD COLUMN `qualityLabel` TEXT")
+    }
+}
+
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -59,7 +69,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

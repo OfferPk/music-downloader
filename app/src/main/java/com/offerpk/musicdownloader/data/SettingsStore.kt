@@ -49,10 +49,29 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_START_SHARE, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_START_SHARE, value).apply()
 
-    /** "mp3" or "m4a". */
+    /** "mp3" or "m4a" — kept in step with [downloadQuality]. */
     var audioFormat: String
         get() = prefs.getString(KEY_FORMAT, FORMAT_MP3) ?: FORMAT_MP3
         set(value) = prefs.edit().putString(KEY_FORMAT, value).apply()
+
+    /**
+     * Default download quality: [QUALITY_MP3_128], [QUALITY_MP3_320]
+     * or [QUALITY_M4A_BEST] (original best audio, no re-encode loss
+     * beyond the container). Choosing one also sets [audioFormat] so
+     * older code paths stay consistent.
+     */
+    var downloadQuality: String
+        get() = prefs.getString(KEY_QUALITY, null)
+            ?: if (audioFormat == FORMAT_M4A) QUALITY_M4A_BEST else QUALITY_MP3_320
+        set(value) {
+            prefs.edit()
+                .putString(KEY_QUALITY, value)
+                .putString(
+                    KEY_FORMAT,
+                    if (value == QUALITY_M4A_BEST) FORMAT_M4A else FORMAT_MP3,
+                )
+                .apply()
+        }
 
     /** Last played song, for resume + Bluetooth auto-play. -1 = none yet. */
     var lastSongId: Long
@@ -81,6 +100,10 @@ class SettingsStore(context: Context) {
         const val KEY_HINDI_URDU_ONLY = "hindi_urdu_only"
         const val KEY_AUTO_START_SHARE = "auto_start_share_downloads"
         const val KEY_FORMAT = "audio_format"
+        const val KEY_QUALITY = "download_quality"
+        const val QUALITY_MP3_128 = "mp3_128"
+        const val QUALITY_MP3_320 = "mp3_320"
+        const val QUALITY_M4A_BEST = "m4a_best"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"

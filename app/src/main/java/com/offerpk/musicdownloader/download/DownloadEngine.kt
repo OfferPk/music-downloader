@@ -1,6 +1,10 @@
 package com.offerpk.musicdownloader.download
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
+import android.util.Log
 import android.os.Environment
 import com.farimarwat.commons.UpdateChannel
 import com.farimarwat.commons.YoutubeDLRequest
@@ -262,13 +266,17 @@ class DownloadEngine(
                     .addOption("-f", "bestaudio/best")
                     .addOption("-x")
                     .addOption("--audio-format", format)
-                    .addOption("--audio-quality", "0")
+                    .addOption("--audio-quality", qualityBitrate())
                     .addOption("--write-thumbnail")
                     .addOption("--convert-thumbnails", "jpg")
                     .apply {
                         if (format.lowercase() in setOf("mp3", "m4a")) {
                             addOption("--embed-metadata")
                             addOption("--embed-thumbnail")
+                            addOption(
+                                "--replace-in-metadata",
+                                "title:(?i)\\s*[\\[(](official\\s+(music\\s+)?video|official\\s+audio|lyrics?|hd|4k)[\\])]:",
+                            )
                         }
                     }
                     // Same deterministic name finishDownload looks for.
@@ -549,7 +557,7 @@ class DownloadEngine(
             }
             .addOption("-x")
             .addOption("--audio-format", format)
-            .addOption("--audio-quality", "0")
+            .addOption("--audio-quality", qualityBitrate())
             .addOption("--write-thumbnail")
             .addOption("--convert-thumbnails", "jpg")
             .apply {
@@ -568,9 +576,16 @@ class DownloadEngine(
                 // aur format aa jaye to bina tag ke download ho jaye,
                 // fail na ho.
                 // Embed only for a single song, not playlist songs.
-                if (progressPrefix == null && format.lowercase() in setOf("mp3", "m4a")) {
+                if (format.lowercase() in setOf("mp3", "m4a")) {
                     addOption("--embed-metadata")
                     addOption("--embed-thumbnail")
+                    // Strip "[Official Video]"-style clutter from the
+                    // embedded title tag; the library title is cleaned
+                    // the same way in finishDownload.
+                    addOption(
+                        "--replace-in-metadata",
+                        "title:(?i)\\s*[\\[(](official\\s+(music\\s+)?video|official\\s+audio|lyrics?|hd|4k)[\\])]:",
+                    )
                 }
             }
             // Deterministic name: <videoId>.mp3 / <videoId>.jpg — easy to find again.
@@ -656,8 +671,10 @@ class DownloadEngine(
                 compareBy<File> { it.lastModified() }
                     .thenBy { it.extension.lowercase() == "jpg" },
             )
-        val title = info.fulltitle ?: info.title ?: audioFile.nameWithoutExtension
-        val uploader = info.uploader?.takeIf { it.isNotBlank() } ?: "Unknown artist"
+        val title = MetadataCleaner.cleanTitle(
+            info.fulltitle ?: info.title ?: audioFile.nameWithoutExtension,
+        )
+        val uploader = MetadataCleaner.cleanArtist(info.uploader)
         // Publish to public Music/MusicDownloader so other players see
         // the song and uninstalling the app does not delete it. The copy
         // runs on IO (this coroutine is on Main). On any failure the
@@ -682,11 +699,23 @@ class DownloadEngine(
             dateAdded = existing?.dateAdded ?: System.currentTimeMillis(),
             // Re-download must not lose the resume point.
             lastPositionMs = existing?.lastPositionMs ?: 0L,
+            qualityLabel = qualityLabel(),
         )
         // Cancelled while finishing: do not add the song or flip
         // the state over whatever the queue started next.
         if (gen != generation) throw CancellationException()
         repository.addSong(song)
+        // Square cover for library/car displays + tell MediaStore so
+        // system music apps see the file and its artwork at once.
+        // Both are best-effort: a tagging/scan failure never loses
+        // the downloaded song or its library row.
+        thumb?.let { squareThumbnail(it) }
+        MediaScannerConnection.scanFile(
+            context,
+            arrayOf(audioFile.absolutePath),
+            null,
+            null,
+        )
         // Only now — new file found and the row points at it — remove
         // leftovers from a previous download in another format. A
         // failed download never reaches here, so the old file stays.
@@ -734,6 +763,45 @@ class DownloadEngine(
             // none was saved, whatever is there stays untouched.
             val staleThumb = keepThumb != null && extension in THUMBNAIL_EXTENSIONS
             if (staleAudio || staleThumb) file.delete()
+        }
+    }
+
+    /** yt-dlp --audio-quality value for the saved quality choice. */
+    private fun qualityBitrate(): String = when (settings.downloadQuality) {
+        SettingsStore.QUALITY_MP3_128 -> "128K"
+        SettingsStore.QUALITY_MP3_320 -> "320K"
+        else -> "0" // M4A / original best audio
+    }
+
+    private fun qualityLabel(): String = when (settings.downloadQuality) {
+        SettingsStore.QUALITY_MP3_128 -> "128k MP3"
+        SettingsStore.QUALITY_MP3_320 -> "320k MP3"
+        else -> "M4A"
+    }
+
+    /** Centre-crop the cover to a square (max 600px) in place. */
+    private fun squareThumbnail(file: File) {
+        try {
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return
+            val side = minOf(bitmap.width, bitmap.height)
+            if (side <= 0) return
+            val cropped = Bitmap.createBitmap(
+                bitmap,
+                (bitmap.width - side) / 2,
+                (bitmap.height - side) / 2,
+                side,
+                side,
+            )
+            val scaled = if (side > 600) {
+                Bitmap.createScaledBitmap(cropped, 600, 600, true)
+            } else {
+                cropped
+            }
+            file.outputStream().use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            }
+        } catch (e: Exception) {
+            Log.w("DownloadEngine", "Square cover failed, keeping original", e)
         }
     }
 

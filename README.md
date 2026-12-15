@@ -31,6 +31,15 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.11
+
+- **Quality picker + clean tags** — choose MP3 128k, MP3 320k or
+  M4A Best (original audio) on the Download tab or in the share
+  sheet; the choice is remembered. Titles are cleaned of
+  "[Official Video]" clutter, cover art is squared for library and
+  car displays, title/artist/art are embedded in the file, and the
+  library shows a small quality badge (e.g. "320k MP3").
+
 ## What's new in v2.10
 
 - **Share-to-download** — share a TikTok, YouTube, Instagram or

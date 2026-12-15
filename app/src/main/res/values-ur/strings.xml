@@ -178,4 +178,5 @@
     <string name="share_engine_failed">Downloader shuru nahi ho saka — app ek dafa khol kar dobara try karein.</string>
     <string name="share_unsupported_title">Download link nahi mila</string>
     <string name="share_unsupported_body">Is share mein koi video ya gaane ka link nahi tha. TikTok, YouTube, Instagram ya Facebook ka link share karein, yahan download ho jayega.</string>
+    <string name="download_quality">Download quality</string>
 </resources>

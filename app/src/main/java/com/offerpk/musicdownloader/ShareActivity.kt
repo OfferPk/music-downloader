@@ -83,8 +83,8 @@ class ShareActivity : ComponentActivity() {
                     hasNetwork = hasNetwork(),
                     engineReady = app.downloadEngine.engineReady
                         .collectAsState().value,
-                    initialFormat = app.settings.audioFormat,
-                    onFormatChange = { app.settings.audioFormat = it },
+                    initialFormat = app.settings.downloadQuality,
+                    onFormatChange = { app.settings.downloadQuality = it },
                     onDownload = { shared?.let { startDownload(it) } },
                     onDismiss = { finish() },
                 )
@@ -223,32 +223,43 @@ private fun ShareSheet(
                 )
                 else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = stringResource(R.string.download_format),
+                        text = stringResource(R.string.download_quality),
                         style = MaterialTheme.typography.labelLarge,
                     )
                     SingleChoiceSegmentedButtonRow(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         SegmentedButton(
-                            selected = format == SettingsStore.FORMAT_MP3,
+                            selected = format == SettingsStore.QUALITY_MP3_128,
                             onClick = {
-                                format = SettingsStore.FORMAT_MP3
+                                format = SettingsStore.QUALITY_MP3_128
                                 onFormatChange(format)
                             },
                             shape = SegmentedButtonDefaults.itemShape(
                                 index = 0,
-                                count = 2,
+                                count = 3,
                             ),
-                        ) { Text("MP3") }
+                        ) { Text("128k") }
                         SegmentedButton(
-                            selected = format == SettingsStore.FORMAT_M4A,
+                            selected = format == SettingsStore.QUALITY_MP3_320,
                             onClick = {
-                                format = SettingsStore.FORMAT_M4A
+                                format = SettingsStore.QUALITY_MP3_320
                                 onFormatChange(format)
                             },
                             shape = SegmentedButtonDefaults.itemShape(
                                 index = 1,
-                                count = 2,
+                                count = 3,
+                            ),
+                        ) { Text("320k") }
+                        SegmentedButton(
+                            selected = format == SettingsStore.QUALITY_M4A_BEST,
+                            onClick = {
+                                format = SettingsStore.QUALITY_M4A_BEST
+                                onFormatChange(format)
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = 2,
+                                count = 3,
                             ),
                         ) { Text("M4A") }
                     }

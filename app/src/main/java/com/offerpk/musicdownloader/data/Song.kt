@@ -24,4 +24,6 @@ data class Song(
     val dateAdded: Long = System.currentTimeMillis(),
     /** Resume point inside the file, in milliseconds. */
     val lastPositionMs: Long = 0L,
+    /** Quality badge label, e.g. "320k MP3" / "M4A". Null on old rows. */
+    val qualityLabel: String? = null,
 )

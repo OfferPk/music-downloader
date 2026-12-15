@@ -25,4 +25,13 @@ class DownloadViewModel(
         settings.audioFormat = format
         _audioFormat.value = format
     }
+
+    private val _quality = MutableStateFlow(settings.downloadQuality)
+    val quality: StateFlow<String> = _quality.asStateFlow()
+
+    fun setQuality(quality: String) {
+        settings.downloadQuality = quality
+        _quality.value = quality
+        _audioFormat.value = settings.audioFormat
+    }
 }
