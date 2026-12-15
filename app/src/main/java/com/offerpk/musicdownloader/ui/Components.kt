@@ -77,6 +77,7 @@ fun SongRow(
     onPlayNext: ((Song) -> Unit)? = null,
     onAddToQueue: ((Song) -> Unit)? = null,
     onShareFile: ((Song) -> Unit)? = null,
+    onTrim: ((Song) -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -193,6 +194,10 @@ fun SongRow(
                             if (onShareFile != null) onShareFile(song)
                             else shareSongFile(context, song)
                         },
+                    )
+                    if (onTrim != null) DropdownMenuItem(
+                        text = { Text("Trim / Set as Ringtone") },
+                        onClick = { showMenu = false; onTrim(song) },
                     )
                     if (showDelete) DropdownMenuItem(
                         text = { Text(stringResource(R.string.content_delete)) },

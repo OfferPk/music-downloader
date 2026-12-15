@@ -31,6 +31,14 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.17
+
+- **Trimmer & ringtone maker** — track menu gains Trim / Set as
+  Ringtone: drag start/end handles with exact timestamps, loop
+  preview, save a trimmed clip, or set it as ringtone, notification
+  or alarm tone (with the system-settings permission explained).
+  The original track is never touched.
+
 ## What's new in v2.16
 
 - **Equalizer, bass & speed** — full player gains an Equalizer /
