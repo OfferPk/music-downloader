@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "2.18"
+        versionCode = 22
+        versionName = "2.19"
     }
 
     // All debug builds share ONE signature, so a new version installs
@@ -107,4 +107,6 @@ dependencies {
     implementation(libs.youtubedl.boom.lite)
     implementation(libs.youtubedl.boom.commons)
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for unit tests (Android stub throws otherwise).
+    testImplementation("org.json:json:20240303")
 }

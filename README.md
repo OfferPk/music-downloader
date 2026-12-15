@@ -31,6 +31,14 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.19
+
+- **Smart network + backup** — Download on Wi-Fi Only (with
+  Download Now Anyway override), Max Concurrent Downloads 1/2/3,
+  Auto-Retry failed downloads up to 3 times with backoff, and
+  Backup & Restore: export playlists/favourites/track mappings to
+  a JSON file you pick, import merges safely with a summary.
+
 ## What's new in v2.18
 
 - **Offline synced lyrics** — full player gains a Lyrics sheet:

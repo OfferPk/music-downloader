@@ -59,6 +59,8 @@ class MusicApp : Application() {
                 tiktokAudioEngine.musicDir,
             ),
         )
+        DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
+        DownloadQueue.autoRetry = settings.autoRetryDownloads
         restorePendingDownloads()
         registerBluetoothReceiver()
     }

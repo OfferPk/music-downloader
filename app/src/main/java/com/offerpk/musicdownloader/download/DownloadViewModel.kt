@@ -22,6 +22,8 @@ class DownloadViewModel(
     fun download(url: String) = engine.download(url)
     fun downloadAnyway(url: String) = engine.downloadAnyway(url)
 
+    fun downloadNowAnyway(url: String) = engine.downloadNowAnyway(url)
+
     private val _playlistPreview =
         MutableStateFlow<List<DownloadEngine.PlaylistEntry>?>(null)
     val playlistPreview: StateFlow<List<DownloadEngine.PlaylistEntry>?> =
