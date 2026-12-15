@@ -73,6 +73,11 @@ class SettingsStore(context: Context) {
                 .apply()
         }
 
+    /** Pending download jobs "owner|url" lines, restored on launch. */
+    var pendingDownloads: String
+        get() = prefs.getString(KEY_PENDING_DOWNLOADS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PENDING_DOWNLOADS, value).apply()
+
     /** Last played song, for resume + Bluetooth auto-play. -1 = none yet. */
     var lastSongId: Long
         get() = prefs.getLong(KEY_LAST_SONG_ID, -1L)
@@ -104,6 +109,7 @@ class SettingsStore(context: Context) {
         const val QUALITY_MP3_128 = "mp3_128"
         const val QUALITY_MP3_320 = "mp3_320"
         const val QUALITY_M4A_BEST = "m4a_best"
+        const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"

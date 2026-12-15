@@ -223,6 +223,7 @@ class TikTokAudioEngine(
                 start = { beginDownload(url) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
+                url = url,
             ),
         )
     }

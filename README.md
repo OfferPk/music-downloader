@@ -31,6 +31,16 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.15
+
+- **Batch & queue** — paste many links (one per line) or a playlist
+  link: playlists show a preview with Select All / individual
+  ticks before downloading. The new Downloads screen shows Active,
+  Queued and Failed/Completed with progress, Pause/Cancel, Retry,
+  Retry All Failed and Clear Completed. Pending jobs survive an
+  app restart and resume when the app opens. TikTok batch items
+  still land in the TikTok folder.
+
 ## What's new in v2.14
 
 - **Duplicate check + Storage Manager** — downloading a song that

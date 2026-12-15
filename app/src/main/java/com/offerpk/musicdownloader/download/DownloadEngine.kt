@@ -244,6 +244,7 @@ class DownloadEngine(
                 start = { beginDownload(url) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
+                url = url,
             ),
         )
     }
@@ -283,6 +284,7 @@ class DownloadEngine(
                 start = { beginSharedAudioDownload(url, sourceLabel) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
+                url = url,
             ),
         )
     }
@@ -444,7 +446,11 @@ class DownloadEngine(
         }
     }
 
-    private data class PlaylistEntry(val videoId: String, val title: String)
+    data class PlaylistEntry(
+        val videoId: String,
+        val title: String,
+        val durationSec: Long = 0L,
+    )
 
     /** One failed attempt: plain [message] for the user, raw log in [details]. */
     private class DownloadFailure(message: String, val details: String?) :
@@ -464,6 +470,15 @@ class DownloadEngine(
      * Player-client failures retry with the next client, like a
      * single download does.
      */
+    /** Playlist preview for the batch sheet (title + duration). */
+    suspend fun previewPlaylist(url: String): List<PlaylistEntry> {
+        val playlistId = extractYouTubePlaylistId(url)
+            ?: return emptyList()
+        return fetchPlaylistEntries(
+            "https://www.youtube.com/playlist?list=$playlistId",
+        )
+    }
+
     private suspend fun fetchPlaylistEntries(playlistUrl: String): List<PlaylistEntry> {
         var lastFailure: DownloadFailure? = null
         for (client in YoutubeClients.ORDERED) {
@@ -534,7 +549,7 @@ class DownloadEngine(
                     ?: continue
                 // Gone from the playlist — nothing to download.
                 if (title == "[Private video]" || title == "[Deleted video]") continue
-                entries.add(PlaylistEntry(id, title))
+                entries.add(PlaylistEntry(id, title, json.optLong("duration", 0L)))
             } catch (_: JSONException) {
                 // One bad line must not kill the whole playlist.
                 continue
