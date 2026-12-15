@@ -31,6 +31,14 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.18
+
+- **Offline synced lyrics** — full player gains a Lyrics sheet:
+  synced lines from LRCLIB highlight and auto-scroll, tap a line to
+  seek, plain lyrics when synced are missing, font size toggle,
+  Refresh, and Paste/Edit for local tracks. Lyrics cache in the
+  database and work fully offline after one fetch.
+
 ## What's new in v2.17
 
 - **Trimmer & ringtone maker** — track menu gains Trim / Set as
