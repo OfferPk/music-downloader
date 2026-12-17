@@ -55,6 +55,7 @@ data class LibraryHealthReport(
             lyricsWithCount * 100 / totalSongs
         }
 
+    /** No missing files, duplicate titles or unknown categories. */
     val isHealthy: Boolean
         get() = missingSongs.isEmpty() && duplicateGroups.isEmpty() &&
             unknownCategoryCount == 0
