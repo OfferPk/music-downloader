@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 53
-        versionName = "2.50"
+        versionCode = 59
+        versionName = "2.56"
     }
 
     // All debug builds share ONE signature, so a new version installs
@@ -23,6 +23,16 @@ android {
     // differs). The keystore is the standard Android debug key
     // (alias androiddebugkey, password "android") committed in the repo
     // — debug-only, never a release key. See README "In-app updates".
+    //
+    // DO NOT ROTATE this key casually (v2.56 decision): the installed
+    // app only accepts updates signed with this same identity, so a
+    // new key cannot install over it — every user would first have to
+    // uninstall (losing app-private data; downloaded audio in shared
+    // storage survives, library/favourites in the app database do
+    // not) and then install fresh. Until that one-time migration is
+    // deliberately chosen, safety comes from the update path instead:
+    // pinned download URL, published SHA-256 + size verified before
+    // install, and the signer-match check in UpdateLogic.
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")

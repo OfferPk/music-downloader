@@ -412,7 +412,35 @@ taps). After that, updates happen inside the app.
 
 That keystore is debug-only and public by design — anyone with the repo
 can sign an APK with it, so it must never be used for a release build.
-A proper release key (kept private) is a separate later step.
+
+### Why the signing key is not rotated (v2.56)
+
+Rotating to a private release key sounds safer, but Android only
+installs an update over an existing app when the signature matches.
+A new key therefore cannot update any installed copy: every user
+would have to uninstall first (app-private data — library database,
+favourites, settings — is lost; audio files in shared storage
+survive) and then install fresh. That one-time migration may be
+worth it one day, deliberately and announced — it must never happen
+silently in a routine update.
+
+Until then, v2.56 hardens everything around the unchanged identity:
+
+- The update APK may only come from the pinned rolling-release URL
+  (`github.com/OfferPk/music-downloader/releases/download/latest/
+  music-downloader-debug.apk`). `version.json` or the releases API
+  can describe an update but can no longer point the downloader at
+  another host, path or asset; metadata redirects must stay on
+  `offerpk.github.io` / `api.github.com`.
+- CI publishes the exact size and SHA-256 of the APK it uploads —
+  in `version.json` (`apkSize`/`apkSha256`), in the release body,
+  and as a `music-downloader-debug.apk.sha256` sidecar asset. The
+  app verifies the downloaded bytes against them (plus same
+  package, strictly newer, same signer) before the installer ever
+  sees the file; any mismatch blocks install with a plain-language
+  English/Roman Urdu error and leaves the installed app untouched.
+- A release without published checksum metadata is not offered at
+  all — there is no unverified fallback download link any more.
 
 ## How it works
 

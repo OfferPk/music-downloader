@@ -9,6 +9,26 @@ import org.junit.Test
 
 class UpdateLogicTest {
 
+    private val sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    private val apkUrl = "https://github.com/OfferPk/music-downloader/releases/download/latest/music-downloader-debug.apk"
+
+    private fun versionJson(
+        url: String = apkUrl,
+        sha256: String? = sha,
+        size: Long? = 12345,
+        notes: String? = null,
+    ): String {
+        val fields = mutableListOf(
+            "\"versionCode\":59",
+            "\"versionName\":\"2.56\"",
+            "\"apkUrl\":\"$url\"",
+        )
+        if (size != null) fields += "\"apkSize\":$size"
+        if (sha256 != null) fields += "\"apkSha256\":\"$sha256\""
+        if (notes != null) fields += "\"notes\":${org.json.JSONObject.quote(notes)}"
+        return fields.joinToString(",", "{", "}")
+    }
+
     @Test
     fun percent_unknownTotalIsNull() {
         assertNull(UpdateLogic.percent(10, 0))
@@ -131,18 +151,40 @@ class UpdateLogicTest {
     @Test
     fun parseVersionJson_readsOptionalNotes() {
         val release = UpdateChecker.parseVersionJson(
-            """{"versionCode":38,"versionName":"2.35","apkUrl":"https://example.com/a.apk","notes":" Faster updates "}""",
+            versionJson(notes = " Faster updates "),
         )
-        assertEquals(38L, release!!.versionCode)
+        assertEquals(59L, release!!.versionCode)
         assertEquals("Faster updates", release.notes)
+        assertEquals(sha, release.apkSha256)
+        assertEquals(12345L, release.apkSizeBytes)
     }
 
     @Test
     fun parseVersionJson_withoutNotesStillWorks() {
-        val release = UpdateChecker.parseVersionJson(
-            """{"versionCode":38,"versionName":"2.35","apkUrl":"https://example.com/a.apk"}""",
-        )
+        val release = UpdateChecker.parseVersionJson(versionJson())
         assertEquals("", release!!.notes)
+    }
+
+    @Test
+    fun parseVersionJson_rejectsUntrustedUrlOrMissingChecksum() {
+        // Any other host/path/asset, however plausible, is refused.
+        assertNull(UpdateChecker.parseVersionJson(
+            versionJson(url = "https://example.com/a.apk"),
+        ))
+        assertNull(UpdateChecker.parseVersionJson(
+            versionJson(
+                url = "https://github.com/OfferPk/music-downloader/" +
+                    "releases/download/latest/other.apk",
+            ),
+        ))
+        assertNull(UpdateChecker.parseVersionJson(
+            versionJson(url = "$apkUrl?x=1"),
+        ))
+        // No published checksum/size: unverifiable, not offered.
+        assertNull(UpdateChecker.parseVersionJson(versionJson(sha256 = null)))
+        assertNull(UpdateChecker.parseVersionJson(versionJson(size = null)))
+        assertNull(UpdateChecker.parseVersionJson(versionJson(sha256 = "xyz")))
+        assertNull(UpdateChecker.parseVersionJson(versionJson(size = 0)))
     }
 
     @Test
@@ -157,57 +199,195 @@ class UpdateLogicTest {
     @Test
     fun parseVersionJson_nonStringNotesIgnoredNotFatal() {
         val release = UpdateChecker.parseVersionJson(
-            """{"versionCode":43,"versionName":"2.40","apkUrl":"https://example.com/a.apk","notes":{"bad":true}}""",
+            versionJson().dropLast(1) + ",\"notes\":{\"bad\":true}}",
         )
-        assertEquals(43L, release!!.versionCode)
+        assertEquals(59L, release!!.versionCode)
         assertEquals("", release.notes)
+    }
+
+    private fun releaseApiJson(
+        body: String,
+        assets: String,
+    ): String =
+        "{\"body\":${org.json.JSONObject.quote(body)}," +
+            "\"assets\":$assets}"
+
+    private fun apkAsset(
+        url: String = apkUrl,
+        digest: String? = "sha256:$sha",
+        size: Long? = 12345,
+        name: String = "music-downloader-debug.apk",
+    ): String {
+        val fields = mutableListOf(
+            "\"name\":\"$name\"",
+            "\"browser_download_url\":\"$url\"",
+        )
+        if (size != null) fields += "\"size\":$size"
+        if (digest != null) fields += "\"digest\":\"$digest\""
+        return fields.joinToString(",", "{", "}")
     }
 
     @Test
     fun parseReleaseApi_readsWhatsNewSection() {
         val body = "Debug APK built automatically from the main branch.\n" +
-            "versionCode: 43 / versionName: 2.40\n\n" +
+            "versionCode: 59 / versionName: 2.56\n" +
+            "apkSize: 12345\napkSha256: $sha\n\n" +
             "What's new:\n- Faster updates\n- Clearer notes\n\n" +
             "Download the APK below, allow 'Install unknown apps'."
-        val release = UpdateChecker.parseReleaseApi(
-            """{"body":${org.json.JSONObject.quote(body)},"assets":[{"browser_download_url":"https://example.com/a.apk"}]}""",
+        // The .sha256 sidecar is listed first: the APK must be picked
+        // by exact asset name, never by position.
+        val sidecar = apkAsset(
+            url = "$apkUrl.sha256",
+            name = "music-downloader-debug.apk.sha256",
+            size = 90,
         )
-        assertEquals(43L, release!!.versionCode)
-        assertEquals("2.40", release.versionName)
+        val release = UpdateChecker.parseReleaseApi(
+            releaseApiJson(body, "[$sidecar,${apkAsset()}]"),
+        )
+        assertEquals(59L, release!!.versionCode)
+        assertEquals("2.56", release.versionName)
         assertEquals("- Faster updates\n- Clearer notes", release.notes)
+        assertEquals(sha, release.apkSha256)
+        assertEquals(12345L, release.apkSizeBytes)
+        assertEquals(apkUrl, release.apkUrl)
     }
 
     @Test
-    fun parseReleaseApi_oldBodyWithoutNotesStillWorks() {
-        val body = "Debug APK built automatically from the main branch. " +
-            "versionCode: 38 / versionName: 2.35 / Download the APK below."
-        val release = UpdateChecker.parseReleaseApi(
-            """{"body":${org.json.JSONObject.quote(body)},"assets":[]}""",
-        )
-        assertEquals(38L, release!!.versionCode)
-        assertEquals("", release.notes)
+    fun parseReleaseApi_withoutVerifiedAssetIsRejected() {
+        val body = "versionCode: 59 / versionName: 2.56\n\n" +
+            "Download the APK below."
+        // No assets at all: no unverified fallback link any more.
+        assertNull(UpdateChecker.parseReleaseApi(
+            releaseApiJson(body, "[]"),
+        ))
+        // Asset without GitHub's digest, or with a foreign URL.
+        assertNull(UpdateChecker.parseReleaseApi(
+            releaseApiJson(body, "[${apkAsset(digest = null)}]"),
+        ))
+        assertNull(UpdateChecker.parseReleaseApi(
+            releaseApiJson(
+                body,
+                "[${apkAsset(url = "https://example.com/a.apk")}]",
+            ),
+        ))
+        // Body checksum disagreeing with the asset digest.
+        val mismatched = "versionCode: 59 / versionName: 2.56\n" +
+            "apkSize: 12345\napkSha256: ${"b".repeat(64)}\n\n" +
+            "Download the APK below."
+        assertNull(UpdateChecker.parseReleaseApi(
+            releaseApiJson(mismatched, "[${apkAsset()}]"),
+        ))
     }
 
     @Test
     fun parseReleaseApi_notesCannotSpoofVersion() {
-        val body = "versionCode: 43 / versionName: 2.40\n\n" +
+        val body = "versionCode: 59 / versionName: 2.56\n" +
+            "apkSize: 12345\napkSha256: $sha\n\n" +
             "What's new:\nversionCode: 999 is not real\n\n" +
             "Download the APK below."
         val release = UpdateChecker.parseReleaseApi(
-            """{"body":${org.json.JSONObject.quote(body)},"assets":[]}""",
+            releaseApiJson(body, "[${apkAsset()}]"),
         )
-        assertEquals(43L, release!!.versionCode)
-        assertEquals("2.40", release.versionName)
+        assertEquals(59L, release!!.versionCode)
+        assertEquals("2.56", release.versionName)
     }
 
     @Test
     fun parseVersionJson_rejectsNonHttpsAndMissingFields() {
         assertNull(
             UpdateChecker.parseVersionJson(
-                """{"versionCode":38,"versionName":"2.35","apkUrl":"http://example.com/a.apk"}""",
+                versionJson(url = apkUrl.replace("https://", "http://")),
             ),
         )
         assertNull(UpdateChecker.parseVersionJson("""{"versionName":"2.35"}"""))
         assertNull(UpdateChecker.parseVersionJson("not json"))
+    }
+
+    @Test
+    fun isAllowedApkUrl_onlyPinnedReleaseAsset() {
+        assertTrue(UpdateLogic.isAllowedApkUrl(apkUrl))
+        assertTrue(UpdateLogic.isAllowedApkUrl(
+            apkUrl.replace("github.com", "GitHub.com"),
+        ))
+        assertEquals(false, UpdateLogic.isAllowedApkUrl(
+            "https://github.com.evil.example/OfferPk/music-downloader/" +
+                "releases/download/latest/music-downloader-debug.apk",
+        ))
+        assertEquals(false, UpdateLogic.isAllowedApkUrl(
+            "https://user@github.com/OfferPk/music-downloader/" +
+                "releases/download/latest/music-downloader-debug.apk",
+        ))
+        assertEquals(false, UpdateLogic.isAllowedApkUrl(
+            "https://github.com:8443/OfferPk/music-downloader/" +
+                "releases/download/latest/music-downloader-debug.apk",
+        ))
+        assertEquals(false, UpdateLogic.isAllowedApkUrl(
+            "https://github.com/Other/music-downloader/releases/" +
+                "download/latest/music-downloader-debug.apk",
+        ))
+        assertEquals(false, UpdateLogic.isAllowedApkUrl(""))
+    }
+
+    @Test
+    fun isAllowedMetadataUrl_onlyOwnHosts() {
+        assertTrue(UpdateLogic.isAllowedMetadataUrl(
+            "https://offerpk.github.io/music-downloader/version.json",
+        ))
+        assertTrue(UpdateLogic.isAllowedMetadataUrl(
+            "https://api.github.com/repos/OfferPk/music-downloader/" +
+                "releases/tags/latest",
+        ))
+        assertEquals(false, UpdateLogic.isAllowedMetadataUrl(
+            "https://evil.example/version.json",
+        ))
+        assertEquals(false, UpdateLogic.isAllowedMetadataUrl(
+            "http://offerpk.github.io/music-downloader/version.json",
+        ))
+        assertEquals(false, UpdateLogic.isAllowedMetadataUrl(
+            "https://offerpk.github.io.evil.example/version.json",
+        ))
+    }
+
+    @Test
+    fun cleanSha256_normalisesAndRejects() {
+        assertEquals(sha, UpdateLogic.cleanSha256(sha.uppercase()))
+        assertEquals(sha, UpdateLogic.cleanSha256("sha256:$sha"))
+        assertNull(UpdateLogic.cleanSha256("abc"))
+        assertNull(UpdateLogic.cleanSha256("g".repeat(64)))
+        assertNull(UpdateLogic.cleanSha256(null))
+        assertNull(UpdateLogic.cleanSha256(""))
+    }
+
+    @Test
+    fun apkVerdict_sizeOrChecksumMismatchIsBad() {
+        fun fullVerdict(actualSize: Long, actualSha: String?) =
+            UpdateLogic.apkVerdict(
+                archivePackage = "com.example.app",
+                archiveVersionCode = 38,
+                expectedPackage = "com.example.app",
+                installedVersionCode = 33,
+                signerMatches = true,
+                expectedSizeBytes = 12345,
+                actualSizeBytes = actualSize,
+                expectedSha256 = sha,
+                actualSha256 = actualSha,
+            )
+        assertEquals(
+            UpdateLogic.ApkVerdict.Ok, fullVerdict(12345, sha),
+        )
+        val sizeBad = fullVerdict(12344, sha)
+        assertTrue(sizeBad is UpdateLogic.ApkVerdict.Bad)
+        assertEquals(
+            R.string.err_update_size_mismatch,
+            (sizeBad as UpdateLogic.ApkVerdict.Bad).message.resId,
+        )
+        val shaBad = fullVerdict(12345, "b".repeat(64))
+        assertTrue(shaBad is UpdateLogic.ApkVerdict.Bad)
+        assertEquals(
+            R.string.err_update_checksum_mismatch,
+            (shaBad as UpdateLogic.ApkVerdict.Bad).message.resId,
+        )
+        // Unreadable file hash can never pass a published checksum.
+        assertTrue(fullVerdict(12345, null) is UpdateLogic.ApkVerdict.Bad)
     }
 }

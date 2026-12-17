@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.update
 
 import com.offerpk.musicdownloader.LocalizedMessage
 import com.offerpk.musicdownloader.R
+import java.net.URI
 import java.util.Locale
 
 /**
@@ -14,6 +15,90 @@ import java.util.Locale
  * file only decides what they mean.
  */
 object UpdateLogic {
+
+    /**
+     * The one and only APK address an update may come from (v2.56):
+     * the rolling release asset of this project's own GitHub repo.
+     * version.json / the releases API may *describe* an update, but
+     * they can no longer point the downloader at any other host, path
+     * or asset name — a tampered or mistaken feed fails closed.
+     */
+    const val EXPECTED_APK_URL =
+        "https://github.com/OfferPk/music-downloader/releases/download/" +
+            "latest/music-downloader-debug.apk"
+
+    /** The one release asset name that may be offered as the update. */
+    const val EXPECTED_APK_ASSET_NAME = "music-downloader-debug.apk"
+
+    /** Hosts the update *metadata* (version.json / releases API) may
+     * be fetched from, including after a redirect. */
+    private val METADATA_HOSTS = setOf("offerpk.github.io", "api.github.com")
+
+    /**
+     * True only for the exact pinned APK URL: https, host github.com,
+     * no credentials, no non-standard port, no query/fragment, and
+     * exactly this repo's rolling-release asset path (host and path
+     * compared case-insensitively, as GitHub treats them).
+     */
+    fun isAllowedApkUrl(url: String): Boolean = try {
+        val uri = URI(url.trim())
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("github.com", ignoreCase = true) &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443) &&
+            uri.rawQuery == null &&
+            uri.rawFragment == null &&
+            uri.path.equals(
+                "/OfferPk/music-downloader/releases/download/latest/" +
+                    EXPECTED_APK_ASSET_NAME,
+                ignoreCase = true,
+            )
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * True only for https metadata URLs on this project's own Pages
+     * site or the GitHub API — checked on the first request and on
+     * every redirect hop, so a redirect can never move the update
+     * check to another host.
+     */
+    fun isAllowedMetadataUrl(url: String): Boolean = try {
+        val uri = URI(url.trim())
+        uri.scheme.equals("https", ignoreCase = true) &&
+            (uri.host?.lowercase(Locale.US) ?: "") in METADATA_HOSTS &&
+            uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443)
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Normalise a published SHA-256 to lowercase hex, or null when it
+     * is not exactly 64 hex characters. Accepts the GitHub API's
+     * "sha256:<hex>" digest form as well as bare hex.
+     */
+    fun cleanSha256(raw: String?): String? {
+        val value = raw?.trim()?.lowercase(Locale.US)
+            ?.removePrefix("sha256:")?.trim() ?: return null
+        return value.takeIf {
+            it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' }
+        }
+    }
+
+    /**
+     * True when a release carries everything needed to download and
+     * verify an update safely: the pinned URL, a well-formed SHA-256
+     * and a positive expected size. Anything less is not downloaded.
+     */
+    fun isTrustedRelease(
+        apkUrl: String,
+        apkSha256: String,
+        apkSizeBytes: Long,
+    ): Boolean =
+        isAllowedApkUrl(apkUrl) &&
+            cleanSha256(apkSha256) != null &&
+            apkSizeBytes > 0L
 
     /** Download percent 0..100, or null when the total size is unknown yet. */
     fun percent(doneBytes: Long, totalBytes: Long): Int? {
@@ -93,6 +178,15 @@ object UpdateLogic {
      * A null [archivePackage]/[archiveVersionCode] means the file could
      * not be read as an APK at all (truncated or corrupt download).
      * [signerMatches] null means the signer could not be read.
+     *
+     * v2.56: when the release metadata published an expected size /
+     * SHA-256 (CI writes both into version.json and the release), the
+     * downloaded bytes must match them exactly — a mismatch blocks
+     * install with a plain-language error. This catches a corrupted,
+     * truncated, swapped or wrong-asset download even before Android
+     * sees it; it complements, never replaces, the signer check (the
+     * signing identity itself is intentionally unchanged, so updates
+     * keep installing over the installed app).
      */
     fun apkVerdict(
         archivePackage: String?,
@@ -100,6 +194,10 @@ object UpdateLogic {
         expectedPackage: String,
         installedVersionCode: Long,
         signerMatches: Boolean?,
+        expectedSizeBytes: Long = -1L,
+        actualSizeBytes: Long = -1L,
+        expectedSha256: String? = null,
+        actualSha256: String? = null,
     ): ApkVerdict = when {
         archivePackage == null || archiveVersionCode == null ->
             ApkVerdict.Bad(LocalizedMessage(R.string.err_update_file_damaged))
@@ -110,6 +208,15 @@ object UpdateLogic {
         signerMatches != true -> ApkVerdict.Bad(
             LocalizedMessage(R.string.err_update_signed_differently),
         )
+        expectedSizeBytes > 0L && actualSizeBytes != expectedSizeBytes ->
+            ApkVerdict.Bad(
+                LocalizedMessage(R.string.err_update_size_mismatch),
+            )
+        cleanSha256(expectedSha256) != null &&
+            cleanSha256(actualSha256) != cleanSha256(expectedSha256) ->
+            ApkVerdict.Bad(
+                LocalizedMessage(R.string.err_update_checksum_mismatch),
+            )
         else -> ApkVerdict.Ok
     }
 

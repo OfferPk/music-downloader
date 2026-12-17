@@ -464,6 +464,9 @@
     <string name="err_update_gone">The downloaded update is gone — tap Retry to download it again.</string>
     <string name="err_update_installer_failed">Could not open the installer — tap Retry.</string>
     <string name="err_update_could_not_start_download">Could not start the update download. Tap Retry.</string>
+    <string name="err_update_checksum_mismatch">The downloaded update did not match its published checksum, so it was not installed. Your current app and songs are untouched. Tap Retry to download it again.</string>
+    <string name="err_update_size_mismatch">The downloaded update is not the expected size, so it was not installed. Your current app and songs are untouched. Tap Retry to download it again.</string>
+    <string name="err_update_untrusted_source">This update did not come from the app\'s official download page with a verified checksum, so it was not downloaded or installed. Tap Retry to check again.</string>
     <string name="update_downloading_desc">Downloading update…</string>
     <string name="download_queued_title">Queued — waiting to download</string>
     <string name="download_queued_status">Queued</string>

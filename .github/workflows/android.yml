@@ -57,10 +57,13 @@ jobs:
       # Record which key signed this build: every build must share one
       # signature, or Android refuses to install an update over the old
       # version. (All builds use the debug keystore committed in the
-      # repo — see README "In-app updates".)
-      - name: Show APK signing certificate
+      # repo — see README "In-app updates"; the identity is preserved
+      # on purpose, rotating it would break update-over-install.)
+      # Verification failure fails the build — an APK whose signature
+      # cannot be verified must never be published as an update.
+      - name: Verify APK signing certificate
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs music-downloader-debug.apk || echo "apksigner not found at $ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs music-downloader-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -156,6 +159,31 @@ jobs:
               f.write(f"superseded={'true' if superseded else 'false'}\n")
           PY
 
+      # Exact size + SHA-256 of the very bytes about to be uploaded.
+      # These travel into the release body, a .sha256 sidecar asset
+      # and version.json, and the app refuses to install a download
+      # that does not match them (v2.56). Computed here, in the
+      # publish job, from the downloaded artifact — never typed by
+      # hand, never taken from the pull request.
+      - name: Compute APK checksum
+        if: steps.version.outputs.superseded != 'true'
+        id: apkmeta
+        run: |
+          test -s music-downloader-debug.apk
+          sha="$(sha256sum music-downloader-debug.apk | cut -d' ' -f1)"
+          size="$(stat -c%s music-downloader-debug.apk)"
+          case "$sha" in
+            *[!0-9a-f]*|"") echo "::error::bad sha256: $sha"; exit 1 ;;
+          esac
+          test "${#sha}" -eq 64
+          test "$size" -gt 0
+          printf '%s  %s\n' "$sha" "music-downloader-debug.apk" > music-downloader-debug.apk.sha256
+          echo "apk sha256=$sha size=$size"
+          {
+            echo "sha256=$sha"
+            echo "size=$size"
+          } >> "$GITHUB_OUTPUT"
+
       # Generate the what's-new text from release-notes.txt as it was
       # in the commit being published, sanitised and capped by the
       # script (its '# version:' marker must match this release, or
@@ -169,16 +197,21 @@ jobs:
         env:
           VC: ${{ steps.version.outputs.version_code }}
           VN: ${{ steps.version.outputs.version_name }}
+          APK_SHA256: ${{ steps.apkmeta.outputs.sha256 }}
+          APK_SIZE: ${{ steps.apkmeta.outputs.size }}
         run: |
           python3 .github/scripts/release_notes.py \
             --write-notes "$RUNNER_TEMP/whats-new.txt" \
             --write-release-body "$RUNNER_TEMP/release-body.txt" \
-            --version-code "$VC" --version-name "$VN"
+            --version-code "$VC" --version-name "$VN" \
+            --apk-sha256 "$APK_SHA256" --apk-size "$APK_SIZE"
 
-      # Replace the asset in place with --clobber: the download link
-      # never disappears, unlike delete + recreate. Notes are edited
-      # after the upload so they never advertise a version whose APK
-      # is not in the release yet.
+      # Replace the assets in place with --clobber: the download link
+      # never disappears, unlike delete + recreate. The APK goes up
+      # first, then its .sha256 sidecar, and notes are edited after
+      # both uploads so they never advertise a version (or checksum)
+      # whose APK is not in the release yet. Asset names are fixed:
+      # the app only accepts exactly music-downloader-debug.apk.
       - name: Publish rolling release
         if: steps.version.outputs.superseded != 'true'
         env:
@@ -188,6 +221,7 @@ jobs:
         run: |
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest music-downloader-debug.apk --clobber
+            gh release upload latest music-downloader-debug.apk.sha256 --clobber
             gh release edit latest \
               --title "Latest debug build (main)" \
               --notes-file "$RUNNER_TEMP/release-body.txt"
@@ -195,11 +229,13 @@ jobs:
             gh release create latest \
               --title "Latest debug build (main)" \
               --notes-file "$RUNNER_TEMP/release-body.txt" \
-              music-downloader-debug.apk
+              music-downloader-debug.apk music-downloader-debug.apk.sha256
           fi
 
       # version.json goes live LAST, only after the APK above is in
-      # the release — CI commits it itself, so it can no longer be
+      # the release — with the apkSize/apkSha256 of those exact bytes
+      # (the app verifies the download against them before install).
+      # CI commits it itself, so it can no longer be
       # forgotten or pushed early by hand. The same script writes the
       # generated what's-new text into its "notes" field (or removes
       # a stale one when this release has no notes); older app
@@ -214,6 +250,8 @@ jobs:
           VC: ${{ steps.version.outputs.version_code }}
           VN: ${{ steps.version.outputs.version_name }}
           APK_URL: https://github.com/${{ github.repository }}/releases/download/latest/music-downloader-debug.apk
+          APK_SHA256: ${{ steps.apkmeta.outputs.sha256 }}
+          APK_SIZE: ${{ steps.apkmeta.outputs.size }}
           NOTES_FILE: ${{ runner.temp }}/whats-new.txt
         run: |
           git config user.name "github-actions[bot]"

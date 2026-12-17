@@ -464,6 +464,9 @@
     <string name="err_update_gone">Download hui update nahi mil rahi — dobara download ke liye Retry dabayein.</string>
     <string name="err_update_installer_failed">Installer nahi khul saka — Retry dabayein.</string>
     <string name="err_update_could_not_start_download">Update download shuru nahi ho saka. Retry dabayein.</string>
+    <string name="err_update_checksum_mismatch">Download hui update apne published checksum se match nahi hui, is liye install nahi hui. Aapki app aur gaane bilkul mehfooz hain. Dobara download ke liye Retry dabayein.</string>
+    <string name="err_update_size_mismatch">Download hui update ka size expected size se match nahi hua, is liye install nahi hui. Aapki app aur gaane bilkul mehfooz hain. Dobara download ke liye Retry dabayein.</string>
+    <string name="err_update_untrusted_source">Yeh update app ke official download page se verified checksum ke saath nahi aayi, is liye download ya install nahi hui. Dobara check karne ke liye Retry dabayein.</string>
     <string name="update_downloading_desc">Update download ho rahi hai…</string>
     <string name="download_queued_title">Queue mein hai — download ka intezaar</string>
     <string name="download_queued_status">Queue mein</string>
