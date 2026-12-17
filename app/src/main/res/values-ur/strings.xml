@@ -294,6 +294,7 @@
     <string name="sleep_custom_min">Apne minutes</string>
     <string name="sleep_set">Set Karo</string>
     <string name="sleep_in">%1$s mein band ho jayega</string>
+    <string name="sleep_fade_note">Aakhri 30 second mein awaaz aahista aahista kam ho jayegi</string>
     <string name="pc_resume_title">Podcast wahi se chalao</string>
     <string name="pc_left_at">%1$s par chhoda tha</string>
     <string name="pc_left_at_of">%2$s mein se %1$s par chhoda tha</string>

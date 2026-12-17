@@ -294,6 +294,7 @@
     <string name="sleep_custom_min">Custom min</string>
     <string name="sleep_set">Set</string>
     <string name="sleep_in">Sleep in %1$s</string>
+    <string name="sleep_fade_note">Volume fades gently over the last 30 seconds</string>
     <string name="pc_resume_title">Resume podcast</string>
     <string name="pc_left_at">Left at %1$s</string>
     <string name="pc_left_at_of">Left at %1$s of %2$s</string>
