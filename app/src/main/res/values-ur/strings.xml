@@ -210,7 +210,9 @@
     <string name="duplicate_play">Abhi Chalao</string>
     <string name="duplicate_anyway">Phir Bhi Download</string>
     <string name="storage_title">Storage &amp; Downloads</string>
-    <string name="storage_breakdown">Music Library %1$s · TikTok folder %2$s · Cache %3$s</string>
+    <string name="storage_breakdown">Music Library %1$s · TikTok folder %2$s · Videos %3$s · Cache %4$s</string>
+    <string name="storage_leftovers">Bachi hui files: %1$d partial (%2$s) · %3$d quarantined (%4$s) · %5$d temp (%6$s). Partial aur quarantined files 7 din baad, temp files 1 din baad khud saaf hoti hain. Songs aur videos kabhi khud delete nahi hote.</string>
+    <string name="storage_scanning">Storage check ho raha hai…</string>
     <string name="storage_clear_cache">Cache Saaf Karo</string>
     <string name="storage_cleanup_broken">Tooti Entries Saaf Karo</string>
     <string name="storage_cleanup_body">Woh library entries hat jayengi jin ki audio files app ke bahar delete ho gayin. Download files ko haath nahi lagega.</string>

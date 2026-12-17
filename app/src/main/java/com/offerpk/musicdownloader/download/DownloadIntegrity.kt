@@ -27,6 +27,10 @@ import java.io.File
  *   fresh instead of yt-dlp reporting "already downloaded" for the
  *   corrupt copy. Quarantined files are swept only after
  *   [QUARANTINE_MAX_AGE_MS].
+ * - Orphan temps from a crashed auto-sort / trim
+ *   (".autosort-<n>.tmp", "trim-pcm-<n>.tmp") are swept only once
+ *   a day old, whatever sweep asks: a fresher one may belong to a
+ *   move/trim still running, and no cancel may delete it mid-copy.
  * - Partial files (.part/.ytdl/merge temps) are kept after a
  *   failure so a retry or a process-death restore can resume them
  *   (engines pass --continue). They are swept at once only on an
@@ -96,6 +100,9 @@ object DownloadIntegrity {
 
     /** Quarantined corrupt files are kept this long, then swept. */
     const val QUARANTINE_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+
+    /** Orphan auto-sort/trim temps are swept only past this age. */
+    const val ORPHAN_TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L
 
     /**
      * Containers MediaMetadataRetriever often cannot probe even
@@ -270,17 +277,41 @@ object DownloadIntegrity {
     private val MERGE_TEMP =
         Regex(""".*\.temp\.(mp4|m4a|mp3|webm|mkv)$""")
 
-    /** A file [quarantine] renamed aside. */
+    /**
+     * A file [quarantine] renamed aside: "<name>.corrupt-<ts>" or
+     * "<name>.corrupt-<ts>-<n>", nothing after the stamp. A finished
+     * song whose title merely contains ".corrupt-" (e.g.
+     * "my.corrupt-2020.mp3") must never match — the loose check
+     * this replaces would have swept that user audio after a week.
+     */
     fun isQuarantineFile(name: String): Boolean =
-        ".corrupt-" in name.lowercase()
+        QUARANTINE_FILE.matches(name.lowercase())
+
+    private val QUARANTINE_FILE =
+        Regex(""".*\.corrupt-\d+(-\d+)?$""")
+
+    /**
+     * A temp file only this app's own code creates, orphaned by a
+     * crash/kill mid-move or mid-trim: the auto-sort copy temp
+     * ".autosort-<random>.tmp" and the trimmer PCM spill
+     * "trim-pcm-<random>.tmp". Strict on purpose — a user file
+     * named "notes.tmp" or "trim-pcm-song.tmp" never matches.
+     */
+    fun isOrphanTempFile(name: String): Boolean =
+        ORPHAN_TEMP_FILE.matches(name.lowercase())
+
+    private val ORPHAN_TEMP_FILE =
+        Regex("""(\.autosort-|trim-pcm-)\d+\.tmp$""")
 
     /**
      * Should the sweep remove this file? Partials only at/before
      * [partCutoffMs] (cancel passes "now", app start passes
      * now-minus-[STALE_PART_MAX_AGE_MS] so a restored download can
      * still resume); quarantined files only once older than
-     * [QUARANTINE_MAX_AGE_MS]. Everything else — every real
-     * song/video — never.
+     * [QUARANTINE_MAX_AGE_MS]; orphan temps only once older than
+     * [ORPHAN_TEMP_MAX_AGE_MS] (a cancel sweep must not delete a
+     * temp an auto-sort/trim is still writing). Everything else —
+     * every real song/video — never.
      */
     fun shouldSweep(
         name: String,
@@ -291,6 +322,8 @@ object DownloadIntegrity {
         isPartFile(name) -> lastModifiedMs <= partCutoffMs
         isQuarantineFile(name) ->
             nowMs - lastModifiedMs > QUARANTINE_MAX_AGE_MS
+        isOrphanTempFile(name) ->
+            nowMs - lastModifiedMs > ORPHAN_TEMP_MAX_AGE_MS
         else -> false
     }
 

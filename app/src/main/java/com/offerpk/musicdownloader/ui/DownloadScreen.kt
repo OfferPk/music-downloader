@@ -48,6 +48,8 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.download.StorageSafety
+import kotlinx.coroutines.launch
 import com.offerpk.musicdownloader.update.UpdateState
 import com.offerpk.musicdownloader.update.UpdateViewModel
 
@@ -561,52 +563,117 @@ private fun SettingRow(
 }
 
 /**
- * Storage & Downloads: sizes for the music library, TikTok folder
- * and cache, one-tap cache clear (audio/library never touched) and
- * broken-entry cleanup (confirmed in the dialog).
+ * Storage & Downloads: accurate sizes + counts for the music
+ * library, TikTok folder, Facebook videos and cache, with
+ * leftover partial / quarantined / orphan-temp files reported
+ * separately (never folded into the library size, never counted
+ * twice). The scan and the cache clear run off the main thread;
+ * "Freed" is what was actually deleted. Cache clear touches
+ * cache contents only — audio/library is never touched — and
+ * broken-entry cleanup is confirmed in the dialog and row-only.
  */
 @Composable
 private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var refresh by rememberSaveable { mutableStateOf(0) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmCleanup by rememberSaveable { mutableStateOf(false) }
-    val sizes = androidx.compose.runtime.remember(refresh) {
-        fun dirSize(file: java.io.File?): Long =
-            file?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
-        val music = java.io.File(
-            context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC),
-            "MusicDownloader",
-        )
-        val tiktok = java.io.File(music, "TikTok")
-        Triple(
-            dirSize(music) - dirSize(tiktok),
-            dirSize(tiktok),
-            dirSize(context.cacheDir) + dirSize(context.externalCacheDir),
-        )
+    var summary by androidx.compose.runtime.remember {
+        mutableStateOf<StorageSafety.Summary?>(null)
     }
-    fun mb(bytes: Long): String = "%.1f MB".format(bytes / 1_000_000.0)
+    LaunchedEffect(refresh) {
+        summary = kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.IO,
+        ) {
+            val musicRoot = context.getExternalFilesDir(
+                android.os.Environment.DIRECTORY_MUSIC,
+            )
+            val music = java.io.File(musicRoot, "MusicDownloader")
+            val videos = java.io.File(
+                context.getExternalFilesDir(
+                    android.os.Environment.DIRECTORY_MOVIES,
+                ),
+                "MusicDownloader",
+            )
+            // TikTok first: it claims its subtree inside the music
+            // folder, so its files are never also counted as
+            // library. Ringtones clips count with the library;
+            // their trim temps classify as orphan temps instead.
+            StorageSafety.scan(
+                listOf(
+                    java.io.File(music, "TikTok") to
+                        StorageSafety.Bucket.TIKTOK,
+                    music to StorageSafety.Bucket.LIBRARY,
+                    java.io.File(musicRoot, "Ringtones") to
+                        StorageSafety.Bucket.LIBRARY,
+                    videos to StorageSafety.Bucket.VIDEO,
+                    context.cacheDir to StorageSafety.Bucket.CACHE,
+                ) + listOfNotNull(context.externalCacheDir).map {
+                    it to StorageSafety.Bucket.CACHE
+                },
+            )
+        }
+    }
+    fun mb(bytes: Long): String =
+        "%.1f MB".format(java.util.Locale.US, bytes / 1_000_000.0)
     Text(
         text = stringResource(R.string.storage_title),
         style = MaterialTheme.typography.titleMedium,
     )
-    Text(
-        text = stringResource(
-            R.string.storage_breakdown,
-            mb(sizes.first),
-            mb(sizes.second),
-            mb(sizes.third),
-        ),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    val current = summary
+    if (current == null) {
+        Text(
+            text = stringResource(R.string.storage_scanning),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Text(
+            text = stringResource(
+                R.string.storage_breakdown,
+                mb(current.total(StorageSafety.Bucket.LIBRARY).bytes),
+                mb(current.total(StorageSafety.Bucket.TIKTOK).bytes),
+                mb(current.total(StorageSafety.Bucket.VIDEO).bytes),
+                mb(current.total(StorageSafety.Bucket.CACHE).bytes),
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val partial = current.total(StorageSafety.Bucket.PARTIAL)
+        val quarantined =
+            current.total(StorageSafety.Bucket.QUARANTINE)
+        val temps = current.total(StorageSafety.Bucket.ORPHAN_TEMP)
+        Text(
+            text = stringResource(
+                R.string.storage_leftovers,
+                partial.count,
+                mb(partial.bytes),
+                quarantined.count,
+                mb(quarantined.bytes),
+                temps.count,
+                mb(temps.bytes),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(onClick = {
-            val before = sizes.third
-            context.cacheDir.deleteRecursively()
-            context.externalCacheDir?.deleteRecursively()
-            message = "Freed " + mb(before)
-            refresh++
+            scope.launch {
+                val freed = kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.IO,
+                ) {
+                    StorageSafety.clearCacheContents(
+                        listOfNotNull(
+                            context.cacheDir,
+                            context.externalCacheDir,
+                        ),
+                    )
+                }
+                message = "Freed " + mb(freed)
+                refresh++
+            }
         }) { Text(stringResource(R.string.storage_clear_cache)) }
         OutlinedButton(onClick = { confirmCleanup = true }) {
             Text(stringResource(R.string.storage_cleanup_broken))

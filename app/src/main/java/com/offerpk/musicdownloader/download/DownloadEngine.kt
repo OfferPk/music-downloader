@@ -247,7 +247,10 @@ class DownloadEngine(
                             existing.title, existing.id, url, category,
                         )
                     else -> {
-                        repository.deleteSong(existing)
+                        // Row-only: the file is already gone, and
+                        // this path has no delete confirmation, so
+                        // it must never remove user audio.
+                        repository.deleteMissingEntry(existing)
                         enqueueDownload(url, category)
                     }
                 }
