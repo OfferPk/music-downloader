@@ -45,7 +45,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Library
+import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
 import com.offerpk.musicdownloader.data.LibraryWithCount
 import com.offerpk.musicdownloader.data.Song
 
@@ -76,6 +78,9 @@ fun LibraryScreen(
     onMoveCategory: (Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit = { _, _ -> },
     repeatBadge: String = "Repeat: Off",
     onRepeatTarget: (Int) -> Unit = {},
+    onAutoSortExisting: () -> Unit = {},
+    autoSortRunning: Boolean = false,
+    autoSortResult: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -88,6 +93,12 @@ fun LibraryScreen(
     var showRepeatPicker by remember { mutableStateOf(false) }
     var songToAdd by remember { mutableStateOf<Song?>(null) }
     var showNewLibrary by remember { mutableStateOf(false) }
+    var showAutoSortPreview by remember { mutableStateOf(false) }
+    // Read-only plan for the preview dialog; recomputed whenever the
+    // library changes. Nothing moves until the user confirms.
+    val autoSortPreview = remember(songs) {
+        LibraryAutoSortPlanner.preview(songs)
+    }
     var newLibraryName by remember { mutableStateOf("") }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -177,6 +188,34 @@ fun LibraryScreen(
                         Text("Cancel")
                     }
                 },
+            )
+        }
+
+        OutlinedButton(
+            onClick = { showAutoSortPreview = true },
+            enabled = songs.isNotEmpty() && !autoSortRunning,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, end = 16.dp),
+        ) {
+            Text(
+                if (autoSortRunning) {
+                    "Auto-sorting purani library\u2026"
+                } else {
+                    "Auto-Sort Purani Library"
+                },
+            )
+        }
+        autoSortResult?.let { result ->
+            Text(
+                text = result,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(
+                    start = 16.dp,
+                    top = 8.dp,
+                    end = 16.dp,
+                ),
             )
         }
 
@@ -339,6 +378,73 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showAutoSortPreview) {
+        AlertDialog(
+            onDismissRequest = { showAutoSortPreview = false },
+            title = { Text("Auto-Sort Purani Library?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Preview only \u2014 abhi kuch move nahi hoga. " +
+                            "Har track title/artist se dobara check " +
+                            "hoga ke woh Songs, Naat ya Qawwali mein " +
+                            "hai.",
+                    )
+                    Text("Total tracks: ${autoSortPreview.total}")
+                    Text(
+                        "Already correct: " +
+                            "${autoSortPreview.unchanged}",
+                    )
+                    ContentCategory.entries.forEach { cat ->
+                        Text(
+                            "Move to ${cat.label}: " +
+                                "${autoSortPreview.countTo(cat)}",
+                        )
+                    }
+                    Text(
+                        "Total to move: ${autoSortPreview.moveCount}",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (autoSortPreview.moveCount == 0) {
+                        Text(
+                            "Sab tracks pehle se sahi category " +
+                                "mein hain.",
+                        )
+                    } else {
+                        Text(
+                            "Confirm karne par sirf in tracks ki " +
+                                "category badlegi aur file usi " +
+                                "category folder mein move hogi. " +
+                                "Koi file delete ya overwrite nahi " +
+                                "hogi; naam takraye to naya naam " +
+                                "milega.",
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showAutoSortPreview = false
+                        onAutoSortExisting()
+                    },
+                    enabled = autoSortPreview.moveCount > 0 &&
+                        !autoSortRunning,
+                ) {
+                    Text(
+                        "Confirm Auto-Sort " +
+                            "(${autoSortPreview.moveCount})",
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showAutoSortPreview = false },
+                ) { Text(stringResource(R.string.library_cancel)) }
+            },
+        )
     }
 
     songToDelete?.let { song ->

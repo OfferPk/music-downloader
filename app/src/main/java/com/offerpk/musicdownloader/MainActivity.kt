@@ -271,6 +271,10 @@ private fun MainScreen(
     val songs by libraryViewModel.songs.collectAsStateWithLifecycle()
     val favourites by libraryViewModel.favourites.collectAsStateWithLifecycle()
     val libraries by libraryViewModel.libraries.collectAsStateWithLifecycle()
+    val autoSortRunning by libraryViewModel.autoSortRunning
+        .collectAsStateWithLifecycle()
+    val autoSortResult by libraryViewModel.autoSortResult
+        .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
@@ -768,6 +772,11 @@ private fun MainScreen(
                 },
                 repeatBadge = repeatBadge,
                 onRepeatTarget = { playerViewModel.setRepeatTarget(it) },
+                onAutoSortExisting = {
+                    libraryViewModel.autoSortExisting()
+                },
+                autoSortRunning = autoSortRunning,
+                autoSortResult = autoSortResult,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
