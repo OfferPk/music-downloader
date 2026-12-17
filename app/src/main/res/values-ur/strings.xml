@@ -555,4 +555,13 @@
     <string name="diagnostics_error_meta_count">%1$s · %2$d بار ہوا</string>
     <string name="diagnostics_clear_history">خرابیوں کی تاریخ صاف کریں</string>
     <string name="diagnostics_clear_confirm">صاف کرنے کے لیے دوبارہ دبائیں</string>
+    <string name="playlist_m3u_export">M3U export karo</string>
+    <string name="playlist_m3u_share">M3U share karo</string>
+    <string name="playlist_m3u_import">M3U import karo</string>
+    <string name="playlist_m3u_exported">Playlist ki M3U file save ho gayi</string>
+    <string name="playlist_m3u_export_failed">M3U file save nahi ho saki. Dobara try karo.</string>
+    <string name="playlist_m3u_import_result">M3U se %1$d shamil hue, %2$d duplicate chor diye, %3$d library mein nahi mile</string>
+    <string name="playlist_m3u_import_unmatched">Nahi mile: %1$s</string>
+    <string name="playlist_m3u_import_empty">Us M3U file mein koi gaana nahi mila.</string>
+    <string name="playlist_m3u_import_failed">Wo M3U file parhi nahi ja saki. .m3u playlist file chuno aur dobara try karo.</string>
 </resources>

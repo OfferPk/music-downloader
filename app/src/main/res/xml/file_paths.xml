@@ -7,4 +7,6 @@
     <external-files-path name="videos" path="Movies/" />
     <!-- Downloaded TikTok songs, opened in the system audio player. -->
     <external-files-path name="music" path="Music/" />
+    <!-- Exported .m3u playlist files shared from the cache. -->
+    <cache-path name="playlists" path="playlists/" />
 </paths>

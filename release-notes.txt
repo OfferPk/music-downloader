@@ -1,4 +1,4 @@
-# version: 2.51
+# version: 2.52
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,6 +8,6 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Sleep timer now fades out gently: volume eases down over the last 30 seconds instead of stopping suddenly.
-- Cancelling or extending the timer restores your volume instantly, and the next play starts at normal volume.
-- End-of-track sleep fades the same way, proportionally if the track is nearly over.
+- Playlists can now export and share as .m3u files, and import .m3u files back.
+- Import matches songs already in your library by file, title and artist; duplicates are skipped and missing songs are counted for you.
+- No audio is moved or deleted, and Songs / Naat / Qawwali stay separate as before.

@@ -555,4 +555,13 @@
     <string name="diagnostics_error_meta_count">%1$s · happened %2$d times</string>
     <string name="diagnostics_clear_history">Clear Error History</string>
     <string name="diagnostics_clear_confirm">Tap again to clear</string>
+    <string name="playlist_m3u_export">Export M3U</string>
+    <string name="playlist_m3u_share">Share M3U</string>
+    <string name="playlist_m3u_import">Import M3U</string>
+    <string name="playlist_m3u_exported">Playlist M3U file saved</string>
+    <string name="playlist_m3u_export_failed">Could not save the M3U file. Try again.</string>
+    <string name="playlist_m3u_import_result">%1$d added from M3U, %2$d duplicates skipped, %3$d not found in your library</string>
+    <string name="playlist_m3u_import_unmatched">Not found: %1$s</string>
+    <string name="playlist_m3u_import_empty">No songs found in that M3U file.</string>
+    <string name="playlist_m3u_import_failed">Could not read that M3U file. Pick a .m3u playlist file and try again.</string>
 </resources>
