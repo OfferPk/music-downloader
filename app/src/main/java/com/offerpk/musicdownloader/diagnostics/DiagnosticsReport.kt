@@ -1,0 +1,210 @@
+package com.offerpk.musicdownloader.diagnostics
+
+import java.util.Locale
+
+/**
+ * Builds the copyable diagnostics report (v2.45).
+ *
+ * Privacy rule, enforced here in one place: the report carries only
+ * counts, sizes, version numbers and sanitized error text. It never
+ * carries song titles, download links, file paths, account details
+ * or tokens — callers pass counts/owners only, and [sanitize] scrubs
+ * anything link-, path-, email- or secret-shaped out of error text
+ * before it can reach the clipboard.
+ */
+object DiagnosticsReport {
+
+    data class StorageLine(
+        val bucket: String,
+        val count: Int,
+        val bytes: Long,
+    )
+
+    data class QueueCounts(
+        val active: Int = 0,
+        val queued: Int = 0,
+        val done: Int = 0,
+        val failed: Int = 0,
+        val cancelled: Int = 0,
+    )
+
+    data class ErrorEntry(
+        val owner: String,
+        val message: String,
+        val details: String? = null,
+    )
+
+    data class Input(
+        val versionName: String,
+        val versionCode: Long,
+        val androidRelease: String,
+        val androidSdk: Int,
+        val engineReady: Boolean,
+        val ytdlpVersion: String?,
+        val librarySongCount: Int,
+        val storage: List<StorageLine>,
+        val deviceFreeBytes: Long?,
+        val deviceTotalBytes: Long?,
+        val queue: QueueCounts,
+        val activeOwners: List<String>,
+        val errors: List<ErrorEntry>,
+    )
+
+    const val MAX_ERRORS = 5
+    private const val MAX_ERROR_CHARS = 280
+
+    private val KNOWN_OWNERS = setOf(
+        "youtube", "facebook", "tiktok", "instagram", "web", "podcast",
+    )
+
+    /** Count queue jobs by status name (DownloadQueue.JobStatus). */
+    fun queueCounts(statusNames: List<String>): QueueCounts {
+        fun count(name: String) = statusNames.count { it == name }
+        return QueueCounts(
+            active = count("ACTIVE"),
+            queued = count("QUEUED"),
+            done = count("DONE"),
+            failed = count("FAILED"),
+            cancelled = count("CANCELLED"),
+        )
+    }
+
+    /** Only known engine names survive; anything else is "other". */
+    fun safeOwner(owner: String): String =
+        owner.trim().lowercase(Locale.US)
+            .takeIf { it in KNOWN_OWNERS } ?: "other"
+
+    /**
+     * Scrub error text for the clipboard: links, emails, file paths,
+     * token/secret assignments, long secret-shaped strings and long
+     * digit runs (phone/account numbers) are removed, whitespace is
+     * collapsed, and the result is truncated.
+     */
+    fun sanitize(text: String, maxChars: Int = MAX_ERROR_CHARS): String {
+        var out = text
+        out = Regex("""(?i)\b(?:https?|ftp)://\S+""")
+            .replace(out, "[link removed]")
+        out = Regex("""(?i)\bwww\.\S+""").replace(out, "[link removed]")
+        out = Regex("""[\w.+-]+@[\w-]+\.[\w.-]+""")
+            .replace(out, "[email removed]")
+        out = Regex(
+            """(?i)\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]+""" +
+                """|\bgithub_pat_\S+|\bBearer\s+\S+""",
+        ).replace(out, "[token removed]")
+        out = Regex(
+            """(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|""" +
+                """token|password|passwd|secret|authorization|cookie)""" +
+                """\s*[:=]\s*\S+""",
+        ).replace(out) { "${it.groupValues[1]}=[removed]" }
+        // Unix and Windows file paths (they name the user's folders),
+        // quoted paths first so a spaced file name goes with them,
+        // then any leftover media file name on its own.
+        out = Regex("""["'][^"']*/[^"']*["']""")
+            .replace(out, "[path removed]")
+        out = Regex("""[A-Za-z]:\\[^\s"']+""")
+            .replace(out, "[path removed]")
+        out = Regex("""(?:/[\w.\-]+){2,}""")
+            .replace(out, "[path removed]")
+        out = Regex(
+            """(?i)\b[\w\-]+\.(?:mp3|m4a|aac|ogg|opus|webm|mp4|mkv|part)\b""",
+        ).replace(out, "[file removed]")
+        // Long secret-shaped strings and long digit runs.
+        out = Regex("""\b[A-Za-z0-9_\-]{32,}\b""")
+            .replace(out, "[removed]")
+        out = Regex("""\+?\d[\d\s\-]{9,}\d""")
+            .replace(out, "[number removed]")
+        out = out.replace(Regex("""\s+"""), " ").trim()
+        if (out.length > maxChars) {
+            out = out.take(maxChars).trimEnd() + "…"
+        }
+        return out
+    }
+
+    /** Version strings keep only version-shaped characters. */
+    fun safeVersion(version: String?): String? {
+        val cleaned = version.orEmpty()
+            .filter { it.isLetterOrDigit() || it in "._-+" }
+            .take(40)
+        return cleaned.ifBlank { null }
+    }
+
+    fun formatBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe < 1_000L -> "$safe B"
+            safe < 1_000_000L ->
+                "%.1f KB".format(Locale.US, safe / 1_000.0)
+            safe < 1_000_000_000L ->
+                "%.1f MB".format(Locale.US, safe / 1_000_000.0)
+            else -> "%.2f GB".format(Locale.US, safe / 1_000_000_000.0)
+        }
+    }
+
+    /** Sanitized, de-duplicated, newest-first errors, capped. */
+    fun cleanErrors(errors: List<ErrorEntry>): List<ErrorEntry> =
+        errors.map {
+            ErrorEntry(
+                owner = safeOwner(it.owner),
+                message = sanitize(it.message),
+                details = it.details?.let { d -> sanitize(d) }
+                    ?.ifBlank { null },
+            )
+        }.filter { it.message.isNotBlank() || it.details != null }
+            .distinctBy { "${it.owner}|${it.message}|${it.details}" }
+            .take(MAX_ERRORS)
+
+    fun build(input: Input): String {
+        val lines = mutableListOf<String>()
+        lines += "Music Downloader diagnostics"
+        val version = safeVersion(input.versionName) ?: "unknown"
+        lines += "App: $version (${input.versionCode})"
+        val release = safeVersion(input.androidRelease) ?: "unknown"
+        lines += "Android: $release (SDK ${input.androidSdk})"
+        lines += "Download engine ready: " +
+            if (input.engineReady) "yes" else "no"
+        safeVersion(input.ytdlpVersion)?.let { lines += "yt-dlp: $it" }
+        lines += "Library songs: ${input.librarySongCount.coerceAtLeast(0)}"
+        lines += ""
+        lines += "Storage:"
+        if (input.storage.isEmpty()) {
+            lines += "- not scanned yet"
+        } else {
+            input.storage.forEach { line ->
+                val bucket = line.bucket
+                    .filter { it.isLetterOrDigit() || it in " _-" }
+                    .ifBlank { "other" }
+                lines += "- $bucket: ${line.count.coerceAtLeast(0)} file(s), " +
+                    formatBytes(line.bytes)
+            }
+        }
+        if (input.deviceFreeBytes != null &&
+            input.deviceTotalBytes != null
+        ) {
+            lines += "- device free: ${formatBytes(input.deviceFreeBytes)}" +
+                " of ${formatBytes(input.deviceTotalBytes)}"
+        }
+        lines += ""
+        val q = input.queue
+        lines += "Download queue: active ${q.active}, queued ${q.queued}, " +
+            "done ${q.done}, failed ${q.failed}, cancelled ${q.cancelled}"
+        val owners = input.activeOwners.map { safeOwner(it) }.distinct()
+        lines += "Active engines: " +
+            if (owners.isEmpty()) "none" else owners.joinToString(", ")
+        lines += ""
+        lines += "Last errors:"
+        val errors = cleanErrors(input.errors)
+        if (errors.isEmpty()) {
+            lines += "- none"
+        } else {
+            errors.forEachIndexed { index, error ->
+                val detail = error.details?.let { " — $it" }.orEmpty()
+                lines += "${index + 1}. [${error.owner}] " +
+                    "${error.message}$detail"
+            }
+        }
+        lines += ""
+        lines += "No links, titles, file paths, account details " +
+            "or tokens are included in this report."
+        return lines.joinToString("\n")
+    }
+}

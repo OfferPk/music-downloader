@@ -48,6 +48,7 @@ import com.offerpk.musicdownloader.playback.BluetoothReceiver
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
+import com.offerpk.musicdownloader.ui.DiagnosticsScreen
 import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
 import com.offerpk.musicdownloader.ui.DownloadsQueueScreen
@@ -312,6 +313,7 @@ private fun MainScreen(
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     val repeatBadge by playerViewModel.repeatBadge.collectAsState()
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var trimSong by remember { mutableStateOf<com.offerpk.musicdownloader.data.Song?>(null) }
@@ -693,6 +695,27 @@ private fun MainScreen(
         return
     }
 
+
+    if (showDiagnostics) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.material3.TextButton(
+                    onClick = { showDiagnostics = false },
+                ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
+                DiagnosticsScreen(
+                    engineReady = downloadViewModel.engineReady,
+                    ytdlpVersion = downloadViewModel.ytdlpVersion,
+                    librarySongCount = songs.size,
+                )
+            }
+        }
+        return
+    }
+
     Scaffold(
         bottomBar = {
             MainBottomBar(
@@ -724,6 +747,7 @@ private fun MainScreen(
                 },
                 onCleanupBroken = { libraryViewModel.cleanupBrokenEntries() },
                 onOpenDownloads = { showDownloads = true },
+                onOpenDiagnostics = { showDiagnostics = true },
                 backupManager = com.offerpk.musicdownloader.data.BackupManager(
                     app.repository, app.libraryRepository,
                     com.offerpk.musicdownloader.data.LyricsRepository(
