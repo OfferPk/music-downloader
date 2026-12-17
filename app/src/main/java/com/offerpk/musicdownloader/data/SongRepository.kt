@@ -33,8 +33,27 @@ class SongRepository(private val dao: SongDao) {
     }
 
     /** Sets the favourite flag outright (backup import restores it). */
-    suspend fun setFavourite(songId: Long, favourite: Boolean) {
-        dao.setFavourite(songId, favourite, System.currentTimeMillis())
+    suspend fun setFavourite(
+        songId: Long,
+        favourite: Boolean,
+        at: Long = System.currentTimeMillis(),
+    ) {
+        dao.setFavourite(songId, favourite, at)
+    }
+
+    /** Sets the content category outright (backup import restores it). */
+    suspend fun setCategory(songId: Long, category: String) {
+        dao.setCategory(songId, category)
+    }
+
+    /** Fills in a missing duration (backup import; never overwrites). */
+    suspend fun setDurationSec(songId: Long, durationSec: Long) {
+        dao.setDurationSec(songId, durationSec)
+    }
+
+    /** Fills in a missing quality label (backup import; never overwrites). */
+    suspend fun setQualityLabel(songId: Long, qualityLabel: String) {
+        dao.setQualityLabel(songId, qualityLabel)
     }
 
     suspend fun savePosition(songId: Long, positionMs: Long) {
