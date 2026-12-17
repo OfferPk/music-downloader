@@ -24,33 +24,88 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.DownloadQueue
+import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadState
 
 /**
- * Downloads / Queue screen: Active, Queued and Failed/Completed
- * sections over the shared background pipeline, with per-item
- * progress and Cancel / Retry / Clear actions.
+ * Downloads / Queue screen (v2.49): a summary with the estimated
+ * total size, a clear Wi-Fi-waiting card, Active / Queued sections,
+ * Failed jobs grouped by source with per-group retry and
+ * clear-failed, then Completed / Cancelled. Grouping, de-duping
+ * and size estimates live in [DownloadQueueUx] so they are tested;
+ * this screen only renders and forwards taps. Retry keeps each
+ * job's category chip choice via the snapshot it hands back.
  */
 @Composable
 fun DownloadsQueueScreen(
     onRetry: (DownloadQueue.Snapshot) -> Unit,
     onCancelOwner: (String) -> Unit,
     modifier: Modifier = Modifier,
+    wifiWaiting: DownloadState.QueuedForWifi? = null,
+    onDownloadNowAnyway: (String, ContentCategory?) -> Unit = { _, _ -> },
+    onCancelWifiWaiting: () -> Unit = {},
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
     val queued = snapshots.filter { it.status == DownloadQueue.JobStatus.QUEUED }
+    val failed = snapshots.filter { it.status == DownloadQueue.JobStatus.FAILED }
     val finished = snapshots.filter {
         it.status == DownloadQueue.JobStatus.DONE ||
-            it.status == DownloadQueue.JobStatus.FAILED ||
             it.status == DownloadQueue.JobStatus.CANCELLED
     }
-    // Section titles are read here (composable scope); the local
-    // section() below runs in LazyListScope, which is not composable.
+    val jobs = snapshots.map { job ->
+        val downloading = job.state as? DownloadState.Downloading
+        DownloadQueueUx.Job(
+            owner = job.owner,
+            url = job.url,
+            status = job.status,
+            category = job.category,
+            percent = downloading?.percent ?: -1f,
+            downloadedBytes = downloading?.downloadedBytes ?: 0L,
+        )
+    }
+    val summary = DownloadQueueUx.summarize(jobs)
+    val failedGroups = DownloadQueueUx.failedGroups(jobs)
+    val retryableCount = failedGroups.values.sumOf { it.size }
+
+    // Section titles / labels are read here (composable scope); the
+    // local section() below runs in LazyListScope, not composable.
     val activeTitle = stringResource(R.string.downloads_active)
     val queuedTitle = stringResource(R.string.downloads_queued)
-    val finishedTitle = stringResource(R.string.downloads_failed_completed)
+    val failedTitle = stringResource(R.string.downloads_failed)
+    val finishedTitle = stringResource(R.string.downloads_finished)
+    val ownerLabels = mapOf(
+        "youtube" to stringResource(R.string.downloads_owner_youtube),
+        "facebook" to stringResource(R.string.downloads_owner_facebook),
+        "tiktok" to stringResource(R.string.downloads_owner_tiktok),
+    )
+    val statusLabels = mapOf(
+        DownloadQueue.JobStatus.ACTIVE to activeTitle,
+        DownloadQueue.JobStatus.QUEUED to queuedTitle,
+        DownloadQueue.JobStatus.FAILED to failedTitle,
+        DownloadQueue.JobStatus.DONE to
+            stringResource(R.string.downloads_done),
+        DownloadQueue.JobStatus.CANCELLED to
+            stringResource(R.string.downloads_cancelled),
+    )
+
+    fun retrySnapshots(targets: List<DownloadQueue.Snapshot>) {
+        if (targets.isEmpty()) return
+        // Drop the stale failed rows first so a second tap (or the
+        // same link in two groups) can never enqueue it twice.
+        DownloadQueue.removeHistoryForRetry(targets)
+        targets.forEach(onRetry)
+    }
+
+    fun snapshotsFor(group: List<DownloadQueueUx.Job>): List<DownloadQueue.Snapshot> =
+        group.mapNotNull { wanted ->
+            failed.firstOrNull {
+                it.owner == wanted.owner && it.url == wanted.url
+            }
+        }
+
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -62,15 +117,115 @@ fun DownloadsQueueScreen(
                 modifier = Modifier.semantics { heading() },
             )
         }
-        if (snapshots.isEmpty()) {
+        if (snapshots.isEmpty() && wifiWaiting == null) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
-        fun section(title: String, jobs: List<DownloadQueue.Snapshot>) {
-            if (jobs.isEmpty()) return
+        if (active.isNotEmpty() || queued.isNotEmpty()) {
             item {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.downloads_summary_counts,
+                                summary.activeCount,
+                                summary.queuedCount,
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        val estimated = summary.estimatedTotalBytes
+                        if (estimated != null) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_estimated_total,
+                                    formatFileSize(estimated),
+                                    formatFileSize(summary.downloadedBytes),
+                                    formatFileSize(
+                                        summary.estimatedRemainingBytes ?: 0L,
+                                    ),
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        if (summary.unknownSizeCount > 0) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_estimated_unknown,
+                                    summary.unknownSizeCount,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
-            itemsIndexed(jobs, key = { i, j -> "$title-$i-${j.url}" }) { _, job ->
+        }
+        if (wifiWaiting != null) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.queued_wifi_title),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            wifiWaiting.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Text(
+                            stringResource(
+                                R.string.downloads_wifi_waiting_body,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                onDownloadNowAnyway(
+                                    wifiWaiting.url,
+                                    wifiWaiting.category,
+                                )
+                            }) {
+                                Text(
+                                    stringResource(
+                                        R.string.download_now_anyway,
+                                    ),
+                                )
+                            }
+                            OutlinedButton(onClick = onCancelWifiWaiting) {
+                                Text(
+                                    stringResource(
+                                        R.string.downloads_wifi_cancel,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fun section(
+            title: String,
+            sectionJobs: List<DownloadQueue.Snapshot>,
+            showTitle: Boolean = true,
+        ) {
+            if (sectionJobs.isEmpty()) return
+            if (showTitle) {
+                item {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            itemsIndexed(
+                sectionJobs,
+                key = { i, j -> "$title-$i-${j.owner}-${j.url}" },
+            ) { _, job ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -85,18 +240,64 @@ fun DownloadsQueueScreen(
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         Text(
-                            text = "${job.status.name} · ${job.url}",
+                            text = "${statusLabels[job.status]} · ${job.url}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
+                        (job.state as? DownloadState.Error)?.let { error ->
+                            if (job.status == DownloadQueue.JobStatus.FAILED) {
+                                Text(
+                                    error.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
                         val downloading = job.state as? DownloadState.Downloading
-                        if (downloading != null && downloading.percent >= 0) {
-                            LinearProgressIndicator(
-                                progress = { downloading.percent / 100f },
-                                modifier = Modifier.fillMaxWidth(),
+                        if (job.status == DownloadQueue.JobStatus.ACTIVE &&
+                            downloading != null
+                        ) {
+                            if (downloading.percent >= 0) {
+                                LinearProgressIndicator(
+                                    progress = { downloading.percent / 100f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text("${downloading.percent.toInt()}%")
+                            }
+                            val estimated = DownloadQueueUx.estimateTotalBytes(
+                                downloading.downloadedBytes,
+                                downloading.percent,
                             )
-                            Text("${downloading.percent.toInt()}%")
+                            Text(
+                                text = when {
+                                    estimated != null -> stringResource(
+                                        R.string.downloads_downloaded_of,
+                                        formatFileSize(
+                                            downloading.downloadedBytes,
+                                        ),
+                                        formatFileSize(estimated),
+                                    )
+                                    downloading.downloadedBytes > 0 -> stringResource(
+                                        R.string.downloads_downloaded_so_far,
+                                        formatFileSize(
+                                            downloading.downloadedBytes,
+                                        ),
+                                    )
+                                    else -> stringResource(
+                                        R.string.downloads_size_unknown,
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (job.status == DownloadQueue.JobStatus.QUEUED) {
+                            Text(
+                                stringResource(R.string.downloads_size_unknown),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (job.status == DownloadQueue.JobStatus.ACTIVE ||
@@ -113,7 +314,9 @@ fun DownloadsQueueScreen(
                             if (job.status == DownloadQueue.JobStatus.FAILED ||
                                 job.status == DownloadQueue.JobStatus.CANCELLED
                             ) {
-                                Button(onClick = { onRetry(job) }) { Text(stringResource(R.string.downloads_retry)) }
+                                Button(onClick = { retrySnapshots(listOf(job)) }) {
+                                    Text(stringResource(R.string.downloads_retry))
+                                }
                             }
                         }
                     }
@@ -122,18 +325,90 @@ fun DownloadsQueueScreen(
         }
         section(activeTitle, active)
         section(queuedTitle, queued)
-        section(finishedTitle, finished)
-        if (finished.isNotEmpty()) {
+        if (failed.isNotEmpty()) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = {
-                        finished.filter {
-                            it.status == DownloadQueue.JobStatus.FAILED
-                        }.forEach(onRetry)
-                    }) { Text(stringResource(R.string.downloads_retry_all_failed)) }
-                    TextButton(onClick = { DownloadQueue.clearCompleted() }) {
-                        Text(stringResource(R.string.downloads_clear_completed))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        failedTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    // Grouped retry: one row per source, plus
+                    // retry-all and clear-failed for the whole list.
+                    failedGroups.forEach { (owner, group) ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_failed_group,
+                                    ownerLabels[owner] ?: owner,
+                                    group.size,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(onClick = {
+                                retrySnapshots(snapshotsFor(group))
+                            }) {
+                                Text(
+                                    stringResource(
+                                        R.string.downloads_retry_group,
+                                        ownerLabels[owner] ?: owner,
+                                        group.size,
+                                    ),
+                                )
+                            }
+                            TextButton(onClick = {
+                                DownloadQueue.clearFailed(owner)
+                            }) {
+                                Text(
+                                    stringResource(
+                                        R.string.downloads_clear_group,
+                                    ),
+                                )
+                            }
+                        }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (retryableCount > 0) {
+                            Button(onClick = {
+                                retrySnapshots(
+                                    snapshotsFor(
+                                        DownloadQueueUx.retryableFailed(jobs),
+                                    ),
+                                )
+                            }) {
+                                Text(
+                                    stringResource(
+                                        R.string.downloads_retry_all_failed,
+                                        retryableCount,
+                                    ),
+                                )
+                            }
+                        }
+                        TextButton(onClick = { DownloadQueue.clearFailed() }) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_clear_failed,
+                                    failed.size,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        section(failedTitle, failed, showTitle = false)
+        section(finishedTitle, finished)
+        if (finished.any { it.status == DownloadQueue.JobStatus.DONE }) {
+            item {
+                TextButton(onClick = { DownloadQueue.clearCompleted() }) {
+                    Text(
+                        stringResource(
+                            R.string.downloads_clear_completed,
+                            finished.count {
+                                it.status == DownloadQueue.JobStatus.DONE
+                            },
+                        ),
+                    )
                 }
             }
         }

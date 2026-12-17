@@ -233,6 +233,7 @@ class DownloadEngine(
         if (!ignoreWifiGate && settings.wifiOnlyDownloads && isMeteredConnection()) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.QueuedForWifi(url, category)
+                watchForUnmeteredNetwork()
             }
             return
         }
@@ -268,8 +269,83 @@ class DownloadEngine(
     @Volatile
     var nextDownloadCategory: ContentCategory? = null
 
-    fun downloadNowAnyway(url: String, category: ContentCategory? = null) =
-        download(url, ignoreWifiGate = true, category = category)
+    fun downloadNowAnyway(url: String, category: ContentCategory? = null) {
+        // Only from the Wi-Fi-waiting dialog/card. If the network
+        // watcher already auto-started this job, the owner is busy
+        // and a late tap must not enqueue the same link again.
+        synchronized(this) {
+            val waiting = _state.value as? DownloadState.QueuedForWifi
+            if (waiting != null && waiting.url != url) return
+            if (waiting == null && DownloadQueue.isBusy(OWNER)) return
+            if (waiting != null) _state.value = DownloadState.Idle
+            download(url, ignoreWifiGate = true, category = category)
+        }
+    }
+
+    @Volatile
+    private var wifiWatcherRegistered = false
+
+    /**
+     * Wi-Fi waiting (v2.49): a job held by the Wi-Fi Only gate
+     * starts by itself once an unmetered connection appears (or
+     * the gate is turned off), instead of sitting in QueuedForWifi
+     * forever until the user happens to tap Download Now Anyway.
+     * The callback is registered once for the process and only
+     * ever acts while the state is QueuedForWifi; the state is
+     * claimed (reset to Idle) before starting so two network
+     * events can never enqueue the same link twice. The waiting
+     * job is also persisted (see MusicApp), so after process
+     * death it restores through the same gate.
+     */
+    private fun watchForUnmeteredNetwork() {
+        if (wifiWatcherRegistered) return
+        wifiWatcherRegistered = true
+        try {
+            val manager = context.getSystemService(
+                android.net.ConnectivityManager::class.java,
+            )
+            if (manager == null) {
+                wifiWatcherRegistered = false
+                return
+            }
+            manager.registerDefaultNetworkCallback(
+                object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) {
+                        maybeStartWifiWaiting()
+                    }
+
+                    override fun onCapabilitiesChanged(
+                        network: android.net.Network,
+                        capabilities: android.net.NetworkCapabilities,
+                    ) {
+                        maybeStartWifiWaiting()
+                    }
+                },
+            )
+        } catch (_: Exception) {
+            // No watcher: the queue screen still offers Download
+            // Now Anyway, and the job stays saved for restore.
+            wifiWatcherRegistered = false
+        }
+    }
+
+    private fun maybeStartWifiWaiting() {
+        val waiting = _state.value as? DownloadState.QueuedForWifi ?: return
+        if (settings.wifiOnlyDownloads && isMeteredConnection()) return
+        // Claim and start atomically: only the caller that still
+        // sees this exact waiting state may start it, and a user
+        // tap racing the network event sees a busy owner instead
+        // of enqueueing the same link a second time.
+        synchronized(this) {
+            if (_state.value != waiting) return
+            _state.value = DownloadState.Idle
+            download(
+                waiting.url,
+                ignoreWifiGate = true,
+                category = waiting.category,
+            )
+        }
+    }
 
     private fun isMeteredConnection(): Boolean = try {
         val manager = context.getSystemService(

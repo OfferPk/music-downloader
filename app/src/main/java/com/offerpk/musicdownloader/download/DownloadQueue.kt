@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +89,9 @@ object DownloadQueue {
     var autoRetry: Boolean = false
     private val retryCounts = mutableMapOf<String, Int>()
     private var runner: Job? = null
+    /** App context for recording failures into diagnostics history. */
+    @Volatile
+    private var appContext: Context? = null
 
     private val _status = MutableStateFlow<Status?>(null)
 
@@ -104,6 +108,46 @@ object DownloadQueue {
         publishStatus()
     }
 
+    /**
+     * Clear failed history only (one [owner]'s group, or all when
+     * null). Active/queued jobs and their persisted pending lines
+     * are untouched; cancelled/completed rows stay. Returns how
+     * many rows were removed.
+     */
+    fun clearFailed(owner: String? = null): Int {
+        val removed = synchronized(lock) {
+            val before = history.size
+            history.removeAll {
+                it.status == JobStatus.FAILED &&
+                    (owner == null || it.owner == owner)
+            }
+            before - history.size
+        }
+        if (removed > 0) publishStatus()
+        return removed
+    }
+
+    /**
+     * Drop the history rows a retry is about to re-enqueue, so the
+     * same failed/cancelled job cannot be retried twice from a
+     * stale row. Matches owner+URL; active/queued jobs never match.
+     */
+    fun removeHistoryForRetry(jobs: List<Snapshot>): Int {
+        if (jobs.isEmpty()) return 0
+        val keys = jobs.map { it.owner to it.url }.toSet()
+        val removed = synchronized(lock) {
+            val before = history.size
+            history.removeAll {
+                (it.status == JobStatus.FAILED ||
+                    it.status == JobStatus.CANCELLED) &&
+                    (it.owner to it.url) in keys
+            }
+            before - history.size
+        }
+        if (removed > 0) publishStatus()
+        return removed
+    }
+
     /** Remove one queued job by URL (queue screen Cancel/Pause). */
     fun removeQueued(url: String): Boolean {
         var removed: Task? = null
@@ -117,6 +161,7 @@ object DownloadQueue {
     }
 
     fun enqueue(context: Context, task: Task) {
+        appContext = context.applicationContext
         synchronized(lock) {
             pending.addLast(task)
             val wanted = maxConcurrent.coerceIn(1, 3)
@@ -227,6 +272,26 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
                 while (history.size > 50) history.removeLast()
             }
             publishStatus()
+            if (terminal is DownloadState.Error) {
+                // Persistent diagnostics history (v2.46): record the
+                // failure so it survives process death. The store
+                // scrubs links/paths/tokens before storage and caps
+                // the history; recording runs off the main thread and
+                // must never break the queue.
+                val ctx = appContext
+                if (ctx != null) {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            ErrorHistoryStore.record(
+                                ctx,
+                                task.owner,
+                                terminal.message,
+                                terminal.details,
+                            )
+                        }
+                    }
+                }
+            }
             if (terminal is DownloadState.Done && task.url.isNotBlank()) {
                 // A success clears the auto-retry budget, so a much
                 // later failure of the same link retries afresh.

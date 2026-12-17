@@ -254,8 +254,8 @@
     <string name="downloads_failed_completed">Fail / Mukammal</string>
     <string name="downloads_pause_cancel">Roko / Cancel</string>
     <string name="downloads_retry">Dobara try karo</string>
-    <string name="downloads_retry_all_failed">Sab fail dobara try karo</string>
-    <string name="downloads_clear_completed">Mukammal saaf karo</string>
+    <string name="downloads_retry_all_failed">Sab fail dobara try karo (%1$d)</string>
+    <string name="downloads_clear_completed">Mukammal saaf karo (%1$d)</string>
     <string name="download_paste_hint">Ek link, playlist ka link, ya kai links paste karein (har line mein ek). Playlist ke sab gaane ek ek karke download honge — jo pehle se library mein hain woh chhod diye jayenge.</string>
     <string name="download_getting_playlist">Playlist ke gaane mil rahe hain…</string>
     <string name="download_m4a_best">M4A Sab Se Achi</string>
@@ -522,4 +522,36 @@
     <string name="health_lyrics_breakdown">وقت کے ساتھ %1$d · صرف سادہ %2$d · آپ کے اپنے %3$d · بول نہیں %4$d</string>
     <string name="health_orphan_lyrics">ہٹائے گئے گانوں کے محفوظ بول: %1$d (بے ضرر، بیک اپ کے لیے برقرار)</string>
     <string name="health_copy_summary">خلاصہ کاپی کریں</string>
+    <!-- Download queue UX (v2.49) -->
+    <string name="downloads_failed">Fail</string>
+    <string name="downloads_finished">Mukammal / Cancel</string>
+    <string name="downloads_done">Ho gaya</string>
+    <string name="downloads_cancelled">Cancel ho gaya</string>
+    <string name="downloads_owner_youtube">YouTube</string>
+    <string name="downloads_owner_facebook">Facebook</string>
+    <string name="downloads_owner_tiktok">TikTok</string>
+    <string name="downloads_summary_counts">%1$d chal rahe · %2$d queue mein</string>
+    <string name="downloads_estimated_total">Andazan kul size: ~%1$s (%2$s download ho gaya, ~%3$s baqi)</string>
+    <string name="downloads_estimated_unknown">%1$d job ka size abhi maloom nahi (queue mein ya abhi shuru)</string>
+    <string name="downloads_size_unknown">Size abhi maloom nahi</string>
+    <string name="downloads_downloaded_of">%1$s download ho gaya, kul andazan ~%2$s</string>
+    <string name="downloads_downloaded_so_far">Ab tak %1$s download ho gaya</string>
+    <string name="downloads_failed_group">%1$s · %2$d fail</string>
+    <string name="downloads_retry_group">%1$s dobara try karo (%2$d)</string>
+    <string name="downloads_clear_group">Saaf karo</string>
+    <string name="downloads_clear_failed">Fail saaf karo (%1$d)</string>
+    <string name="downloads_wifi_waiting_body">Sirf Wi-Fi wala option on hai aur ye connection mobile data hai, is liye ye download abhi shuru nahi hua aur mobile data istemal nahi ho raha. Jab Wi-Fi (bina meter wala connection) milega to ye khud shuru ho jayega, aur app band ho jaye to bhi ye save rehta hai. Ya abhi mobile data par shuru karein:</string>
+    <string name="downloads_wifi_cancel">Intezaar cancel karo</string>
+    <string name="auto_section_songs">گانے</string>
+    <string name="auto_section_naat">نعت</string>
+    <string name="auto_section_qawwali">قوالی</string>
+    <string name="auto_section_all">تمام %1$s</string>
+    <string name="auto_section_recent">حالیہ %1$s</string>
+    <string name="auto_section_favourites">%1$s پسندیدہ</string>
+    <string name="auto_track_count">%1$d ٹریک</string>
+    <string name="diagnostics_history_note">صرف اسی فون پر محفوظ: تازہ ترین 20 خرابیاں، 30 دن تک۔ لنک، فائل کے راستے اور ٹوکن محفوظ کرنے سے پہلے ہٹا دیے جاتے ہیں۔</string>
+    <string name="diagnostics_error_meta">%1$s</string>
+    <string name="diagnostics_error_meta_count">%1$s · %2$d بار ہوا</string>
+    <string name="diagnostics_clear_history">خرابیوں کی تاریخ صاف کریں</string>
+    <string name="diagnostics_clear_confirm">صاف کرنے کے لیے دوبارہ دبائیں</string>
 </resources>
