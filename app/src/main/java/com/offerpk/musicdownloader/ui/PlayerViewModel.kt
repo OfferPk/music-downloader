@@ -7,6 +7,7 @@ import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.playback.SleepFade
 import com.offerpk.musicdownloader.playback.buildDefaultSectionQueue
 import com.offerpk.musicdownloader.playback.buildIntentionalListQueue
 import com.offerpk.musicdownloader.playback.buildLazyQueue
@@ -78,6 +79,15 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     private var sleepTimerJob: Job? = null
 
     /**
+     * Volume captured when a sleep fade begins, so cancelling,
+     * extending, or finishing the timer restores exactly the level
+     * the user was listening at — the next play is never left quiet
+     * (or blasted back to full from a quieter level). Null while no
+     * fade has started.
+     */
+    private var sleepBaseVolume: Float? = null
+
+    /**
      * Service-side repeat counter state, observed from the
      * controller. The service counts from player transitions, so
      * this stays correct screen-locked / backgrounded / in the car;
@@ -98,6 +108,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
 
     override fun onCleared() {
         sleepTimerJob?.cancel()
+        // Never leave the service faded if this screen goes away
+        // mid-fade: put the listening volume back first.
+        resetSleepFade()
         controller.disconnect()
         super.onCleared()
     }
@@ -292,59 +305,105 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     }
 
     /**
-     * Start (or, with null, cancel) the sleep timer. When it runs
-     * out, playback pauses. The timer lives in this ViewModel, so
-     * it ends if the app process is killed.
+     * Start (or, with null, cancel) the sleep timer. Over the last
+     * 30 seconds (or the whole timer, if shorter) the volume fades
+     * smoothly to silence, then playback pauses and the listening
+     * volume is restored so the next play is normal. Cancelling or
+     * choosing a new length mid-fade restores the volume at once.
+     * The timer lives in this ViewModel, so it ends if the app
+     * process is killed. It only pauses and scales volume: the
+     * queue, category isolation, and the service-side repeat
+     * counter are untouched.
      */
     fun setSleepTimer(minutes: Int?) {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _sleepEndOfTrack.value = false
-        controller.setVolume(1f)
+        resetSleepFade()
         _sleepTimerMinutes.value = minutes?.takeIf { it > 0 }
         _sleepRemainingMs.value = _sleepTimerMinutes.value?.let { it * 60_000L }
         val length = _sleepTimerMinutes.value ?: return
+        val totalMs = length * 60_000L
+        val fadeWindowMs = SleepFade.fadeWindowMs(totalMs)
         sleepTimerJob = viewModelScope.launch {
-            var remaining = length * 60_000L
+            // Monotonic deadline, so the fade tracks real time even
+            // if a tick is delayed; 250 ms steps keep it smooth.
+            val deadlineMs = System.nanoTime() / 1_000_000L + totalMs
+            var remaining = totalMs
             while (remaining > 0) {
-                delay(500L)
-                remaining -= 500L
+                delay(remaining.coerceAtMost(250L))
+                remaining = deadlineMs - System.nanoTime() / 1_000_000L
                 _sleepRemainingMs.value = remaining.coerceAtLeast(0L)
-                // Smooth fade over the last 3 seconds.
-                if (remaining in 1..3_000L) {
-                    controller.setVolume(remaining / 3_000f)
-                }
+                applySleepFade(remaining, fadeWindowMs)
             }
+            controller.setVolume(0f)
             controller.pause()
-            controller.setVolume(1f)
+            resetSleepFade()
             _sleepTimerMinutes.value = null
             _sleepRemainingMs.value = null
         }
     }
 
-    /** Pause (with the same fade) when the current track ends. */
+    /** Pause (with the same gentle fade) when the current track ends. */
     fun setSleepEndOfTrack() {
         sleepTimerJob?.cancel()
+        sleepTimerJob = null
         _sleepTimerMinutes.value = null
         _sleepEndOfTrack.value = true
+        _sleepRemainingMs.value = null
+        resetSleepFade()
         val startSongId = controller.currentSong.value?.id
         sleepTimerJob = viewModelScope.launch {
+            // Fixed once the track length is first known: the last
+            // 30 seconds, or everything left if the track is nearly
+            // over when this is chosen (proportional fade).
+            var fadeWindowMs: Long? = null
             while (true) {
-                delay(500L)
+                delay(250L)
                 val duration = controller.durationMs.value
                 val position = controller.positionMs.value
                 if (duration > 0) {
-                    _sleepRemainingMs.value = (duration - position).coerceAtLeast(0L)
-                    val left = duration - position
-                    if (left in 1..3_000L) controller.setVolume(left / 3_000f)
+                    val left = (duration - position).coerceAtLeast(0L)
+                    _sleepRemainingMs.value = left
+                    val window = fadeWindowMs
+                        ?: SleepFade.fadeWindowMs(left).also { fadeWindowMs = it }
+                    // Seeking back out of the window restores the
+                    // base volume via the factor returning to 1.
+                    applySleepFade(left, window)
                 }
                 if (controller.currentSong.value?.id != startSongId) break
             }
             controller.pause()
-            controller.setVolume(1f)
+            resetSleepFade()
             _sleepEndOfTrack.value = false
             _sleepRemainingMs.value = null
         }
+    }
+
+    /**
+     * Scale the player volume for [remainingMs] left of a fade.
+     * The base volume is captured the first time the fade actually
+     * starts lowering it; outside the window the base volume is
+     * put back (seek back / extend) but kept for the next entry.
+     */
+    private fun applySleepFade(remainingMs: Long, fadeWindowMs: Long) {
+        if (remainingMs >= fadeWindowMs) {
+            sleepBaseVolume?.let { controller.setVolume(it) }
+            return
+        }
+        val base = sleepBaseVolume
+            ?: controller.currentVolume().also { sleepBaseVolume = it }
+        controller.setVolume(SleepFade.volumeFor(base, remainingMs, fadeWindowMs))
+    }
+
+    /**
+     * End any fade and restore the listening volume. Falls back to
+     * full volume when no fade captured a base (the level playback
+     * normally runs at), matching the old cancel behaviour.
+     */
+    private fun resetSleepFade() {
+        controller.setVolume(sleepBaseVolume ?: 1f)
+        sleepBaseVolume = null
     }
 
     fun cancelSleepTimer() = setSleepTimer(null)

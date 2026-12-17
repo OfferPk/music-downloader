@@ -294,6 +294,7 @@
     <string name="sleep_custom_min">Apne minutes</string>
     <string name="sleep_set">Set Karo</string>
     <string name="sleep_in">%1$s mein band ho jayega</string>
+    <string name="sleep_fade_note">Aakhri 30 second mein awaaz aahista aahista kam ho jayegi</string>
     <string name="pc_resume_title">Podcast wahi se chalao</string>
     <string name="pc_left_at">%1$s par chhoda tha</string>
     <string name="pc_left_at_of">%2$s mein se %1$s par chhoda tha</string>
@@ -554,6 +555,15 @@
     <string name="diagnostics_error_meta_count">%1$s · %2$d بار ہوا</string>
     <string name="diagnostics_clear_history">خرابیوں کی تاریخ صاف کریں</string>
     <string name="diagnostics_clear_confirm">صاف کرنے کے لیے دوبارہ دبائیں</string>
+    <string name="playlist_m3u_export">M3U export karo</string>
+    <string name="playlist_m3u_share">M3U share karo</string>
+    <string name="playlist_m3u_import">M3U import karo</string>
+    <string name="playlist_m3u_exported">Playlist ki M3U file save ho gayi</string>
+    <string name="playlist_m3u_export_failed">M3U file save nahi ho saki. Dobara try karo.</string>
+    <string name="playlist_m3u_import_result">M3U se %1$d shamil hue, %2$d duplicate chor diye, %3$d library mein nahi mile</string>
+    <string name="playlist_m3u_import_unmatched">Nahi mile: %1$s</string>
+    <string name="playlist_m3u_import_empty">Us M3U file mein koi gaana nahi mila.</string>
+    <string name="playlist_m3u_import_failed">Wo M3U file parhi nahi ja saki. .m3u playlist file chuno aur dobara try karo.</string>
     <string name="bulk_select">Select karo</string>
     <string name="bulk_exit_selection">Selection mode band karo</string>
     <string name="bulk_selected_count">%1$d select hue</string>
