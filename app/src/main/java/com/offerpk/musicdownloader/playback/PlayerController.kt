@@ -479,6 +479,13 @@ class PlayerController(
         controller?.volume = volume.coerceIn(0f, 1f)
     }
 
+    /**
+     * The volume playback is at right now (1 when not connected).
+     * The sleep fade captures this before it starts lowering the
+     * volume, so cancel/extend/end can restore exactly it.
+     */
+    fun currentVolume(): Float = controller?.volume?.coerceIn(0f, 1f) ?: 1f
+
     fun play() = controller?.play()
     fun pause() = controller?.pause()
     fun next() = controller?.seekToNextMediaItem()

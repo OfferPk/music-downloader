@@ -454,6 +454,17 @@ fun NowPlayingScreen(
             }
         }
 
+        if (showSleepTimer) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.sleep_fade_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         if (sleepRemainingMs != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
