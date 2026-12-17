@@ -7,20 +7,50 @@ import org.json.JSONObject
 /**
  * Backup / restore of the user's library structure as one JSON document.
  *
- * What is exported: every song's videoId, title, uploader and favourite
- * flag, plus every custom library's name and the videoIds of its songs.
+ * Format v2 exports, per song: videoId, title, uploader, favourite flag
+ * (+ when it was favourited), content category (SONGS / NAAT / QAWWALI),
+ * duration, quality label and cached lyrics — synced and/or plain,
+ * which includes lyrics the user pasted in themselves, since those live
+ * in the same track_lyrics table. It also exports every custom library
+ * (playlist) with its songs in playlist order, and the user's relevant
+ * settings (download, playback, equalizer and discover preferences).
+ * Device/session state is deliberately NOT exported: pending download
+ * jobs, last-played position, permission-asked flags and update-check
+ * timestamps are meaningless or harmful on another phone.
+ *
  * What is NOT exported: audio files, thumbnails and absolute file paths —
  * paths are meaningless on another phone, and the files themselves are
  * re-downloadable by videoId. A backup is therefore small enough to share
  * as a plain .json file.
  *
- * Import is a merge, never a wipe: songs already on the phone get their
- * favourite flag restored and are re-linked into their libraries (matched
- * by library name, created if absent). Songs that are not on the phone
- * yet are reported back in [ImportResult.missingSongs] so the UI can
- * offer to download them — importing never starts a download by itself,
- * and never un-favourites or deletes anything already present.
+ * Backward compatibility: format v1 documents (songs + libraries only)
+ * still parse; every field v1 did not have stays null/absent, and an
+ * absent field means "the backup says nothing about this" — import
+ * leaves the phone's current value untouched instead of resetting it
+ * to a default.
+ *
+ * Import is a merge, never a wipe, and never silently overwrites:
+ *  - favourites are only added, never removed;
+ *  - a category is only applied when the phone still has the default
+ *    SONGS and the backup carries NAAT/QAWWALI — a differing category
+ *    already chosen on this phone is kept and counted, not replaced;
+ *  - lyrics only fill in what is missing (a missing synced or plain
+ *    half); differing lyrics already on the phone are kept and counted;
+ *  - playlist links are added in backup order after any existing
+ *    tracks; existing links and their order are untouched;
+ *  - settings from the backup are applied (that is what restoring
+ *    preferences means) and the number actually changed is reported
+ *    in the summary, so the change is never silent;
+ *  - nothing is deleted, and no download is started. Songs not on the
+ *    phone yet are reported in [ImportResult.missingSongs] (with a
+ *    count of how many of them carry lyrics waiting for them).
  */
+
+/** Lyrics as stored in a backup; at least one half is non-blank. */
+data class BackupLyrics(
+    val syncedLrc: String?,
+    val plainLyrics: String?,
+)
 
 /** One song as stored in a backup — identity and labels only, no paths. */
 data class BackupSong(
@@ -28,12 +58,39 @@ data class BackupSong(
     val title: String,
     val uploader: String,
     val isFavourite: Boolean,
+    /** SONGS / NAAT / QAWWALI, or null when the backup predates categories. */
+    val category: String? = null,
+    val favoritedAt: Long? = null,
+    val durationSec: Long = 0L,
+    val qualityLabel: String? = null,
+    val lyrics: BackupLyrics? = null,
 )
 
-/** One custom library as stored in a backup. */
+/** One custom library as stored in a backup, songs in playlist order. */
 data class BackupLibrary(
     val name: String,
     val songVideoIds: List<String>,
+)
+
+/**
+ * Restorable preferences. Every field is nullable: null means the
+ * backup does not carry it (older format, or hand-edited away) and
+ * import must leave the phone's current value alone.
+ */
+data class BackupSettings(
+    val bluetoothAutoplay: Boolean? = null,
+    val autoResume: Boolean? = null,
+    val hindiUrduOnly: Boolean? = null,
+    val autoStartShareDownloads: Boolean? = null,
+    val downloadQuality: String? = null,
+    val wifiOnlyDownloads: Boolean? = null,
+    val maxConcurrentDownloads: Int? = null,
+    val autoRetryDownloads: Boolean? = null,
+    val eqEnabled: Boolean? = null,
+    val eqPreset: String? = null,
+    val eqCustomBands: String? = null,
+    val bassBoost: Int? = null,
+    val musicSpeed: Float? = null,
 )
 
 /** A whole parsed backup document. */
@@ -42,6 +99,7 @@ data class BackupData(
     val exportedAt: Long,
     val songs: List<BackupSong>,
     val libraries: List<BackupLibrary>,
+    val settings: BackupSettings? = null,
 )
 
 /** What an import actually did, for showing the user a summary. */
@@ -57,20 +115,111 @@ data class ImportResult(
      * downloaded for them; the caller decides whether to offer that.
      */
     val missingSongs: List<BackupSong>,
+    /** Default-SONGS tracks that took the backup's NAAT/QAWWALI. */
+    val categoriesRestored: Int = 0,
+    /** Tracks whose on-phone category differed and was kept as-is. */
+    val categoryConflictsKept: Int = 0,
+    /** Tracks whose missing lyrics (or missing half) were filled in. */
+    val lyricsRestored: Int = 0,
+    /** Tracks whose differing on-phone lyrics were kept, not replaced. */
+    val lyricsKeptExisting: Int = 0,
+    /** Missing songs that carry lyrics, restored once downloaded + re-imported. */
+    val lyricsForMissingSongs: Int = 0,
+    /** Preference values actually changed by the restore. */
+    val settingsRestored: Int = 0,
+    /** Tracks whose missing duration/quality/favourited-at was filled in. */
+    val metadataRestored: Int = 0,
 )
 
+/** How a backup category merges into the category already on the phone. */
+enum class CategoryMerge { APPLY, KEEP_EXISTING, NO_CHANGE }
+
+/**
+ * Category merge policy (see file header): the backup may only lift a
+ * track out of the default SONGS bucket; it never moves a track the
+ * user has already categorised on this phone, and an absent category
+ * (v1 backup) changes nothing.
+ */
+fun categoryMerge(existingCategory: String, backupCategory: String?): CategoryMerge =
+    when {
+        backupCategory == null -> CategoryMerge.NO_CHANGE
+        backupCategory == existingCategory -> CategoryMerge.NO_CHANGE
+        existingCategory == ContentCategory.SONGS.name -> CategoryMerge.APPLY
+        else -> CategoryMerge.KEEP_EXISTING
+    }
+
+/** Outcome of merging backup lyrics into lyrics already on the phone. */
+data class LyricsMerge(
+    val syncedLrc: String?,
+    val plainLyrics: String?,
+    /** True when a missing half was filled from the backup. */
+    val changed: Boolean,
+    /** True when a differing on-phone half was kept over the backup's. */
+    val keptExistingConflict: Boolean,
+)
+
+/**
+ * Lyrics merge policy: fill only the missing half, never replace a
+ * half that is already there (it may be the user's own pasted text).
+ */
+fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
+    if (backup == null) {
+        return LyricsMerge(existing?.syncedLrc, existing?.plainLyrics, false, false)
+    }
+    if (existing == null) {
+        return LyricsMerge(backup.syncedLrc, backup.plainLyrics, true, false)
+    }
+    var changed = false
+    var conflict = false
+    val synced = when {
+        existing.syncedLrc != null -> {
+            if (backup.syncedLrc != null && backup.syncedLrc != existing.syncedLrc) {
+                conflict = true
+            }
+            existing.syncedLrc
+        }
+        backup.syncedLrc != null -> {
+            changed = true
+            backup.syncedLrc
+        }
+        else -> null
+    }
+    val plain = when {
+        existing.plainLyrics != null -> {
+            if (backup.plainLyrics != null && backup.plainLyrics != existing.plainLyrics) {
+                conflict = true
+            }
+            existing.plainLyrics
+        }
+        backup.plainLyrics != null -> {
+            changed = true
+            backup.plainLyrics
+        }
+        else -> null
+    }
+    return LyricsMerge(synced, plain, changed, conflict)
+}
+
 object BackupFormat {
-    /** Bump when the JSON shape changes incompatibly. */
-    const val VERSION = 1
+    /** Current format. v1 documents remain readable (see file header). */
+    const val VERSION = 2
 
     private const val KEY_VERSION = "version"
     private const val KEY_EXPORTED_AT = "exportedAt"
     private const val KEY_SONGS = "songs"
     private const val KEY_LIBRARIES = "libraries"
+    private const val KEY_SETTINGS = "settings"
     private const val KEY_VIDEO_ID = "videoId"
     private const val KEY_TITLE = "title"
     private const val KEY_UPLOADER = "uploader"
     private const val KEY_FAVOURITE = "favourite"
+    private const val KEY_CATEGORY = "category"
+    private const val KEY_FAVORITED_AT = "favoritedAt"
+    private const val KEY_DURATION_SEC = "durationSec"
+    private const val KEY_QUALITY_LABEL = "qualityLabel"
+    private const val KEY_LYRICS = "lyrics"
+    private const val KEY_SYNCED_LRC = "syncedLrc"
+    private const val KEY_PLAIN_LYRICS = "plainLyrics"
     private const val KEY_NAME = "name"
     private const val KEY_SONG_VIDEO_IDS = "songVideoIds"
 
@@ -78,13 +227,27 @@ object BackupFormat {
     fun toJson(data: BackupData): String {
         val songs = JSONArray()
         data.songs.forEach { song ->
-            songs.put(
-                JSONObject()
-                    .put(KEY_VIDEO_ID, song.videoId)
-                    .put(KEY_TITLE, song.title)
-                    .put(KEY_UPLOADER, song.uploader)
-                    .put(KEY_FAVOURITE, song.isFavourite),
-            )
+            val obj = JSONObject()
+                .put(KEY_VIDEO_ID, song.videoId)
+                .put(KEY_TITLE, song.title)
+                .put(KEY_UPLOADER, song.uploader)
+                .put(KEY_FAVOURITE, song.isFavourite)
+            // Optional fields are omitted, never written as null/default,
+            // so "absent" keeps its meaning on the importing phone.
+            song.category?.let { obj.put(KEY_CATEGORY, it) }
+            song.favoritedAt?.let { obj.put(KEY_FAVORITED_AT, it) }
+            if (song.durationSec > 0) obj.put(KEY_DURATION_SEC, song.durationSec)
+            song.qualityLabel?.takeIf { it.isNotBlank() }
+                ?.let { obj.put(KEY_QUALITY_LABEL, it) }
+            song.lyrics?.let { lyrics ->
+                val lyricsObj = JSONObject()
+                lyrics.syncedLrc?.takeIf { it.isNotBlank() }
+                    ?.let { lyricsObj.put(KEY_SYNCED_LRC, it) }
+                lyrics.plainLyrics?.takeIf { it.isNotBlank() }
+                    ?.let { lyricsObj.put(KEY_PLAIN_LYRICS, it) }
+                if (lyricsObj.length() > 0) obj.put(KEY_LYRICS, lyricsObj)
+            }
+            songs.put(obj)
         }
         val libraries = JSONArray()
         data.libraries.forEach { library ->
@@ -94,18 +257,39 @@ object BackupFormat {
                     .put(KEY_SONG_VIDEO_IDS, JSONArray(library.songVideoIds)),
             )
         }
-        return JSONObject()
+        val root = JSONObject()
             .put(KEY_VERSION, data.version)
             .put(KEY_EXPORTED_AT, data.exportedAt)
             .put(KEY_SONGS, songs)
             .put(KEY_LIBRARIES, libraries)
-            .toString(2)
+        data.settings?.let { root.put(KEY_SETTINGS, settingsToJson(it)) }
+        return root.toString(2)
+    }
+
+    private fun settingsToJson(settings: BackupSettings): JSONObject {
+        val obj = JSONObject()
+        settings.bluetoothAutoplay?.let { obj.put("bluetoothAutoplay", it) }
+        settings.autoResume?.let { obj.put("autoResume", it) }
+        settings.hindiUrduOnly?.let { obj.put("hindiUrduOnly", it) }
+        settings.autoStartShareDownloads?.let { obj.put("autoStartShareDownloads", it) }
+        settings.downloadQuality?.let { obj.put("downloadQuality", it) }
+        settings.wifiOnlyDownloads?.let { obj.put("wifiOnlyDownloads", it) }
+        settings.maxConcurrentDownloads?.let { obj.put("maxConcurrentDownloads", it) }
+        settings.autoRetryDownloads?.let { obj.put("autoRetryDownloads", it) }
+        settings.eqEnabled?.let { obj.put("eqEnabled", it) }
+        settings.eqPreset?.let { obj.put("eqPreset", it) }
+        settings.eqCustomBands?.let { obj.put("eqCustomBands", it) }
+        settings.bassBoost?.let { obj.put("bassBoost", it) }
+        settings.musicSpeed?.let { obj.put("musicSpeed", it.toDouble()) }
+        return obj
     }
 
     /**
-     * Parses a backup document. Lenient about missing optional fields and
-     * duplicate entries (first one wins), strict about the document being
-     * a backup this app understands.
+     * Parses a backup document (v1 or v2). Lenient about missing
+     * optional fields and duplicate entries (first one wins), strict
+     * about the document being a backup this app understands. Values
+     * are validated/clamped here so a hand-edited backup cannot push
+     * the app into an impossible state.
      *
      * @throws IllegalArgumentException if [json] is not a valid backup or
      * was written by a newer format version.
@@ -138,6 +322,19 @@ object BackupFormat {
                 title = obj.optString(KEY_TITLE).trim(),
                 uploader = obj.optString(KEY_UPLOADER).trim(),
                 isFavourite = obj.optBoolean(KEY_FAVOURITE, false),
+                // Unknown category names are ignored, not fatal: the
+                // rest of the backup is still worth restoring.
+                category = obj.optString(KEY_CATEGORY).trim()
+                    .takeIf { name ->
+                        ContentCategory.entries.any { it.name == name }
+                    },
+                favoritedAt = obj.optLong(KEY_FAVORITED_AT, 0L)
+                    .takeIf { it > 0L },
+                durationSec = obj.optLong(KEY_DURATION_SEC, 0L)
+                    .coerceAtLeast(0L),
+                qualityLabel = obj.optString(KEY_QUALITY_LABEL).trim()
+                    .takeIf { it.isNotEmpty() },
+                lyrics = parseLyrics(obj.optJSONObject(KEY_LYRICS)),
             )
         }
 
@@ -163,6 +360,50 @@ object BackupFormat {
             exportedAt = root.optLong(KEY_EXPORTED_AT, 0L),
             songs = songs,
             libraries = libraries,
+            settings = root.optJSONObject(KEY_SETTINGS)?.let { parseSettings(it) },
+        )
+    }
+
+    private fun parseLyrics(obj: JSONObject?): BackupLyrics? {
+        if (obj == null) return null
+        // Lyrics text is kept verbatim (only blank counts as absent):
+        // trimming would eat intentional leading blank lines in LRC.
+        val synced = obj.optString(KEY_SYNCED_LRC).takeIf { it.isNotBlank() }
+        val plain = obj.optString(KEY_PLAIN_LYRICS).takeIf { it.isNotBlank() }
+        return if (synced == null && plain == null) {
+            null
+        } else {
+            BackupLyrics(syncedLrc = synced, plainLyrics = plain)
+        }
+    }
+
+    private fun parseSettings(obj: JSONObject): BackupSettings {
+        fun bool(key: String): Boolean? = obj.opt(key) as? Boolean
+        fun int(key: String): Int? = (obj.opt(key) as? Number)?.toInt()
+        fun string(key: String): String? =
+            (obj.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        return BackupSettings(
+            bluetoothAutoplay = bool("bluetoothAutoplay"),
+            autoResume = bool("autoResume"),
+            hindiUrduOnly = bool("hindiUrduOnly"),
+            autoStartShareDownloads = bool("autoStartShareDownloads"),
+            downloadQuality = string("downloadQuality")?.takeIf {
+                it == SettingsStore.QUALITY_MP3_128 ||
+                    it == SettingsStore.QUALITY_MP3_320 ||
+                    it == SettingsStore.QUALITY_M4A_BEST
+            },
+            wifiOnlyDownloads = bool("wifiOnlyDownloads"),
+            maxConcurrentDownloads = int("maxConcurrentDownloads")
+                ?.coerceIn(1, 3),
+            autoRetryDownloads = bool("autoRetryDownloads"),
+            eqEnabled = bool("eqEnabled"),
+            eqPreset = string("eqPreset")?.take(64),
+            eqCustomBands = string("eqCustomBands")?.takeIf {
+                it.matches(Regex("-?\\d+(,-?\\d+){0,9}"))
+            },
+            bassBoost = int("bassBoost")?.coerceIn(0, 1000),
+            musicSpeed = (obj.opt("musicSpeed") as? Number)?.toFloat()
+                ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
         )
     }
 }
@@ -171,19 +412,39 @@ object BackupFormat {
  * Reads/writes backups against the real repositories. The UI only has to
  * hand [exportJson]'s result to a file/share sheet and feed a picked
  * file's text to [importJson], then show the [ImportResult].
+ * [lyricsRepository] / [settings] are optional so older call sites keep
+ * working; when absent, that part is simply not exported/restored.
  */
 class BackupManager(
     private val songRepository: SongRepository,
     private val libraryRepository: LibraryRepository,
+    private val lyricsRepository: LyricsRepository? = null,
+    private val settings: SettingsStore? = null,
 ) {
     /** Builds the backup JSON for everything currently in the database. */
     suspend fun exportJson(): String {
+        val lyricsBySongId = lyricsRepository?.all()
+            ?.associateBy { it.songId } ?: emptyMap()
         val songs = songRepository.getAllSongsOnce().map { song ->
+            val lyrics = lyricsBySongId[song.id]?.let { row ->
+                val synced = row.syncedLrc?.takeIf { it.isNotBlank() }
+                val plain = row.plainLyrics?.takeIf { it.isNotBlank() }
+                if (synced == null && plain == null) {
+                    null
+                } else {
+                    BackupLyrics(syncedLrc = synced, plainLyrics = plain)
+                }
+            }
             BackupSong(
                 videoId = song.videoId,
                 title = song.title,
                 uploader = song.uploader,
                 isFavourite = song.isFavourite,
+                category = ContentCategory.fromName(song.category).name,
+                favoritedAt = song.favoritedAt,
+                durationSec = song.durationSec,
+                qualityLabel = song.qualityLabel,
+                lyrics = lyrics,
             )
         }
         val libraries = libraryRepository.getLibrariesOnce().map { library ->
@@ -200,14 +461,33 @@ class BackupManager(
                 exportedAt = System.currentTimeMillis(),
                 songs = songs,
                 libraries = libraries,
+                settings = settings?.let { snapshotSettings(it) },
             ),
         )
     }
 
+    private fun snapshotSettings(store: SettingsStore): BackupSettings =
+        BackupSettings(
+            bluetoothAutoplay = store.bluetoothAutoplay,
+            autoResume = store.autoResume,
+            hindiUrduOnly = store.hindiUrduOnly,
+            autoStartShareDownloads = store.autoStartShareDownloads,
+            downloadQuality = store.downloadQuality,
+            wifiOnlyDownloads = store.wifiOnlyDownloads,
+            maxConcurrentDownloads = store.maxConcurrentDownloads,
+            autoRetryDownloads = store.autoRetryDownloads,
+            eqEnabled = store.eqEnabled,
+            eqPreset = store.eqPreset,
+            eqCustomBands = store.eqCustomBands,
+            bassBoost = store.bassBoost,
+            musicSpeed = store.musicSpeed,
+        )
+
     /**
      * Merges a backup into the current database (see file header).
      * Idempotent: importing the same backup twice changes nothing the
-     * second time, apart from re-reporting still-missing songs.
+     * second time, apart from re-reporting still-missing songs and
+     * conflicts it kept.
      */
     suspend fun importJson(json: String): ImportResult {
         val backup = BackupFormat.parse(json)
@@ -216,28 +496,107 @@ class BackupManager(
         val presentByVideoId = mutableMapOf<String, Song>()
         val missingByVideoId = linkedMapOf<String, BackupSong>()
         var favouritesRestored = 0
+        var categoriesRestored = 0
+        var categoryConflictsKept = 0
+        var lyricsRestored = 0
+        var lyricsKeptExisting = 0
+        var lyricsForMissingSongs = 0
+        var metadataRestored = 0
         backup.songs.forEach { backupSong ->
             val existing = songRepository.getSongByVideoId(backupSong.videoId)
             if (existing == null) {
                 missingByVideoId[backupSong.videoId] = backupSong
-            } else {
-                presentByVideoId[backupSong.videoId] = existing
-                if (backupSong.isFavourite && !existing.isFavourite) {
-                    songRepository.setFavourite(existing.id, true)
-                    favouritesRestored++
+                if (backupSong.lyrics != null) lyricsForMissingSongs++
+                return@forEach
+            }
+            presentByVideoId[backupSong.videoId] = existing
+
+            if (backupSong.isFavourite && !existing.isFavourite) {
+                songRepository.setFavourite(
+                    existing.id, true,
+                    backupSong.favoritedAt ?: System.currentTimeMillis(),
+                )
+                favouritesRestored++
+            } else if (
+                existing.isFavourite && existing.favoritedAt == null &&
+                backupSong.favoritedAt != null
+            ) {
+                songRepository.setFavourite(existing.id, true, backupSong.favoritedAt)
+                metadataRestored++
+            }
+
+            when (categoryMerge(existing.category, backupSong.category)) {
+                CategoryMerge.APPLY -> {
+                    songRepository.setCategory(existing.id, backupSong.category!!)
+                    categoriesRestored++
+                }
+                CategoryMerge.KEEP_EXISTING -> categoryConflictsKept++
+                CategoryMerge.NO_CHANGE -> Unit
+            }
+
+            // Fill-only metadata: an on-phone value is never replaced.
+            if (existing.durationSec <= 0L && backupSong.durationSec > 0L) {
+                songRepository.setDurationSec(existing.id, backupSong.durationSec)
+                metadataRestored++
+            }
+            if (existing.qualityLabel.isNullOrBlank() &&
+                !backupSong.qualityLabel.isNullOrBlank()
+            ) {
+                songRepository.setQualityLabel(existing.id, backupSong.qualityLabel)
+                metadataRestored++
+            }
+
+            if (backupSong.lyrics != null) {
+                val repo = lyricsRepository
+                if (repo == null) {
+                    lyricsKeptExisting++
+                } else {
+                    val row = repo.cached(existing.id)
+                    val existingLyrics = row?.let {
+                        val synced = it.syncedLrc?.takeIf { s -> s.isNotBlank() }
+                        val plain = it.plainLyrics?.takeIf { s -> s.isNotBlank() }
+                        if (synced == null && plain == null) {
+                            null
+                        } else {
+                            BackupLyrics(synced, plain)
+                        }
+                    }
+                    val merged = mergeLyrics(existingLyrics, backupSong.lyrics)
+                    if (merged.changed) {
+                        repo.save(
+                            TrackLyrics(
+                                songId = existing.id,
+                                syncedLrc = merged.syncedLrc,
+                                plainLyrics = merged.plainLyrics,
+                                fetchedAt = row?.fetchedAt
+                                    ?: System.currentTimeMillis(),
+                            ),
+                        )
+                        lyricsRestored++
+                    }
+                    if (merged.keptExistingConflict) lyricsKeptExisting++
                 }
             }
         }
 
-        // Re-link libraries, matching existing ones by name.
+        // Re-link libraries, matching existing ones by name. New links
+        // are appended after existing tracks, in backup order, so a
+        // restored playlist keeps its order without disturbing tracks
+        // already in an on-phone playlist of the same name.
         val existingLibraries = libraryRepository.getLibrariesOnce()
             .associateBy { it.name.trim().lowercase() }
         var librariesCreated = 0
         var songsLinked = 0
         backup.libraries.forEach { backupLibrary ->
-            val libraryId = existingLibraries[backupLibrary.name.lowercase()]?.id
+            val existingLibrary = existingLibraries[backupLibrary.name.lowercase()]
+            val libraryId = existingLibrary?.id
                 ?: libraryRepository.createLibrary(backupLibrary.name)
                     .also { librariesCreated++ }
+            var nextSortOrder = if (existingLibrary == null) {
+                0L
+            } else {
+                (libraryRepository.maxSortOrder(libraryId) ?: -1L) + 1L
+            }
             backupLibrary.songVideoIds.forEach { videoId ->
                 val song = presentByVideoId[videoId]
                     ?: songRepository.getSongByVideoId(videoId)
@@ -254,17 +613,72 @@ class BackupManager(
                 ) {
                     // INSERT OR IGNORE underneath, but only count new links
                     // so re-importing the same backup reports zero changes.
-                    libraryRepository.addSongToLibrary(libraryId, song.id)
+                    libraryRepository.addSongToLibrary(
+                        libraryId, song.id, nextSortOrder,
+                    )
                     songsLinked++
                 }
+                nextSortOrder++
             }
         }
+
+        val settingsRestored = backup.settings?.let { applySettings(it) } ?: 0
 
         return ImportResult(
             favouritesRestored = favouritesRestored,
             librariesCreated = librariesCreated,
             songsLinkedToLibraries = songsLinked,
             missingSongs = missingByVideoId.values.toList(),
+            categoriesRestored = categoriesRestored,
+            categoryConflictsKept = categoryConflictsKept,
+            lyricsRestored = lyricsRestored,
+            lyricsKeptExisting = lyricsKeptExisting,
+            lyricsForMissingSongs = lyricsForMissingSongs,
+            settingsRestored = settingsRestored,
+            metadataRestored = metadataRestored,
         )
+    }
+
+    /**
+     * Applies backup preferences, counting only values that actually
+     * change so the summary can say exactly what the restore did and a
+     * re-import reports zero. Absent (null) fields are left alone.
+     */
+    private fun applySettings(backup: BackupSettings): Int {
+        val store = settings ?: return 0
+        var changed = 0
+        fun <T> apply(value: T?, current: T, set: (T) -> Unit) {
+            if (value != null && value != current) {
+                set(value)
+                changed++
+            }
+        }
+        apply(backup.bluetoothAutoplay, store.bluetoothAutoplay) {
+            store.bluetoothAutoplay = it
+        }
+        apply(backup.autoResume, store.autoResume) { store.autoResume = it }
+        apply(backup.hindiUrduOnly, store.hindiUrduOnly) { store.hindiUrduOnly = it }
+        apply(backup.autoStartShareDownloads, store.autoStartShareDownloads) {
+            store.autoStartShareDownloads = it
+        }
+        // downloadQuality's setter also keeps audioFormat in step.
+        apply(backup.downloadQuality, store.downloadQuality) {
+            store.downloadQuality = it
+        }
+        apply(backup.wifiOnlyDownloads, store.wifiOnlyDownloads) {
+            store.wifiOnlyDownloads = it
+        }
+        apply(backup.maxConcurrentDownloads, store.maxConcurrentDownloads) {
+            store.maxConcurrentDownloads = it
+        }
+        apply(backup.autoRetryDownloads, store.autoRetryDownloads) {
+            store.autoRetryDownloads = it
+        }
+        apply(backup.eqEnabled, store.eqEnabled) { store.eqEnabled = it }
+        apply(backup.eqPreset, store.eqPreset) { store.eqPreset = it }
+        apply(backup.eqCustomBands, store.eqCustomBands) { store.eqCustomBands = it }
+        apply(backup.bassBoost, store.bassBoost) { store.bassBoost = it }
+        apply(backup.musicSpeed, store.musicSpeed) { store.musicSpeed = it }
+        return changed
     }
 }
