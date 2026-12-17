@@ -131,6 +131,28 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_APP_UPDATE_CHECK, 0L)
         set(value) = prefs.edit().putLong(KEY_APP_UPDATE_CHECK, value).apply()
 
+    /**
+     * In-flight app-update download (DownloadManager id + which release
+     * it is), so a download started before the app was killed can be
+     * resumed/tracked on the next launch instead of starting over.
+     * Id -1 = no update download in flight.
+     */
+    var updateDownloadId: Long
+        get() = prefs.getLong(KEY_UPDATE_DOWNLOAD_ID, -1L)
+        set(value) = prefs.edit().putLong(KEY_UPDATE_DOWNLOAD_ID, value).apply()
+
+    var updateDownloadVersionCode: Long
+        get() = prefs.getLong(KEY_UPDATE_DOWNLOAD_CODE, -1L)
+        set(value) = prefs.edit().putLong(KEY_UPDATE_DOWNLOAD_CODE, value).apply()
+
+    var updateDownloadVersionName: String
+        get() = prefs.getString(KEY_UPDATE_DOWNLOAD_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPDATE_DOWNLOAD_NAME, value).apply()
+
+    var updateDownloadUrl: String
+        get() = prefs.getString(KEY_UPDATE_DOWNLOAD_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPDATE_DOWNLOAD_URL, value).apply()
+
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
@@ -156,6 +178,10 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
         const val KEY_APP_UPDATE_CHECK = "last_app_update_check"
+        const val KEY_UPDATE_DOWNLOAD_ID = "update_download_id"
+        const val KEY_UPDATE_DOWNLOAD_CODE = "update_download_version_code"
+        const val KEY_UPDATE_DOWNLOAD_NAME = "update_download_version_name"
+        const val KEY_UPDATE_DOWNLOAD_URL = "update_download_url"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }
