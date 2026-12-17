@@ -289,7 +289,7 @@ fun FacebookScreen(
             )
             if (videos.isNotEmpty()) {
                 Text(
-                    text = stringResource(R.string.fb_count_total, videos.size, formatFileSize(videos.sumOf {{ it.sizeBytes }})),
+                    text = stringResource(R.string.fb_count_total, videos.size, formatFileSize(videos.sumOf { it.sizeBytes })),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

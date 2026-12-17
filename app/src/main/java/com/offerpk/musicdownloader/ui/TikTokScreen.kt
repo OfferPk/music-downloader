@@ -289,7 +289,7 @@ fun TikTokScreen(
             )
             if (songs.isNotEmpty()) {
                 Text(
-                    text = stringResource(R.string.tt_count_total, songs.size, formatFileSize(songs.sumOf {{ it.sizeBytes }})),
+                    text = stringResource(R.string.tt_count_total, songs.size, formatFileSize(songs.sumOf { it.sizeBytes })),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
