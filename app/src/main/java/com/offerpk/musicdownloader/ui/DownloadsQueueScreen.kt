@@ -19,6 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.unit.dp
@@ -54,7 +56,11 @@ fun DownloadsQueueScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(stringResource(R.string.downloads_title), style = MaterialTheme.typography.headlineSmall)
+            Text(
+                stringResource(R.string.downloads_title),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { heading() },
+            )
         }
         if (snapshots.isEmpty()) {
             item { Text(stringResource(R.string.downloads_empty)) }

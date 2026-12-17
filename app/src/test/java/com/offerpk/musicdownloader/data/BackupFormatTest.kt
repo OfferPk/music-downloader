@@ -63,6 +63,8 @@ class BackupFormatTest {
                 eqCustomBands = "1,2,3,4,5",
                 bassBoost = 500,
                 musicSpeed = 1.25f,
+                naatSpeed = 0.75f,
+                qawwaliSpeed = 1.5f,
             ),
         )
         val parsed = BackupFormat.parse(BackupFormat.toJson(data))
@@ -189,5 +191,92 @@ class BackupFormatTest {
         assertFalse(kept.changed)
         assertTrue(kept.keptExistingConflict)
         assertEquals("mine", kept.plainLyrics)
+    }
+
+    @Test fun customLyricsAndOffsetSurviveBackupRoundTrip() {
+        val data = BackupData(
+            version = BackupFormat.VERSION,
+            exportedAt = 789L,
+            songs = listOf(
+                BackupSong(
+                    videoId = "abc", title = "T", uploader = "U",
+                    isFavourite = false,
+                    lyrics = BackupLyrics(
+                        syncedLrc = "[00:01.00]my line",
+                        plainLyrics = null,
+                        isCustom = true,
+                        offsetMs = 1_500L,
+                    ),
+                ),
+            ),
+            libraries = emptyList(),
+        )
+        val parsed = BackupFormat.parse(BackupFormat.toJson(data))
+        assertEquals(data.songs, parsed.songs)
+        assertTrue(parsed.songs[0].lyrics!!.isCustom)
+        assertEquals(1_500L, parsed.songs[0].lyrics!!.offsetMs)
+    }
+
+    @Test fun oldBackupLyricsDefaultToFetchedNoOffset() {
+        val json = """
+            {"version": 2, "songs": [
+              {"videoId": "x", "title": "T", "uploader": "U",
+               "favourite": false,
+               "lyrics": {"plainLyrics": "old backup words"}}
+            ], "libraries": []}
+        """.trimIndent()
+        val lyrics = BackupFormat.parse(json).songs[0].lyrics!!
+        assertFalse(lyrics.isCustom)
+        assertEquals(0L, lyrics.offsetMs)
+    }
+
+    @Test fun backupOffsetClampedOnParse() {
+        val json = """
+            {"version": 2, "songs": [
+              {"videoId": "x", "title": "T", "uploader": "U",
+               "favourite": false,
+               "lyrics": {"plainLyrics": "some words here",
+                          "isCustom": true, "offsetMs": 999999}}
+            ], "libraries": []}
+        """.trimIndent()
+        val lyrics = BackupFormat.parse(json).songs[0].lyrics!!
+        assertTrue(lyrics.isCustom)
+        assertEquals(LyricsOffset.MAX_MS, lyrics.offsetMs)
+    }
+
+    @Test fun customLyricsPreservedAcrossMerge() {
+        val custom = BackupLyrics(
+            syncedLrc = "[00:01.00]mine", plainLyrics = "mine",
+            isCustom = true, offsetMs = 1_000L,
+        )
+        val fetched = BackupLyrics(
+            syncedLrc = "[00:02.00]theirs", plainLyrics = "theirs",
+        )
+        // Fetched backup lyrics never replace custom lyrics on phone.
+        val keptCustom = mergeLyrics(custom, fetched)
+        assertFalse(keptCustom.changed)
+        assertTrue(keptCustom.keptExistingConflict)
+        assertEquals("mine", keptCustom.plainLyrics)
+        assertTrue(keptCustom.isCustom)
+        assertEquals(1_000L, keptCustom.offsetMs)
+
+        // Custom backup lyrics replace merely-fetched lyrics on phone,
+        // carrying their timing offset with them.
+        val restored = mergeLyrics(fetched, custom)
+        assertTrue(restored.changed)
+        assertEquals("mine", restored.plainLyrics)
+        assertTrue(restored.isCustom)
+        assertEquals(1_000L, restored.offsetMs)
+
+        // Offset fills in when the phone has none set (idempotent after).
+        val offsetOnly = mergeLyrics(
+            fetched, fetched.copy(offsetMs = -500L),
+        )
+        assertTrue(offsetOnly.changed)
+        assertEquals(-500L, offsetOnly.offsetMs)
+        val again = mergeLyrics(
+            fetched.copy(offsetMs = -500L), fetched.copy(offsetMs = -500L),
+        )
+        assertFalse(again.changed)
     }
 }

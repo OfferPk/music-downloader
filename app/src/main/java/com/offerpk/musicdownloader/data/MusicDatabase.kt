@@ -129,9 +129,23 @@ val MIGRATION_7_8: Migration = object : Migration(7, 8) {
     }
 }
 
+/** v9: lyrics custom flag + per-track timing offset (additive only). */
+val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `track_lyrics` ADD COLUMN `isCustom` " +
+                "INTEGER NOT NULL DEFAULT 0",
+        )
+        db.execSQL(
+            "ALTER TABLE `track_lyrics` ADD COLUMN `offsetMs` " +
+                "INTEGER NOT NULL DEFAULT 0",
+        )
+    }
+}
+
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class, TrackLyrics::class],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -149,7 +163,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.
