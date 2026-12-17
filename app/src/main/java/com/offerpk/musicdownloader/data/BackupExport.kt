@@ -19,10 +19,14 @@ import org.json.JSONObject
  * jobs, last-played position, permission-asked flags and update-check
  * timestamps are meaningless or harmful on another phone.
  *
- * What is NOT exported: audio files, thumbnails and absolute file paths —
- * paths are meaningless on another phone, and the files themselves are
- * re-downloadable by videoId. A backup is therefore small enough to share
- * as a plain .json file.
+ * What is NOT exported: audio files, thumbnails, custom-cover image
+ * bytes and absolute file paths — paths are meaningless on another
+ * phone, and the files themselves are re-downloadable by videoId.
+ * Custom artwork contributes only its managed file name as metadata
+ * (v2.63): on the same phone, if that copy still exists, import can
+ * relink a fresh copy; on another phone the original thumbnail is
+ * used until the user picks a cover again. A backup therefore stays
+ * small enough to share as a plain .json file.
  *
  * Backward compatibility: format v1 documents (songs + libraries only)
  * still parse; every field v1 did not have stays null/absent, and an
@@ -76,6 +80,8 @@ data class BackupSong(
     /** Listening stats (v2.58); 0 / null when the backup predates them. */
     val playCount: Int = 0,
     val lastPlayedAt: Long? = null,
+    /** Managed custom-cover file name only, never bytes or a path. */
+    val customArtworkFileName: String? = null,
 )
 
 /**
@@ -101,6 +107,8 @@ fun mergePlayStats(
 data class BackupLibrary(
     val name: String,
     val songVideoIds: List<String>,
+    /** Managed custom-cover file name only, never bytes or a path. */
+    val customArtworkFileName: String? = null,
 )
 
 /**
@@ -311,6 +319,7 @@ object BackupFormat {
     private const val KEY_LYRICS_OFFSET_MS = "offsetMs"
     private const val KEY_NAME = "name"
     private const val KEY_SONG_VIDEO_IDS = "songVideoIds"
+    private const val KEY_CUSTOM_ARTWORK_FILE = "customArtworkFileName"
 
     /** Serializes [data] to pretty-printed JSON, safe to save/share. */
     fun toJson(data: BackupData): String {
@@ -331,6 +340,9 @@ object BackupFormat {
                 ?.let { obj.put(KEY_LAST_PLAYED_AT, it) }
             song.qualityLabel?.takeIf { it.isNotBlank() }
                 ?.let { obj.put(KEY_QUALITY_LABEL, it) }
+            CustomArtwork.sanitizedBackupFileName(
+                song.customArtworkFileName, CustomArtwork.Owner.SONG,
+            )?.let { obj.put(KEY_CUSTOM_ARTWORK_FILE, it) }
             song.lyrics?.let { lyrics ->
                 val lyricsObj = JSONObject()
                 lyrics.syncedLrc?.takeIf { it.isNotBlank() }
@@ -351,11 +363,13 @@ object BackupFormat {
         }
         val libraries = JSONArray()
         data.libraries.forEach { library ->
-            libraries.put(
-                JSONObject()
-                    .put(KEY_NAME, library.name)
-                    .put(KEY_SONG_VIDEO_IDS, JSONArray(library.songVideoIds)),
-            )
+            val obj = JSONObject()
+                .put(KEY_NAME, library.name)
+                .put(KEY_SONG_VIDEO_IDS, JSONArray(library.songVideoIds))
+            CustomArtwork.sanitizedBackupFileName(
+                library.customArtworkFileName, CustomArtwork.Owner.PLAYLIST,
+            )?.let { obj.put(KEY_CUSTOM_ARTWORK_FILE, it) }
+            libraries.put(obj)
         }
         val root = JSONObject()
             .put(KEY_VERSION, data.version)
@@ -440,6 +454,10 @@ object BackupFormat {
                 playCount = obj.optInt(KEY_PLAY_COUNT, 0).coerceAtLeast(0),
                 lastPlayedAt = obj.optLong(KEY_LAST_PLAYED_AT, 0L)
                     .takeIf { it > 0L },
+                customArtworkFileName = CustomArtwork.sanitizedBackupFileName(
+                    obj.optString(KEY_CUSTOM_ARTWORK_FILE),
+                    CustomArtwork.Owner.SONG,
+                ),
             )
         }
 
@@ -457,7 +475,14 @@ object BackupFormat {
                 val videoId = idsArray.optString(j).trim()
                 if (videoId.isNotEmpty() && seenIds.add(videoId)) ids += videoId
             }
-            libraries += BackupLibrary(name = name, songVideoIds = ids)
+            libraries += BackupLibrary(
+                name = name,
+                songVideoIds = ids,
+                customArtworkFileName = CustomArtwork.sanitizedBackupFileName(
+                    obj.optString(KEY_CUSTOM_ARTWORK_FILE),
+                    CustomArtwork.Owner.PLAYLIST,
+                ),
+            )
         }
 
         return BackupData(
@@ -537,6 +562,8 @@ class BackupManager(
     private val libraryRepository: LibraryRepository,
     private val lyricsRepository: LyricsRepository? = null,
     private val settings: SettingsStore? = null,
+    /** App-private custom_artwork folder, for same-phone relink only. */
+    private val artworkDir: java.io.File? = null,
 ) {
     /** Builds the backup JSON for everything currently in the database. */
     suspend fun exportJson(): String {
@@ -569,6 +596,9 @@ class BackupManager(
                 lyrics = lyrics,
                 playCount = song.playCount,
                 lastPlayedAt = song.lastPlayedAt,
+                customArtworkFileName = CustomArtwork.backupFileName(
+                    song.customArtworkPath, CustomArtwork.Owner.SONG,
+                ),
             )
         }
         val libraries = libraryRepository.getLibrariesOnce().map { library ->
@@ -577,6 +607,9 @@ class BackupManager(
                 songVideoIds = libraryRepository
                     .getLibrarySongsOnce(library.id)
                     .map { it.videoId },
+                customArtworkFileName = CustomArtwork.backupFileName(
+                    library.customArtworkPath, CustomArtwork.Owner.PLAYLIST,
+                ),
             )
         }
         return BackupFormat.toJson(
@@ -672,6 +705,23 @@ class BackupManager(
                 metadataRestored++
             }
 
+            // Custom cover metadata: relink only when this phone
+            // has no custom cover and the managed copy still exists
+            // here. Never overwrite a cover chosen on this phone,
+            // and image bytes never travel in the backup.
+            if (existing.customArtworkPath.isNullOrBlank() &&
+                backupSong.customArtworkFileName != null
+            ) {
+                val relinked = CustomArtworkStore.copyManagedForBackup(
+                    artworkDir, backupSong.customArtworkFileName,
+                    CustomArtwork.Owner.SONG, existing.id,
+                )
+                if (relinked != null) {
+                    songRepository.setCustomArtworkPath(existing.id, relinked)
+                    metadataRestored++
+                }
+            }
+
             // Listening stats merge upward only (see mergePlayStats).
             val (mergedCount, mergedLast) = mergePlayStats(
                 existing.playCount,
@@ -738,6 +788,18 @@ class BackupManager(
             val libraryId = existingLibrary?.id
                 ?: libraryRepository.createLibrary(backupLibrary.name)
                     .also { librariesCreated++ }
+            if (existingLibrary?.customArtworkPath.isNullOrBlank() &&
+                backupLibrary.customArtworkFileName != null
+            ) {
+                val relinked = CustomArtworkStore.copyManagedForBackup(
+                    artworkDir, backupLibrary.customArtworkFileName,
+                    CustomArtwork.Owner.PLAYLIST, libraryId,
+                )
+                if (relinked != null) {
+                    libraryRepository.setCustomArtworkPath(libraryId, relinked)
+                    metadataRestored++
+                }
+            }
             var nextSortOrder = if (existingLibrary == null) {
                 0L
             } else {

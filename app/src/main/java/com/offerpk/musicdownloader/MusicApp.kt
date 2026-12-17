@@ -105,7 +105,7 @@ class MusicApp : Application(), ImageLoaderFactory {
             }
             runCatching {
                 val referenced = repository.getAllSongsOnce()
-                    .mapNotNull { it.thumbnailPath }
+                    .flatMap { listOfNotNull(it.thumbnailPath, it.customArtworkPath) }
                     .toSet()
                 ThumbnailCache.cleanOrphans(
                     listOf(downloadEngine.musicDir),

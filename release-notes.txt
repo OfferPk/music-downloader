@@ -1,4 +1,4 @@
-# version: 2.61
+# version: 2.63
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Podcast episode manager: add episodes, download them one at a time in their own queue (Download-only-on-Wi-Fi respected), resume each where you left off, and mark played/unplayed.
-- Episodes stay separate from Songs/Naat/Qawwali, storage is shown per show, and deleting a downloaded episode always asks first — library songs are never touched.
+- Custom cover manager: pick an image for any song or playlist, preview the square crop, save it, or remove it to bring the original thumbnail or playlist collage back.
+- Covers are small square copies inside the app — audio files and original thumbnails are never changed, and Android Auto shows the same cover. Backups carry only the cover file name, never image bytes.

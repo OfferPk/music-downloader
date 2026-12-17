@@ -704,4 +704,18 @@
     <string name="eq_guard_note">Automatic preset har output ke liye mehfooz had rakhta hai — phone speaker par kam bass boost, wired aur car par zyada — taake zor daar gaane phatne ke bajaye saaf sunain.</string>
     <string name="eq_use_manual">Manual EQ use karein</string>
     <string name="eq_manual_title">Manual EQ</string>
+    <string name="artwork_menu">Custom cover…</string>
+    <string name="artwork_title">%1$s ka cover</string>
+    <string name="artwork_note">Image choose karo, woh app ke andar square cover copy ban kar save ho jayegi. Aapki audio file aur original thumbnail kabhi change nahi hotay. Custom cover remove karne se original wapas aa jayega.</string>
+    <string name="artwork_choose">Image choose karo</string>
+    <string name="artwork_remove">Custom hatao</string>
+    <string name="artwork_save">Cover save karo</string>
+    <string name="artwork_preview_note">Preview: yehi darmiyan wala square save hoga.</string>
+    <string name="artwork_custom_active">Aapka custom cover laga hua hai.</string>
+    <string name="artwork_original_active">Original cover laga hua hai. Badalne ke liye image choose karo.</string>
+    <string name="artwork_none">Abhi koi cover nahi</string>
+    <string name="artwork_failed">Yeh image cover ke tor par save nahi ho saki. Chhoti JPG ya PNG image try karo. Kuch bhi change nahi hua.</string>
+    <string name="artwork_preview_desc">%1$s ke square cover ka preview</string>
+    <string name="artwork_current_desc">%1$s ka maujooda cover</string>
+    <string name="artwork_playlist_button">Playlist %1$s ka custom cover</string>
 </resources>

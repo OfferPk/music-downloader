@@ -64,8 +64,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.search.SearchResult
 import java.io.File
 
@@ -96,6 +99,8 @@ fun SongRow(
     onAddToQueue: ((Song) -> Unit)? = null,
     onShareFile: ((Song) -> Unit)? = null,
     onTrim: ((Song) -> Unit)? = null,
+    /** When set, the menu offers the custom cover manager. */
+    onCustomArtwork: ((Song) -> Unit)? = null,
     onMoveCategory: ((Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit)? = null,
     /** Multi-select: long-press handler; null disables long-press. */
     onLongPress: (() -> Unit)? = null,
@@ -157,7 +162,7 @@ fun SongRow(
             )
         }
         SongArtwork(
-            thumbnailPath = song.thumbnailPath,
+            thumbnailPath = song.effectiveArtworkPath(),
             modifier = Modifier.size(56.dp),
         )
         Column(
@@ -213,7 +218,7 @@ fun SongRow(
                 )
             }
         }
-        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null)) {
+        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null)) {
             Box {
                 IconButton(onClick = { showMenu = true }) {
                     Icon(
@@ -260,6 +265,10 @@ fun SongRow(
                             else shareSongFile(context, song)
                         },
                     )
+                    if (onCustomArtwork != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.artwork_menu)) },
+                        onClick = { showMenu = false; onCustomArtwork(song) },
+                    )
                     if (onTrim != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_trim_ringtone)) },
                         onClick = { showMenu = false; onTrim(song) },
@@ -298,15 +307,33 @@ fun SongArtwork(
     thumbnailPath: String?,
     modifier: Modifier = Modifier,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val artworkFile = remember(thumbnailPath) {
+        thumbnailPath?.let { File(it) }?.takeIf { it.isFile }
+    }
     Box(
         modifier = modifier
             .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        if (thumbnailPath != null) {
+        if (artworkFile != null) {
+            // Path + mtime + size cache key: a replaced custom
+            // cover can never be served from a stale cache entry.
+            val cacheKey = remember(artworkFile) {
+                CustomArtwork.cacheKey(
+                    artworkFile.absolutePath,
+                    artworkFile.lastModified(),
+                    artworkFile.length(),
+                )
+            }
             AsyncImage(
-                model = File(thumbnailPath),
+                model = ImageRequest.Builder(context)
+                    .data(artworkFile)
+                    .memoryCacheKey(cacheKey)
+                    .diskCacheKey(cacheKey)
+                    .crossfade(false)
+                    .build(),
                 contentDescription = stringResource(R.string.content_thumbnail),
                 modifier = Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop,
@@ -358,7 +385,7 @@ fun MiniPlayer(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SongArtwork(thumbnailPath = song.thumbnailPath, modifier = Modifier.size(48.dp))
+            SongArtwork(thumbnailPath = song.effectiveArtworkPath(), modifier = Modifier.size(48.dp))
             Column(
                 modifier = Modifier
                     .weight(1f)

@@ -61,6 +61,12 @@ always holds the newest build.
   on shuffle or car Next. Naat/Qawwali sections get One by One /
   Repeat controls with exact N-times repeat (3x/5x/10x/∞) and a
   live counter badge.
+- **Custom covers (v2.63)** — any song or playlist can get its own
+  cover image from the track menu / playlist header: pick an image,
+  preview the square crop, save, or remove it to return to the
+  original thumbnail or member collage. The cover is a small square
+  copy inside the app; audio and original thumbnails never change,
+  and Android Auto shows the same artwork.
 
 ## What's new in v2.19
 
