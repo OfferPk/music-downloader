@@ -83,6 +83,7 @@ class AutoBackupWorker(
             LibraryRepository(database.libraryDao()),
             LyricsRepository(database.lyricsDao()),
             settings,
+            CustomArtworkStore.directory(context),
         ).exportJson()
         val now = System.currentTimeMillis()
         val file = tree.createFile(

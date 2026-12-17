@@ -105,6 +105,9 @@ fun LibraryScreen(
     onBulkMoveCategory: (List<Song>, ContentCategory) -> Unit = { _, _ -> },
     onAddSongsToLibrary: (Long, List<Song>) -> Unit = { _, _ -> },
     onCreateLibraryWithSongs: (String, List<Song>) -> Unit = { _, _ -> },
+    /** Custom cover manager apply (null uri = remove custom cover). */
+    onApplySongArtwork: suspend (Song, android.net.Uri?) -> Boolean =
+        { _, _ -> false },
     bulkMessage: String? = null,
     bulkRunning: Boolean = false,
     /** Section a launcher shortcut asked for; consumed once below. */
@@ -116,6 +119,7 @@ fun LibraryScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
+    var songForArtwork by remember { mutableStateOf<Song?>(null) }
     var section by rememberSaveable {
         mutableStateOf(com.offerpk.musicdownloader.data.ContentCategory.SONGS)
     }
@@ -656,6 +660,7 @@ fun LibraryScreen(
                                 onAddToQueue = onAddToQueue,
                                 onTrim = onTrim,
                                 onMoveCategory = onMoveCategory,
+                                onCustomArtwork = { songForArtwork = it },
                                 onLongPress = {
                                     selectionMode = true
                                     selectedIds =
@@ -708,6 +713,7 @@ fun LibraryScreen(
                     onAddToQueue = onAddToQueue,
                     onTrim = onTrim,
                     onMoveCategory = onMoveCategory,
+                    onCustomArtwork = { songForArtwork = it },
                 )
             }
             LibraryFilter.LIBRARIES -> {
@@ -741,6 +747,22 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    songForArtwork?.let { song ->
+        // Re-read from the live list so the dialog always shows
+        // the current cover state after an apply.
+        val liveSong = songs.firstOrNull { it.id == song.id } ?: song
+        CustomArtworkDialog(
+            title = liveSong.title,
+            currentArtworkPath =
+                com.offerpk.musicdownloader.data.CustomArtwork.select(
+                    liveSong.customArtworkPath, liveSong.thumbnailPath,
+                ) { java.io.File(it).isFile },
+            hasCustomArtwork = !liveSong.customArtworkPath.isNullOrBlank(),
+            onApply = { uri -> onApplySongArtwork(liveSong, uri) },
+            onDismiss = { songForArtwork = null },
+        )
     }
 
     if (showAutoSortPreview) {
@@ -1058,7 +1080,11 @@ private fun LibraryCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlaylistCoverCollage(
-                coverPaths = PlaylistPolish.coverPathsFromConcat(item.coverPaths),
+                coverPaths =
+                    com.offerpk.musicdownloader.data.CustomArtwork.selectPlaylist(
+                        item.library.customArtworkPath,
+                        PlaylistPolish.coverPathsFromConcat(item.coverPaths),
+                    ) { java.io.File(it).isFile },
                 modifier = Modifier.size(56.dp),
             )
             Column(
@@ -1231,6 +1257,7 @@ private fun SmartCollectionsSection(
     onAddToQueue: (Song) -> Unit,
     onTrim: (Song) -> Unit,
     onMoveCategory: (Song, ContentCategory) -> Unit,
+    onCustomArtwork: (Song) -> Unit = {},
 ) {
     val stats = remember(songs, section) {
         SmartCollections.stats(songs, section)
@@ -1348,6 +1375,7 @@ private fun SmartCollectionsSection(
                     onAddToQueue = onAddToQueue,
                     onTrim = onTrim,
                     onMoveCategory = onMoveCategory,
+                    onCustomArtwork = onCustomArtwork,
                 )
             }
         }

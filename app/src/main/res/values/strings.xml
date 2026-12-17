@@ -708,4 +708,18 @@
     <string name="eq_guard_note">Automatic presets keep a safe limit per output — less bass boost on the phone speaker, more on wired and car — so loud tracks stay clear instead of distorting.</string>
     <string name="eq_use_manual">Use manual EQ</string>
     <string name="eq_manual_title">Manual EQ</string>
+    <string name="artwork_menu">Custom cover…</string>
+    <string name="artwork_title">Cover for %1$s</string>
+    <string name="artwork_note">Choose an image and it will be saved as a square cover copy inside the app. Your audio file and original thumbnail are never changed. Removing the custom cover brings the original back.</string>
+    <string name="artwork_choose">Choose image</string>
+    <string name="artwork_remove">Remove custom</string>
+    <string name="artwork_save">Save cover</string>
+    <string name="artwork_preview_note">Preview: this center square is exactly what will be saved.</string>
+    <string name="artwork_custom_active">Your custom cover is active.</string>
+    <string name="artwork_original_active">The original cover is active. Choose an image to replace it.</string>
+    <string name="artwork_none">No cover yet</string>
+    <string name="artwork_failed">That image could not be saved as a cover. Try a smaller JPG or PNG image. Nothing was changed.</string>
+    <string name="artwork_preview_desc">Square cover preview for %1$s</string>
+    <string name="artwork_current_desc">Current cover for %1$s</string>
+    <string name="artwork_playlist_button">Custom cover for playlist %1$s</string>
 </resources>

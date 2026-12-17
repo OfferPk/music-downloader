@@ -56,4 +56,10 @@ data class Song(
     val playCount: Int = 0,
     /** When it last started playing (epoch ms), null if never. */
     val lastPlayedAt: Long? = null,
+    /**
+     * App-private custom cover copy (v2.63), or null to use
+     * [thumbnailPath]. Setting/removing it never touches the
+     * audio file or the original thumbnail.
+     */
+    val customArtworkPath: String? = null,
 )

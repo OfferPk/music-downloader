@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
 
@@ -191,7 +192,7 @@ fun NowPlayingScreen(
         }
 
         SongArtwork(
-            thumbnailPath = song.thumbnailPath,
+            thumbnailPath = song.effectiveArtworkPath(),
             modifier = Modifier
                 .size(280.dp)
                 .clip(RoundedCornerShape(16.dp))
