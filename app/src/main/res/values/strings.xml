@@ -158,6 +158,14 @@
     <string name="search_download">Download this song</string>
     <string name="search_downloaded">Already downloaded</string>
     <string name="search_downloading">Downloading:</string>
+    <string name="search_recent">Recent searches</string>
+    <string name="search_recent_clear">Clear</string>
+    <string name="search_clear_query">Clear search</string>
+    <string name="search_filter_all">All</string>
+    <string name="search_filter_downloaded">Downloaded</string>
+    <string name="search_filter_clear">Clear filters</string>
+    <string name="search_filter_empty">No results match these filters.</string>
+    <string name="search_offline_downloaded">Downloaded on this phone — plays offline</string>
 
     <string name="preview_title">Preview</string>
     <string name="preview_streaming">Preview — uses internet</string>

@@ -158,6 +158,14 @@
     <string name="search_download">یہ گانا ڈاؤن لوڈ کریں</string>
     <string name="search_downloaded">پہلے ہی ڈاؤن لوڈ شدہ ہے</string>
     <string name="search_downloading">ڈاؤن لوڈ ہو رہا ہے:</string>
+    <string name="search_recent">حالیہ تلاشیں</string>
+    <string name="search_recent_clear">صاف کریں</string>
+    <string name="search_clear_query">تلاش صاف کریں</string>
+    <string name="search_filter_all">تمام</string>
+    <string name="search_filter_downloaded">ڈاؤن لوڈ شدہ</string>
+    <string name="search_filter_clear">فلٹر صاف کریں</string>
+    <string name="search_filter_empty">ان فلٹرز سے کوئی نتیجہ نہیں ملتا۔</string>
+    <string name="search_offline_downloaded">اس فون پر ڈاؤن لوڈ شدہ — آف لائن چلتا ہے</string>
 
     <string name="preview_title">جھلک</string>
     <string name="preview_streaming">جھلک — انٹرنیٹ استعمال ہوتا ہے</string>

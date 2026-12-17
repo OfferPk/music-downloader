@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadEngine
 import androidx.media3.common.PlaybackException
 import com.offerpk.musicdownloader.playback.PreviewTrack
@@ -33,6 +34,7 @@ data class PreviewPlayRequest(val track: PreviewTrack, val startPositionMs: Long
 class SearchViewModel(
     private val engine: SearchEngine,
     private val downloadEngine: DownloadEngine,
+    private val settings: SettingsStore? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow<SearchUiState>(SearchUiState.Idle)
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
@@ -65,6 +67,33 @@ class SearchViewModel(
     private var searchJob: Job? = null
 
     /**
+     * Recent Search-tab queries, most recent first, persisted
+     * on-device in settings. Tapping one re-runs it; the list can
+     * be cleared from the Search tab.
+     */
+    private val _recentSearches = MutableStateFlow(
+        RecentSearches.decode(settings?.recentSearches),
+    )
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    fun clearRecentSearches() {
+        _recentSearches.value = emptyList()
+        settings?.recentSearches = ""
+    }
+
+    fun removeRecentSearch(query: String) {
+        _recentSearches.value =
+            RecentSearches.remove(_recentSearches.value, query)
+        settings?.recentSearches = RecentSearches.encode(_recentSearches.value)
+    }
+
+    private fun recordRecentSearch(query: String) {
+        _recentSearches.value =
+            RecentSearches.add(_recentSearches.value, query)
+        settings?.recentSearches = RecentSearches.encode(_recentSearches.value)
+    }
+
+    /**
      * The stream resolve for the latest preview tap. A new tap cancels
      * the previous one, so a slow resolve for an earlier song can never
      * finish after a newer tap and play the wrong song.
@@ -73,6 +102,10 @@ class SearchViewModel(
 
     fun search(query: String) {
         if (query.isBlank()) return
+        // Remember the query even if this attempt then fails
+        // (offline, engine still starting): it is still what the
+        // user searched for, and one tap retries it.
+        recordRecentSearch(query)
         if (!downloadEngine.engineReady.value) {
             _state.value = SearchUiState.Error(
                 "Downloader is still starting — try again in a few seconds.",
@@ -83,7 +116,10 @@ class SearchViewModel(
         _state.value = SearchUiState.Loading
         searchJob = viewModelScope.launch {
             engine.search(query, MAX_RESULTS)
-                .onSuccess { results ->
+                .onSuccess { rawResults ->
+                    // The same song can come back twice (repeated
+                    // id, or re-listed under a new id); show it once.
+                    val results = SearchResultsPolicy.dedupe(rawResults)
                     _state.value = if (results.isEmpty()) {
                         SearchUiState.Error(
                             "No results for \"$query\". Try different words.",
