@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Library
+import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.FacebookViewModel
 import com.offerpk.musicdownloader.download.PodcastState
@@ -689,6 +690,12 @@ private fun MainScreen(
                             else -> downloadViewModel.cancel()
                         }
                     },
+                    wifiWaiting = downloadState as?
+                        DownloadState.QueuedForWifi,
+                    onDownloadNowAnyway = { url, category ->
+                        downloadViewModel.downloadNowAnyway(url, category)
+                    },
+                    onCancelWifiWaiting = { downloadViewModel.clearState() },
                 )
             }
         }

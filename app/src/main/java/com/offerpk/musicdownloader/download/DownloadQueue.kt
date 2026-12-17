@@ -108,6 +108,46 @@ object DownloadQueue {
         publishStatus()
     }
 
+    /**
+     * Clear failed history only (one [owner]'s group, or all when
+     * null). Active/queued jobs and their persisted pending lines
+     * are untouched; cancelled/completed rows stay. Returns how
+     * many rows were removed.
+     */
+    fun clearFailed(owner: String? = null): Int {
+        val removed = synchronized(lock) {
+            val before = history.size
+            history.removeAll {
+                it.status == JobStatus.FAILED &&
+                    (owner == null || it.owner == owner)
+            }
+            before - history.size
+        }
+        if (removed > 0) publishStatus()
+        return removed
+    }
+
+    /**
+     * Drop the history rows a retry is about to re-enqueue, so the
+     * same failed/cancelled job cannot be retried twice from a
+     * stale row. Matches owner+URL; active/queued jobs never match.
+     */
+    fun removeHistoryForRetry(jobs: List<Snapshot>): Int {
+        if (jobs.isEmpty()) return 0
+        val keys = jobs.map { it.owner to it.url }.toSet()
+        val removed = synchronized(lock) {
+            val before = history.size
+            history.removeAll {
+                (it.status == JobStatus.FAILED ||
+                    it.status == JobStatus.CANCELLED) &&
+                    (it.owner to it.url) in keys
+            }
+            before - history.size
+        }
+        if (removed > 0) publishStatus()
+        return removed
+    }
+
     /** Remove one queued job by URL (queue screen Cancel/Pause). */
     fun removeQueued(url: String): Boolean {
         var removed: Task? = null
