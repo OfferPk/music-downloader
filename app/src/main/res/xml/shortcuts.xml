@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher long-press shortcuts: jump straight to a library section
+     (Songs / Naat / Qawwali) or the Download tab. Navigation only:
+     a shortcut never starts playback, so sections cannot mix and no
+     audio surprises the user in the car or on Bluetooth. The long
+     label doubles as the accessibility description TalkBack reads.
+     Labels follow the phone language (English / Roman Urdu). Static
+     shortcuts show in document order (there is no rank attribute). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_songs"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_songs"
+        android:shortcutShortLabel="@string/shortcut_songs_short"
+        android:shortcutLongLabel="@string/shortcut_songs_long">
+        <intent
+            android:action="com.offerpk.musicdownloader.action.APP_SHORTCUT"
+            android:targetPackage="com.offerpk.musicdownloader"
+            android:targetClass="com.offerpk.musicdownloader.MainActivity">
+            <extra
+                android:name="shortcut_target"
+                android:value="songs" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_naat"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_naat"
+        android:shortcutShortLabel="@string/shortcut_naat_short"
+        android:shortcutLongLabel="@string/shortcut_naat_long">
+        <intent
+            android:action="com.offerpk.musicdownloader.action.APP_SHORTCUT"
+            android:targetPackage="com.offerpk.musicdownloader"
+            android:targetClass="com.offerpk.musicdownloader.MainActivity">
+            <extra
+                android:name="shortcut_target"
+                android:value="naat" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_qawwali"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_qawwali"
+        android:shortcutShortLabel="@string/shortcut_qawwali_short"
+        android:shortcutLongLabel="@string/shortcut_qawwali_long">
+        <intent
+            android:action="com.offerpk.musicdownloader.action.APP_SHORTCUT"
+            android:targetPackage="com.offerpk.musicdownloader"
+            android:targetClass="com.offerpk.musicdownloader.MainActivity">
+            <extra
+                android:name="shortcut_target"
+                android:value="qawwali" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_download"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_download"
+        android:shortcutShortLabel="@string/shortcut_download_short"
+        android:shortcutLongLabel="@string/shortcut_download_long">
+        <intent
+            android:action="com.offerpk.musicdownloader.action.APP_SHORTCUT"
+            android:targetPackage="com.offerpk.musicdownloader"
+            android:targetClass="com.offerpk.musicdownloader.MainActivity">
+            <extra
+                android:name="shortcut_target"
+                android:value="download" />
+        </intent>
+    </shortcut>
+</shortcuts>

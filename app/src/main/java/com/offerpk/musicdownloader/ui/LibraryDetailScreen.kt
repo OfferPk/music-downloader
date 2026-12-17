@@ -1,5 +1,8 @@
 package com.offerpk.musicdownloader.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,8 +53,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.data.Library
+import com.offerpk.musicdownloader.data.PlaylistM3u
 import com.offerpk.musicdownloader.data.Song
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * One custom library: its songs, a Play button (shuffled queue), and
@@ -70,6 +80,8 @@ fun LibraryDetailScreen(
     onToggleFavourite: (Song) -> Unit,
     onRemoveFromLibrary: (Song) -> Unit,
     onAddSongs: (List<Song>) -> Unit,
+    /** Raw .m3u file text picked by the user, to import into this playlist. */
+    onImportM3u: (String) -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
     onBack: () -> Unit,
@@ -96,6 +108,62 @@ fun LibraryDetailScreen(
     val coverPaths = remember(songs) { PlaylistPolish.coverThumbnailPaths(songs) }
     val context = LocalContext.current
     val shareLabel = stringResource(R.string.playlist_share_list)
+    val scope = rememberCoroutineScope()
+    // M3U export: the user picks where the .m3u file goes (SAF, no
+    // storage permission). Tracks are written in the order shown.
+    val m3uExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/x-mpegurl"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use {
+                            it.write(
+                                PlaylistM3u.format(library.name, displayedSongs)
+                                    .toByteArray(),
+                            )
+                        } ?: error("no output stream")
+                    }.isSuccess
+                }
+                Toast.makeText(
+                    context,
+                    if (saved) {
+                        R.string.playlist_m3u_exported
+                    } else {
+                        R.string.playlist_m3u_export_failed
+                    },
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    // M3U import: read the picked file and hand its text to the
+    // ViewModel, which matches it against the existing library
+    // only — no audio is created, moved or deleted.
+    val m3uImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader()?.readText()
+                    }.getOrNull()
+                }
+                if (text.isNullOrBlank() || text.length > MAX_M3U_CHARS) {
+                    Toast.makeText(
+                        context,
+                        R.string.playlist_m3u_import_failed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    onImportM3u(text)
+                }
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -280,6 +348,120 @@ fun LibraryDetailScreen(
                 }
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        m3uExportLauncher.launch(
+                            PlaylistM3u.exportFileName(library.name),
+                        )
+                    },
+                    enabled = songs.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = stringResource(R.string.playlist_m3u_export),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            val shared = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val dir = File(
+                                        context.cacheDir,
+                                        "playlists",
+                                    ).apply { mkdirs() }
+                                    val file = File(
+                                        dir,
+                                        PlaylistM3u.exportFileName(library.name),
+                                    )
+                                    file.writeText(
+                                        PlaylistM3u.format(
+                                            library.name,
+                                            displayedSongs,
+                                        ),
+                                    )
+                                    FileProvider.getUriForFile(
+                                        context,
+                                        context.packageName + ".fileprovider",
+                                        file,
+                                    )
+                                }.getOrNull()
+                            }
+                            if (shared == null) {
+                                Toast.makeText(
+                                    context,
+                                    R.string.playlist_m3u_export_failed,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                val intent = android.content.Intent(
+                                    android.content.Intent.ACTION_SEND,
+                                ).apply {
+                                    type = "audio/x-mpegurl"
+                                    putExtra(
+                                        android.content.Intent.EXTRA_STREAM,
+                                        shared,
+                                    )
+                                    putExtra(
+                                        android.content.Intent.EXTRA_SUBJECT,
+                                        library.name,
+                                    )
+                                    addFlags(
+                                        android.content.Intent
+                                            .FLAG_GRANT_READ_URI_PERMISSION,
+                                    )
+                                }
+                                context.startActivity(
+                                    android.content.Intent.createChooser(
+                                        intent,
+                                        context.getString(
+                                            R.string.playlist_m3u_share,
+                                        ),
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                    enabled = songs.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = stringResource(R.string.playlist_m3u_share),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        m3uImportLauncher.launch(
+                            arrayOf(
+                                "audio/x-mpegurl",
+                                "audio/mpegurl",
+                                "application/vnd.apple.mpegurl",
+                                "text/plain",
+                                "*/*",
+                            ),
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = stringResource(R.string.playlist_m3u_import),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
             if (songs.isEmpty()) {
                 EmptyState(
                     icon = Icons.Filled.QueueMusic,
@@ -446,3 +628,6 @@ private fun AddSongsPicker(
         Spacer(modifier = Modifier.height(8.dp))
     }
 }
+
+/** Largest .m3u text accepted for import (about 2 MB of text). */
+private const val MAX_M3U_CHARS = 2_000_000
