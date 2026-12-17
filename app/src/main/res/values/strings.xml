@@ -188,7 +188,7 @@
     <string name="queue_share_file">Share File</string>
     <string name="queue_remove">Remove</string>
     <string name="queue_clear">Clear queue</string>
-    <string name="queue_hint">Tap to play · drag the handle or use arrows to reorder</string>
+    <string name="queue_hint">Tap to play · drag the handle (hold at the edge to scroll) or use arrows to reorder</string>
     <string name="queue_drag_handle">Drag to reorder %1$s</string>
     <string name="queue_move_up">Move %1$s up</string>
     <string name="queue_move_down">Move %1$s down</string>

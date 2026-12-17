@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -43,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
@@ -50,12 +53,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +72,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
 
 /**
@@ -479,8 +490,12 @@ fun NowPlayingScreen(
             // Only Up Next rows move — queueDragStep clamps the drag
             // to after the playing track, so the current song, the
             // played history and the Songs/Naat/Qawwali section of
-            // the queue are never disturbed.
+            // the queue are never disturbed. Holding the dragged
+            // row at the top/bottom edge auto-scrolls the list
+            // (v2.26), so a long queue reorders past the visible
+            // rows without letting go.
             var draggingQueueIndex by remember { mutableStateOf<Int?>(null) }
+            val queueListState = rememberLazyListState()
             var dragOffsetY by remember { mutableFloatStateOf(0f) }
             var queueRowHeightPx by remember { mutableIntStateOf(0) }
             val haptics = LocalHapticFeedback.current
@@ -501,9 +516,120 @@ fun NowPlayingScreen(
                     song.id to occurrence
                 }
             }
+            // Edge auto-scroll (v2.26): while a row is held in the
+            // top/bottom edge zone, scroll the list under the
+            // finger a little each frame. The amount actually
+            // scrolled is added to the drag offset and run through
+            // queueDragStep, so the row stays under the finger and
+            // swaps exactly as if the finger had moved — same
+            // clamp after the playing track, same onMoveQueueItem
+            // path as the arrows and TalkBack custom actions. At
+            // either end of the queue scrollBy consumes nothing
+            // and the drag simply rests there. Keyed on "is
+            // dragging" only, so index changes mid-drag never
+            // restart the loop; dropping the row cancels it.
+            val queueDensity = LocalDensity.current
+            val autoScrollEdgePx = with(queueDensity) { 80.dp.toPx() }
+            val autoScrollMaxSpeedPx = with(queueDensity) { 8.dp.toPx() }
+            LaunchedEffect(draggingQueueIndex != null) {
+                if (draggingQueueIndex == null) return@LaunchedEffect
+                while (true) {
+                    withFrameNanos { }
+                    val dragging = draggingQueueIndex ?: break
+                    if (dragging !in (latestCurrentIndex + 1)..
+                        (latestCurrentIndex + latestUpcomingSize)
+                    ) {
+                        // The playing track moved under the drag
+                        // (track ended, queue cleared): drop the
+                        // row where it is instead of scrolling a
+                        // track that is no longer Up Next.
+                        draggingQueueIndex = null
+                        dragOffsetY = 0f
+                        break
+                    }
+                    if (queueRowHeightPx <= 0) continue
+                    val layout = queueListState.layoutInfo
+                    val item = layout.visibleItemsInfo.firstOrNull {
+                        it.index == dragging - latestCurrentIndex - 1
+                    } ?: continue
+                    val centreY =
+                        item.offset + item.size / 2f + dragOffsetY
+                    val speed = queueAutoScrollSpeedPxPerFrame(
+                        draggedCentreYPx = centreY,
+                        viewportStartPx = layout.viewportStartOffset,
+                        viewportEndPx = layout.viewportEndOffset,
+                        edgeZonePx = autoScrollEdgePx,
+                        maxSpeedPxPerFrame = autoScrollMaxSpeedPx,
+                    )
+                    if (speed == 0f) continue
+                    val scrolled = queueListState.scrollBy(speed)
+                    if (scrolled == 0f) continue
+                    val step = queueDragStep(
+                        draggingIndex = dragging,
+                        offsetPx = dragOffsetY + scrolled,
+                        rowHeightPx = queueRowHeightPx,
+                        firstMovableIndex = latestCurrentIndex + 1,
+                        lastMovableIndex =
+                            latestCurrentIndex + latestUpcomingSize,
+                    )
+                    step.moves.forEach { (from, to) ->
+                        latestOnMoveQueueItem(from, to)
+                    }
+                    if (step.moves.isNotEmpty()) {
+                        haptics.performHapticFeedback(
+                            HapticFeedbackType.TextHandleMove,
+                        )
+                    }
+                    draggingQueueIndex = step.newIndex
+                    dragOffsetY = step.remainingOffsetPx
+                }
+            }
+            val edgeFadeColor = MaterialTheme.colorScheme.primary
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                // The list must not scroll away under a drag.
+                state = queueListState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawWithContent {
+                        drawContent()
+                        // While dragging, tint the edge the list
+                        // can still auto-scroll towards.
+                        if (draggingQueueIndex != null) {
+                            val fadePx = autoScrollEdgePx / 2f
+                            if (queueListState.canScrollBackward) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            edgeFadeColor
+                                                .copy(alpha = 0.20f),
+                                            Color.Transparent,
+                                        ),
+                                        startY = 0f,
+                                        endY = fadePx,
+                                    ),
+                                    size = Size(size.width, fadePx),
+                                )
+                            }
+                            if (queueListState.canScrollForward) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            edgeFadeColor
+                                                .copy(alpha = 0.20f),
+                                        ),
+                                        startY = size.height - fadePx,
+                                        endY = size.height,
+                                    ),
+                                    topLeft = Offset(
+                                        0f, size.height - fadePx,
+                                    ),
+                                    size = Size(size.width, fadePx),
+                                )
+                            }
+                        }
+                    },
+                // The list must not scroll away under a drag;
+                // only the edge auto-scroll above moves it.
                 userScrollEnabled = draggingQueueIndex == null,
             ) {
                 itemsIndexed(
@@ -530,7 +656,9 @@ fun NowPlayingScreen(
                                         .zIndex(1f)
                                         .graphicsLayer {
                                             translationY = dragOffsetY
-                                            shadowElevation = 12f
+                                            scaleX = 1.02f
+                                            scaleY = 1.02f
+                                            shadowElevation = 16f
                                             shape = RoundedCornerShape(12.dp)
                                         }
                                         .background(
