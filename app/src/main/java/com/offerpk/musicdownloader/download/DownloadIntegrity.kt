@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.download
 
 import android.media.MediaMetadataRetriever
+import androidx.annotation.StringRes
+import com.offerpk.musicdownloader.R
 import java.io.File
 
 /**
@@ -68,16 +70,20 @@ object DownloadIntegrity {
         val durationSec: Long
             get() = (probe?.durationMs ?: 0L) / 1000L
 
-        /** One plain line for the user; [kind] is "song" or "video". */
-        fun userMessage(kind: String): String = when (reason) {
-            Reason.OK -> ""
+        /**
+         * One plain line for the user as a string resource (EN/UR in
+         * strings.xml); the engine resolves it with its Context.
+         * [isVideo] picks the song/video wording. 0 when OK.
+         */
+        @StringRes
+        fun userMessageRes(isVideo: Boolean): Int = when (reason) {
+            Reason.OK -> 0
             Reason.MISSING ->
-                "Download finished but the $kind file was not found. " +
-                    "Tap retry to download it again."
+                if (isVideo) R.string.err_file_missing_video
+                else R.string.err_file_missing_song
             else ->
-                "The downloaded $kind was incomplete or could not be " +
-                    "played, so it was not added. Tap retry — the " +
-                    "download will start again and replace it."
+                if (isVideo) R.string.err_incomplete_video
+                else R.string.err_incomplete_song
         }
 
         /** Raw detail for the Error "Details" view. */
@@ -343,6 +349,13 @@ object DownloadIntegrity {
             "age-restricted", "age restricted", "copyright",
             "not available in your country", "geo-restricted",
             "geo restricted", "account terminated",
+            // The same permanent failures in the Urdu wording, so a
+            // localized message never turns a private/login failure
+            // into an auto-retry loop on an Urdu phone.
+            "private hai", "login chahiye", "sign-in mangti",
+            "link facebook video ka nahi", "link tiktok video ka nahi",
+            "youtube link nahi lagta", "facebook video link nahi lagta",
+            "tiktok link nahi lagta", "playlist private hai",
         )
         return permanent.none { it in combined }
     }

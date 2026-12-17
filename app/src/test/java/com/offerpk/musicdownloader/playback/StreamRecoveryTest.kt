@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.playback
 
 import androidx.media3.common.PlaybackException
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.SavedPodcast
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -136,20 +137,43 @@ class StreamRecoveryTest {
         assertFalse(StreamRecoveryPolicy.isStreamMediaId(""))
     }
 
-    @Test fun errorMessagesArePlainAndNameTheStream() {
-        val podcast = StreamRecoveryPolicy.errorMessage(
-            expired, StreamKind.PODCAST,
+    @Test fun errorMessagesAreLocalizedAndNameTheStream() {
+        // Wording lives in strings.xml (EN/UR); pure logic returns
+        // the resource, podcast/preview variants distinct, so no
+        // raw code/log can leak into what the user reads.
+        assertEquals(
+            R.string.err_stream_expired_podcast,
+            StreamRecoveryPolicy.errorMessage(expired, StreamKind.PODCAST).resId,
         )
-        assertTrue(podcast.contains("podcast"))
-        assertTrue(podcast.contains("expired"))
-        val preview = StreamRecoveryPolicy.errorMessage(
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-            StreamKind.PREVIEW,
+        assertEquals(
+            R.string.err_stream_expired_preview,
+            StreamRecoveryPolicy.errorMessage(expired, StreamKind.PREVIEW).resId,
         )
-        assertTrue(preview.contains("No internet"))
-        // No raw codes/logs leak into what the user reads.
-        assertFalse(podcast.contains("2004"))
-        assertFalse(preview.contains("ERROR_CODE"))
+        assertEquals(
+            R.string.err_no_internet_press_play,
+            StreamRecoveryPolicy.errorMessage(
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                StreamKind.PREVIEW,
+            ).resId,
+        )
+        assertEquals(
+            R.string.err_timed_out_press_play,
+            StreamRecoveryPolicy.errorMessage(
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                StreamKind.PODCAST,
+            ).resId,
+        )
+        assertEquals(
+            R.string.err_stream_part_podcast,
+            StreamRecoveryPolicy.errorMessage(
+                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                StreamKind.PODCAST,
+            ).resId,
+        )
+        assertEquals(
+            R.string.err_stream_stopped_preview,
+            StreamRecoveryPolicy.errorMessage(0, StreamKind.PREVIEW).resId,
+        )
     }
 
     @Test fun savedPodcastResumeWindow() {
