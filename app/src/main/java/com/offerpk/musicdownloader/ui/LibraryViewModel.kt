@@ -262,6 +262,26 @@ class LibraryViewModel(
         viewModelScope.launch { repository.deleteSong(song) }
     }
 
+    /** Re-run the missing-file check now (Library Health refresh). */
+    fun refreshMissingFiles() {
+        viewModelScope.launch {
+            _missingFileSongIds.value = repository
+                .findMissingFileSongIds(repository.getAllSongsOnce())
+        }
+    }
+
+    /**
+     * Delete duplicate extra copies (row + audio file), one at a
+     * time. Call ONLY after the user's explicit confirmation in
+     * Library Health, which keeps one copy of every title; this
+     * is the one health action that deletes audio.
+     */
+    fun removeDuplicateExtras(extras: List<Song>) {
+        viewModelScope.launch {
+            extras.forEach { repository.deleteSong(it) }
+        }
+    }
+
     /** Songs in one custom library, newest added first. */
     fun librarySongs(libraryId: Long): Flow<List<Song>> =
         libraryRepository.getLibrarySongs(libraryId)

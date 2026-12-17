@@ -1,4 +1,4 @@
-# version: 2.49
+# version: 2.50
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,6 +8,6 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Download queue: failed jobs grouped by YouTube/Facebook/TikTok with per-group retry, Retry All and Clear Failed.
-- Queue shows estimated total size, downloaded and left; queued jobs say size unknown yet.
-- Wi-Fi waiting is clear in the queue, starts itself on Wi-Fi, and stays saved if the app closes.
+- New Library Health screen (Library tab): missing files, duplicate titles, section counts and lyrics coverage in one place.
+- Safe cleanup with confirmation: missing entries removed without deleting audio; extra duplicate copies deleted only after you confirm.
+- Copy a counts-only health summary with no titles or file paths.

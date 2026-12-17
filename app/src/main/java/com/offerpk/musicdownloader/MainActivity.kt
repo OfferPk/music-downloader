@@ -59,6 +59,7 @@ import com.offerpk.musicdownloader.ui.FacebookScreen
 import com.offerpk.musicdownloader.ui.PodcastScreen
 import com.offerpk.musicdownloader.ui.TikTokScreen
 import com.offerpk.musicdownloader.ui.LibraryDetailScreen
+import com.offerpk.musicdownloader.ui.LibraryHealthScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.MainBottomBar
@@ -284,6 +285,8 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val playlistMessage by libraryViewModel.playlistMessage
         .collectAsStateWithLifecycle()
+    val missingFileSongIds by libraryViewModel.missingFileSongIds
+        .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
@@ -315,6 +318,7 @@ private fun MainScreen(
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var showLibraryHealth by rememberSaveable { mutableStateOf(false) }
     val repeatBadge by playerViewModel.repeatBadge.collectAsState()
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var trimSong by remember { mutableStateOf<com.offerpk.musicdownloader.data.Song?>(null) }
@@ -723,6 +727,39 @@ private fun MainScreen(
         return
     }
 
+    if (showLibraryHealth) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.material3.TextButton(
+                    onClick = { showLibraryHealth = false },
+                ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
+                LibraryHealthScreen(
+                    songs = songs,
+                    missingFileSongIds = missingFileSongIds,
+                    loadLyrics = {
+                        com.offerpk.musicdownloader.data
+                            .LyricsRepository(app.database.lyricsDao())
+                            .all()
+                    },
+                    onRefreshMissing = {
+                        libraryViewModel.refreshMissingFiles()
+                    },
+                    onCleanupBroken = {
+                        libraryViewModel.cleanupBrokenEntries()
+                    },
+                    onRemoveDuplicateExtras = { extras ->
+                        libraryViewModel.removeDuplicateExtras(extras)
+                    },
+                )
+            }
+        }
+        return
+    }
+
     Scaffold(
         bottomBar = {
             MainBottomBar(
@@ -893,6 +930,7 @@ private fun MainScreen(
                 autoSortRunning = autoSortRunning,
                 autoSortResult = autoSortResult,
                 playlistMessage = playlistMessage,
+                onOpenLibraryHealth = { showLibraryHealth = true },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

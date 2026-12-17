@@ -94,6 +94,7 @@ fun LibraryScreen(
     autoSortResult: String? = null,
     /** Last playlist add outcome (added / duplicate skipped). */
     playlistMessage: String? = null,
+    onOpenLibraryHealth: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -235,6 +236,14 @@ fun LibraryScreen(
                     stringResource(R.string.library_autosort)
                 },
             )
+        }
+        OutlinedButton(
+            onClick = onOpenLibraryHealth,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp),
+        ) {
+            Text(stringResource(R.string.health_open))
         }
         autoSortResult?.let { result ->
             Text(
