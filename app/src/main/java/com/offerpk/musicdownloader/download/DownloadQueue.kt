@@ -227,19 +227,41 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
                 while (history.size > 50) history.removeLast()
             }
             publishStatus()
+            if (terminal is DownloadState.Done && task.url.isNotBlank()) {
+                // A success clears the auto-retry budget, so a much
+                // later failure of the same link retries afresh.
+                synchronized(lock) { retryCounts.remove(task.url) }
+            }
             if (terminal !is DownloadState.Done) {
-                // Cancelled or failed: remove the half-written .part
-                // files before the next download starts, so the sweep
-                // can never touch the next download's files. The short
-                // wait lets the killed yt-dlp process actually stop
-                // writing first.
+                // The short wait lets the killed yt-dlp process
+                // actually stop writing before anything is swept or
+                // the next download starts in the same folder.
                 delay(PART_CLEANUP_DELAY_MS)
-                val cutoff = System.currentTimeMillis()
-                withContext(Dispatchers.IO) { sweepPartFiles(task.cleanupDirs, cutoff) }
+                val now = System.currentTimeMillis()
+                withContext(Dispatchers.IO) {
+                    if (terminal is DownloadState.Idle) {
+                        // Cancelled by the user: remove the
+                        // half-written .part files now.
+                        sweepPartFiles(task.cleanupDirs, partCutoffMs = now, nowMs = now)
+                    } else {
+                        // Failed: KEEP the .part files. A retry (auto
+                        // or manual) or a process-death restore
+                        // resumes them via yt-dlp --continue instead
+                        // of starting from zero. Only week-old
+                        // quarantined corrupt files are swept here.
+                        sweepPartFiles(task.cleanupDirs, partCutoffMs = 0L, nowMs = now)
+                    }
+                }
             }
             synchronized(lock) { activeTasks.remove(task) }
             // Auto-retry: requeue failed jobs, max 3, backoff.
-            if (terminal is DownloadState.Error && autoRetry && task.url.isNotBlank()) {
+            // Permanent failures (private/login/unsupported) are not
+            // retried — they would only loop; network and integrity
+            // failures resume the kept .part on the next attempt.
+            if (terminal is DownloadState.Error && autoRetry &&
+                task.url.isNotBlank() &&
+                DownloadIntegrity.isRetryableError(terminal.message, terminal.details)
+            ) {
                 val count = synchronized(lock) {
                     val next = (retryCounts[task.url] ?: 0) + 1
                     retryCounts[task.url] = next
@@ -292,28 +314,46 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
     }
 
     /**
-     * Delete leftover .part files older than now — used at app start
-     * for files orphaned by a killed process, and after a cancel that
-     * happened outside the queue. Files a new download is writing
-     * have a newer timestamp and are left alone.
+     * Sweep leftover partial/quarantine files in [dirs].
+     *
+     * At app start (default [maxAgeMs]) only partials older than
+     * [DownloadIntegrity.STALE_PART_MAX_AGE_MS] go: a fresher .part
+     * belongs to a download the restore path is about to re-enqueue,
+     * and yt-dlp --continue resumes it instead of restarting from
+     * zero. After an explicit cancel outside the queue, callers
+     * pass maxAgeMs = 0 to remove partials at once. Quarantined
+     * corrupt files are only swept once a week old either way, and
+     * finished songs/videos never match — see
+     * [DownloadIntegrity.shouldSweep].
      */
-    fun cleanStalePartFiles(dirs: List<File>) {
-        val cutoff = System.currentTimeMillis()
+    fun cleanStalePartFiles(
+        dirs: List<File>,
+        maxAgeMs: Long = DownloadIntegrity.STALE_PART_MAX_AGE_MS,
+    ) {
+        val now = System.currentTimeMillis()
+        val cutoff = now - maxAgeMs
         scope.launch(Dispatchers.IO) {
-            sweepPartFiles(dirs, cutoff)
+            sweepPartFiles(dirs, partCutoffMs = cutoff, nowMs = now)
             // A process that was still flushing when the first sweep
-            // ran may leave a file behind; sweep once more.
+            // ran may leave a file behind; sweep once more with the
+            // same cutoff, so nothing a new download is writing
+            // (newer timestamp) is ever touched.
             delay(PART_CLEANUP_DELAY_MS)
-            sweepPartFiles(dirs, cutoff)
+            sweepPartFiles(dirs, partCutoffMs = cutoff, nowMs = now)
         }
     }
 
-    private fun sweepPartFiles(dirs: List<File>, modifiedBefore: Long) {
+    private fun sweepPartFiles(
+        dirs: List<File>,
+        partCutoffMs: Long,
+        nowMs: Long,
+    ) {
         dirs.distinctBy { it.absolutePath }.forEach { dir ->
             dir.listFiles()?.forEach { file ->
                 if (file.isFile &&
-                    file.lastModified() <= modifiedBefore &&
-                    isPartFile(file.name)
+                    DownloadIntegrity.shouldSweep(
+                        file.name, file.lastModified(), nowMs, partCutoffMs,
+                    )
                 ) {
                     file.delete()
                 }
@@ -321,11 +361,9 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
         }
     }
 
-    /** yt-dlp partials: "<name>.mp3.part", "<name>.part-Frag0", "<name>.ytdl". */
-    internal fun isPartFile(name: String): Boolean {
-        val lower = name.lowercase()
-        return ".part" in lower || lower.endsWith(".ytdl")
-    }
+    /** yt-dlp partials only; a finished song never matches. */
+    internal fun isPartFile(name: String): Boolean =
+        DownloadIntegrity.isPartFile(name)
 
     private const val PART_CLEANUP_DELAY_MS = 700L
 }

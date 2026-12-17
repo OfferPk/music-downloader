@@ -14,6 +14,7 @@ import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
 import com.offerpk.musicdownloader.search.SearchEngine
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,14 +52,24 @@ class MusicApp : Application() {
         facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
         tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
         searchEngine = SearchEngine()
-        // Half-written files from a download that died with the
-        // process last time — clear them before anything new starts.
+        // Sweep only week-old partials (plus week-old quarantined
+        // corrupt files) from every download folder, category
+        // subfolders included. A fresher .part is kept on purpose:
+        // restorePendingDownloads re-enqueues the interrupted job
+        // and yt-dlp --continue resumes it instead of restarting
+        // from zero. Finished songs/videos never match the sweep.
         DownloadQueue.cleanStalePartFiles(
             listOf(
                 downloadEngine.musicDir,
                 facebookVideoEngine.videoDir,
                 tiktokAudioEngine.musicDir,
-            ),
+            ) + ContentCategory.entries.flatMap { category ->
+                listOf(
+                    File(downloadEngine.musicDir, category.folder),
+                    File(facebookVideoEngine.videoDir, category.folder),
+                    File(tiktokAudioEngine.musicDir, category.folder),
+                )
+            },
         )
         DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
         DownloadQueue.autoRetry = settings.autoRetryDownloads
