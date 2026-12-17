@@ -44,6 +44,17 @@ interface SongDao {
     @Query("UPDATE songs SET category = :category WHERE id = :id")
     suspend fun setCategory(id: Long, category: String)
 
+    /**
+     * Category move with its new file path, touching only those
+     * two columns — a whole-row update from a stale copy could
+     * revert a play recorded (or a favourite toggled) meanwhile.
+     */
+    @Query(
+        "UPDATE songs SET category = :category, filePath = :filePath " +
+            "WHERE id = :id",
+    )
+    suspend fun setCategoryAndPath(id: Long, category: String, filePath: String)
+
     @Query("UPDATE songs SET durationSec = :durationSec WHERE id = :id")
     suspend fun setDurationSec(id: Long, durationSec: Long)
 
@@ -52,4 +63,21 @@ interface SongDao {
 
     @Query("UPDATE songs SET lastPositionMs = :positionMs WHERE id = :id")
     suspend fun savePosition(id: Long, positionMs: Long)
+
+    /**
+     * One real play: bump the count and stamp when, in one update
+     * so the two can never disagree. Only these two columns move.
+     */
+    @Query(
+        "UPDATE songs SET playCount = playCount + 1, " +
+            "lastPlayedAt = :now WHERE id = :id",
+    )
+    suspend fun recordPlay(id: Long, now: Long)
+
+    /** Restores listening stats from a backup (already merged: max wins). */
+    @Query(
+        "UPDATE songs SET playCount = :playCount, " +
+            "lastPlayedAt = :lastPlayedAt WHERE id = :id",
+    )
+    suspend fun setPlayStats(id: Long, playCount: Int, lastPlayedAt: Long?)
 }

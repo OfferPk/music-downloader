@@ -1,4 +1,4 @@
-# version: 2.57
+# version: 2.58
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Your last queue now comes back after the app is closed, force-stopped or the phone restarts: same queue, song, position, repeat and shuffle, paused and ready — music never starts by itself.
-- Deleted or moved songs are skipped safely, Songs/Naat/Qawwali queues stay separate, and a queue older than 7 days is not restored.
+- Smart collections in Library: Recently Played, Most Played, Never Played and Recently Added, counted separately for Songs, Naat and Qawwali, each with its own Play All.
+- Play counts start with this version; your library and signing key are unchanged, so this installs over your current version.
