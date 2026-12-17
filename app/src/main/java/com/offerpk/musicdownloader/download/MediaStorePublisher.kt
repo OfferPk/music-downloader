@@ -76,12 +76,15 @@ object MediaStorePublisher {
                 "/" + FOLDER +
                 (subfolder?.takeIf { it.isNotBlank() }?.let { "/$it" } ?: "")
 
-        // Re-download of the same item: replace our own earlier published
-        // copy instead of piling up "name (1).mp3" duplicates. Only rows
-        // this app owns are deleted — someone else's same-named file is
-        // left alone (MediaStore then renames ours, which is fine).
+        // Re-download of the same item: remove an earlier published
+        // copy ONLY when it is proven byte-identical to this source
+        // (see DuplicateSafety). A same-named file with different
+        // content — another song with the same title, a user-edited
+        // or replaced file, a different quality — is never deleted
+        // silently; it is kept and MediaStore renames the new copy
+        // ("name (1).mp3"), which the returned path then reflects.
         deleteOwnedDuplicates(
-            context, collection, source.name, relativePath,
+            context, collection, source, relativePath,
         )
 
         val values = ContentValues().apply {
@@ -151,11 +154,33 @@ object MediaStorePublisher {
             FOLDER + (subfolder?.takeIf { it.isNotBlank() }?.let { "/$it" } ?: ""),
         )
         if (!publicDir.exists() && !publicDir.mkdirs()) return null
-        val dest = File(publicDir, source.name)
+        // Never truncate an existing file to reuse its name (the old
+        // code did exactly that, with no owner or content check, and
+        // deleted the remains on a short copy). A byte-identical
+        // existing copy is already published — keep and return it.
+        // A different same-named file is kept untouched and the new
+        // copy goes to the first free "name (n).ext".
+        val existing = File(publicDir, source.name)
+        if (existing.isFile && filesIdentical(existing, source)) {
+            MediaScannerConnection.scanFile(
+                context.applicationContext,
+                arrayOf(existing.absolutePath),
+                arrayOf(mimeTypeOf(source, isVideo)),
+                null,
+            )
+            return existing
+        }
+        val destName = DuplicateSafety.uniqueName(
+            source.name,
+            publicDir.list()?.toList() ?: emptyList(),
+        )
+        val dest = File(publicDir, destName)
         val copied = dest.outputStream().use { out ->
             source.inputStream().use { it.copyTo(out) }
         }
         if (copied != source.length()) {
+            // Only the new file we just created is removed; any
+            // pre-existing same-named file was never touched.
             dest.delete()
             return null
         }
@@ -168,50 +193,116 @@ object MediaStorePublisher {
         return dest
     }
 
-    /** Remove this app's earlier published copies of the same file name. */
+    /**
+     * Remove earlier published copies of [source] that are proven
+     * byte-identical to it, so a true re-download replaces its own
+     * copy instead of piling up duplicates. Every other same-named
+     * row is kept (see [DuplicateSafety] for the full rule): name,
+     * folder and owner alone never justify deleting user audio, and
+     * this background path has no confirmation UI to ask with.
+     */
     private fun deleteOwnedDuplicates(
         context: Context,
         collection: Uri,
-        displayName: String,
+        source: File,
         relativePath: String,
     ) {
         try {
             val resolver = context.applicationContext.contentResolver
+            // Collect candidates first and close the cursor before
+            // deleting anything — never mutate while iterating it.
+            data class Row(val id: Long, val candidate: DuplicateSafety.Candidate)
+            val rows = mutableListOf<Row>()
             resolver.query(
                 collection,
                 arrayOf(
                     MediaStore.MediaColumns._ID,
                     MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.IS_PENDING,
                 ),
                 "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
                     "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
                     "${MediaStore.MediaColumns.RELATIVE_PATH} = ?)",
-                arrayOf(displayName, relativePath, "$relativePath/"),
+                arrayOf(source.name, relativePath, "$relativePath/"),
                 null,
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val ownerCol = cursor.getColumnIndexOrThrow(
                     MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
                 )
+                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val pendingCol =
+                    cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
                 while (cursor.moveToNext()) {
-                    if (cursor.getString(ownerCol) == context.packageName) {
-                        try {
-                            resolver.delete(
-                                ContentUris.withAppendedId(
-                                    collection, cursor.getLong(idCol),
-                                ),
-                                null,
-                                null,
-                            )
-                        } catch (_: Exception) {
-                            // Not deletable — insert will rename ours.
-                        }
+                    rows += Row(
+                        id = cursor.getLong(idCol),
+                        candidate = DuplicateSafety.Candidate(
+                            ownerPackage = cursor.getString(ownerCol),
+                            // Unknown pending state counts as pending:
+                            // when in doubt, keep the file.
+                            isPending = pendingCol < 0 ||
+                                cursor.getInt(pendingCol) != 0,
+                            sizeBytes = if (sizeCol >= 0) {
+                                cursor.getLong(sizeCol)
+                            } else {
+                                -1L
+                            },
+                        ),
+                    )
+                }
+            }
+            var sourceHash: String? = null
+            for (row in rows) {
+                if (!DuplicateSafety.needsContentProof(
+                        row.candidate, context.packageName, source.length(),
+                    )
+                ) {
+                    continue // Kept: MediaStore renames the new copy.
+                }
+                val uri = ContentUris.withAppendedId(collection, row.id)
+                // Content proof: full SHA-256 of both sides. Any
+                // read failure means "not proven" and the row stays.
+                val identical = try {
+                    val existingHash = resolver.openInputStream(uri)?.use {
+                        DuplicateSafety.sha256Hex(it)
+                    }
+                    if (existingHash == null) {
+                        null
+                    } else {
+                        val hash = sourceHash ?: source.inputStream().use {
+                            DuplicateSafety.sha256Hex(it)
+                        }.also { sourceHash = it }
+                        existingHash == hash
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+                if (DuplicateSafety.decide(
+                        row.candidate, context.packageName,
+                        source.length(), identical,
+                    ) == DuplicateSafety.Decision.DELETE_IDENTICAL
+                ) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                        // Not deletable — insert will rename ours.
                     }
                 }
             }
         } catch (_: Exception) {
-            // Duplicate cleanup is best-effort only.
+            // Duplicate cleanup is best-effort only; keeping an extra
+            // copy is always safe, deleting a wrong one never is.
         }
+    }
+
+    /** Byte-identity proof for plain files (legacy path). */
+    private fun filesIdentical(a: File, b: File): Boolean = try {
+        a.length() > 0L && a.length() == b.length() &&
+            a.inputStream().use { DuplicateSafety.sha256Hex(it) } ==
+            b.inputStream().use { DuplicateSafety.sha256Hex(it) }
+    } catch (_: Exception) {
+        false
     }
 
     private fun queryDataPath(context: Context, uri: Uri): String? = try {

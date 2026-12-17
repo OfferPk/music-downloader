@@ -499,4 +499,9 @@
     <string name="auto_section_recent">حالیہ %1$s</string>
     <string name="auto_section_favourites">%1$s پسندیدہ</string>
     <string name="auto_track_count">%1$d ٹریک</string>
+    <string name="diagnostics_history_note">صرف اسی فون پر محفوظ: تازہ ترین 20 خرابیاں، 30 دن تک۔ لنک، فائل کے راستے اور ٹوکن محفوظ کرنے سے پہلے ہٹا دیے جاتے ہیں۔</string>
+    <string name="diagnostics_error_meta">%1$s</string>
+    <string name="diagnostics_error_meta_count">%1$s · %2$d بار ہوا</string>
+    <string name="diagnostics_clear_history">خرابیوں کی تاریخ صاف کریں</string>
+    <string name="diagnostics_clear_confirm">صاف کرنے کے لیے دوبارہ دبائیں</string>
 </resources>

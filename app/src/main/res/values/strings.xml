@@ -499,4 +499,9 @@
     <string name="auto_section_recent">Recent %1$s</string>
     <string name="auto_section_favourites">%1$s Favourites</string>
     <string name="auto_track_count">%1$d tracks</string>
+    <string name="diagnostics_history_note">Saved on this phone only: newest 20 errors, kept for 30 days. Links, file paths and tokens are removed before saving.</string>
+    <string name="diagnostics_error_meta">%1$s</string>
+    <string name="diagnostics_error_meta_count">%1$s · happened %2$d times</string>
+    <string name="diagnostics_clear_history">Clear Error History</string>
+    <string name="diagnostics_clear_confirm">Tap again to clear</string>
 </resources>
