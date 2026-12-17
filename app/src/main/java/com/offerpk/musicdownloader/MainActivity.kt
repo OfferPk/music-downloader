@@ -606,6 +606,9 @@ private fun MainScreen(
                 libraryViewModel.removeSongFromLibrary(detailLibraryId, it)
             },
             onAddSongs = { libraryViewModel.addSongsToLibrary(detailLibraryId, it) },
+            onImportM3u = {
+                libraryViewModel.importM3uIntoLibrary(detailLibraryId, it)
+            },
             onRename = { libraryViewModel.renameLibrary(libraryForDetail, it) },
             onDelete = {
                 libraryViewModel.deleteLibrary(libraryForDetail)
