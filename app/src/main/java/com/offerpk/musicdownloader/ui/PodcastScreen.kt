@@ -53,6 +53,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -272,7 +274,7 @@ fun PodcastScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Resume podcast",
+                        text = stringResource(R.string.pc_resume_title),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     if (saved.title.isNotBlank()) {
@@ -284,12 +286,11 @@ fun PodcastScreen(
                         )
                     }
                     Text(
-                        text = "Left at ${formatDurationMillis(saved.positionMs)}" +
-                            if (saved.durationMs > 0) {
-                                " of ${formatDurationMillis(saved.durationMs)}"
-                            } else {
-                                ""
-                            },
+                        text = if (saved.durationMs > 0) {
+                            stringResource(R.string.pc_left_at_of, formatDurationMillis(saved.positionMs), formatDurationMillis(saved.durationMs))
+                        } else {
+                            stringResource(R.string.pc_left_at, formatDurationMillis(saved.positionMs))
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -306,7 +307,7 @@ fun PodcastScreen(
                             enabled = ready && !resolving,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("Resume")
+                            Text(stringResource(R.string.pc_resume))
                         }
                         OutlinedButton(
                             onClick = {
@@ -315,7 +316,7 @@ fun PodcastScreen(
                             },
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("Start over")
+                            Text(stringResource(R.string.pc_start_over))
                         }
                     }
                 }
@@ -537,6 +538,7 @@ private fun PodcastNowPlayingCard(
             var sliderPosition by remember { mutableStateOf<Float?>(null) }
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
+            val seekLabel = stringResource(R.string.content_seek)
             Slider(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
@@ -546,7 +548,9 @@ private fun PodcastNowPlayingCard(
                 },
                 valueRange = sliderRange,
                 enabled = durationMs > 0,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = seekLabel
+                },
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -597,7 +601,7 @@ private fun PodcastNowPlayingCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Speed",
+                    text = stringResource(R.string.pc_speed),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

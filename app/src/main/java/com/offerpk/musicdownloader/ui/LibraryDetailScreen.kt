@@ -69,6 +69,7 @@ fun LibraryDetailScreen(
     var showRename by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf(library.name) }
     var showDelete by remember { mutableStateOf(false) }
+    val alreadyInLibraryIds = remember(songs) { songs.map { it.id }.toSet() }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -124,7 +125,7 @@ fun LibraryDetailScreen(
         if (showAddPicker) {
             AddSongsPicker(
                 allSongs = allSongs,
-                alreadyInLibrary = songs.map { it.id }.toSet(),
+                alreadyInLibrary = alreadyInLibraryIds,
                 selectedIds = selectedIds,
                 onToggleSelect = { id ->
                     selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
@@ -177,7 +178,7 @@ fun LibraryDetailScreen(
                 )
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(songs, key = { it.id }) { song ->
+                    items(songs, key = { it.id }, contentType = { "song" }) { song ->
                         SongRow(
                             song = song,
                             isCurrent = song.id == currentSongId,
@@ -256,7 +257,9 @@ private fun AddSongsPicker(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val available = allSongs.filter { it.id !in alreadyInLibrary }
+    val available = remember(allSongs, alreadyInLibrary) {
+        allSongs.filter { it.id !in alreadyInLibrary }
+    }
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -282,7 +285,7 @@ private fun AddSongsPicker(
             )
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(available, key = { it.id }) { song ->
+                items(available, key = { it.id }, contentType = { "pickerSong" }) { song ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

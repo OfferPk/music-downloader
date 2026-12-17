@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -595,7 +596,7 @@ private fun MainScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
                     onClick = { trimSong = null },
-                ) { androidx.compose.material3.Text("← Back") }
+                ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 TrimmerScreen(song = song)
             }
         }
@@ -610,7 +611,7 @@ private fun MainScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
                     onClick = { showEqualizer = false },
-                ) { androidx.compose.material3.Text("← Back") }
+                ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 EqualizerScreen(
                     settings = app.settings,
                     speed = musicSpeed,
@@ -634,7 +635,7 @@ private fun MainScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
                     onClick = { showDownloads = false },
-                ) { androidx.compose.material3.Text("← Back") }
+                ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 DownloadsQueueScreen(
                     onRetry = { job ->
                         // Retry keeps the job's category chip choice.

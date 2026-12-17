@@ -227,6 +227,7 @@ fun NowPlayingScreen(
         var sliderPosition by remember { mutableStateOf<Float?>(null) }
         val sliderValue = sliderPosition ?: positionMs.toFloat()
         val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
+        val seekLabel = stringResource(R.string.content_seek)
         Slider(
             value = sliderValue.coerceIn(sliderRange),
             onValueChange = { sliderPosition = it },
@@ -236,7 +237,9 @@ fun NowPlayingScreen(
             },
             valueRange = sliderRange,
             enabled = durationMs > 0,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = seekLabel
+            },
         )
         Row(modifier = Modifier.fillMaxWidth()) {
             Text(
@@ -378,7 +381,7 @@ fun NowPlayingScreen(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Bedtime,
-                    contentDescription = "Sleep timer",
+                    contentDescription = stringResource(R.string.content_sleep_timer),
                     tint = if (sleepTimerMinutes != null) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -401,7 +404,7 @@ fun NowPlayingScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Sleep",
+                    text = stringResource(R.string.sleep_label),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -409,18 +412,18 @@ fun NowPlayingScreen(
                     FilterChip(
                         selected = sleepTimerMinutes == minutes,
                         onClick = { onSetSleepTimer(minutes) },
-                        label = { Text("$minutes min") },
+                        label = { Text(stringResource(R.string.sleep_minutes, minutes)) },
                     )
                 }
                 FilterChip(
                     selected = sleepEndOfTrack,
                     onClick = { onSleepEndOfTrack() },
-                    label = { Text("End of track") },
+                    label = { Text(stringResource(R.string.sleep_end_of_track)) },
                 )
                 FilterChip(
                     selected = sleepTimerMinutes == null && !sleepEndOfTrack,
                     onClick = { onSetSleepTimer(null) },
-                    label = { Text("Cancel") },
+                    label = { Text(stringResource(R.string.library_cancel)) },
                 )
             }
         }
@@ -438,7 +441,7 @@ fun NowPlayingScreen(
                 androidx.compose.material3.OutlinedTextField(
                     value = customMinutes,
                     onValueChange = { customMinutes = it.filter { c -> c.isDigit() } },
-                    label = { Text("Custom min") },
+                    label = { Text(stringResource(R.string.sleep_custom_min)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -447,14 +450,14 @@ fun NowPlayingScreen(
                         customMinutes.toIntOrNull()?.takeIf { it > 0 }
                             ?.let { onSetSleepTimer(it) }
                     },
-                ) { Text("Set") }
+                ) { Text(stringResource(R.string.sleep_set)) }
             }
         }
 
         if (sleepRemainingMs != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Sleep in ${formatDurationMillis(sleepRemainingMs)}",
+                text = stringResource(R.string.sleep_in, formatDurationMillis(sleepRemainingMs)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -689,7 +692,7 @@ fun NowPlayingScreen(
                                         onMoveQueueItem(queueIndex, queueIndex - 1)
                                     },
                                     enabled = index > 0,
-                                    modifier = Modifier.size(40.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.KeyboardArrowUp,
@@ -707,7 +710,7 @@ fun NowPlayingScreen(
                                         onMoveQueueItem(queueIndex, queueIndex + 1)
                                     },
                                     enabled = index < upcoming.lastIndex,
-                                    modifier = Modifier.size(40.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.KeyboardArrowDown,
