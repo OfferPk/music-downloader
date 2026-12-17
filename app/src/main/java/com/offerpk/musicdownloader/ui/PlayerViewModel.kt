@@ -73,8 +73,23 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     val sleepEndOfTrack: StateFlow<Boolean> = _sleepEndOfTrack.asStateFlow()
     private var sleepTimerJob: Job? = null
 
+    /**
+     * Service-side repeat counter state, observed from the
+     * controller. The service counts from player transitions, so
+     * this stays correct screen-locked / backgrounded / in the car;
+     * the UI never counts plays from position updates any more.
+     */
+    val repeatState: StateFlow<com.offerpk.musicdownloader.playback.RepeatCounterState> =
+        controller.repeatState
+
+    private val _repeatBadge = MutableStateFlow("Repeat: Off")
+    val repeatBadge: StateFlow<String> = _repeatBadge.asStateFlow()
+
     init {
         controller.connect()
+        viewModelScope.launch {
+            controller.repeatState.collect { _repeatBadge.value = it.badge }
+        }
     }
 
     override fun onCleared() {
@@ -142,58 +157,16 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         applyModes()
     }
 
-    private val repeatCounter =
-        com.offerpk.musicdownloader.data.RepeatCounter()
-    private val _repeatBadge = MutableStateFlow(repeatCounter.badge())
-    val repeatBadge: StateFlow<String> = _repeatBadge.asStateFlow()
-    private var lastCountedSongId: Long? = null
-    private var wasNearEnd = false
-
     /**
-     * Set N-times repeat for the current track. target: 0 off,
-     * -1 infinite, N exact plays. Uses repeat-one under the hood;
-     * completion is counted when playback wraps to the start.
+     * Set N-times repeat for the current track, counted in
+     * PlaybackService: target 0 off, -1 infinite, N exactly N plays
+     * in total. The current repeat mode is the fallback the service
+     * restores during the final counted play. With nothing playing
+     * the target stays pending in the service and the next local
+     * track adopts it.
      */
     fun setRepeatTarget(target: Int) {
-        repeatCounter.setTarget(target, controller.currentSong.value?.id)
-        lastCountedSongId = controller.currentSong.value?.id
-        wasNearEnd = false
-        controller.setRepeatMode(
-            if (target != 0) {
-                androidx.media3.common.Player.REPEAT_MODE_ONE
-            } else {
-                _repeatMode.value
-            },
-        )
-        _repeatBadge.value = repeatCounter.badge()
-    }
-
-    /** Called from UI position updates to count completed plays. */
-    fun onPlaybackPosition(positionMs: Long, durationMs: Long) {
-        if (repeatCounter.target <= 0) return
-        val currentId = controller.currentSong.value?.id
-        if (currentId != lastCountedSongId) {
-            // Manual track change resets the counter.
-            repeatCounter.onTrackChanged(currentId)
-            lastCountedSongId = currentId
-            wasNearEnd = false
-            _repeatBadge.value = repeatCounter.badge()
-            return
-        }
-        if (durationMs <= 0) return
-        val nearEnd = positionMs >= durationMs - 1500
-        if (nearEnd) wasNearEnd = true
-        if (wasNearEnd && positionMs < 2000) {
-            wasNearEnd = false
-            val done = repeatCounter.onPlayCompleted()
-            _repeatBadge.value = repeatCounter.badge()
-            if (done) {
-                // Target reached: back to one-by-one / pause at end.
-                controller.setRepeatMode(_repeatMode.value)
-                repeatCounter.reset()
-                _repeatBadge.value = "Completed plays ✓"
-            }
-        }
+        controller.setRepeatTarget(target, _repeatMode.value)
     }
 
     fun playNext(song: Song) = controller.playNext(song)
@@ -216,7 +189,14 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             else -> Player.REPEAT_MODE_OFF
         }
         _repeatAll.value = _repeatMode.value != Player.REPEAT_MODE_OFF
-        controller.setRepeatMode(_repeatMode.value)
+        if (controller.repeatState.value.isActive) {
+            // A count is running in the service: this changes only
+            // the fallback it restores for the final counted play,
+            // never repeat-one underneath the counter.
+            controller.setRepeatFallback(_repeatMode.value)
+        } else {
+            controller.setRepeatMode(_repeatMode.value)
+        }
     }
 
     /** The repeat button: now cycles off / all / one. */
@@ -310,7 +290,14 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
 
     /** Push the current repeat/shuffle choices to the player. */
     private fun applyModes() {
-        controller.setRepeatMode(_repeatMode.value)
+        // While the service is counting repeats it owns the repeat
+        // mode (repeat-one until the final play, then the fallback);
+        // pushing the UI mode here would break the exact count. A
+        // new queue cancels or adopts the count in the service,
+        // which restores the fallback itself when it cancels.
+        if (!controller.repeatState.value.isActive) {
+            controller.setRepeatMode(_repeatMode.value)
+        }
         // The queue itself carries the shuffle (see lazyQueue), so
         // the player's own shuffle order stays off — otherwise the
         // up-next list would not match what actually plays.
