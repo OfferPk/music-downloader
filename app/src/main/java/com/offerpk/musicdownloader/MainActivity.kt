@@ -816,8 +816,7 @@ private fun MainScreen(
                     if (!playerViewModel.playNext(song)) {
                         Toast.makeText(
                             app,
-                            "Playing queue doosri category ki hai — " +
-                                "yeh track us mein nahi milaya gaya.",
+                            R.string.queue_category_mismatch,
                             Toast.LENGTH_LONG,
                         ).show()
                     }
@@ -826,8 +825,7 @@ private fun MainScreen(
                     if (!playerViewModel.addToQueue(song)) {
                         Toast.makeText(
                             app,
-                            "Playing queue doosri category ki hai — " +
-                                "yeh track us mein nahi milaya gaya.",
+                            R.string.queue_category_mismatch,
                             Toast.LENGTH_LONG,
                         ).show()
                     }

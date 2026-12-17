@@ -10,6 +10,7 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.download.DownloadEngine
 import com.offerpk.musicdownloader.download.DownloadQueue
+import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
@@ -53,16 +54,24 @@ class MusicApp : Application() {
         tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
         searchEngine = SearchEngine()
         // Sweep only week-old partials (plus week-old quarantined
-        // corrupt files) from every download folder, category
-        // subfolders included. A fresher .part is kept on purpose:
+        // corrupt files and day-old orphan auto-sort/trim temps)
+        // from every download folder, category subfolders and the
+        // Ringtones clip folder (trim temps land there) included.
+        // A fresher .part is kept on purpose:
         // restorePendingDownloads re-enqueues the interrupted job
         // and yt-dlp --continue resumes it instead of restarting
-        // from zero. Finished songs/videos never match the sweep.
+        // from zero. Finished songs/videos/clips never match.
         DownloadQueue.cleanStalePartFiles(
             listOf(
                 downloadEngine.musicDir,
                 facebookVideoEngine.videoDir,
                 tiktokAudioEngine.musicDir,
+                File(
+                    getExternalFilesDir(
+                        android.os.Environment.DIRECTORY_MUSIC,
+                    ),
+                    "Ringtones",
+                ),
             ) + ContentCategory.entries.flatMap { category ->
                 listOf(
                     File(downloadEngine.musicDir, category.folder),
@@ -71,6 +80,16 @@ class MusicApp : Application() {
                 )
             },
         )
+        // Cache limit: trim app cache back to the cap, oldest
+        // first, off the main thread. Cache roots only — library
+        // audio/video is never a cache file and never touched.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                StorageSafety.trimCache(
+                    listOfNotNull(cacheDir, externalCacheDir),
+                )
+            }
+        }
         DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
         DownloadQueue.autoRetry = settings.autoRetryDownloads
         restorePendingDownloads()
