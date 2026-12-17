@@ -378,8 +378,12 @@ superseded publishes nothing.
 ### What's-new notes — one source file, generated everywhere
 
 To tell users what changed, edit **`release-notes.txt`** in the same
-pull request as the version bump. Lines starting with `#` are
-comments; the rest is the shown text, at most **500 characters**
+pull request as the version bump, including its `# version: X.Y`
+marker: notes marked for another version are stale and are dropped
+rather than shown for the wrong release (CI compares the marker with
+the build config and fails the pull request on a mismatch). Other
+lines starting with `#` are comments; the rest is the shown text, at
+most **500 characters**
 (CI fails the pull request above that, so shorten instead of being
 truncated). On publish, `.github/scripts/release_notes.py` sanitises
 the text (comments and control characters stripped, blank lines

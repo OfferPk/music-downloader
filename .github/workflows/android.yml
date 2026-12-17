@@ -158,7 +158,8 @@ jobs:
 
       # Generate the what's-new text from release-notes.txt as it was
       # in the commit being published, sanitised and capped by the
-      # script. Notes travel only through files (never shell text),
+      # script (its '# version:' marker must match this release, or
+      # the notes are stale and dropped). Notes travel only through files (never shell text),
       # and a missing/empty source just means no notes section — it
       # must never block publishing the APK. The files live in
       # RUNNER_TEMP so the version.json step's checkout of current

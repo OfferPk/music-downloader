@@ -1,5 +1,9 @@
+# version: 2.40
 # What's new for the next release. Edit this file in the same pull
-# request as the version bump. Lines starting with # are comments and
+# request as the version bump, and update the version marker above
+# to match: notes whose marker names another version are treated as
+# stale and are not published, so an old what's-new can never ride
+# along with a newer release by mistake. Lines starting with # are comments and
 # are not shown. Keep the shown text to 500 characters or less: CI
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only

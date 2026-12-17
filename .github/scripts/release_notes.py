@@ -26,6 +26,12 @@ Safety rules, so notes can never break a publish or the app:
   ``notes`` key is removed from version.json rather than left stale
   from the previous version, and publishing proceeds. Notes problems
   must never block shipping the APK itself.
+* A ``# version: X.Y`` marker pins the notes to one release: if it
+  names a different version than the one being published, the notes
+  are stale (the file was not updated for this bump) and are dropped
+  with a warning. ``--check`` compares the marker against
+  ``app/build.gradle.kts`` so the mismatch fails the pull request,
+  where it is cheap to fix, instead of silently shipping no notes.
 """
 
 import argparse
@@ -37,6 +43,7 @@ import sys
 MAX_NOTES_CHARS = 500
 WHATS_NEW_MARKER = "What's new:"
 _VERSION_LINE = re.compile(r"^\s*version(?:Code|Name)\s*:", re.IGNORECASE)
+_VERSION_MARKER = re.compile(r"^\s*#\s*version:\s*(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
 
 
 def sanitize(raw, cap=True):
@@ -66,15 +73,29 @@ def sanitize(raw, cap=True):
     return text
 
 
-def load_notes(path):
-    """Sanitised notes from ``path``; empty when missing/unreadable."""
+def version_marker(raw):
+    """The ``# version: X.Y`` marker in the source, or None."""
+    match = _VERSION_MARKER.search(raw or "")
+    return match.group(1) if match else None
+
+
+def load_notes(path, expected_version=None):
+    """Sanitised notes from ``path``; empty when missing/unreadable,
+    or when the version marker names a different release (stale)."""
     try:
         with open(path, encoding="utf-8") as f:
-            return sanitize(f.read())
+            raw = f.read()
     except (OSError, UnicodeDecodeError) as e:
         print(f"::warning::No usable release notes at {path} ({e}); "
               "publishing without a what's-new section.")
         return ""
+    marker = version_marker(raw)
+    if marker and expected_version and marker != expected_version:
+        print(f"::warning::{path} is marked for version {marker}, not "
+              f"{expected_version}; treating its notes as stale and "
+              "publishing without a what's-new section.")
+        return ""
+    return sanitize(raw)
 
 
 def release_body(version_code, version_name, notes):
@@ -158,6 +179,24 @@ def main(argv=None):
             print(f"::error::{args.source} is not readable UTF-8: {e}")
             return 1
         notes = sanitize(raw, cap=False)
+        marker = version_marker(raw)
+        if marker:
+            try:
+                with open("app/build.gradle.kts", encoding="utf-8") as f:
+                    gradle = f.read()
+                names = re.findall(
+                    r"""(?m)^\s*versionName\s*=\s*["']([^"']+)["']\s*$""",
+                    gradle,
+                )
+            except OSError:
+                names = []
+            if len(names) == 1 and names[0] != marker:
+                print(f"::error::{args.source} is marked for version "
+                      f"{marker} but app/build.gradle.kts is "
+                      f"{names[0]}. Update the notes and the "
+                      "'# version:' marker for this release, or "
+                      "remove the marker and notes for no section.")
+                return 1
         if len(notes) > MAX_NOTES_CHARS:
             print(f"::error::{args.source} shows {len(notes)} characters; "
                   f"the update prompt cap is {MAX_NOTES_CHARS}. "
@@ -168,7 +207,7 @@ def main(argv=None):
         return 0
 
     if args.write_notes or args.write_release_body:
-        notes = load_notes(args.source)
+        notes = load_notes(args.source, expected_version=args.version_name)
         if args.write_notes:
             with open(args.write_notes, "w", encoding="utf-8") as f:
                 f.write(notes)

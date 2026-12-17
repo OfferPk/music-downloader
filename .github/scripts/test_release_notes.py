@@ -39,6 +39,31 @@ class SanitizeTest(unittest.TestCase):
         self.assertEqual("", rn.load_notes("/nonexistent/release-notes.txt"))
 
 
+class VersionMarkerTest(unittest.TestCase):
+    def write_notes(self, text):
+        fd, path = tempfile.mkstemp(suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.addCleanup(os.unlink, path)
+        return path
+
+    def test_marker_parsed(self):
+        self.assertEqual("2.40", rn.version_marker("# version: 2.40\n- x"))
+        self.assertIsNone(rn.version_marker("- no marker"))
+
+    def test_matching_marker_keeps_notes(self):
+        path = self.write_notes("# version: 2.40\n- Fresh")
+        self.assertEqual("- Fresh", rn.load_notes(path, "2.40"))
+
+    def test_stale_marker_drops_notes(self):
+        path = self.write_notes("# version: 2.39\n- Old news")
+        self.assertEqual("", rn.load_notes(path, "2.40"))
+
+    def test_no_marker_still_publishes(self):
+        path = self.write_notes("- Unpinned")
+        self.assertEqual("- Unpinned", rn.load_notes(path, "2.40"))
+
+
 class ReleaseBodyTest(unittest.TestCase):
     def test_version_first_then_whats_new(self):
         body = rn.release_body(43, "2.40", "- Faster")
