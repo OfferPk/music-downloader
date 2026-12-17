@@ -146,6 +146,14 @@
     <string name="library_detail_empty">اس لائبریری میں ابھی کوئی گانا نہیں۔\n”گانے شامل کریں“ دبائیں اور اپنے ڈاؤن لوڈ میں سے منتخب کریں۔</string>
     <string name="library_add_selected">شامل کریں (%1$d)</string>
     <string name="library_add_none_left">ہر ڈاؤن لوڈ شدہ گانا پہلے ہی اس لائبریری میں ہے۔</string>
+    <string name="library_card_count_duration">%1$d گانے • %2$s</string>
+    <string name="library_detail_count_duration">%1$d گانے • کل %2$s</string>
+    <string name="playlist_sort_custom">پلے لسٹ ترتیب</string>
+    <string name="playlist_sort_duration">چھوٹے پہلے</string>
+    <string name="playlist_share_list">پلے لسٹ شیئر کریں</string>
+    <string name="playlist_added_to">پلے لسٹ میں شامل ہو گیا: %1$s</string>
+    <string name="playlist_already_in">یہ پہلے ہی اس پلے لسٹ میں ہے، دوبارہ شامل نہیں ہوا: %1$s</string>
+    <string name="playlist_added_count">%1$d شامل ہوئے، %2$d پہلے سے موجود تھے (چھوڑ دیے)</string>
 
     <string name="search_title">گانے تلاش کریں</string>
     <string name="search_hint">گانے کے نام سے تلاش کریں — پہلے سنیں، پھر جو پسند آئیں وہ ڈاؤن لوڈ کریں۔</string>

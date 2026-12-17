@@ -1,4 +1,4 @@
-# version: 2.43
+# version: 2.44
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,6 +8,6 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Search now remembers your recent searches — tap one to search again, or clear them.
-- Filter results by Downloaded, Songs, Naat or Qawwali, with category badges on every result; duplicate results are shown once.
-- No internet? Songs you already downloaded that match your words appear and play offline.
+- Playlists now show a cover collage and total playing time.
+- Sort a playlist by title, artist, newest or shortest, and share its list as text.
+- Adding a song already in a playlist is skipped with a clear message.

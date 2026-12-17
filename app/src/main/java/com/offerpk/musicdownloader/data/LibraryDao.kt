@@ -11,8 +11,19 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface LibraryDao {
     @Query(
-        "SELECT l.*, (SELECT COUNT(*) FROM library_songs ls " +
-            "WHERE ls.libraryId = l.id) AS songCount " +
+        "SELECT l.*, " +
+            "(SELECT COUNT(*) FROM library_songs ls " +
+            "WHERE ls.libraryId = l.id) AS songCount, " +
+            "(SELECT COALESCE(SUM(MAX(s.durationSec, 0)), 0) FROM songs s " +
+            "INNER JOIN library_songs ls ON ls.songId = s.id " +
+            "WHERE ls.libraryId = l.id) AS totalDurationSec, " +
+            "(SELECT GROUP_CONCAT(thumbnailPath, char(31)) FROM " +
+            "(SELECT s.thumbnailPath AS thumbnailPath FROM songs s " +
+            "INNER JOIN library_songs ls ON ls.songId = s.id " +
+            "WHERE ls.libraryId = l.id AND s.thumbnailPath IS NOT NULL " +
+            "AND s.thumbnailPath != '' " +
+            "ORDER BY ls.sortOrder ASC, ls.addedAt ASC LIMIT 4)) " +
+            "AS coverPaths " +
             "FROM libraries l ORDER BY l.createdAt DESC",
     )
     fun getLibrariesWithCounts(): Flow<List<LibraryWithCount>>
@@ -55,8 +66,13 @@ interface LibraryDao {
     @Delete
     suspend fun deleteLibrary(library: Library)
 
+    /**
+     * IGNORE keeps the duplicate-in-playlist guard in the database:
+     * returns the new row id, or -1 when the song was already in
+     * this library and nothing was inserted.
+     */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addSongToLibrary(crossRef: LibrarySong)
+    suspend fun addSongToLibrary(crossRef: LibrarySong): Long
 
     @Query(
         "UPDATE library_songs SET sortOrder = :sortOrder " +

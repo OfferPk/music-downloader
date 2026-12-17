@@ -146,6 +146,14 @@
     <string name="library_detail_empty">No songs in this library yet.\nTap “Add songs” and pick from your downloads.</string>
     <string name="library_add_selected">Add (%1$d)</string>
     <string name="library_add_none_left">Every downloaded song is already in this library.</string>
+    <string name="library_card_count_duration">%1$d songs • %2$s</string>
+    <string name="library_detail_count_duration">%1$d songs • %2$s total</string>
+    <string name="playlist_sort_custom">Playlist order</string>
+    <string name="playlist_sort_duration">Shortest first</string>
+    <string name="playlist_share_list">Share playlist list</string>
+    <string name="playlist_added_to">Added to playlist: %1$s</string>
+    <string name="playlist_already_in">Already in this playlist, not added again: %1$s</string>
+    <string name="playlist_added_count">%1$d added, %2$d already there (skipped)</string>
 
     <string name="search_title">Search songs</string>
     <string name="search_hint">Search by song name — listen first, then download the ones you like.</string>
