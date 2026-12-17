@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,12 @@ import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.download.BatchIntakeResult
+import com.offerpk.musicdownloader.download.BatchLinkIntake
+import com.offerpk.musicdownloader.download.BatchLinkReason
+import com.offerpk.musicdownloader.download.BatchLinkStatus
+import com.offerpk.musicdownloader.download.BatchPlatform
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.download.StorageSafety
@@ -68,7 +75,7 @@ fun DownloadScreen(
     onCleanupBroken: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
-    onBatchDownload: (List<String>) -> Unit = {},
+    onBatchDownload: (BatchIntakeResult) -> Unit = {},
     backupManager: com.offerpk.musicdownloader.data.BackupManager? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -80,6 +87,18 @@ fun DownloadScreen(
 
     var url by rememberSaveable { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
+
+    // Batch intake: the one category choice for the whole pasted
+    // batch ("AUTO" = classify each link; otherwise Songs/Naat/
+    // Qawwali is preserved for every queued link in the batch).
+    var batchCategoryName by rememberSaveable { mutableStateOf("AUTO") }
+    val batchCategory = ContentCategory.entries
+        .firstOrNull { it.name == batchCategoryName }
+    val intake = remember(url, batchCategory) {
+        BatchLinkIntake.parse(url, batchCategory)
+    }
+    val showBatchPreview = intake.items.size > 1 || intake.hasProblems ||
+        intake.truncatedCount > 0
 
     // A share from the YouTube app: prefill the link field, and start
     // the download by itself (sharing to a downloader is explicit
@@ -140,6 +159,14 @@ fun DownloadScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        if (showBatchPreview) {
+            BatchPreviewCard(
+                intake = intake,
+                batchCategoryName = batchCategoryName,
+                onCategorySelected = { batchCategoryName = it },
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -163,15 +190,25 @@ fun DownloadScreen(
             }
             Button(
                 onClick = {
-                    val urls = url.lines().map { it.trim() }
-                        .filter { it.startsWith("http") }
                     when {
-                        urls.size > 1 -> onBatchDownload(urls)
+                        // Multi-link / mixed paste: only the READY,
+                        // deduplicated links queue, with the batch
+                        // category choice preserved. Unsupported and
+                        // private-looking links are never queued or
+                        // opened.
+                        intake.items.size > 1 &&
+                            intake.readyItems.isNotEmpty() ->
+                            onBatchDownload(intake)
                         url.contains("list=") -> viewModel.previewPlaylist(url)
                         else -> viewModel.download(url)
                     }
                 },
                 enabled = url.isNotBlank() && ready &&
+                    // Links were found but none may queue (all
+                    // unsupported / private-looking): say so in the
+                    // preview instead of starting a doomed download.
+                    !(intake.items.isNotEmpty() &&
+                        intake.readyItems.isEmpty()) &&
                     state !is DownloadState.Downloading &&
                     state !is DownloadState.FetchingInfo,
                 modifier = Modifier.weight(1f),
@@ -472,9 +509,13 @@ fun DownloadScreen(
                             val chosen = entries.filter { it.videoId in selected }
                             viewModel.clearPlaylistPreview()
                             onBatchDownload(
-                                chosen.map {
-                                    "https://www.youtube.com/watch?v=${it.videoId}"
-                                },
+                                BatchLinkIntake.parse(
+                                    chosen.joinToString("\n") {
+                                        "https://www.youtube.com/watch?v=" +
+                                            it.videoId
+                                    },
+                                    batchCategory,
+                                ),
                             )
                         },
                     ) { Text(stringResource(R.string.download_count, selected.size)) }
@@ -818,5 +859,168 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
                 ) { Text(stringResource(R.string.library_cancel)) }
             },
         )
+    }
+}
+
+/**
+ * Preview of a pasted batch before anything queues: ready counts by
+ * platform, duplicates removed, unsupported / private-looking links
+ * marked (host + reason only, never clickable, never auto-opened),
+ * and the one category choice preserved for the whole batch.
+ */
+@Composable
+private fun BatchPreviewCard(
+    intake: BatchIntakeResult,
+    batchCategoryName: String,
+    onCategorySelected: (String) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.batch_preview_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(
+                    R.string.batch_preview_counts,
+                    intake.readyCount(BatchPlatform.YOUTUBE),
+                    intake.readyCount(BatchPlatform.FACEBOOK),
+                    intake.readyCount(BatchPlatform.TIKTOK),
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            val otherReady = intake.readyCount(BatchPlatform.INSTAGRAM) +
+                intake.readyCount(BatchPlatform.WEB)
+            if (otherReady > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.batch_preview_other, otherReady,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Text(
+                text = if (intake.readyItems.isEmpty()) {
+                    stringResource(R.string.batch_none_ready)
+                } else {
+                    stringResource(
+                        R.string.batch_ready_count,
+                        intake.readyItems.size,
+                    )
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (intake.duplicateCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.batch_duplicates_removed,
+                        intake.duplicateCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (intake.unsupportedCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.batch_unsupported_count,
+                        intake.unsupportedCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (intake.privateLookingCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.batch_private_count,
+                        intake.privateLookingCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            // Problem links: host + reason only, plain text.
+            intake.items
+                .filter { it.status != BatchLinkStatus.READY }
+                .take(5)
+                .forEach { item ->
+                    val reason = when (item.reason) {
+                        BatchLinkReason.DUPLICATE ->
+                            R.string.batch_problem_duplicate
+                        BatchLinkReason.NOT_A_VIDEO_LINK ->
+                            R.string.batch_problem_not_video
+                        BatchLinkReason.PRIVATE_PLAYLIST,
+                        BatchLinkReason.PRIVATE_OR_LOGIN_LINK,
+                        BatchLinkReason.CREDENTIALS_IN_LINK,
+                        BatchLinkReason.LOCAL_OR_PRIVATE_HOST,
+                        -> R.string.batch_problem_private
+                        else -> R.string.batch_problem_unsupported
+                    }
+                    Text(
+                        text = stringResource(
+                            reason, item.displayHost,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            if (intake.readyItems.any { it.isPlaylist }) {
+                Text(
+                    text = stringResource(R.string.batch_playlist_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (intake.truncatedCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.batch_truncated, intake.truncatedCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = stringResource(R.string.batch_category_label),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val options = listOf(
+                    "AUTO" to R.string.batch_category_auto,
+                    ContentCategory.SONGS.name to
+                        R.string.batch_category_songs,
+                    ContentCategory.NAAT.name to
+                        R.string.batch_category_naat,
+                    ContentCategory.QAWWALI.name to
+                        R.string.batch_category_qawwali,
+                )
+                options.forEachIndexed { index, (name, label) ->
+                    SegmentedButton(
+                        selected = batchCategoryName == name,
+                        onClick = { onCategorySelected(name) },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index, count = options.size,
+                        ),
+                    ) { Text(stringResource(label)) }
+                }
+            }
+            Text(
+                text = stringResource(R.string.batch_category_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.batch_never_opened),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
