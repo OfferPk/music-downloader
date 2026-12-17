@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.effectiveArtworkPath
 
 /** How one custom playlist is ordered on its detail screen. */
 internal enum class PlaylistSort { CUSTOM, TITLE, ARTIST, NEWEST, DURATION }
@@ -53,9 +55,18 @@ internal object PlaylistPolish {
      * covers is fine — the collage adapts (1 full, 2 halves, 3–4 grid).
      */
     fun coverThumbnailPaths(songs: List<Song>): List<String> =
-        songs.mapNotNull { it.thumbnailPath?.takeIf { path -> path.isNotBlank() } }
+        songs.mapNotNull { it.effectiveArtworkPath() }
             .distinct()
             .take(MAX_COVERS)
+
+    /** Custom playlist cover wins; otherwise the member collage. */
+    fun playlistCoverPaths(
+        customArtworkPath: String?,
+        songs: List<Song>,
+    ): List<String> = CustomArtwork.selectPlaylist(
+        customArtworkPath,
+        coverThumbnailPaths(songs),
+    ) { java.io.File(it).isFile }
 
     /** Splits the card query's joined cover paths back into a list. */
     fun coverPathsFromConcat(joined: String?): List<String> =

@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.CustomArtwork
+import com.offerpk.musicdownloader.data.CustomArtworkStore
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
 import com.offerpk.musicdownloader.data.LibraryRepository
@@ -312,6 +314,68 @@ class LibraryViewModel(
 
     fun deleteLibrary(library: Library) {
         viewModelScope.launch { libraryRepository.deleteLibrary(library) }
+    }
+
+    /**
+     * Apply a picked custom cover to a song, or remove it when
+     * [uri] is null. The new managed copy lands first, the DB
+     * pointer moves second, and only then is the old managed
+     * copy deleted — a failure anywhere leaves the previous
+     * cover (or original thumbnail) showing. Audio and the
+     * original thumbnail are never touched.
+     */
+    suspend fun applySongArtwork(song: Song, uri: android.net.Uri?): Boolean {
+        val oldPath = repository.getSongById(song.id)?.customArtworkPath
+            ?: song.customArtworkPath
+        if (uri == null) {
+            repository.setCustomArtworkPath(song.id, null)
+            withContext(Dispatchers.IO) { CustomArtwork.deleteManaged(oldPath) }
+            return true
+        }
+        val newPath = CustomArtworkStore.importImage(
+            context, uri, CustomArtwork.Owner.SONG, song.id,
+        ) ?: return false
+        return try {
+            repository.setCustomArtworkPath(song.id, newPath)
+            if (oldPath != newPath) {
+                withContext(Dispatchers.IO) {
+                    CustomArtwork.deleteManaged(oldPath)
+                }
+            }
+            true
+        } catch (_: Exception) {
+            withContext(Dispatchers.IO) { CustomArtwork.deleteManaged(newPath) }
+            false
+        }
+    }
+
+    /** Playlist twin of [applySongArtwork]. */
+    suspend fun applyLibraryArtwork(
+        library: Library,
+        uri: android.net.Uri?,
+    ): Boolean {
+        val oldPath = libraryRepository.getLibraryById(library.id)
+            ?.customArtworkPath ?: library.customArtworkPath
+        if (uri == null) {
+            libraryRepository.setCustomArtworkPath(library.id, null)
+            withContext(Dispatchers.IO) { CustomArtwork.deleteManaged(oldPath) }
+            return true
+        }
+        val newPath = CustomArtworkStore.importImage(
+            context, uri, CustomArtwork.Owner.PLAYLIST, library.id,
+        ) ?: return false
+        return try {
+            libraryRepository.setCustomArtworkPath(library.id, newPath)
+            if (oldPath != newPath) {
+                withContext(Dispatchers.IO) {
+                    CustomArtwork.deleteManaged(oldPath)
+                }
+            }
+            true
+        } catch (_: Exception) {
+            withContext(Dispatchers.IO) { CustomArtwork.deleteManaged(newPath) }
+            false
+        }
     }
 
     /** Last playlist add outcome (added / already there), for the UI. */

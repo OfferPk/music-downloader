@@ -675,7 +675,7 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
                 val app = context.applicationContext as? MusicApp
                     ?: return@runCatching null
                 val referenced = app.repository.getAllSongsOnce()
-                    .mapNotNull { it.thumbnailPath }
+                    .flatMap { listOfNotNull(it.thumbnailPath, it.customArtworkPath) }
                     .toSet()
                 ThumbnailCache.summarize(
                     ThumbnailCache.findOrphans(
@@ -838,7 +838,7 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
                                     as? MusicApp ?: return@runCatching 0L
                                 val referenced = app.repository
                                     .getAllSongsOnce()
-                                    .mapNotNull { it.thumbnailPath }
+                                    .flatMap { listOfNotNull(it.thumbnailPath, it.customArtworkPath) }
                                     .toSet()
                                 ThumbnailCache.cleanOrphans(
                                     listOf(app.downloadEngine.musicDir),

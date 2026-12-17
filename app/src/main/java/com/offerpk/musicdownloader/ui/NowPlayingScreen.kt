@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
@@ -85,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
 
@@ -125,6 +127,7 @@ fun NowPlayingScreen(
     sleepTimerMinutes: Int? = null,
     onSetSleepTimer: (Int?) -> Unit = {},
     onQueueTap: (Int) -> Unit = {},
+    onShowLyrics: () -> Unit = {},
     onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onRemoveQueueItem: (Int) -> Unit = {},
     onClearUpcoming: () -> Unit = {},
@@ -221,7 +224,7 @@ fun NowPlayingScreen(
         }
 
         SongArtwork(
-            thumbnailPath = song.thumbnailPath,
+            thumbnailPath = song.effectiveArtworkPath(),
             modifier = Modifier
                 .size(artworkDp.dp)
                 .clip(RoundedCornerShape(16.dp))
@@ -423,6 +426,22 @@ fun NowPlayingScreen(
                     modifier = Modifier.size(30.dp),
                 )
             }
+        }
+
+        // Lyrics for the playing track (synced highlight, timing
+        // profiles, plain fallback) — a full-width labelled button,
+        // easy to hit and to find with a screen reader.
+        androidx.compose.material3.TextButton(
+            onClick = onShowLyrics,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .heightIn(min = 48.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.lyrics_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
 
         // Sleep timer choices: pause playback after 15 / 30 / 60 minutes.

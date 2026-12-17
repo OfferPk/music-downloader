@@ -18,10 +18,13 @@ interface LibraryDao {
             "INNER JOIN library_songs ls ON ls.songId = s.id " +
             "WHERE ls.libraryId = l.id) AS totalDurationSec, " +
             "(SELECT GROUP_CONCAT(thumbnailPath, char(31)) FROM " +
-            "(SELECT s.thumbnailPath AS thumbnailPath FROM songs s " +
+            "(SELECT CASE WHEN s.customArtworkPath IS NOT NULL " +
+            "AND s.customArtworkPath != '' THEN s.customArtworkPath " +
+            "ELSE s.thumbnailPath END AS thumbnailPath FROM songs s " +
             "INNER JOIN library_songs ls ON ls.songId = s.id " +
-            "WHERE ls.libraryId = l.id AND s.thumbnailPath IS NOT NULL " +
-            "AND s.thumbnailPath != '' " +
+            "WHERE ls.libraryId = l.id AND " +
+            "((s.customArtworkPath IS NOT NULL AND s.customArtworkPath != '') " +
+            "OR (s.thumbnailPath IS NOT NULL AND s.thumbnailPath != '')) " +
             "ORDER BY ls.sortOrder ASC, ls.addedAt ASC LIMIT 4)) " +
             "AS coverPaths " +
             "FROM libraries l ORDER BY l.createdAt DESC",
@@ -30,6 +33,13 @@ interface LibraryDao {
 
     @Query("SELECT * FROM libraries WHERE id = :id LIMIT 1")
     suspend fun getLibraryById(id: Long): Library?
+
+    /** Custom cover pointer only; member songs/files untouched. */
+    @Query(
+        "UPDATE libraries SET customArtworkPath = :path, " +
+            "updatedAt = :now WHERE id = :id",
+    )
+    suspend fun setCustomArtworkPath(id: Long, path: String?, now: Long)
 
     // One-shot reads for the Android Auto browse tree (the Flow versions
     // above serve the phone UI; the car asks once per node).
@@ -56,6 +66,12 @@ interface LibraryDao {
 
     @Query("SELECT libraryId FROM library_songs WHERE songId = :songId")
     suspend fun getLibraryIdsForSong(songId: Long): List<Long>
+
+    /** Rename only — a stale whole row must never revert the cover. */
+    @Query(
+        "UPDATE libraries SET name = :name, updatedAt = :now WHERE id = :id",
+    )
+    suspend fun renameLibrary(id: Long, name: String, now: Long)
 
     @Insert
     suspend fun insertLibrary(library: Library): Long

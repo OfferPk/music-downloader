@@ -1,0 +1,26 @@
+package com.offerpk.musicdownloader.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * Migration chain after the v2.63/v2.64 merge train: custom artwork
+ * owns 10 -> 11 (songs + libraries customArtworkPath) and the lyrics
+ * offset profile owns 11 -> 12 (track_lyrics.hasOffsetProfile with
+ * the non-zero-offset backfill). Both are additive only; if either
+ * step is renumbered or dropped, an upgraded library would fail to
+ * open instead of silently losing data, and this test names the
+ * broken step.
+ */
+class MusicDatabaseMigrationTest {
+
+    @Test fun artworkMigrationIs10To11() {
+        assertEquals(10, MIGRATION_10_11.startVersion)
+        assertEquals(11, MIGRATION_10_11.endVersion)
+    }
+
+    @Test fun lyricsOffsetMigrationIs11To12() {
+        assertEquals(11, MIGRATION_11_12.startVersion)
+        assertEquals(12, MIGRATION_11_12.endVersion)
+    }
+}

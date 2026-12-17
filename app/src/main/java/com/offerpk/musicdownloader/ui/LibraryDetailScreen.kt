@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Share
@@ -56,6 +57,7 @@ import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.PlaylistM3u
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -83,6 +85,11 @@ fun LibraryDetailScreen(
     onImportM3u: (String) -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
+    /** Custom playlist cover apply (null uri = remove). */
+    onApplyLibraryArtwork: suspend (android.net.Uri?) -> Boolean = { false },
+    /** Custom song cover apply (null uri = remove). */
+    onApplySongArtwork: suspend (Song, android.net.Uri?) -> Boolean =
+        { _, _ -> false },
     onBack: () -> Unit,
     /** Last add outcome (added / duplicate skipped), when any. */
     playlistMessage: String? = null,
@@ -93,6 +100,8 @@ fun LibraryDetailScreen(
     var showRename by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf(library.name) }
     var showDelete by remember { mutableStateOf(false) }
+    var showArtwork by remember { mutableStateOf(false) }
+    var songForArtwork by remember { mutableStateOf<Song?>(null) }
     val alreadyInLibraryIds = remember(songs) { songs.map { it.id }.toSet() }
     var playlistSort by rememberSaveable { mutableStateOf(PlaylistSort.CUSTOM) }
     // View-only order: sorting never rewrites stored positions and
@@ -104,7 +113,9 @@ fun LibraryDetailScreen(
     val totalDuration = remember(songs) {
         PlaylistPolish.formatTotalDuration(PlaylistPolish.totalDurationSec(songs))
     }
-    val coverPaths = remember(songs) { PlaylistPolish.coverThumbnailPaths(songs) }
+    val coverPaths = remember(songs, library.customArtworkPath) {
+        PlaylistPolish.playlistCoverPaths(library.customArtworkPath, songs)
+    }
     val context = LocalContext.current
     val shareLabel = stringResource(R.string.playlist_share_list)
     val scope = rememberCoroutineScope()
@@ -236,6 +247,18 @@ fun LibraryDetailScreen(
                 Icon(
                     imageVector = Icons.Filled.Share,
                     contentDescription = shareLabel,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            IconButton(
+                onClick = { showArtwork = true },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Image,
+                    contentDescription = stringResource(
+                        R.string.artwork_playlist_button, library.name,
+                    ),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -477,11 +500,34 @@ fun LibraryDetailScreen(
                             onDelete = { },
                             showDelete = false,
                             onRemoveFromLibrary = onRemoveFromLibrary,
+                            onCustomArtwork = { songForArtwork = it },
                         )
                     }
                 }
             }
         }
+    }
+
+    if (showArtwork) {
+        CustomArtworkDialog(
+            title = library.name,
+            currentArtworkPath = coverPaths.firstOrNull(),
+            hasCustomArtwork = !library.customArtworkPath.isNullOrBlank(),
+            onApply = onApplyLibraryArtwork,
+            onDismiss = { showArtwork = false },
+        )
+    }
+
+    songForArtwork?.let { song ->
+        val liveSong = songs.firstOrNull { it.id == song.id }
+            ?: allSongs.firstOrNull { it.id == song.id } ?: song
+        CustomArtworkDialog(
+            title = liveSong.title,
+            currentArtworkPath = liveSong.effectiveArtworkPath(),
+            hasCustomArtwork = !liveSong.customArtworkPath.isNullOrBlank(),
+            onApply = { uri -> onApplySongArtwork(liveSong, uri) },
+            onDismiss = { songForArtwork = null },
+        )
     }
 
     if (showRename) {
@@ -595,7 +641,7 @@ private fun AddSongsPicker(
                             },
                         )
                         SongArtwork(
-                            thumbnailPath = song.thumbnailPath,
+                            thumbnailPath = song.effectiveArtworkPath(),
                             modifier = Modifier.size(48.dp),
                         )
                         // weight + ellipsis: before this the text column

@@ -61,6 +61,7 @@ import com.offerpk.musicdownloader.ui.TikTokScreen
 import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryHealthScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
+import com.offerpk.musicdownloader.ui.LyricsSheet
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.MainBottomBar
 import com.offerpk.musicdownloader.ui.MusicDownloaderTheme
@@ -319,6 +320,7 @@ private fun MainScreen(
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
+    val playbackSpeed by playerViewModel.playbackSpeed.collectAsState()
     val durationMs by playerViewModel.durationMs.collectAsStateWithLifecycle()
     // Repeat counting lives in PlaybackService (accurate screen-locked
     // / in the car); the UI only observes the badge it publishes.
@@ -345,6 +347,7 @@ private fun MainScreen(
 
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showLibraryHealth by rememberSaveable { mutableStateOf(false) }
@@ -626,10 +629,25 @@ private fun MainScreen(
                 sleepTimerMinutes = sleepTimerMinutes,
                 sleepRemainingMs = sleepRemainingMs,
                 sleepEndOfTrack = sleepEndOfTrack,
+                onShowLyrics = { showLyrics = true },
                 onSetSleepTimer = { playerViewModel.setSleepTimer(it) },
                 onSleepEndOfTrack = { playerViewModel.setSleepEndOfTrack() },
                 onBack = { showNowPlaying = false },
             )
+            val lyricsSong = currentSong
+            if (showLyrics && lyricsSong != null) {
+                LyricsSheet(
+                    song = lyricsSong,
+                    positionMs = positionMs,
+                    repository = com.offerpk.musicdownloader.data
+                        .LyricsRepository(app.database.lyricsDao()),
+                    settings = app.settings,
+                    isPlaying = isPlaying,
+                    playbackSpeed = playbackSpeed,
+                    onSeek = { playerViewModel.seekTo(it) },
+                    onDismiss = { showLyrics = false },
+                )
+            }
         }
         return
     }
@@ -637,8 +655,13 @@ private fun MainScreen(
     // Library detail screen state (hoisted: hooks must not sit inside
     // a conditional branch).
     var detailLibrary by remember { mutableStateOf<Library?>(null) }
-    LaunchedEffect(openLibraryId) {
-        detailLibrary = openLibraryId?.let { libraryViewModel.libraryById(it) }
+    LaunchedEffect(openLibraryId, libraries) {
+        // Live libraries flow first, so a cover/rename change is
+        // reflected on the open detail screen immediately.
+        detailLibrary = openLibraryId?.let { id ->
+            libraries.firstOrNull { it.library.id == id }?.library
+                ?: libraryViewModel.libraryById(id)
+        }
     }
     val detailSongs by remember(openLibraryId) {
         openLibraryId?.let { libraryViewModel.librarySongs(it) }
@@ -676,6 +699,12 @@ private fun MainScreen(
                 libraryViewModel.importM3uIntoLibrary(detailLibraryId, it)
             },
             onRename = { libraryViewModel.renameLibrary(libraryForDetail, it) },
+            onApplyLibraryArtwork = { uri ->
+                libraryViewModel.applyLibraryArtwork(libraryForDetail, uri)
+            },
+            onApplySongArtwork = { song, uri ->
+                libraryViewModel.applySongArtwork(song, uri)
+            },
             onDelete = {
                 libraryViewModel.deleteLibrary(libraryForDetail)
                 openLibraryId = null
@@ -867,6 +896,8 @@ private fun MainScreen(
                         app.database.lyricsDao(),
                     ),
                     app.settings,
+                    com.offerpk.musicdownloader.data.CustomArtworkStore
+                        .directory(app),
                 ),
                 onBatchDownload = { intake ->
                     // Only READY links queue: intake already extracted
@@ -1026,6 +1057,9 @@ private fun MainScreen(
                 },
                 onCreateLibraryWithSongs = { name, selected ->
                     libraryViewModel.createLibraryWithSongs(name, selected)
+                },
+                onApplySongArtwork = { song, uri ->
+                    libraryViewModel.applySongArtwork(song, uri)
                 },
                 bulkMessage = bulkMessage,
                 bulkRunning = bulkRunning,
