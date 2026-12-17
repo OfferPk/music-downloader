@@ -5,6 +5,7 @@ import android.os.Environment
 import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.data.ContentCategory
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,13 +130,19 @@ class TikTokAudioEngine(
     }
 
     /** Re-scan the TikTok folder — the list is the folder, no new table. */
+    /** TikTok folder plus its Songs/Naat/Qawwali subfolders. */
+    private fun songDirs(): List<File> =
+        listOf(musicDir) + ContentCategory.entries.map {
+            File(musicDir, it.folder)
+        }
+
     @Synchronized
     fun refreshSongs() {
         migrateLegacySongs()
-        val files = musicDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() == "mp3" }
-            ?.sortedByDescending { it.lastModified() }
-            .orEmpty()
+        val files = songDirs()
+            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
+            .filter { it.isFile && it.extension.lowercase() == "mp3" }
+            .sortedByDescending { it.lastModified() }
         _songs.value = files.map {
             DownloadedSong(
                 file = it,
@@ -175,7 +182,7 @@ class TikTokAudioEngine(
             currentJob?.cancel()
             currentJob = null
             _state.value = DownloadState.Idle
-            DownloadQueue.cleanStalePartFiles(listOf(musicDir))
+            DownloadQueue.cleanStalePartFiles(songDirs())
         }
     }
 
@@ -187,7 +194,13 @@ class TikTokAudioEngine(
         _state.value = DownloadState.Idle
     }
 
-    fun download(rawUrl: String) {
+    /**
+     * [category] (share-sheet chip) routes the mp3 into
+     * TikTok/<Category> privately and Music/MusicDownloader/<Category>
+     * publicly, so Naat/Qawwali never mix into Songs in external
+     * players or the car. Null keeps the legacy TikTok folder/root.
+     */
+    fun download(rawUrl: String, category: ContentCategory? = null) {
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -219,23 +232,24 @@ class TikTokAudioEngine(
                 owner = OWNER,
                 label = "TikTok download",
                 state = _state,
-                cleanupDirs = listOf(musicDir),
-                start = { beginDownload(url) },
+                cleanupDirs = songDirs(),
+                start = { beginDownload(url, category) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
                 url = url,
+                category = category,
             ),
         )
     }
 
-    private fun beginDownload(url: String) {
+    private fun beginDownload(url: String, category: ContentCategory?) {
         val gen = ++generation
         _state.value = DownloadState.FetchingInfo(url)
         val infoRequest = YoutubeDLRequest(url).addOption("--no-playlist")
         YoutubeDL.getInfo(
             request = infoRequest,
             onSuccess = { info ->
-                if (gen == generation) startDownload(url, info, gen)
+                if (gen == generation) startDownload(url, info, gen, category)
             },
             onError = { error ->
                 if (gen != generation) return@getInfo
@@ -248,7 +262,15 @@ class TikTokAudioEngine(
         )
     }
 
-    private fun startDownload(url: String, info: VideoInfo, gen: Int) {
+    private fun startDownload(
+        url: String,
+        info: VideoInfo,
+        gen: Int,
+        category: ContentCategory?,
+    ) {
+        val targetDir = category
+            ?.let { File(musicDir, it.folder).apply { mkdirs() } }
+            ?: musicDir
         val title = info.fulltitle ?: info.title ?: "TikTok song"
         val request = YoutubeDLRequest(url)
             .addOption("--no-playlist")
@@ -273,7 +295,7 @@ class TikTokAudioEngine(
             .addOption("--embed-thumbnail")
             .addOption("--convert-thumbnails", "jpg")
             // Deterministic name: <title>-<videoId>.mp3 — the list shows the title.
-            .addOption("-o", File(musicDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
+            .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
         currentJob = YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->
@@ -295,7 +317,7 @@ class TikTokAudioEngine(
                     // crash that tap. Publish failure changes nothing:
                     // the private song is listed and plays as before.
                     scope.launch {
-                        publishDownloaded(info.id, title)
+                        publishDownloaded(info.id, title, category)
                         refreshSongs()
                         _state.value = DownloadState.Done(title)
                     }
@@ -323,13 +345,22 @@ class TikTokAudioEngine(
      * the public music library. Best-effort only: any failure leaves
      * the private file as the one this tab lists and plays.
      */
-    private fun publishDownloaded(videoId: String?, title: String) {
+    private fun publishDownloaded(
+        videoId: String?,
+        title: String,
+        category: ContentCategory?,
+    ) {
         if (videoId.isNullOrBlank()) return
-        val file = musicDir.listFiles()?.firstOrNull {
-            it.isFile && it.extension.lowercase() == "mp3" &&
-                it.nameWithoutExtension.endsWith("-$videoId")
-        } ?: return
-        MediaStorePublisher.publish(context, file, isVideo = false, title = title)
+        val file = songDirs()
+            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
+            .firstOrNull {
+                it.isFile && it.extension.lowercase() == "mp3" &&
+                    it.nameWithoutExtension.endsWith("-$videoId")
+            } ?: return
+        MediaStorePublisher.publish(
+            context, file, isVideo = false, title = title,
+            subfolder = category?.folder,
+        )
     }
 
     private fun friendlyError(error: Throwable): String =

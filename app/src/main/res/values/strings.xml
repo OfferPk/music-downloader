@@ -171,6 +171,8 @@
     <string name="settings_auto_start_share">Auto-start share downloads</string>
     <string name="settings_auto_start_share_desc">When you share a link to this app, the download starts at once — no confirmation sheet.</string>
     <string name="share_title">Download from %1$s</string>
+    <string name="share_category">Save in</string>
+    <string name="share_category_hint">Auto-selected from the shared title — tap to change.</string>
     <string name="share_format_video">Video — MP4, best playable quality</string>
     <string name="share_format_tiktok">Song only — MP3 at TikTok quality (128 kbps)</string>
     <string name="share_started">Download started — progress is in the notification</string>

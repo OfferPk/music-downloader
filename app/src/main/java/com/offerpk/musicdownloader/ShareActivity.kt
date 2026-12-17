@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -34,10 +35,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.ShareSource
 import com.offerpk.musicdownloader.download.SharedDownload
 import com.offerpk.musicdownloader.download.extractSharedDownload
+import com.offerpk.musicdownloader.download.preselectedShareCategory
 import com.offerpk.musicdownloader.ui.MusicDownloaderTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -65,14 +68,23 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         app = application as MusicApp
 
+        val subject =
+            intent?.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
         val text = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-            .ifEmpty {
-                intent?.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
-            }
-        val shared = extractSharedDownload(text)
+            .ifEmpty { subject }
+        val shared = extractSharedDownload(text, subject)
 
         if (shared != null && app.settings.autoStartShareDownloads) {
-            startDownload(shared)
+            // No sheet in auto-start mode. A Naat/Qawwali signal in
+            // the caption routes explicitly; a Songs pre-selection
+            // means "no signal", so pass null and let the engine
+            // auto-classify from the real title (a bare Naat link
+            // must not be forced into Songs).
+            startDownload(
+                shared,
+                preselectedShareCategory(shared)
+                    .takeIf { it != ContentCategory.SONGS },
+            )
             return
         }
 
@@ -85,7 +97,9 @@ class ShareActivity : ComponentActivity() {
                         .collectAsState().value,
                     initialFormat = app.settings.downloadQuality,
                     onFormatChange = { app.settings.downloadQuality = it },
-                    onDownload = { shared?.let { startDownload(it) } },
+                    onDownload = { category ->
+                        shared?.let { startDownload(it, category) }
+                    },
                     onDismiss = { finish() },
                 )
             }
@@ -98,7 +112,10 @@ class ShareActivity : ComponentActivity() {
      * dropping the share; the sheet stays up meanwhile, and in
      * auto-start mode the Toast already told the user it is coming.
      */
-    private fun startDownload(shared: SharedDownload) {
+    private fun startDownload(
+        shared: SharedDownload,
+        category: ContentCategory?,
+    ) {
         if (!hasNetwork()) {
             Toast.makeText(
                 this,
@@ -122,15 +139,25 @@ class ShareActivity : ComponentActivity() {
                 finish()
                 return@launch
             }
+            // The selected chip travels with THIS download through
+            // its engine (never a shared "next download" slot), so a
+            // queued share cannot be re-routed by another download
+            // finishing first. Folder, public subfolder and library
+            // category all follow it; sections never mix.
             when (shared.source) {
-                ShareSource.YOUTUBE -> app.downloadEngine.download(shared.url)
-                ShareSource.FACEBOOK -> app.facebookVideoEngine.download(shared.url)
-                // TikTok keeps its own engine and its own folder.
-                ShareSource.TIKTOK -> app.tiktokAudioEngine.download(shared.url)
+                ShareSource.YOUTUBE ->
+                    app.downloadEngine.download(shared.url, category = category)
+                ShareSource.FACEBOOK ->
+                    app.facebookVideoEngine.download(shared.url, category)
+                // TikTok keeps its own engine and its own folder,
+                // with the category as a subfolder inside it.
+                ShareSource.TIKTOK ->
+                    app.tiktokAudioEngine.download(shared.url, category)
                 ShareSource.INSTAGRAM, ShareSource.WEB ->
                     app.downloadEngine.downloadSharedAudio(
                         shared.url,
                         shared.source.label,
+                        category,
                     )
             }
             finish()
@@ -158,11 +185,23 @@ private fun ShareSheet(
     engineReady: Boolean,
     initialFormat: String,
     onFormatChange: (String) -> Unit,
-    onDownload: () -> Unit,
+    onDownload: (ContentCategory?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var format by remember { mutableStateOf(initialFormat) }
+    // Auto-classified from the shared caption/subject; one tap on
+    // another chip overrides it for this download only.
+    var category by remember(shared) {
+        mutableStateOf(
+            shared?.let { preselectedShareCategory(it) }
+                ?: ContentCategory.SONGS,
+        )
+    }
+    // Untouched Songs = "no signal yet": the engine auto-classifies
+    // from the real title. Tapping any chip (Songs included) or a
+    // Naat/Qawwali pre-selection is an explicit routing choice.
+    var categoryPicked by remember(shared) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -208,6 +247,30 @@ private fun ShareSheet(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.share_category),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ContentCategory.entries.forEach { option ->
+                        FilterChip(
+                            selected = category == option,
+                            onClick = {
+                                category = option
+                                categoryPicked = true
+                            },
+                            label = { Text(option.label) },
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.share_category_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             // Format: the saved audio format for audio sources;
             // Facebook is a video and TikTok is fixed MP3, so those
@@ -291,7 +354,14 @@ private fun ShareSheet(
                     Text(stringResource(R.string.library_cancel))
                 }
                 Button(
-                    onClick = onDownload,
+                    onClick = {
+                        onDownload(
+                            category.takeIf {
+                                categoryPicked ||
+                                    it != ContentCategory.SONGS
+                            },
+                        )
+                    },
                     enabled = hasNetwork && engineReady,
                     modifier = Modifier.weight(1f),
                 ) {

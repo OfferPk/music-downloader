@@ -5,6 +5,7 @@ import android.os.Environment
 import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.data.ContentCategory
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,12 +85,18 @@ class FacebookVideoEngine(
             "MusicDownloader",
         ).apply { if (!exists()) mkdirs() }
 
+    /** Movies folder plus its Songs/Naat/Qawwali subfolders. */
+    private fun videoDirs(): List<File> =
+        listOf(videoDir) + ContentCategory.entries.map {
+            File(videoDir, it.folder)
+        }
+
     /** Re-scan the Movies folder — the list is the folder, no new table. */
     fun refreshVideos() {
-        val files = videoDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() == "mp4" }
-            ?.sortedByDescending { it.lastModified() }
-            .orEmpty()
+        val files = videoDirs()
+            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
+            .filter { it.isFile && it.extension.lowercase() == "mp4" }
+            .sortedByDescending { it.lastModified() }
         _videos.value = files.map {
             DownloadedVideo(
                 file = it,
@@ -128,7 +135,7 @@ class FacebookVideoEngine(
             currentJob?.cancel()
             currentJob = null
             _state.value = DownloadState.Idle
-            DownloadQueue.cleanStalePartFiles(listOf(videoDir))
+            DownloadQueue.cleanStalePartFiles(videoDirs())
         }
     }
 
@@ -140,7 +147,13 @@ class FacebookVideoEngine(
         _state.value = DownloadState.Idle
     }
 
-    fun download(rawUrl: String) {
+    /**
+     * [category] (share-sheet chip) routes the mp4 into
+     * MusicDownloader/<Category> privately and
+     * Movies/MusicDownloader/<Category> publicly. Null keeps the
+     * legacy folder/root.
+     */
+    fun download(rawUrl: String, category: ContentCategory? = null) {
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -172,23 +185,26 @@ class FacebookVideoEngine(
                 owner = OWNER,
                 label = "Facebook download",
                 state = _state,
-                cleanupDirs = listOf(videoDir),
-                start = { beginDownload(url) },
+                cleanupDirs = videoDirs(),
+                start = { beginDownload(url, category) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
                 url = url,
+                category = category,
             ),
         )
     }
 
-    private fun beginDownload(url: String) {
+    private fun beginDownload(url: String, category: ContentCategory?) {
         val gen = ++generation
         _state.value = DownloadState.FetchingInfo(url)
         val infoRequest = YoutubeDLRequest(url).addOption("--no-playlist")
         YoutubeDL.getInfo(
             request = infoRequest,
             onSuccess = { info ->
-                if (gen == generation) startDownload(url, info, merged = true, gen = gen)
+                if (gen == generation) {
+                    startDownload(url, info, merged = true, gen = gen, category = category)
+                }
             },
             onError = { error ->
                 if (gen != generation) return@getInfo
@@ -201,7 +217,16 @@ class FacebookVideoEngine(
         )
     }
 
-    private fun startDownload(url: String, info: VideoInfo, merged: Boolean, gen: Int) {
+    private fun startDownload(
+        url: String,
+        info: VideoInfo,
+        merged: Boolean,
+        gen: Int,
+        category: ContentCategory?,
+    ) {
+        val targetDir = category
+            ?.let { File(videoDir, it.folder).apply { mkdirs() } }
+            ?: videoDir
         val title = info.fulltitle ?: info.title ?: "Facebook video"
         val request = YoutubeDLRequest(url)
             .addOption("--no-playlist")
@@ -210,7 +235,7 @@ class FacebookVideoEngine(
                 if (merged) addOption("--merge-output-format", "mp4")
             }
             // Deterministic name: <title>-<videoId>.mp4 — the list shows the title.
-            .addOption("-o", File(videoDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
+            .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
         currentJob = YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->
@@ -232,7 +257,7 @@ class FacebookVideoEngine(
                     // crash that tap. Publish failure changes nothing:
                     // the private video is listed and plays as before.
                     scope.launch {
-                        publishDownloaded(info.id, title)
+                        publishDownloaded(info.id, title, category)
                         refreshVideos()
                         _state.value = DownloadState.Done(title)
                     }
@@ -241,7 +266,7 @@ class FacebookVideoEngine(
                     if (merged && isMergeRelatedError(raw)) {
                         // The merge step failed — one retry with the best
                         // single-file mp4, which needs no merging.
-                        startDownload(url, info, merged = false, gen = gen)
+                        startDownload(url, info, merged = false, gen = gen, category = category)
                     } else {
                         _state.value = DownloadState.Error(
                             message = friendlyErrorMessage(raw),
@@ -254,7 +279,7 @@ class FacebookVideoEngine(
                 if (gen != generation) return@download
                 val raw = error.message ?: ""
                 if (merged && isMergeRelatedError(raw)) {
-                    startDownload(url, info, merged = false, gen = gen)
+                    startDownload(url, info, merged = false, gen = gen, category = category)
                 } else {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
@@ -270,13 +295,22 @@ class FacebookVideoEngine(
      * the public video library. Best-effort only: any failure leaves
      * the private file as the one this tab lists and plays.
      */
-    private fun publishDownloaded(videoId: String?, title: String) {
+    private fun publishDownloaded(
+        videoId: String?,
+        title: String,
+        category: ContentCategory?,
+    ) {
         if (videoId.isNullOrBlank()) return
-        val file = videoDir.listFiles()?.firstOrNull {
-            it.isFile && it.extension.lowercase() == "mp4" &&
-                it.nameWithoutExtension.endsWith("-$videoId")
-        } ?: return
-        MediaStorePublisher.publish(context, file, isVideo = true, title = title)
+        val file = videoDirs()
+            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
+            .firstOrNull {
+                it.isFile && it.extension.lowercase() == "mp4" &&
+                    it.nameWithoutExtension.endsWith("-$videoId")
+            } ?: return
+        MediaStorePublisher.publish(
+            context, file, isVideo = true, title = title,
+            subfolder = category?.folder,
+        )
     }
 
     private fun isMergeRelatedError(raw: String): Boolean {

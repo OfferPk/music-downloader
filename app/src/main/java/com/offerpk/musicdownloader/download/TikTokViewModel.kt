@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.download
 
+import com.offerpk.musicdownloader.data.ContentCategory
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.StateFlow
 
@@ -15,7 +16,8 @@ class TikTokViewModel(
         engine.refreshSongs()
     }
 
-    fun download(url: String) = engine.download(url)
+    fun download(url: String, category: ContentCategory? = null) =
+        engine.download(url, category)
     fun cancel() = engine.cancelCurrent()
     fun clearState() = engine.reset()
     fun refreshSongs() = engine.refreshSongs()

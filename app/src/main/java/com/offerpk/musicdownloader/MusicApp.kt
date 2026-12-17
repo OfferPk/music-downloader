@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.MusicDatabase
 import com.offerpk.musicdownloader.data.SettingsStore
@@ -82,13 +83,34 @@ class MusicApp : Application() {
         scope.launch {
             downloadEngine.engineReady.first { it }
             saved.lineSequence().mapNotNull { line ->
-                val parts = line.split("|", limit = 2)
-                if (parts.size == 2 && parts[1].isNotBlank()) parts else null
-            }.forEach { (owner, url) ->
+                // New format owner|CATEGORY|url (category may be
+                // empty); old owner|url lines still restore.
+                val parts = line.split("|", limit = 3)
+                when {
+                    parts.size == 3 &&
+                        (parts[1].isEmpty() ||
+                            ContentCategory.entries.any {
+                                it.name == parts[1]
+                            }) &&
+                        parts[2].isNotBlank() ->
+                        Triple(
+                            parts[0], parts[2],
+                            ContentCategory.entries
+                                .firstOrNull { it.name == parts[1] },
+                        )
+                    parts.size >= 2 && parts[1].isNotBlank() ->
+                        Triple(
+                            parts[0],
+                            line.substringAfter("|"),
+                            null as ContentCategory?,
+                        )
+                    else -> null
+                }
+            }.forEach { (owner, url, category) ->
                 when (owner) {
-                    "facebook" -> facebookVideoEngine.download(url)
-                    "tiktok" -> tiktokAudioEngine.download(url)
-                    else -> downloadEngine.download(url)
+                    "facebook" -> facebookVideoEngine.download(url, category)
+                    "tiktok" -> tiktokAudioEngine.download(url, category)
+                    else -> downloadEngine.download(url, category = category)
                 }
             }
             DownloadQueue.snapshots.collect { snapshots ->
@@ -97,7 +119,9 @@ class MusicApp : Application() {
                         it.status == DownloadQueue.JobStatus.ACTIVE ||
                             it.status == DownloadQueue.JobStatus.QUEUED
                     }
-                    .joinToString("\n") { "${it.owner}|${it.url}" }
+                    .joinToString("\n") {
+                        "${it.owner}|${it.category?.name.orEmpty()}|${it.url}"
+                    }
             }
         }
     }

@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.download
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,10 +20,13 @@ class DownloadViewModel(
     private val _audioFormat = MutableStateFlow(settings.audioFormat)
     val audioFormat: StateFlow<String> = _audioFormat.asStateFlow()
 
-    fun download(url: String) = engine.download(url)
-    fun downloadAnyway(url: String) = engine.downloadAnyway(url)
+    fun download(url: String, category: ContentCategory? = null) =
+        engine.download(url, category = category)
+    fun downloadAnyway(url: String, category: ContentCategory? = null) =
+        engine.downloadAnyway(url, category)
 
-    fun downloadNowAnyway(url: String) = engine.downloadNowAnyway(url)
+    fun downloadNowAnyway(url: String, category: ContentCategory? = null) =
+        engine.downloadNowAnyway(url, category)
 
     private val _playlistPreview =
         MutableStateFlow<List<DownloadEngine.PlaylistEntry>?>(null)
