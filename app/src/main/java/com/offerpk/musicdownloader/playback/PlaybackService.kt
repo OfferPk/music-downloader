@@ -60,6 +60,23 @@ class PlaybackService : MediaLibraryService() {
     /** Guards against an endless skip loop if every file in the queue is bad. */
     private var consecutiveErrors = 0
 
+    /**
+     * N-times / infinite repeat counter, owned here in the service so
+     * it keeps counting with the screen locked, the app backgrounded,
+     * or playback driven from the car / Bluetooth. It is driven by
+     * player transitions (see PlayerListener), never by UI polling,
+     * and its state is published to controllers in the session extras
+     * for the UI badge.
+     */
+    private val repeatCounter = RepeatCounter()
+
+    /**
+     * Set when the error handler skips a bad file: that seek must
+     * cancel the counter instead of transferring the target to the
+     * next track the way a manual Next does.
+     */
+    private var cancelRepeatOnNextTransition = false
+
     private val app get() = applicationContext as MusicApp
 
     /** Headphones/Bluetooth unplugged: pause instead of blasting the speaker. */
@@ -89,6 +106,7 @@ class PlaybackService : MediaLibraryService() {
             }
         mediaLibrarySession =
             MediaLibrarySession.Builder(this, player, LibrarySessionCallback()).build()
+        publishRepeatState()
         applyEqualizer()
         registerReceiver(
             noisyReceiver,
@@ -147,6 +165,60 @@ class PlaybackService : MediaLibraryService() {
             // No hardware effects on this phone: playback continues plain.
             equalizer = null; bassBoost = null
         }
+    }
+
+    // ---- service-side repeat counter ----
+
+    /** The counted track's id, or null for preview/podcast/nothing. */
+    private fun currentSongId(): Long? =
+        if (::player.isInitialized) {
+            player.currentMediaItem?.mediaId?.toLongOrNull()
+        } else {
+            null
+        }
+
+    private fun repeatStateBundle(): Bundle {
+        val state = repeatCounter.snapshot()
+        return Bundle().apply {
+            putInt(EXTRA_REPEAT_TARGET, state.target)
+            putInt(EXTRA_REPEAT_COMPLETED, state.completed)
+            putLong(EXTRA_REPEAT_TRACK_ID, state.trackId ?: -1L)
+            putBoolean(EXTRA_REPEAT_FINISHED, state.finished)
+            putString(EXTRA_REPEAT_BADGE, state.badge)
+        }
+    }
+
+    /** Push the counter state to every controller (UI badge). */
+    private fun publishRepeatState() {
+        mediaLibrarySession?.setSessionExtras(repeatStateBundle())
+    }
+
+    private fun applyRepeatAction(action: RepeatModeAction) {
+        when (action) {
+            RepeatModeAction.REPEAT_ONE ->
+                player.repeatMode = Player.REPEAT_MODE_ONE
+            RepeatModeAction.RESTORE_FALLBACK ->
+                player.repeatMode = repeatCounter.fallbackRepeatMode
+            RepeatModeAction.NONE -> Unit
+        }
+        publishRepeatState()
+    }
+
+    /**
+     * A controller asked for a repeat target. A target chosen while a
+     * preview/podcast is playing is ignored (it must not attach to a
+     * stream); with nothing playing it stays pending and the next
+     * local track adopts it.
+     */
+    private fun setRepeatTarget(target: Int, fallbackRepeatMode: Int) {
+        val item = player.currentMediaItem
+        if (target != 0 && item != null && currentSongId() == null) {
+            publishRepeatState()
+            return
+        }
+        applyRepeatAction(
+            repeatCounter.setTarget(target, currentSongId(), fallbackRepeatMode),
+        )
     }
 
     override fun onDestroy() {
@@ -213,7 +285,54 @@ class PlaybackService : MediaLibraryService() {
             if (!isPlaying) saveResumePoint()
         }
 
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            // While counting, the service owns the repeat mode: an
+            // outside change (e.g. the UI re-applying its modes as a
+            // new queue starts, or a car controller) must not break
+            // the exact count. Repeat-one holds until the final
+            // counted play, then the fallback holds.
+            if (!repeatCounter.isActive) return
+            if (repeatCounter.trackId == null) return
+            if (currentSongId() != repeatCounter.trackId) return
+            val expected = if (
+                repeatCounter.target == -1 ||
+                (repeatCounter.target > 1 && !repeatCounter.isFinalPlay)
+            ) {
+                Player.REPEAT_MODE_ONE
+            } else {
+                repeatCounter.fallbackRepeatMode
+            }
+            if (repeatMode != expected) player.repeatMode = expected
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Count plays from real transitions, here in the service:
+            // REPEAT = a counted play wrapped, AUTO = the final play
+            // ended into the queue, SEEK = manual Next/Previous
+            // (app, lock screen or car), PLAYLIST_CHANGED = a new
+            // queue / preview / podcast replaced the counted track.
+            val newSongId = mediaItem?.mediaId?.toLongOrNull()
+            if (cancelRepeatOnNextTransition) {
+                cancelRepeatOnNextTransition = false
+                applyRepeatAction(repeatCounter.cancel())
+                if (repeatCounter.fallbackRepeatMode != player.repeatMode &&
+                    newSongId != null
+                ) {
+                    player.repeatMode = repeatCounter.fallbackRepeatMode
+                }
+            } else {
+                applyRepeatAction(
+                    when (reason) {
+                        Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT ->
+                            repeatCounter.onRepeatTransition(newSongId)
+                        Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ->
+                            repeatCounter.onAutoTransition(newSongId)
+                        Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ->
+                            repeatCounter.onSeekTransition(newSongId)
+                        else -> repeatCounter.onPlaylistChanged(newSongId)
+                    },
+                )
+            }
             // A podcast gets a Stop button in the notification (custom
             // layout — the default notification only has play/pause and
             // skip). Anything else clears it, so the button never
@@ -232,6 +351,11 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) consecutiveErrors = 0
+            if (playbackState == Player.STATE_ENDED) {
+                // Final counted play at the end of the queue with the
+                // fallback off: it completes without an AUTO advance.
+                applyRepeatAction(repeatCounter.onPlaybackEnded())
+            }
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -240,6 +364,9 @@ class PlaybackService : MediaLibraryService() {
             // queue of bad files cannot loop forever.
             consecutiveErrors++
             if (consecutiveErrors <= MAX_CONSECUTIVE_SKIPS && player.mediaItemCount > 1) {
+                // The counted track is unreadable: cancel its target
+                // instead of transferring it to the next track.
+                cancelRepeatOnNextTransition = repeatCounter.isActive
                 player.seekToNextMediaItem()
                 player.prepare()
                 player.play()
@@ -322,6 +449,44 @@ class PlaybackService : MediaLibraryService() {
             if (customCommand.customAction == COMMAND_APPLY_EQ) {
                 applyEqualizer()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (customCommand.customAction == COMMAND_SET_REPEAT_TARGET) {
+                setRepeatTarget(
+                    args.getInt(ARG_REPEAT_TARGET, 0),
+                    args.getInt(
+                        ARG_REPEAT_FALLBACK, Player.REPEAT_MODE_ALL,
+                    ),
+                )
+                return Futures.immediateFuture(
+                    SessionResult(
+                        SessionResult.RESULT_SUCCESS, repeatStateBundle(),
+                    ),
+                )
+            }
+            if (customCommand.customAction == COMMAND_SET_REPEAT_FALLBACK) {
+                applyRepeatAction(
+                    repeatCounter.updateFallback(
+                        args.getInt(
+                            ARG_REPEAT_FALLBACK, Player.REPEAT_MODE_ALL,
+                        ),
+                    ),
+                )
+                return Futures.immediateFuture(
+                    SessionResult(
+                        SessionResult.RESULT_SUCCESS, repeatStateBundle(),
+                    ),
+                )
+            }
+            if (customCommand.customAction == COMMAND_CANCEL_REPEAT_COUNTER) {
+                // Preview/podcast starting: drop the count without
+                // touching the repeat mode (the caller sets repeat-off
+                // for the stream right after this command).
+                applyRepeatAction(repeatCounter.cancel())
+                return Futures.immediateFuture(
+                    SessionResult(
+                        SessionResult.RESULT_SUCCESS, repeatStateBundle(),
+                    ),
+                )
             }
             if (customCommand.customAction == COMMAND_STOP_PODCAST) {
                 // Stop from the notification (or the car): halt the
@@ -436,6 +601,23 @@ class PlaybackService : MediaLibraryService() {
         /** Custom command the notification's Stop button sends. */
         const val COMMAND_STOP_PODCAST = "com.offerpk.musicdownloader.STOP_PODCAST"
         const val COMMAND_APPLY_EQ = "com.offerpk.musicdownloader.APPLY_EQ"
+
+        /** Repeat-counter commands from the UI controller. */
+        const val COMMAND_SET_REPEAT_TARGET =
+            "com.offerpk.musicdownloader.SET_REPEAT_TARGET"
+        const val COMMAND_SET_REPEAT_FALLBACK =
+            "com.offerpk.musicdownloader.SET_REPEAT_FALLBACK"
+        const val COMMAND_CANCEL_REPEAT_COUNTER =
+            "com.offerpk.musicdownloader.CANCEL_REPEAT_COUNTER"
+        const val ARG_REPEAT_TARGET = "repeat_target"
+        const val ARG_REPEAT_FALLBACK = "repeat_fallback"
+
+        /** Session-extras keys carrying the counter state to the UI. */
+        const val EXTRA_REPEAT_TARGET = "repeat_target"
+        const val EXTRA_REPEAT_COMPLETED = "repeat_completed"
+        const val EXTRA_REPEAT_TRACK_ID = "repeat_track_id"
+        const val EXTRA_REPEAT_FINISHED = "repeat_finished"
+        const val EXTRA_REPEAT_BADGE = "repeat_badge"
 
         /** Media id prefix for podcast items (see MediaItemMapper). */
         private const val PODCAST_PREFIX = "podcast:"

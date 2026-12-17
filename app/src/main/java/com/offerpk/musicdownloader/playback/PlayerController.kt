@@ -2,6 +2,8 @@ package com.offerpk.musicdownloader.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -116,6 +118,29 @@ class PlayerController(
     val playerError: StateFlow<androidx.media3.common.PlaybackException?> =
         _playerError.asStateFlow()
 
+    /**
+     * Service-side repeat counter state (target / completed / badge),
+     * observed from the media session extras. Counting happens in
+     * [PlaybackService] from player transitions, so it stays accurate
+     * screen-locked, backgrounded, and in the car; this flow is only
+     * the UI's window onto it, refreshed on connect and on every
+     * change the service publishes.
+     */
+    private val _repeatState = MutableStateFlow(RepeatCounterState())
+    val repeatState: StateFlow<RepeatCounterState> =
+        _repeatState.asStateFlow()
+
+    /**
+     * A repeat target chosen before the controller connected. Sent on
+     * connect only if the service has no count of its own — a count
+     * already running in the service (e.g. started before the UI was
+     * recreated) always wins over a stale UI choice.
+     */
+    private var desiredRepeatTarget: Pair<Int, Int>? = null
+
+    /** Fallback repeat mode chosen before the controller connected. */
+    private var desiredRepeatFallback: Int? = null
+
     /** Watches library deletes so the queue never keeps a deleted song. */
     private var deleteWatcherJob: Job? = null
 
@@ -166,6 +191,7 @@ class PlayerController(
                 newController.addListener(ControllerListener())
                 _isConnected.value = true
                 refreshFromController()
+                flushDesiredRepeat()
                 startPositionPolling()
             } catch (e: CancellationException) {
                 // disconnect() during connect: release whatever was
@@ -254,6 +280,9 @@ class PlayerController(
         _queue.value = emptyList()
         _currentIndex.value = 0
         setPlaybackSpeed(1f)
+        // A stream must not inherit a counted repeat: cancel in the
+        // service first, then set repeat-off for the preview itself.
+        cancelRepeatCounter()
         c.repeatMode = Player.REPEAT_MODE_OFF
         c.setMediaItem(track.toPreviewMediaItem())
         c.prepare()
@@ -286,6 +315,7 @@ class PlayerController(
         // expired stream was just re-resolved) stays at the speed
         // the user picked instead of snapping back to 1x.
         _playbackSpeed.value = c.playbackParameters.speed
+        cancelRepeatCounter()
         c.repeatMode = Player.REPEAT_MODE_OFF
         c.setMediaItem(track.toPodcastMediaItem(), startPositionMs)
         c.prepare()
@@ -425,6 +455,120 @@ class PlayerController(
     /** Set the player's repeat mode directly (off / all / one). */
     fun setRepeatMode(mode: Int) {
         controller?.repeatMode = mode
+    }
+
+    /**
+     * Ask the service to count repeats of the current track:
+     * [target] 0 = off, -1 = infinite, N = exactly N plays in total.
+     * [fallbackRepeatMode] is the user's normal repeat mode, restored
+     * by the service during the final counted play. Safe to call
+     * before connecting — the choice is remembered and sent on
+     * connect if the service has no count running.
+     */
+    fun setRepeatTarget(target: Int, fallbackRepeatMode: Int) {
+        val c = controller
+        if (c == null) {
+            desiredRepeatTarget = target to fallbackRepeatMode
+            return
+        }
+        sendRepeatCommand(
+            c,
+            PlaybackService.COMMAND_SET_REPEAT_TARGET,
+            Bundle().apply {
+                putInt(PlaybackService.ARG_REPEAT_TARGET, target)
+                putInt(PlaybackService.ARG_REPEAT_FALLBACK, fallbackRepeatMode)
+            },
+        )
+    }
+
+    /**
+     * Update only the fallback repeat mode while a count is running
+     * in the service; repeat-one stays in force until the final
+     * counted play.
+     */
+    fun setRepeatFallback(fallbackRepeatMode: Int) {
+        val c = controller
+        if (c == null) {
+            desiredRepeatFallback = fallbackRepeatMode
+            return
+        }
+        sendRepeatCommand(
+            c,
+            PlaybackService.COMMAND_SET_REPEAT_FALLBACK,
+            Bundle().apply {
+                putInt(PlaybackService.ARG_REPEAT_FALLBACK, fallbackRepeatMode)
+            },
+        )
+    }
+
+    /** Cancel the service counter without changing the repeat mode. */
+    fun cancelRepeatCounter() {
+        desiredRepeatTarget = null
+        val c = controller ?: return
+        sendRepeatCommand(
+            c,
+            PlaybackService.COMMAND_CANCEL_REPEAT_COUNTER,
+            Bundle.EMPTY,
+        )
+    }
+
+    private fun sendRepeatCommand(
+        c: MediaController,
+        action: String,
+        args: Bundle,
+    ) {
+        val future = c.sendCustomCommand(
+            androidx.media3.session.SessionCommand(action, Bundle.EMPTY),
+            args,
+        )
+        // The service also publishes the new state in the session
+        // extras; applying the result here keeps the badge instant
+        // even if the extras update arrives a beat later.
+        future.addListener(
+            {
+                runCatching { future.get() }.getOrNull()?.let { result ->
+                    if (result.resultCode ==
+                        androidx.media3.session.SessionResult.RESULT_SUCCESS
+                    ) {
+                        applyRepeatExtras(result.extras)
+                    }
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+    }
+
+    /** Send a pre-connect repeat choice, unless the service counts. */
+    private fun flushDesiredRepeat() {
+        if (controller == null) return
+        val desired = desiredRepeatTarget
+        desiredRepeatTarget = null
+        if (desired != null && !_repeatState.value.isActive &&
+            !_repeatState.value.finished
+        ) {
+            setRepeatTarget(desired.first, desired.second)
+        }
+        val fallback = desiredRepeatFallback
+        desiredRepeatFallback = null
+        if (fallback != null && _repeatState.value.isActive) {
+            setRepeatFallback(fallback)
+        }
+    }
+
+    /** Parse the service's counter state from session extras. */
+    private fun applyRepeatExtras(extras: Bundle) {
+        if (!extras.containsKey(PlaybackService.EXTRA_REPEAT_TARGET)) return
+        val trackId = extras.getLong(PlaybackService.EXTRA_REPEAT_TRACK_ID, -1L)
+        _repeatState.value = RepeatCounterState(
+            target = extras.getInt(PlaybackService.EXTRA_REPEAT_TARGET, 0),
+            completed = extras.getInt(PlaybackService.EXTRA_REPEAT_COMPLETED, 0),
+            trackId = trackId.takeIf { it >= 0 },
+            finished = extras.getBoolean(
+                PlaybackService.EXTRA_REPEAT_FINISHED, false,
+            ),
+            badge = extras.getString(PlaybackService.EXTRA_REPEAT_BADGE)
+                ?: "Repeat: Off",
+        )
     }
 
     /** Turn the player's own shuffle order on or off. */
@@ -576,6 +720,9 @@ class PlayerController(
     private fun refreshFromController() {
         val c = controller ?: return
         _isPlaying.value = c.isPlaying
+        // The service may have kept counting while the UI was gone:
+        // adopt its counter state as-is.
+        applyRepeatExtras(c.sessionExtras)
         val desired = desiredSpeed
         if (desired != null) {
             c.setPlaybackSpeed(desired)
@@ -629,7 +776,15 @@ class PlayerController(
         }
     }
 
-    private inner class ControllerListener : Player.Listener {
+    private inner class ControllerListener :
+        Player.Listener, MediaController.Listener {
+        override fun onExtrasChanged(
+            controller: MediaController,
+            extras: Bundle,
+        ) {
+            applyRepeatExtras(extras)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
         }

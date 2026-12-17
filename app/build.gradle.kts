@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "2.22"
+        versionCode = 26
+        versionName = "2.23"
     }
 
     // All debug builds share ONE signature, so a new version installs
