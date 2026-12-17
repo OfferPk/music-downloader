@@ -1,4 +1,4 @@
-# version: 2.40
+# version: 2.42
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,6 +8,6 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Update prompts now show what's new in the new version before you download it.
-- Release notes are prepared safely with each update, so the message stays short and clear.
-- Older versions keep updating exactly as before.
+- Orphan song thumbnails left behind by removed songs are cleaned up safely after 7 days, or sooner from Storage with your confirmation.
+- Artwork caching is capped, so cover images cannot quietly eat your storage.
+- Songs and videos are never deleted by thumbnail cleanup.

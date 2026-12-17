@@ -217,6 +217,10 @@
     <string name="storage_cleanup_broken">Tooti Entries Saaf Karo</string>
     <string name="storage_cleanup_body">Woh library entries hat jayengi jin ki audio files app ke bahar delete ho gayin. Download files ko haath nahi lagega.</string>
     <string name="storage_cleanup_confirm">Saaf Karo</string>
+    <string name="storage_orphan_thumbs">Orphan thumbnails: %1$d (%2$s). Hataye gaye songs ki bachi hui covers, 7 din baad khud saaf hoti hain. Songs ko kabhi haath nahi lagta.</string>
+    <string name="storage_clean_orphan_thumbs">Orphan Thumbnails Saaf Karo</string>
+    <string name="storage_clean_orphan_body">%1$d orphan thumbnail(s) (%2$s) delete ho jayengi. Yeh covers library ke kisi song ki nahi hain. Songs aur videos ko kabhi haath nahi lagega.</string>
+    <string name="storage_clean_orphan_confirm">Thumbnails Delete Karo</string>
 
     <!-- Accessibility + Urdu polish (v2.31) -->
     <string name="share_category">Kahan save karoon</string>

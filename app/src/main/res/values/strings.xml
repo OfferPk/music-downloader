@@ -219,6 +219,10 @@
     <string name="storage_cleanup_broken">Clean Up Broken Entries</string>
     <string name="storage_cleanup_body">Library entries whose audio files were deleted outside the app will be removed. Downloaded files are never touched.</string>
     <string name="storage_cleanup_confirm">Clean Up</string>
+    <string name="storage_orphan_thumbs">Orphan thumbnails: %1$d (%2$s). Covers left behind by removed songs, auto-cleaned after 7 days. Songs are never touched.</string>
+    <string name="storage_clean_orphan_thumbs">Clean Orphan Thumbnails</string>
+    <string name="storage_clean_orphan_body">%1$d orphan thumbnail(s) (%2$s) will be deleted. These covers belong to no song in your library. Songs and videos are never touched.</string>
+    <string name="storage_clean_orphan_confirm">Delete Thumbnails</string>
 
     <!-- Accessibility + Urdu polish (v2.31) -->
     <string name="common_back_arrow">← Back</string>

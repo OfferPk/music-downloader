@@ -48,7 +48,9 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.download.StorageSafety
+import com.offerpk.musicdownloader.download.ThumbnailCache
 import kotlinx.coroutines.launch
 import com.offerpk.musicdownloader.update.UpdateState
 import com.offerpk.musicdownloader.update.UpdateViewModel
@@ -579,8 +581,12 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
     var refresh by rememberSaveable { mutableStateOf(0) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmCleanup by rememberSaveable { mutableStateOf(false) }
+    var confirmOrphanCleanup by rememberSaveable { mutableStateOf(false) }
     var summary by androidx.compose.runtime.remember {
         mutableStateOf<StorageSafety.Summary?>(null)
+    }
+    var orphanSummary by androidx.compose.runtime.remember {
+        mutableStateOf<ThumbnailCache.Summary?>(null)
     }
     LaunchedEffect(refresh) {
         summary = kotlinx.coroutines.withContext(
@@ -596,6 +602,27 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
                 ),
                 "MusicDownloader",
             )
+            // Orphan thumbnails: covers in the music folder root
+            // that no library row references. Shown for manual,
+            // confirmed cleanup; anything under an hour old is
+            // excluded so an in-progress download is safe. If the
+            // library read fails this stays null and no cleanup
+            // is offered — never guess the referenced set.
+            orphanSummary = runCatching {
+                val app = context.applicationContext as? MusicApp
+                    ?: return@runCatching null
+                val referenced = app.repository.getAllSongsOnce()
+                    .mapNotNull { it.thumbnailPath }
+                    .toSet()
+                ThumbnailCache.summarize(
+                    ThumbnailCache.findOrphans(
+                        listOf(music),
+                        referenced,
+                        minAgeMs =
+                            ThumbnailCache.ORPHAN_MANUAL_MIN_AGE_MS,
+                    ),
+                )
+            }.getOrNull()
             // TikTok first: it claims its subtree inside the music
             // folder, so its files are never also counted as
             // library. Ringtones clips count with the library;
@@ -658,6 +685,21 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+    orphanSummary?.let { orphans ->
+        Text(
+            text = stringResource(
+                R.string.storage_orphan_thumbs,
+                orphans.count,
+                mb(orphans.bytes),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+            enabled = orphans.count > 0,
+            onClick = { confirmOrphanCleanup = true },
+        ) { Text(stringResource(R.string.storage_clean_orphan_thumbs)) }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(onClick = {
             scope.launch {
@@ -697,6 +739,65 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
             dismissButton = {
                 androidx.compose.material3.TextButton(
                     onClick = { confirmCleanup = false },
+                ) { Text(stringResource(R.string.library_cancel)) }
+            },
+        )
+    }
+    if (confirmOrphanCleanup) {
+        val orphans = orphanSummary
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmOrphanCleanup = false },
+            title = {
+                Text(stringResource(R.string.storage_clean_orphan_thumbs))
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.storage_clean_orphan_body,
+                        orphans?.count ?: 0,
+                        mb(orphans?.bytes ?: 0L),
+                    ),
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmOrphanCleanup = false
+                    scope.launch {
+                        // Referenced covers are re-read at delete
+                        // time, not reused from when the dialog
+                        // opened, and the scan is redone inside
+                        // cleanOrphans. Songs/videos never match.
+                        val freed = kotlinx.coroutines.withContext(
+                            kotlinx.coroutines.Dispatchers.IO,
+                        ) {
+                            runCatching {
+                                val app = context.applicationContext
+                                    as? MusicApp ?: return@runCatching 0L
+                                val referenced = app.repository
+                                    .getAllSongsOnce()
+                                    .mapNotNull { it.thumbnailPath }
+                                    .toSet()
+                                ThumbnailCache.cleanOrphans(
+                                    listOf(app.downloadEngine.musicDir),
+                                    referenced,
+                                    confirmed = true,
+                                )
+                            }.getOrDefault(0L)
+                        }
+                        message = "Freed " + mb(freed)
+                        refresh++
+                    }
+                }) {
+                    Text(
+                        stringResource(
+                            R.string.storage_clean_orphan_confirm,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { confirmOrphanCleanup = false },
                 ) { Text(stringResource(R.string.library_cancel)) }
             },
         )
