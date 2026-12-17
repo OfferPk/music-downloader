@@ -1,6 +1,1 @@
-{
-  "apkUrl": "https://github.com/OfferPk/music-downloader/releases/download/latest/music-downloader-debug.apk",
-  "versionCode": 43,
-  "versionName": "2.40",
-  "notes": "- Update prompts now show what's new in the new version before you download it.\n- Release notes are prepared safely with each update, so the message stays short and clear.\n- Older versions keep updating exactly as before."
-}
+{"apkUrl":"https://github.com/OfferPk/music-downloader/releases/download/latest/music-downloader-debug.apk","versionCode":43,"versionName":"2.40","notes":"- Update prompts now show what's new in the new version before you download it.\n- Release notes are prepared safely with each update, so the message stays short and clear.\n- Older versions keep updating exactly as before."}
