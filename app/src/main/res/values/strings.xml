@@ -671,4 +671,24 @@
     <string name="smart_empty_most_played">No plays counted in this section yet. Play a track and it will appear here.</string>
     <string name="smart_empty_never_played">Every track in this section has been played.</string>
     <string name="smart_empty_recently_added">No tracks in this section yet.</string>
+    <string name="auto_backup_title">Automatic Backup</string>
+    <string name="auto_backup_desc">Save the same backup file by itself, daily or weekly, into a folder you choose. Only this app\'s own automatic backups are cleaned up — your songs and manual backups are never deleted.</string>
+    <string name="auto_backup_off">Off</string>
+    <string name="auto_backup_daily">Daily</string>
+    <string name="auto_backup_weekly">Weekly</string>
+    <string name="auto_backup_choose_folder">Choose Folder</string>
+    <string name="auto_backup_folder_none">No folder chosen yet</string>
+    <string name="auto_backup_folder_chosen">Folder: %1$s</string>
+    <string name="auto_backup_keep">Keep last</string>
+    <string name="auto_backup_keep_count">%1$d backups</string>
+    <string name="auto_backup_last_never">Last automatic backup: never</string>
+    <string name="auto_backup_last_at">Last automatic backup: %1$s</string>
+    <string name="auto_backup_status_success">Status: saved ✓</string>
+    <string name="auto_backup_status_failed">Status: last try failed — it will try again by itself. Manual Export Backup above still works.</string>
+    <string name="auto_backup_permission_lost">⚠ Folder permission lost: automatic backup cannot write to the chosen folder. Choose the folder again to fix it. Manual Export/Import Backup above still works.</string>
+    <string name="auto_backup_need_folder">Choose a folder first, then automatic backup can start.</string>
+    <string name="auto_backup_run_now">Back Up Now</string>
+    <string name="auto_backup_started">Automatic backup started…</string>
+    <string name="a11y_auto_backup_frequency">Automatic backup: %1$s</string>
+    <string name="a11y_auto_backup_keep">Keep last %1$d automatic backups</string>
 </resources>
