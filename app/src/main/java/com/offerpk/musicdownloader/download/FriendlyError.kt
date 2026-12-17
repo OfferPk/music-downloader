@@ -16,6 +16,8 @@ internal fun friendlyDownloadErrorMessage(
     unavailableMessage: String,
     rateLimitMessage: String,
     unableToDownloadMessage: String,
+    blankMessage: String,
+    fallbackMessage: String,
 ): String {
     val lower = raw.lowercase()
     return when {
@@ -31,8 +33,7 @@ internal fun friendlyDownloadErrorMessage(
             rateLimitMessage
         "unable to download" in lower ->
             unableToDownloadMessage
-        raw.isBlank() ->
-            "Download failed. Check your connection and try again."
-        else -> "Download nahi ho saka — dobara try karein"
+        raw.isBlank() -> blankMessage
+        else -> fallbackMessage
     }
 }

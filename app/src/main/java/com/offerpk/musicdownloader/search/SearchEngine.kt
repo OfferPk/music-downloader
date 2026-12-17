@@ -1,8 +1,10 @@
 package com.offerpk.musicdownloader.search
 
+import android.content.Context
 import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.YoutubeClients
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -27,7 +29,7 @@ import kotlin.coroutines.resume
  * Stream URLs expire after a few hours — they are only ever used for
  * one preview session, never stored.
  */
-class SearchEngine {
+class SearchEngine(private val context: Context) {
     /**
      * Searches YouTube for [query] and returns up to [maxResults]
      * results. Each call owns its own yt-dlp process, so several
@@ -46,7 +48,7 @@ class SearchEngine {
             if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
             // Else: a player-client / format failure — try the next client.
         }
-        return Result.failure(lastError ?: IllegalStateException("Search failed."))
+        return Result.failure(lastError ?: IllegalStateException(SEARCH_FAILED))
     }
 
     private suspend fun searchWithClient(
@@ -78,7 +80,7 @@ class SearchEngine {
                             cont.resume(
                                 Result.failure(
                                     IllegalStateException(
-                                        response.err.ifBlank { "Search failed." },
+                                        response.err.ifBlank { SEARCH_FAILED },
                                     ),
                                 ),
                             )
@@ -107,7 +109,7 @@ class SearchEngine {
             // Else: no usable stream from this client — try the next.
         }
         return Result.failure(
-            lastError ?: IllegalStateException("No audio stream found for this song."),
+            lastError ?: IllegalStateException(NO_AUDIO_STREAM),
         )
     }
 
@@ -131,7 +133,7 @@ class SearchEngine {
             // Else: no usable stream from this client — try the next.
         }
         return Result.failure(
-            lastError ?: IllegalStateException("No audio stream found for this video."),
+            lastError ?: IllegalStateException(NO_AUDIO_STREAM),
         )
     }
 
@@ -173,9 +175,7 @@ class SearchEngine {
                         } else {
                             cont.resume(
                                 Result.failure(
-                                    IllegalStateException(
-                                        "No audio stream found for this video.",
-                                    ),
+IllegalStateException(NO_AUDIO_STREAM),
                                 ),
                             )
                         }
@@ -211,9 +211,7 @@ class SearchEngine {
                         if (url != null) cont.resume(Result.success(url))
                         else cont.resume(
                             Result.failure(
-                                IllegalStateException(
-                                    "No audio stream found for this song.",
-                                ),
+IllegalStateException(NO_AUDIO_STREAM),
                             ),
                         )
                     }
@@ -279,17 +277,26 @@ class SearchEngine {
         return fallback
     }
 
+    /** Plain words for the errors a search can hit, in the phone language. */
+    fun friendlyError(error: Throwable): String {
+        val raw = (error.message ?: "").lowercase()
+        return context.getString(
+            when {
+                "429" in raw -> R.string.err_yt_rate_limit_search
+                "sign in" in raw && "bot" in raw -> R.string.err_yt_bot_search
+                else -> R.string.err_search_failed
+            },
+        )
+    }
+
     companion object {
-        /** Plain words for the errors a search can hit. */
-        fun friendlyError(error: Throwable): String {
-            val raw = (error.message ?: "").lowercase()
-            return when {
-                "429" in raw ->
-                    "YouTube is rate-limiting searches right now. Wait a few minutes and try again."
-                "sign in" in raw && "bot" in raw ->
-                    "YouTube asked to confirm you are not a bot. Try again in a few minutes."
-                else -> "Search failed. Check your connection and try again."
-            }
-        }
+        /**
+         * Stable internal markers for failures this engine invents
+         * itself. They are never shown: ViewModels match on them and
+         * show the localized string instead, so matching keeps
+         * working in Urdu (matching English wording would not).
+         */
+        const val NO_AUDIO_STREAM = "no-audio-stream"
+        const val SEARCH_FAILED = "search-failed"
     }
 }

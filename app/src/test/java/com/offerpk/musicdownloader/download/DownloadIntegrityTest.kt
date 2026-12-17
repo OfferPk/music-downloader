@@ -252,6 +252,28 @@ class DownloadIntegrityTest {
                 "Private video. Sign in if you've been granted access",
             ),
         )
+        // Localized (Urdu) permanent failures stay non-retryable
+        // even with no raw details to match on.
+        assertFalse(
+            DownloadIntegrity.isRetryableError(
+                "Is video ke liye login chahiye — sirf public videos " +
+                    "download hoti hain.",
+                null,
+            ),
+        )
+        assertFalse(
+            DownloadIntegrity.isRetryableError(
+                "Yeh video private hai, is liye yahan nahi khul sakti.",
+                null,
+            ),
+        )
+        assertTrue(
+            DownloadIntegrity.isRetryableError(
+                "Download nahi ho saka. Apna connection check karke " +
+                    "dobara try karein.",
+                null,
+            ),
+        )
     }
 
     @Test

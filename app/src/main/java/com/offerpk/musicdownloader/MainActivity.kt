@@ -793,6 +793,7 @@ private fun MainScreen(
                 viewModel = searchViewModel,
                 downloadViewModel = downloadViewModel,
                 downloadedVideoIds = downloadedVideoIds,
+                downloadedSongs = songs,
                 onPlayDownloaded = { playDownloaded(it) },
                 modifier = Modifier
                     .fillMaxSize()
