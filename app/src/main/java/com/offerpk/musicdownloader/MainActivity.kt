@@ -275,9 +275,8 @@ private fun MainScreen(
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
     val durationMs by playerViewModel.durationMs.collectAsStateWithLifecycle()
-    LaunchedEffect(positionMs, durationMs) {
-        playerViewModel.onPlaybackPosition(positionMs, durationMs)
-    }
+    // Repeat counting lives in PlaybackService (accurate screen-locked
+    // / in the car); the UI only observes the badge it publishes.
     val queue by playerViewModel.queue.collectAsStateWithLifecycle()
     val currentIndex by playerViewModel.currentIndex.collectAsStateWithLifecycle()
     val repeatAll by playerViewModel.repeatAll.collectAsStateWithLifecycle()
