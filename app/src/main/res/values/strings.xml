@@ -614,4 +614,12 @@
     <string name="batch_category_qawwali">Qawwali</string>
     <string name="batch_category_note">This choice applies to every link in this batch. Auto decides each link from its text and title.</string>
     <string name="batch_never_opened">Links are never opened automatically — they only queue when you tap Download.</string>
+    <string name="shortcut_songs_short">Songs</string>
+    <string name="shortcut_songs_long">Open Songs library</string>
+    <string name="shortcut_naat_short">Naat</string>
+    <string name="shortcut_naat_long">Open Naat library</string>
+    <string name="shortcut_qawwali_short">Qawwali</string>
+    <string name="shortcut_qawwali_long">Open Qawwali library</string>
+    <string name="shortcut_download_short">Download</string>
+    <string name="shortcut_download_long">Open Download</string>
 </resources>

@@ -614,4 +614,12 @@
     <string name="batch_category_qawwali">Qawwali</string>
     <string name="batch_category_note">Ye choice is batch ke har link par lagegi. Auto har link ka faisla us ke text aur title se karega.</string>
     <string name="batch_never_opened">Links kabhi khud nahi khulte — sirf Download dabane par queue hote hain.</string>
+    <string name="shortcut_songs_short">Gaane</string>
+    <string name="shortcut_songs_long">Gaane library kholo</string>
+    <string name="shortcut_naat_short">Naat</string>
+    <string name="shortcut_naat_long">Naat library kholo</string>
+    <string name="shortcut_qawwali_short">Qawwali</string>
+    <string name="shortcut_qawwali_long">Qawwali library kholo</string>
+    <string name="shortcut_download_short">Download</string>
+    <string name="shortcut_download_long">Download kholo</string>
 </resources>
