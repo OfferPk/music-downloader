@@ -190,6 +190,14 @@ class SettingsStore(context: Context) {
     private fun speedKey(category: ContentCategory): String =
         KEY_SPEED_PREFIX + category.name.lowercase()
 
+    /**
+     * Recent Search-tab queries, one per line, most recent first
+     * (see RecentSearches for the encoding rules). On-device only.
+     */
+    var recentSearches: String
+        get() = prefs.getString(KEY_RECENT_SEARCHES, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_RECENT_SEARCHES, value).apply()
+
     /** Pending download jobs "owner|url" lines, restored on launch. */
     var pendingDownloads: String
         get() = prefs.getString(KEY_PENDING_DOWNLOADS, "") ?: ""
@@ -258,6 +266,7 @@ class SettingsStore(context: Context) {
         const val KEY_MUSIC_SPEED = "music_speed"
         const val KEY_SPEED_PREFIX = "music_speed_"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
+        const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"

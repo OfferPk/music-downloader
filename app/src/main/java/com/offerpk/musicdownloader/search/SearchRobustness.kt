@@ -1,0 +1,147 @@
+package com.offerpk.musicdownloader.search
+
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+import com.offerpk.musicdownloader.data.Song
+
+/**
+ * Pure search-robustness rules (v2.43): recent searches, result
+ * de-duplication, category/downloaded filters, and offline matches
+ * from the downloaded library. Kept free of Android/UI types so
+ * every rule is unit-testable; the screen and ViewModel only wire
+ * these into state and storage.
+ */
+object RecentSearches {
+    const val MAX_RECENT = 10
+    private const val MAX_QUERY_CHARS = 120
+
+    /** Trim, collapse runs of whitespace (incl. newlines), cap length. */
+    fun normalize(query: String): String =
+        query.trim().replace(Regex("\\s+"), " ").take(MAX_QUERY_CHARS).trim()
+
+    /**
+     * Most-recent-first list with [query] moved to the front.
+     * Case-insensitive duplicates collapse to the newest spelling,
+     * blank queries change nothing, and the list is capped.
+     */
+    fun add(existing: List<String>, query: String): List<String> {
+        val clean = normalize(query)
+        if (clean.isEmpty()) return sanitize(existing)
+        return (listOf(clean) + sanitize(existing).filterNot {
+            it.equals(clean, ignoreCase = true)
+        }).take(MAX_RECENT)
+    }
+
+    fun remove(existing: List<String>, query: String): List<String> {
+        val clean = normalize(query)
+        return sanitize(existing).filterNot { it.equals(clean, ignoreCase = true) }
+    }
+
+    /** Clean a stored/decoded list: normalize, drop blanks/dupes, cap. */
+    fun sanitize(list: List<String>): List<String> {
+        val seen = mutableSetOf<String>()
+        return list.map { normalize(it) }
+            .filter { it.isNotEmpty() && seen.add(it.lowercase()) }
+            .take(MAX_RECENT)
+    }
+
+    // One query per line: normalize() removes newlines, so a stored
+    // query can never break the encoding.
+    fun encode(list: List<String>): String = sanitize(list).joinToString("\n")
+
+    fun decode(stored: String?): List<String> =
+        if (stored.isNullOrBlank()) emptyList()
+        else sanitize(stored.split("\n"))
+}
+
+/** The Search tab's result filters. All-default = show everything. */
+data class SearchFilters(
+    val category: ContentCategory? = null,
+    val downloadedOnly: Boolean = false,
+) {
+    val isActive: Boolean get() = category != null || downloadedOnly
+
+    companion object {
+        val NONE = SearchFilters()
+    }
+}
+
+object SearchResultsPolicy {
+
+    /**
+     * Drop duplicate results, keeping the first occurrence (search
+     * order is relevance order). A result is a duplicate when its
+     * video id repeats, or when title + artist + duration all match
+     * an earlier result (the same upload re-listed under a new id).
+     * Blank video ids are unusable (no preview/download target)
+     * and are dropped.
+     */
+    fun dedupe(results: List<SearchResult>): List<SearchResult> {
+        val seenIds = mutableSetOf<String>()
+        val seenSongs = mutableSetOf<String>()
+        return results.filter { result ->
+            val id = result.videoId.trim()
+            if (id.isEmpty() || !seenIds.add(id)) return@filter false
+            val songKey = listOf(
+                result.title.trim().lowercase(),
+                result.artist.trim().lowercase(),
+                result.durationSec.toString(),
+            ).joinToString("|")
+            // Unknown duration (0) is too weak a signal to call two
+            // same-titled results duplicates.
+            result.durationSec <= 0 || seenSongs.add(songKey)
+        }
+    }
+
+    /** Category a result belongs to, for its badge and the filter. */
+    fun categoryOf(result: SearchResult): ContentCategory =
+        ContentCategoryClassifier.classify(result.title, result.artist)
+
+    /**
+     * Apply [filters] to already de-duplicated [results].
+     * [downloadedCategoryByVideoId] carries the stored category of
+     * downloaded songs, which wins over the title classifier: the
+     * user may have moved a song to another section by hand.
+     */
+    fun filter(
+        results: List<SearchResult>,
+        filters: SearchFilters,
+        downloadedCategoryByVideoId: Map<String, ContentCategory>,
+    ): List<SearchResult> {
+        if (!filters.isActive) return results
+        return results.filter { result ->
+            val downloadedCategory = downloadedCategoryByVideoId[result.videoId]
+            if (filters.downloadedOnly && downloadedCategory == null) {
+                return@filter false
+            }
+            val wanted = filters.category ?: return@filter true
+            (downloadedCategory ?: categoryOf(result)) == wanted
+        }
+    }
+
+    /**
+     * Downloaded songs matching [query], for when there is no
+     * connection (or no online result): every query word must
+     * appear in the title or uploader. De-duplicated by video id,
+     * newest download first, capped. Blank query matches nothing —
+     * the Library tab is the place to browse everything.
+     */
+    fun offlineDownloadedMatches(
+        songs: List<Song>,
+        query: String,
+        maxResults: Int = 20,
+    ): List<Song> {
+        val words = RecentSearches.normalize(query).lowercase()
+            .split(" ").filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        val seenIds = mutableSetOf<String>()
+        return songs
+            .filter { song ->
+                val haystack = "${song.title} ${song.uploader}".lowercase()
+                words.all { it in haystack }
+            }
+            .sortedByDescending { it.dateAdded }
+            .filter { it.videoId.isNotBlank() && seenIds.add(it.videoId) }
+            .take(maxResults.coerceAtLeast(0))
+    }
+}

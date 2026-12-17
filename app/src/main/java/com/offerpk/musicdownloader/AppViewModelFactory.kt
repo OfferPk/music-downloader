@@ -38,7 +38,7 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
             modelClass.isAssignableFrom(SearchViewModel::class.java) ->
                 SearchViewModel(
                     app.applicationContext, app.searchEngine,
-                    app.downloadEngine,
+                    app.downloadEngine, app.settings,
                 ) as T
             modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
                 DiscoverViewModel(app.searchEngine, app.repository, app.settings) as T
