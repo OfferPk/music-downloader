@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -37,6 +38,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +63,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.download.PodcastDownloadStatus
+import com.offerpk.musicdownloader.download.PodcastEpisode
+import com.offerpk.musicdownloader.download.PodcastEpisodePlanner
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.SavedPodcast
@@ -71,17 +76,22 @@ import kotlin.math.abs
 
 /**
  * Podcast: paste a YouTube link and its audio streams in the
- * background — nothing is downloaded and nothing is added to the
- * Library. It keeps playing with the screen off, in the background,
+ * background — nothing is added to the Library. It keeps playing
+ * with the screen off, in the background,
  * and across tab switches, until the user taps Stop here or on the
  * notification. Switching tabs never stops it; starting a local
  * song or a preview does (the player holds one thing at a time).
  *
  * Long podcasts get speed control (1x / 1.25x / 1.5x / 2x) and
  * ±15s / ±30s jump buttons. The last link, position and speed are
- * saved in SharedPreferences (never any audio) so reopening this
- * tab offers to resume where the user left off instead of
- * starting the podcast over.
+ * saved in SharedPreferences so reopening this tab offers to resume
+ * where the user left off instead of starting the podcast over.
+ *
+ * Episode manager (v2.61): added episodes are listed with their own
+ * download queue/status, resume point, played/unplayed state and
+ * per-show storage. Episodes are separate from the Songs / Naat /
+ * Qawwali library; deleting a downloaded episode always asks for
+ * explicit confirmation first.
  */
 @Composable
 fun PodcastScreen(
@@ -90,6 +100,8 @@ fun PodcastScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
+    val episodes by viewModel.episodes.collectAsState()
+    val episodeError by viewModel.episodeError.collectAsState()
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
@@ -130,9 +142,18 @@ fun PodcastScreen(
     }
 
     var url by rememberSaveable { mutableStateOf(savedPodcast?.url ?: "") }
+    var episodeToDelete by remember {
+        mutableStateOf<PodcastEpisode?>(null)
+    }
 
     val resolving = state is PodcastState.Resolving
     val playingTrack = (state as? PodcastState.Playing)?.track
+
+    // Wi-Fi may have arrived (or the engine just became ready):
+    // waiting/queued episodes get their chance to start.
+    LaunchedEffect(ready) {
+        if (ready) viewModel.refreshEpisodeQueue()
+    }
 
     // A saved point too early / too close to the end is not worth
     // offering — drop it so it does not linger forever.
@@ -152,6 +173,11 @@ fun PodcastScreen(
     }
     LaunchedEffect(playingTrack?.videoId, positionMs, isPlaying) {
         val track = playingTrack ?: return@LaunchedEffect
+        // Per-episode resume point + played state (throttled in
+        // the ViewModel), separate from the single saved podcast.
+        viewModel.updateEpisodePosition(
+            track.videoId, positionMs, durationMs,
+        )
         when {
             durationMs > 0 &&
                 positionMs >= durationMs - SavedPodcast.RESUME_END_MARGIN_MS -> {
@@ -265,6 +291,41 @@ fun PodcastScreen(
             ) {
                 Text(stringResource(R.string.pc_play))
             }
+        }
+
+        // Episode manager actions for the pasted link.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(
+                onClick = { viewModel.addEpisode(url) },
+                enabled = url.isNotBlank(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.pc_add_episode))
+            }
+            OutlinedButton(
+                onClick = { viewModel.addAndDownloadEpisode(url) },
+                enabled = url.isNotBlank() && ready,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.pc_download_episode))
+            }
+        }
+        episodeError?.let { error ->
+            StatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
+                text = error,
+                actionLabel = stringResource(R.string.library_cancel),
+                onAction = { viewModel.clearEpisodeError() },
+            )
         }
 
         // Resume offer: a podcast was left part-way through.
@@ -440,23 +501,134 @@ fun PodcastScreen(
             )
         }
 
-        // The honest bit, always visible: this tab streams, it never
-        // downloads. No offline play, no file, no Library entry —
-        // only the link, position and speed are kept for resume.
-        // (Hardcoded for now: R.string.pc_streaming_note still says
-        // "nothing is saved", which the resume point made untrue.
-        // Move this text into strings.xml with the next strings pass.)
+        // Episode manager: queue/status, resume, played state,
+        // storage per show. Separate from the library by design.
+        Text(
+            text = stringResource(R.string.pc_episodes_title),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
+        )
+        if (episodes.isEmpty()) {
+            Text(
+                text = stringResource(R.string.pc_episodes_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            episodes.forEach { episode ->
+                PodcastEpisodeCard(
+                    episode = episode,
+                    onPlay = { viewModel.playEpisode(episode) },
+                    onDownload = {
+                        viewModel.queueEpisodeDownload(episode.id)
+                    },
+                    onCancelDownload = {
+                        viewModel.cancelEpisodeDownload(episode.id)
+                    },
+                    onTogglePlayed = {
+                        viewModel.setEpisodePlayed(
+                            episode.id, !episode.played,
+                        )
+                    },
+                    onDeleteDownload = { episodeToDelete = episode },
+                )
+            }
+            val storage = PodcastEpisodePlanner.storageByShow(episodes)
+            if (storage.isNotEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.pc_storage_title,
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        storage.forEach { (show, bytes) ->
+                            Text(
+                                text = stringResource(
+                                    R.string.pc_storage_show,
+                                    show.ifBlank {
+                                        stringResource(
+                                            R.string
+                                                .pc_episode_unknown_show,
+                                        )
+                                    },
+                                    formatFileSize(bytes),
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                R.string.pc_storage_total,
+                                formatFileSize(
+                                    PodcastEpisodePlanner
+                                        .totalDownloadedBytes(episodes),
+                                ),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            // Delete only after explicit confirmation, and only
+            // the episode file — never a library song.
+            val deleting = episodeToDelete
+            if (deleting != null) {
+                AlertDialog(
+                    onDismissRequest = { episodeToDelete = null },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.pc_delete_confirm_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string.pc_delete_confirm_body,
+                                formatFileSize(deleting.sizeBytes),
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.deleteDownloadedEpisode(
+                                    deleting.id, confirmed = true,
+                                )
+                                episodeToDelete = null
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.pc_delete_confirm_yes,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { episodeToDelete = null },
+                        ) {
+                            Text(
+                                stringResource(R.string.library_cancel),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
         Card(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = "This tab streams — it never downloads. The audio " +
-                    "plays from YouTube while you listen, with the screen " +
-                    "off and in the background, until you tap Stop here or " +
-                    "on the notification. No audio is saved to this phone, " +
-                    "nothing is added to your Library, and there is no " +
-                    "offline play for podcasts. Only the link, your " +
-                    "position and speed are remembered on this phone so " +
-                    "you can resume where you left off. Works with watch, " +
-                    "youtu.be, shorts and live links.",
+                text = stringResource(R.string.pc_manager_note),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
@@ -662,6 +834,128 @@ private fun PodcastNowPlayingCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PodcastEpisodeCard(
+    episode: PodcastEpisode,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onTogglePlayed: () -> Unit,
+    onDeleteDownload: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = episode.title.ifBlank { episode.url },
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = episode.show.ifBlank {
+                    stringResource(R.string.pc_episode_unknown_show)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val statusText = when (episode.status) {
+                PodcastDownloadStatus.NOT_DOWNLOADED ->
+                    stringResource(R.string.pc_status_not_downloaded)
+                PodcastDownloadStatus.QUEUED ->
+                    stringResource(R.string.pc_status_queued)
+                PodcastDownloadStatus.WAITING_WIFI ->
+                    stringResource(R.string.pc_status_waiting_wifi)
+                PodcastDownloadStatus.DOWNLOADING ->
+                    if (episode.progressPercent >= 0) {
+                        stringResource(
+                            R.string.pc_status_downloading,
+                            episode.progressPercent,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.pc_status_downloading_unknown,
+                        )
+                    }
+                PodcastDownloadStatus.DOWNLOADED ->
+                    stringResource(
+                        R.string.pc_status_downloaded,
+                        formatFileSize(episode.sizeBytes),
+                    )
+                PodcastDownloadStatus.FAILED ->
+                    stringResource(R.string.pc_status_failed)
+            }
+            val resumeMs = PodcastEpisodePlanner
+                .resumePositionMs(episode)
+            Text(
+                text = statusText + " • " + stringResource(
+                    if (episode.played) {
+                        R.string.pc_played
+                    } else {
+                        R.string.pc_unplayed
+                    },
+                ) + if (resumeMs > 0) {
+                    " • " + stringResource(
+                        R.string.pc_episode_resume_at,
+                        formatDurationMillis(resumeMs),
+                    )
+                } else {
+                    ""
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Button(onClick = onPlay) {
+                    Text(stringResource(R.string.pc_play))
+                }
+                when (episode.status) {
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.DOWNLOADING,
+                    -> OutlinedButton(onClick = onCancelDownload) {
+                        Text(
+                            stringResource(R.string.pc_cancel_download),
+                        )
+                    }
+                    PodcastDownloadStatus.DOWNLOADED ->
+                        OutlinedButton(onClick = onDeleteDownload) {
+                            Text(
+                                stringResource(
+                                    R.string.pc_delete_download,
+                                ),
+                            )
+                        }
+                    else -> OutlinedButton(onClick = onDownload) {
+                        Text(
+                            stringResource(R.string.pc_download_episode),
+                        )
+                    }
+                }
+                OutlinedButton(onClick = onTogglePlayed) {
+                    Text(
+                        stringResource(
+                            if (episode.played) {
+                                R.string.pc_mark_unplayed
+                            } else {
+                                R.string.pc_mark_played
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** "1x", "1.25x", "1.5x", "2x" — no trailing ".0". */
 private fun formatSpeed(speed: Float): String =
     if (speed == speed.toInt().toFloat()) {
@@ -672,7 +966,8 @@ private fun formatSpeed(speed: Float): String =
 
 // Resume point storage. SharedPreferences only, on-device: the
 // link, title, position, duration and speed of the last podcast.
-// No audio is ever stored.
+// (Downloaded episode audio lives in the podcast-only folder and
+// is tracked by PodcastViewModel, not here.)
 private const val PODCAST_PREFS = "podcast-resume"
 private const val KEY_URL = "url"
 private const val KEY_TITLE = "title"
