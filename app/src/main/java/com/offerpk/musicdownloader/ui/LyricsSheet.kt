@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,15 +38,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.offerpk.musicdownloader.data.LrcParser
+import com.offerpk.musicdownloader.data.LyricsDisplay
+import com.offerpk.musicdownloader.data.LyricsDisplayPolicy
 import com.offerpk.musicdownloader.data.LyricsOffset
 import com.offerpk.musicdownloader.data.LyricsRepository
+import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackLyrics
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * Synced/plain lyrics sheet. Cached in Room, so after one fetch it
- * works 100% offline. Tap a synced line to seek there.
+ * works 100% offline. Tap a synced line to seek there; in tap-to-sync
+ * mode, tap the line being sung now to save this song's timing
+ * profile. A song without its own profile follows the all-songs
+ * default offset. Unsynced lyrics fall back to plain text with no
+ * timing controls (see [LyricsDisplayPolicy]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +62,9 @@ fun LyricsSheet(
     song: Song,
     positionMs: Long,
     repository: LyricsRepository,
+    settings: SettingsStore,
+    isPlaying: Boolean = false,
+    playbackSpeed: Float = 1f,
     onSeek: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -61,11 +74,62 @@ fun LyricsSheet(
     var fontSize by remember { mutableStateOf(16) }
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
+    var globalOffsetMs by remember(song.id) {
+        mutableLongStateOf(settings.lyricsGlobalOffsetMs)
+    }
+    var syncMode by remember(song.id) { mutableStateOf(false) }
+    var syncSavedOffsetMs by remember(song.id) {
+        mutableStateOf<Long?>(null)
+    }
+
+    // The player reports position twice a second; between reports the
+    // highlight is projected at the current speed so a speed change
+    // never makes the active line lag or jump. The offset itself is
+    // media-time and is not scaled by speed.
+    var displayPositionMs by remember(song.id) {
+        mutableLongStateOf(positionMs)
+    }
+    var anchorPositionMs by remember(song.id) {
+        mutableLongStateOf(positionMs)
+    }
+    var anchorElapsedMs by remember(song.id) {
+        mutableLongStateOf(SystemClock.elapsedRealtime())
+    }
+    LaunchedEffect(positionMs) {
+        anchorPositionMs = positionMs
+        anchorElapsedMs = SystemClock.elapsedRealtime()
+        displayPositionMs = positionMs
+    }
+    LaunchedEffect(isPlaying, playbackSpeed) {
+        // Re-anchor at what is on screen: changing speed must not
+        // send the highlight back to the last polled position.
+        anchorPositionMs = displayPositionMs
+        anchorElapsedMs = SystemClock.elapsedRealtime()
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            delay(100L)
+            displayPositionMs = LyricsOffset.projectedPosition(
+                anchorPositionMs,
+                SystemClock.elapsedRealtime() - anchorElapsedMs,
+                playbackSpeed,
+            )
+        }
+    }
 
     LaunchedEffect(song.id) {
         lyrics = repository.cached(song.id)
         if (lyrics == null) lyrics = repository.fetchAndCache(song)
         loading = false
+    }
+
+    fun saveSongProfile(offsetMs: Long) {
+        val current = lyrics ?: return
+        val updated = current.copy(
+            offsetMs = LyricsOffset.clamp(offsetMs),
+            hasOffsetProfile = true,
+        )
+        lyrics = updated
+        scope.launch { repository.save(updated) }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -106,57 +170,208 @@ fun LyricsSheet(
             }
 
             val current = lyrics
+            val display = remember(current?.syncedLrc, current?.plainLyrics) {
+                if (current == null) {
+                    LyricsDisplay.NONE
+                } else {
+                    LyricsDisplayPolicy.decide(
+                        current.syncedLrc, current.plainLyrics,
+                    )
+                }
+            }
             when {
                 loading -> Text(stringResource(R.string.lyrics_looking))
-                current?.syncedLrc != null -> {
+                current != null && display == LyricsDisplay.SYNCED -> {
                     val lines = remember(current.syncedLrc) {
-                        LrcParser.parse(current.syncedLrc)
+                        LrcParser.parse(current.syncedLrc.orEmpty())
                     }
-                    val offsetMs = current.offsetMs
+                    val offsetMs = LyricsOffset.resolve(
+                        current.hasOffsetProfile,
+                        current.offsetMs,
+                        globalOffsetMs,
+                    )
                     val active = LrcParser.activeIndex(
                         lines,
-                        LyricsOffset.effectivePosition(positionMs, offsetMs),
+                        LyricsOffset.effectivePosition(
+                            displayPositionMs, offsetMs,
+                        ),
                     )
                     val listState = rememberLazyListState()
                     LaunchedEffect(active) {
-                        if (active >= 0) {
+                        if (active >= 0 && !syncMode) {
                             listState.animateScrollToItem(maxOf(0, active - 2))
                         }
                     }
+                    // This song's profile (or the default it follows).
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(top = 12.dp)) {
+                            Text(
+                                stringResource(
+                                    R.string.lyrics_timing_song,
+                                    formatOffset(offsetMs),
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                stringResource(
+                                    if (current.hasOffsetProfile) {
+                                        R.string.lyrics_timing_using_song
+                                    } else {
+                                        R.string.lyrics_timing_using_default
+                                    },
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                        }
+                        val songEarlierDesc = stringResource(
+                            R.string.lyrics_song_earlier_desc,
+                        )
+                        TextButton(
+                            onClick = {
+                                saveSongProfile(
+                                    LyricsOffset.adjust(offsetMs, 1),
+                                )
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = songEarlierDesc
+                            },
+                        ) { Text(stringResource(R.string.lyrics_timing_earlier)) }
+                        val songLaterDesc = stringResource(
+                            R.string.lyrics_song_later_desc,
+                        )
+                        TextButton(
+                            onClick = {
+                                saveSongProfile(
+                                    LyricsOffset.adjust(offsetMs, -1),
+                                )
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = songLaterDesc
+                            },
+                        ) { Text(stringResource(R.string.lyrics_timing_later)) }
+                        if (current.hasOffsetProfile) {
+                            val songResetDesc = stringResource(
+                                R.string.lyrics_song_reset_desc,
+                            )
+                            TextButton(
+                                onClick = {
+                                    // Clear this song's profile: it
+                                    // follows the all-songs default
+                                    // again. Lyrics are untouched.
+                                    val updated = current.copy(
+                                        offsetMs = 0L,
+                                        hasOffsetProfile = false,
+                                    )
+                                    lyrics = updated
+                                    syncSavedOffsetMs = null
+                                    scope.launch {
+                                        repository.save(updated)
+                                    }
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription = songResetDesc
+                                },
+                            ) {
+                                Text(stringResource(R.string.lyrics_timing_reset))
+                            }
+                        }
+                    }
+                    // All-songs default profile.
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             stringResource(
-                                R.string.lyrics_timing,
-                                formatOffset(offsetMs),
+                                R.string.lyrics_timing_default,
+                                formatOffset(globalOffsetMs),
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(top = 12.dp),
                         )
-                        TextButton(onClick = {
-                            val updated = current.copy(
-                                offsetMs = LyricsOffset.adjust(offsetMs, 1),
+                        val defaultEarlierDesc = stringResource(
+                            R.string.lyrics_default_earlier_desc,
+                        )
+                        TextButton(
+                            onClick = {
+                                globalOffsetMs = LyricsOffset.adjust(
+                                    globalOffsetMs, 1,
+                                )
+                                settings.lyricsGlobalOffsetMs =
+                                    globalOffsetMs
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = defaultEarlierDesc
+                            },
+                        ) { Text(stringResource(R.string.lyrics_timing_earlier)) }
+                        val defaultLaterDesc = stringResource(
+                            R.string.lyrics_default_later_desc,
+                        )
+                        TextButton(
+                            onClick = {
+                                globalOffsetMs = LyricsOffset.adjust(
+                                    globalOffsetMs, -1,
+                                )
+                                settings.lyricsGlobalOffsetMs =
+                                    globalOffsetMs
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = defaultLaterDesc
+                            },
+                        ) { Text(stringResource(R.string.lyrics_timing_later)) }
+                        if (globalOffsetMs != 0L) {
+                            val defaultResetDesc = stringResource(
+                                R.string.lyrics_default_reset_desc,
                             )
-                            lyrics = updated
-                            scope.launch { repository.save(updated) }
-                        }) { Text(stringResource(R.string.lyrics_timing_earlier)) }
-                        TextButton(onClick = {
-                            val updated = current.copy(
-                                offsetMs = LyricsOffset.adjust(offsetMs, -1),
-                            )
-                            lyrics = updated
-                            scope.launch { repository.save(updated) }
-                        }) { Text(stringResource(R.string.lyrics_timing_later)) }
-                        if (offsetMs != 0L) {
-                            TextButton(onClick = {
-                                val updated = current.copy(offsetMs = 0L)
-                                lyrics = updated
-                                scope.launch { repository.save(updated) }
-                            }) {
+                            TextButton(
+                                onClick = {
+                                    globalOffsetMs = 0L
+                                    settings.lyricsGlobalOffsetMs = 0L
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription = defaultResetDesc
+                                },
+                            ) {
                                 Text(stringResource(R.string.lyrics_timing_reset))
                             }
                         }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = syncMode,
+                            onClick = {
+                                syncMode = !syncMode
+                                if (syncMode) syncSavedOffsetMs = null
+                            },
+                            label = {
+                                Text(stringResource(R.string.lyrics_sync_tap))
+                            },
+                        )
+                        if (syncMode) {
+                            Text(
+                                stringResource(R.string.lyrics_sync_tap_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                    }
+                    syncSavedOffsetMs?.let { saved ->
+                        Text(
+                            stringResource(
+                                R.string.lyrics_sync_saved,
+                                formatOffset(saved),
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
                     }
                     LazyColumn(
                         state = listState,
@@ -164,7 +379,12 @@ fun LyricsSheet(
                     ) {
                         itemsIndexed(lines) { index, line ->
                             val lineLabel = stringResource(
-                                R.string.lyrics_line_seek, line.text,
+                                if (syncMode) {
+                                    R.string.lyrics_line_sync
+                                } else {
+                                    R.string.lyrics_line_seek
+                                },
+                                line.text,
                             )
                             Text(
                                 text = line.text.ifBlank { "♪" },
@@ -182,11 +402,22 @@ fun LyricsSheet(
                                 modifier = Modifier.fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .clickable {
-                                        onSeek(
-                                            LyricsOffset.seekTarget(
-                                                line.timeMs, offsetMs,
-                                            ),
-                                        )
+                                        if (syncMode) {
+                                            val synced =
+                                                LyricsOffset.tapToSyncOffset(
+                                                    line.timeMs,
+                                                    displayPositionMs,
+                                                )
+                                            saveSongProfile(synced)
+                                            syncSavedOffsetMs = synced
+                                            syncMode = false
+                                        } else {
+                                            onSeek(
+                                                LyricsOffset.seekTarget(
+                                                    line.timeMs, offsetMs,
+                                                ),
+                                            )
+                                        }
                                     }
                                     .semantics {
                                         contentDescription = lineLabel
@@ -196,9 +427,16 @@ fun LyricsSheet(
                         }
                     }
                 }
-                current?.plainLyrics != null -> {
+                current != null && display == LyricsDisplay.PLAIN -> {
+                    // Unsynced fallback: plain text, no timing
+                    // controls that could not work anyway.
                     Text(
-                        text = current.plainLyrics,
+                        stringResource(R.string.lyrics_unsynced_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = current.plainLyrics.orEmpty(),
                         fontSize = fontSize.sp,
                         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)
                             .verticalScroll(rememberScrollState()),
@@ -238,6 +476,8 @@ fun LyricsSheet(
                                 // import must never replace them.
                                 isCustom = true,
                                 offsetMs = lyrics?.offsetMs ?: 0L,
+                                hasOffsetProfile =
+                                    lyrics?.hasOffsetProfile ?: false,
                             )
                             repository.save(saved)
                             lyrics = saved

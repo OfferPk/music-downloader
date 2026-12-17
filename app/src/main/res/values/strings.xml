@@ -722,4 +722,19 @@
     <string name="artwork_preview_desc">Square cover preview for %1$s</string>
     <string name="artwork_current_desc">Current cover for %1$s</string>
     <string name="artwork_playlist_button">Custom cover for playlist %1$s</string>
+    <string name="lyrics_timing_song">This song %1$s</string>
+    <string name="lyrics_timing_default">All songs default %1$s</string>
+    <string name="lyrics_timing_using_song">Saved for this song</string>
+    <string name="lyrics_timing_using_default">Using all-songs default</string>
+    <string name="lyrics_song_earlier_desc">This song lyrics earlier</string>
+    <string name="lyrics_song_later_desc">This song lyrics later</string>
+    <string name="lyrics_song_reset_desc">Reset this song timing to all-songs default</string>
+    <string name="lyrics_default_earlier_desc">All songs default lyrics earlier</string>
+    <string name="lyrics_default_later_desc">All songs default lyrics later</string>
+    <string name="lyrics_default_reset_desc">Reset all-songs default timing</string>
+    <string name="lyrics_sync_tap">Tap to sync</string>
+    <string name="lyrics_sync_tap_hint">Tap the line being sung right now</string>
+    <string name="lyrics_sync_saved">Timing saved for this song %1$s</string>
+    <string name="lyrics_line_sync">Sync timing to this line: %1$s</string>
+    <string name="lyrics_unsynced_note">These lyrics have no timing, so they cannot follow the song. Paste synced lyrics to use timing.</string>
 </resources>

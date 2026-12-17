@@ -170,9 +170,25 @@ val MIGRATION_10_11: Migration = object : Migration(10, 11) {
     }
 }
 
+/** v12: track_lyrics.hasOffsetProfile (additive only). Existing
+ * non-zero offsets were set by the user, so they backfill as a saved
+ * per-song profile; zero rows keep following the all-songs default. */
+val MIGRATION_11_12: Migration = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `track_lyrics` ADD COLUMN `hasOffsetProfile` " +
+                "INTEGER NOT NULL DEFAULT 0",
+        )
+        db.execSQL(
+            "UPDATE `track_lyrics` SET `hasOffsetProfile` = 1 " +
+                "WHERE `offsetMs` != 0",
+        )
+    }
+}
+
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class, TrackLyrics::class],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -190,7 +206,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

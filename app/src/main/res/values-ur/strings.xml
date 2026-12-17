@@ -722,4 +722,19 @@
     <string name="artwork_preview_desc">%1$s ke square cover ka preview</string>
     <string name="artwork_current_desc">%1$s ka maujooda cover</string>
     <string name="artwork_playlist_button">Playlist %1$s ka custom cover</string>
+    <string name="lyrics_timing_song">Is gaane ki timing %1$s</string>
+    <string name="lyrics_timing_default">Sab gaano ki default timing %1$s</string>
+    <string name="lyrics_timing_using_song">Is gaane ke liye save hai</string>
+    <string name="lyrics_timing_using_default">Sab gaano wali default timing lag rahi hai</string>
+    <string name="lyrics_song_earlier_desc">Is gaane ke lyrics pehle karo</string>
+    <string name="lyrics_song_later_desc">Is gaane ke lyrics baad mein karo</string>
+    <string name="lyrics_song_reset_desc">Is gaane ki timing sab gaano wali default par wapas karo</string>
+    <string name="lyrics_default_earlier_desc">Sab gaano ki default timing pehle karo</string>
+    <string name="lyrics_default_later_desc">Sab gaano ki default timing baad mein karo</string>
+    <string name="lyrics_default_reset_desc">Sab gaano ki default timing reset karo</string>
+    <string name="lyrics_sync_tap">Tap karke sync karo</string>
+    <string name="lyrics_sync_tap_hint">Jo line abhi gaayi ja rahi hai us par tap karo</string>
+    <string name="lyrics_sync_saved">Is gaane ki timing save ho gayi %1$s</string>
+    <string name="lyrics_line_sync">Timing is line par sync karo: %1$s</string>
+    <string name="lyrics_unsynced_note">In lyrics ki timing nahi hai, is liye ye gaane ke saath nahi chal sakte. Timing ke liye synced lyrics paste karein.</string>
 </resources>
