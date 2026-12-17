@@ -1,4 +1,4 @@
-# version: 2.46
+# version: 2.47
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Diagnostics now keeps an error history that survives restarting the app: newest 20 download errors with time and repeat count.
-- Links, file paths and tokens are removed before saving, entries expire after 30 days, and Clear Error History wipes them any time.
+- Safer re-downloads: an earlier published copy is only replaced when it is proven identical.
+- A same-named song with different content is now always kept, never deleted silently.
