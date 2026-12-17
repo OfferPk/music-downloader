@@ -8,7 +8,17 @@ import androidx.room.PrimaryKey
  * One downloaded song. The audio is a local file on the phone — playback is
  * fully offline, so the row only points at files, never at a stream.
  */
-@Entity(tableName = "songs", indices = [Index("sourceHash")])
+@Entity(
+    tableName = "songs",
+    indices = [
+        Index("sourceHash"),
+        // Library performance (DB v8, additive indexes only):
+        // newest-first list, favourites list, duplicate lookup.
+        Index("dateAdded"),
+        Index(value = ["isFavourite", "dateAdded"]),
+        Index("videoId"),
+    ],
+)
 data class Song(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** YouTube video id (11 chars) — also the audio file's basename. */
