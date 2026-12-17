@@ -409,6 +409,11 @@ fun DownloadScreen(
                 settings.autoResume = it
             },
         )
+        Text(
+            text = stringResource(R.string.settings_session_restore_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         SettingRow(
             title = stringResource(R.string.settings_auto_start_share),
             description = stringResource(R.string.settings_auto_start_share_desc),

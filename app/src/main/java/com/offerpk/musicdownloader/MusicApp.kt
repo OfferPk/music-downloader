@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import com.offerpk.musicdownloader.data.AutoBackupScheduler
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.MusicDatabase
@@ -114,6 +115,10 @@ class MusicApp : Application(), ImageLoaderFactory {
         }
         DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
         DownloadQueue.autoRetry = settings.autoRetryDownloads
+        // Keep the auto-backup schedule matching Settings (also
+        // re-arms it after an app update). A scheduling failure must
+        // never stop the app opening; manual backup still works.
+        runCatching { AutoBackupScheduler.sync(this) }
         restorePendingDownloads()
         registerBluetoothReceiver()
     }

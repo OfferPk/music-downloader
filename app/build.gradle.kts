@@ -108,6 +108,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
+    // Scheduled auto-backup (v2.59): periodic work that survives
+    // reboot; documentfile for the user-chosen SAF folder.
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.documentfile)
     ksp(libs.androidx.room.compiler)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)

@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.playback.PlaybackRestorePlan
+import com.offerpk.musicdownloader.playback.PlaybackRestoreStatus
+import com.offerpk.musicdownloader.playback.PlaybackSessionPolicy
 import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.SleepFade
@@ -27,6 +30,8 @@ import kotlinx.coroutines.launch
  * same favourites-first queue is built in the library's own order.
  */
 class PlayerViewModel(app: MusicApp) : ViewModel() {
+    private val settings = app.settings
+    private val repository = app.repository
     private val controller = PlayerController(app.applicationContext, app.repository)
 
     val isConnected: StateFlow<Boolean> = controller.isConnected
@@ -49,17 +54,25 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
 
     /**
      * Repeat mode: [Player.REPEAT_MODE_OFF], [Player.REPEAT_MODE_ALL]
-     * or [Player.REPEAT_MODE_ONE]. Starts at repeat-all, as before.
+     * or [Player.REPEAT_MODE_ONE]. Remembered across process death
+     * (v2.57); repeat-all until the user first changes it.
      */
-    private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_ALL)
+    private val _repeatMode =
+        MutableStateFlow(settings.playbackRepeatMode)
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
 
     /** True whenever repeat is on (all or one) — kept for older UI. */
-    private val _repeatAll = MutableStateFlow(true)
+    private val _repeatAll = MutableStateFlow(
+        settings.playbackRepeatMode != Player.REPEAT_MODE_OFF,
+    )
     val repeatAll: StateFlow<Boolean> = _repeatAll.asStateFlow()
 
-    /** Shuffle on (the lazy queue) or off (library order). */
-    private val _shuffleEnabled = MutableStateFlow(true)
+    /**
+     * Shuffle on (the lazy queue) or off (library order).
+     * Remembered across process death (v2.57); on until changed.
+     */
+    private val _shuffleEnabled =
+        MutableStateFlow(settings.shuffleEnabled)
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
     /**
@@ -193,9 +206,83 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     /** Re-apply saved equalizer/bass settings in the service. */
     fun applyEqualizer() = controller.applyEqualizer()
 
-    /** Resume the saved song + position (auto-resume / already-connected car). */
-    fun resumeLast(songs: List<Song>, lastSongId: Long, lastPositionMs: Long) {
-        if (songs.isEmpty() || lastSongId == -1L) return
+    /**
+     * Restore the saved playback session after process death /
+     * force-stop / reboot (v2.57): the exact last queue, current
+     * track, position, repeat, shuffle and section, loaded paused
+     * unless [autoPlay] — which only the user's explicit
+     * auto-resume setting or an already-connected car may pass.
+     * Deleted/moved tracks are skipped by the planner, a mixed
+     * queue is never restored as mixed, and a stale session
+     * (over a week old) or one whose tracks are all gone is
+     * cleared instead of resurrecting an old queue. With no saved
+     * session (upgrade from before v2.57) the legacy last-song
+     * resume below is used. Returns true when a queue was loaded.
+     */
+    fun restoreSession(songs: List<Song>, autoPlay: Boolean): Boolean {
+        if (songs.isEmpty()) return false
+        val plan = PlaybackSessionPolicy.planRestore(
+            raw = settings.playbackSessionRaw,
+            library = songs,
+            isPlayable = { repository.audioFileExists(it) },
+            nowMs = System.currentTimeMillis(),
+        )
+        return when (plan.status) {
+            PlaybackRestoreStatus.RESTORED -> {
+                adoptRestoredModes(plan)
+                val loaded = controller.restoreQueue(
+                    plan.queue,
+                    plan.startIndex,
+                    plan.startPositionMs,
+                    autoPlay,
+                )
+                if (loaded) applyModes()
+                loaded
+            }
+            PlaybackRestoreStatus.EXPIRED,
+            PlaybackRestoreStatus.EMPTY -> {
+                settings.clearPlaybackSession()
+                false
+            }
+            PlaybackRestoreStatus.CORRUPT -> {
+                settings.clearPlaybackSession()
+                resumeLast(
+                    songs,
+                    settings.lastSongId,
+                    settings.lastPositionMs,
+                    autoPlay,
+                )
+            }
+            PlaybackRestoreStatus.NO_SESSION -> resumeLast(
+                songs,
+                settings.lastSongId,
+                settings.lastPositionMs,
+                autoPlay,
+            )
+        }
+    }
+
+    /** Adopt a restored session's repeat/shuffle as the UI modes. */
+    private fun adoptRestoredModes(plan: PlaybackRestorePlan) {
+        _repeatMode.value = plan.repeatMode
+        _repeatAll.value = plan.repeatMode != Player.REPEAT_MODE_OFF
+        _shuffleEnabled.value = plan.shuffleEnabled
+        settings.playbackRepeatMode = plan.repeatMode
+        settings.shuffleEnabled = plan.shuffleEnabled
+    }
+
+    /**
+     * Legacy resume (no saved session yet): the saved song +
+     * position in a freshly built one-section queue. Paused
+     * unless [autoPlay] (explicit auto-resume / car only).
+     */
+    fun resumeLast(
+        songs: List<Song>,
+        lastSongId: Long,
+        lastPositionMs: Long,
+        autoPlay: Boolean,
+    ): Boolean {
+        if (songs.isEmpty() || lastSongId == -1L) return false
         // One section only: the saved track's section (Songs when
         // it was deleted). The old code queued the whole mixed
         // library here, so resuming a Naat could shuffle into
@@ -204,20 +291,26 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             buildDefaultSectionQueue(songs, lastSongId)
         } else {
             val category = com.offerpk.musicdownloader.playback
-                .defaultQueueCategory(songs, lastSongId) ?: return
+                .defaultQueueCategory(songs, lastSongId) ?: return false
             val start = songs.firstOrNull { it.id == lastSongId }
             buildOrderedSectionQueue(
                 sectionSongs(songs, category), startSong = start,
             )
         }
-        if (queue.isEmpty()) return
+        if (queue.isEmpty()) return false
         val found = queue.firstOrNull()?.id == lastSongId
         // The saved song may have been deleted since: then start
         // the section queue from the beginning — the old position
         // belongs to the deleted song, not to index 0.
         val positionMs = if (found) lastPositionMs else 0L
-        controller.playQueue(queue, startIndex = 0, startPositionMs = positionMs)
-        applyModes()
+        val loaded = controller.restoreQueue(
+            queue,
+            startIndex = 0,
+            startPositionMs = positionMs,
+            autoPlay = autoPlay,
+        )
+        if (loaded) applyModes()
+        return loaded
     }
 
     /**
@@ -253,6 +346,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             else -> Player.REPEAT_MODE_OFF
         }
         _repeatAll.value = _repeatMode.value != Player.REPEAT_MODE_OFF
+        settings.playbackRepeatMode = _repeatMode.value
         if (controller.repeatState.value.isActive) {
             // A count is running in the service: this changes only
             // the fallback it restores for the final counted play,
@@ -275,6 +369,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      */
     fun toggleShuffle() {
         _shuffleEnabled.value = !_shuffleEnabled.value
+        settings.shuffleEnabled = _shuffleEnabled.value
         val current = controller.currentSong.value ?: return
         // Rebuild from the queue already playing, so its scope is
         // preserved exactly: a section queue stays that section, an

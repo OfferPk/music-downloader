@@ -518,9 +518,13 @@ private fun MainScreen(
         onDismiss = { updateViewModel.dismiss() },
     )
 
-    // Auto-resume once per launch: reopen the app and pick up where the
-    // music left off (also covers opening the app while already connected
-    // to the car — e.g. the app was force-stopped earlier). Only when the
+    // Session restore once per launch (v2.57): reopen the app after
+    // process death / force-stop / reboot and the last queue, track,
+    // position, repeat, shuffle and section come back paused — the
+    // music never starts by itself. Only the user's explicit
+    // auto-resume setting (or opening the app already connected to
+    // the car with Bluetooth auto-play on) also presses play.
+    // Only when the
     // player is truly idle, though: if something is already playing, or a
     // queue / preview / podcast is already loaded (paused counts — the
     // service outlives the activity), resuming would restart that queue
@@ -541,12 +545,9 @@ private fun MainScreen(
         ) {
             return@LaunchedEffect
         }
-        val lastId = app.settings.lastSongId
-        if (lastId == -1L) return@LaunchedEffect
-        val resume = app.settings.autoResume ||
+        val autoPlay = app.settings.autoResume ||
             (app.settings.bluetoothAutoplay && isCarConnected(app))
-        if (!resume) return@LaunchedEffect
-        playerViewModel.resumeLast(songs, lastId, app.settings.lastPositionMs)
+        playerViewModel.restoreSession(songs, autoPlay)
     }
 
     // Playing a downloaded song from Search / Discover.

@@ -47,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -57,10 +59,13 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
 import com.offerpk.musicdownloader.data.LibraryWithCount
+import com.offerpk.musicdownloader.data.SmartCollection
+import com.offerpk.musicdownloader.data.SmartCollectionKind
+import com.offerpk.musicdownloader.data.SmartCollections
 import com.offerpk.musicdownloader.data.Song
 import kotlinx.coroutines.delay
 
-private enum class LibraryFilter { ALL, FAVOURITES, LIBRARIES }
+private enum class LibraryFilter { ALL, FAVOURITES, SMART, LIBRARIES }
 
 @Composable
 fun LibraryScreen(
@@ -196,7 +201,7 @@ fun LibraryScreen(
         // Search filters the song tabs by title or artist, right here in
         // the UI. The libraries tab has its own names, so the box hides
         // there instead of sitting dead.
-        if (filter != LibraryFilter.LIBRARIES) {
+        if (filter != LibraryFilter.LIBRARIES && filter != LibraryFilter.SMART) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -332,7 +337,9 @@ fun LibraryScreen(
         }
 
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilterChip(
@@ -354,6 +361,11 @@ fun LibraryScreen(
                             "${favouriteCounts[section.name] ?: 0})",
                     )
                 },
+            )
+            FilterChip(
+                selected = filter == LibraryFilter.SMART,
+                onClick = { filter = LibraryFilter.SMART },
+                label = { Text(stringResource(R.string.library_smart)) },
             )
             FilterChip(
                 selected = filter == LibraryFilter.LIBRARIES,
@@ -409,7 +421,8 @@ fun LibraryScreen(
                                     )
                             },
                             enabled = shown.isNotEmpty() &&
-                                filter != LibraryFilter.LIBRARIES,
+                                (filter == LibraryFilter.ALL ||
+                                    filter == LibraryFilter.FAVOURITES),
                         ) {
                             Text(
                                 stringResource(
@@ -677,6 +690,25 @@ fun LibraryScreen(
                         }
                     }
                 }
+            }
+            LibraryFilter.SMART -> {
+                // Listening stats + smart collections for the
+                // section chosen above only — Songs, Naat and
+                // Qawwali never mix, in the counts or the queue.
+                SmartCollectionsSection(
+                    songs = songs,
+                    section = section,
+                    currentSongId = currentSongId,
+                    onPlayAll = onPlayAll,
+                    onSongTap = onSongTap,
+                    onToggleFavourite = onToggleFavourite,
+                    onDelete = { songToDelete = it },
+                    onAddToLibrary = { songToAdd = it },
+                    onPlayNext = onPlayNext,
+                    onAddToQueue = onAddToQueue,
+                    onTrim = onTrim,
+                    onMoveCategory = onMoveCategory,
+                )
             }
             LibraryFilter.LIBRARIES -> {
                 OutlinedButton(
@@ -1146,4 +1178,252 @@ private fun AddToLibraryDialog(
             }
         },
     )
+}
+
+/** Display title for one smart collection kind. */
+@Composable
+private fun smartCollectionTitle(kind: SmartCollectionKind): String =
+    stringResource(
+        when (kind) {
+            SmartCollectionKind.RECENTLY_PLAYED ->
+                R.string.smart_recently_played
+            SmartCollectionKind.MOST_PLAYED -> R.string.smart_most_played
+            SmartCollectionKind.NEVER_PLAYED -> R.string.smart_never_played
+            SmartCollectionKind.RECENTLY_ADDED ->
+                R.string.smart_recently_added
+        },
+    )
+
+/** Honest empty text for one smart collection kind. */
+@Composable
+private fun smartCollectionEmpty(kind: SmartCollectionKind): String =
+    stringResource(
+        when (kind) {
+            SmartCollectionKind.RECENTLY_PLAYED ->
+                R.string.smart_empty_recently_played
+            SmartCollectionKind.MOST_PLAYED ->
+                R.string.smart_empty_most_played
+            SmartCollectionKind.NEVER_PLAYED ->
+                R.string.smart_empty_never_played
+            SmartCollectionKind.RECENTLY_ADDED ->
+                R.string.smart_empty_recently_added
+        },
+    )
+
+/**
+ * Listening stats + the four smart collections for ONE section
+ * (v2.58). Tapping a collection card shows its tracks below;
+ * its Play All queues exactly that collection of that section,
+ * and tapping a track queues the same collection from that
+ * track — never the whole section, never another section.
+ */
+@Composable
+private fun SmartCollectionsSection(
+    songs: List<Song>,
+    section: ContentCategory,
+    currentSongId: Long?,
+    onPlayAll: (List<Song>) -> Unit,
+    onSongTap: (Song, List<Song>, Boolean) -> Unit,
+    onToggleFavourite: (Song) -> Unit,
+    onDelete: (Song) -> Unit,
+    onAddToLibrary: (Song) -> Unit,
+    onPlayNext: (Song) -> Unit,
+    onAddToQueue: (Song) -> Unit,
+    onTrim: (Song) -> Unit,
+    onMoveCategory: (Song, ContentCategory) -> Unit,
+) {
+    val stats = remember(songs, section) {
+        SmartCollections.stats(songs, section)
+    }
+    val collections = remember(songs, section) {
+        SmartCollections.collections(songs, section)
+    }
+    var selectedKind by rememberSaveable {
+        mutableStateOf(SmartCollectionKind.RECENTLY_PLAYED)
+    }
+    val selected = collections.first { it.kind == selectedKind }
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item(key = "smart-stats", contentType = "stats") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp,
+                        vertical = 12.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.smart_title,
+                            section.label,
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.smart_stats_tracks,
+                            stats.totalTracks,
+                            formatTotalDuration(stats.totalDurationSec),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.smart_stats_plays,
+                            stats.totalPlays,
+                            stats.playedTracks,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.smart_stats_never_fav,
+                            stats.neverPlayedTracks,
+                            stats.favouriteTracks,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.smart_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        items(
+            collections,
+            key = { "smart-${it.kind.name}" },
+            contentType = { "collection" },
+        ) { collection ->
+            SmartCollectionCard(
+                collection = collection,
+                section = section,
+                isSelected = collection.kind == selectedKind,
+                onSelect = { selectedKind = collection.kind },
+                onPlayAll = { onPlayAll(collection.songs) },
+            )
+        }
+        item(key = "smart-selected-title", contentType = "heading") {
+            Text(
+                text = smartCollectionTitle(selected.kind),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .padding(start = 16.dp, top = 16.dp, end = 16.dp)
+                    .semantics { heading() },
+            )
+        }
+        if (selected.songs.isEmpty()) {
+            item(key = "smart-selected-empty", contentType = "empty") {
+                Text(
+                    text = smartCollectionEmpty(selected.kind),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp,
+                        vertical = 12.dp,
+                    ),
+                )
+            }
+        } else {
+            items(
+                selected.songs,
+                key = { "smart-song-${it.id}" },
+                contentType = { "song" },
+            ) { song ->
+                SongRow(
+                    song = song,
+                    isCurrent = song.id == currentSongId,
+                    onTap = { onSongTap(song, selected.songs, true) },
+                    onToggleFavourite = { onToggleFavourite(song) },
+                    onDelete = { onDelete(song) },
+                    onAddToLibrary = onAddToLibrary,
+                    onPlayNext = onPlayNext,
+                    onAddToQueue = onAddToQueue,
+                    onTrim = onTrim,
+                    onMoveCategory = onMoveCategory,
+                )
+            }
+        }
+    }
+}
+
+/** One collection: title, count + duration, and its own Play All. */
+@Composable
+private fun SmartCollectionCard(
+    collection: SmartCollection,
+    section: ContentCategory,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onPlayAll: () -> Unit,
+) {
+    val title = smartCollectionTitle(collection.kind)
+    val playAllDescription = stringResource(
+        R.string.smart_play_all_desc,
+        title,
+        section.label,
+    )
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .semantics { selected = isSelected }
+            .clickable(onClick = onSelect),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.smart_collection_meta,
+                        collection.count,
+                        formatTotalDuration(collection.totalDurationSec),
+                    ) + if (
+                        collection.kind ==
+                        SmartCollectionKind.RECENTLY_PLAYED ||
+                        collection.kind == SmartCollectionKind.MOST_PLAYED
+                    ) {
+                        " • " + stringResource(
+                            R.string.smart_collection_plays,
+                            collection.totalPlays,
+                        )
+                    } else {
+                        ""
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = onPlayAll,
+                enabled = collection.songs.isNotEmpty(),
+                modifier = Modifier.semantics {
+                    contentDescription = playAllDescription
+                },
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                )
+                Text(
+                    text = stringResource(R.string.library_play_all),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
+    }
 }

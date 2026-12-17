@@ -143,9 +143,28 @@ val MIGRATION_8_9: Migration = object : Migration(8, 9) {
     }
 }
 
+/** v10: songs.playCount + lastPlayedAt (listening stats, additive only). */
+val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `songs` ADD COLUMN `playCount` INTEGER NOT NULL " +
+                "DEFAULT 0",
+        )
+        db.execSQL("ALTER TABLE `songs` ADD COLUMN `lastPlayedAt` INTEGER")
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_songs_lastPlayedAt` " +
+                "ON `songs` (`lastPlayedAt`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_songs_playCount` " +
+                "ON `songs` (`playCount`)",
+        )
+    }
+}
+
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class, TrackLyrics::class],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -163,7 +182,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

@@ -9,7 +9,8 @@ import org.json.JSONObject
  *
  * Format v2 exports, per song: videoId, title, uploader, favourite flag
  * (+ when it was favourited), content category (SONGS / NAAT / QAWWALI),
- * duration, quality label and cached lyrics — synced and/or plain,
+ * duration, quality label, listening stats (play count + last played,
+ * v2.58; older app versions simply ignore the extra keys) and cached lyrics — synced and/or plain,
  * which includes lyrics the user pasted in themselves, since those live
  * in the same track_lyrics table. It also exports every custom library
  * (playlist) with its songs in playlist order, and the user's relevant
@@ -72,7 +73,29 @@ data class BackupSong(
     val durationSec: Long = 0L,
     val qualityLabel: String? = null,
     val lyrics: BackupLyrics? = null,
+    /** Listening stats (v2.58); 0 / null when the backup predates them. */
+    val playCount: Int = 0,
+    val lastPlayedAt: Long? = null,
 )
+
+/**
+ * Merged listening stats for one track: the higher play count and
+ * the later last-played win, so restoring a backup can never erase
+ * listening that happened on this phone after the backup was made.
+ * Pure, so the rule is unit-tested.
+ */
+fun mergePlayStats(
+    existingCount: Int,
+    existingLastPlayedAt: Long?,
+    backupCount: Int,
+    backupLastPlayedAt: Long?,
+): Pair<Int, Long?> {
+    val count = maxOf(existingCount, backupCount).coerceAtLeast(0)
+    val last = listOfNotNull(existingLastPlayedAt, backupLastPlayedAt)
+        .filter { it > 0L }
+        .maxOrNull()
+    return count to last
+}
 
 /** One custom library as stored in a backup, songs in playlist order. */
 data class BackupLibrary(
@@ -280,6 +303,8 @@ object BackupFormat {
     private const val KEY_DURATION_SEC = "durationSec"
     private const val KEY_QUALITY_LABEL = "qualityLabel"
     private const val KEY_LYRICS = "lyrics"
+    private const val KEY_PLAY_COUNT = "playCount"
+    private const val KEY_LAST_PLAYED_AT = "lastPlayedAt"
     private const val KEY_SYNCED_LRC = "syncedLrc"
     private const val KEY_PLAIN_LYRICS = "plainLyrics"
     private const val KEY_LYRICS_CUSTOM = "isCustom"
@@ -301,6 +326,9 @@ object BackupFormat {
             song.category?.let { obj.put(KEY_CATEGORY, it) }
             song.favoritedAt?.let { obj.put(KEY_FAVORITED_AT, it) }
             if (song.durationSec > 0) obj.put(KEY_DURATION_SEC, song.durationSec)
+            if (song.playCount > 0) obj.put(KEY_PLAY_COUNT, song.playCount)
+            song.lastPlayedAt?.takeIf { it > 0L }
+                ?.let { obj.put(KEY_LAST_PLAYED_AT, it) }
             song.qualityLabel?.takeIf { it.isNotBlank() }
                 ?.let { obj.put(KEY_QUALITY_LABEL, it) }
             song.lyrics?.let { lyrics ->
@@ -409,6 +437,9 @@ object BackupFormat {
                 qualityLabel = obj.optString(KEY_QUALITY_LABEL).trim()
                     .takeIf { it.isNotEmpty() },
                 lyrics = parseLyrics(obj.optJSONObject(KEY_LYRICS)),
+                playCount = obj.optInt(KEY_PLAY_COUNT, 0).coerceAtLeast(0),
+                lastPlayedAt = obj.optLong(KEY_LAST_PLAYED_AT, 0L)
+                    .takeIf { it > 0L },
             )
         }
 
@@ -536,6 +567,8 @@ class BackupManager(
                 durationSec = song.durationSec,
                 qualityLabel = song.qualityLabel,
                 lyrics = lyrics,
+                playCount = song.playCount,
+                lastPlayedAt = song.lastPlayedAt,
             )
         }
         val libraries = libraryRepository.getLibrariesOnce().map { library ->
@@ -636,6 +669,20 @@ class BackupManager(
                 !backupSong.qualityLabel.isNullOrBlank()
             ) {
                 songRepository.setQualityLabel(existing.id, backupSong.qualityLabel)
+                metadataRestored++
+            }
+
+            // Listening stats merge upward only (see mergePlayStats).
+            val (mergedCount, mergedLast) = mergePlayStats(
+                existing.playCount,
+                existing.lastPlayedAt,
+                backupSong.playCount,
+                backupSong.lastPlayedAt,
+            )
+            if (mergedCount != existing.playCount ||
+                mergedLast != existing.lastPlayedAt
+            ) {
+                songRepository.setPlayStats(existing.id, mergedCount, mergedLast)
                 metadataRestored++
             }
 

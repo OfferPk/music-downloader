@@ -252,16 +252,53 @@ class PlayerController(
     }
 
     fun playQueue(songs: List<Song>, startIndex: Int = 0, startPositionMs: Long = 0L) {
-        val c = controller ?: return
+        setQueue(songs, startIndex, startPositionMs, autoPlay = true)
+    }
+
+    /**
+     * Load a restored session queue (v2.57). With [autoPlay] false
+     * the queue comes back paused at the saved track and position —
+     * restoring must never start the music by itself; playWhenReady
+     * is cleared before the items are set so there is not even a
+     * blip of sound. [autoPlay] true is only for the user's own
+     * explicit auto-resume / car choices. Returns false when not
+     * connected or nothing in the queue can play any more.
+     */
+    fun restoreQueue(
+        songs: List<Song>,
+        startIndex: Int,
+        startPositionMs: Long,
+        autoPlay: Boolean,
+    ): Boolean = setQueue(songs, startIndex, startPositionMs, autoPlay)
+
+    private fun setQueue(
+        songs: List<Song>,
+        startIndex: Int,
+        startPositionMs: Long,
+        autoPlay: Boolean,
+    ): Boolean {
+        val c = controller ?: return false
         // Songs whose file was deleted outside the app can never
         // play — keep them out of the queue so playback does not get
         // stuck on one. Their library rows stay (marked in the UI).
         val playable = songs.filter { repository.audioFileExists(it) }
-        if (playable.isEmpty()) return
+        if (playable.isEmpty()) return false
         val startSong = songs.getOrNull(startIndex)
-        val newStartIndex = startSong
-            ?.let { song -> playable.indexOfFirst { it.id == song.id } }
-            ?.takeIf { it >= 0 } ?: 0
+        // Duplicate entries keep their occurrence: the saved
+        // current track may be the second copy of a song in the
+        // queue, and landing on the first copy would lose the
+        // tracks between them from the up-next order.
+        val occurrence = if (startSong == null) {
+            0
+        } else {
+            songs.take(startIndex.coerceAtLeast(0))
+                .count { it.id == startSong.id }
+        }
+        val candidates = playable.indices.filter {
+            playable[it].id == startSong?.id
+        }
+        val newStartIndex = candidates.getOrNull(occurrence)
+            ?: candidates.firstOrNull() ?: 0
         // The resume position only belongs to the requested start
         // song; if that song is missing, start the next one cleanly.
         val newStartPositionMs =
@@ -284,13 +321,21 @@ class PlayerController(
         // saved speed on every queue start.
         desiredSpeed = null
         desiredSpeedPending = false
+        c.playWhenReady = autoPlay
         c.setMediaItems(
             playable.map { it.toMediaItem() },
             newStartIndex,
             newStartPositionMs,
         )
         c.prepare()
-        c.play()
+        if (autoPlay) {
+            c.play()
+        } else {
+            c.pause()
+            _isPlaying.value = false
+            _positionMs.value = newStartPositionMs.coerceAtLeast(0L)
+        }
+        return true
     }
 
     /**
