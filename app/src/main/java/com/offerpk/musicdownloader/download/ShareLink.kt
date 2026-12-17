@@ -1,5 +1,8 @@
 package com.offerpk.musicdownloader.download
 
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+
 private val URL_TOKEN = Regex("https?://[^\\s]+")
 private val WATCH_ID = Regex("[?&]v=([A-Za-z0-9_-]{11})")
 private val SHORT_ID = Regex("youtu\\.be/([A-Za-z0-9_-]{11})")
@@ -173,8 +176,36 @@ enum class ShareSource(val label: String) {
     WEB("Web link"),
 }
 
-/** A clean, downloadable link pulled out of messy share text. */
-data class SharedDownload(val url: String, val source: ShareSource)
+/**
+ * A clean, downloadable link pulled out of messy share text.
+ * [titleHint] is the non-URL text around the link (caption / subject)
+ * — the only title signal available before any download starts, used
+ * to pre-select the Songs/Naat/Qawwali chip in the share sheet.
+ */
+data class SharedDownload(
+    val url: String,
+    val source: ShareSource,
+    val titleHint: String = "",
+)
+
+/**
+ * The category chip pre-selected for this share: auto-classified from
+ * the shared caption/subject. No hint (a bare link) means Songs; the
+ * user can override with one tap in the sheet, and the selected chip
+ * — not a later re-classification — decides the folder/category.
+ */
+fun preselectedShareCategory(shared: SharedDownload): ContentCategory =
+    ContentCategoryClassifier.classify(shared.titleHint)
+
+/**
+ * Caption/subject text with every URL token removed and whitespace
+ * collapsed, so classifier keywords inside a link (a slug like
+ * ".../naat-sharif") never pre-select a category by themselves.
+ */
+fun shareTitleHint(text: String, subject: String = ""): String =
+    URL_TOKEN.replace("$subject $text", " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
 
 private val IG_MEDIA_ID =
     Regex("(?:[a-z]+\\.)?instagram\\.com/(reel|reels|p|tv)/([A-Za-z0-9_-]+)")
@@ -224,27 +255,30 @@ fun extractFirstUrl(text: String): String? {
  * Instagram and any other web link go to the shared-audio path.
  * Null when the text holds no usable link at all.
  */
-fun extractSharedDownload(text: String): SharedDownload? {
+fun extractSharedDownload(text: String, subject: String = ""): SharedDownload? {
+    val titleHint = shareTitleHint(text, subject)
     val candidates = listOfNotNull(
         extractYouTubeUrl(text)?.let {
-            SharedDownload(it, ShareSource.YOUTUBE) to
+            SharedDownload(it, ShareSource.YOUTUBE, titleHint) to
                 indexOfFirstHost(text, "youtube.com", "youtu.be")
         },
         extractFacebookUrl(text)?.let {
-            SharedDownload(it, ShareSource.FACEBOOK) to
+            SharedDownload(it, ShareSource.FACEBOOK, titleHint) to
                 indexOfFirstHost(text, "facebook.com", "fb.watch")
         },
         extractTikTokUrl(text)?.let {
-            SharedDownload(it, ShareSource.TIKTOK) to
+            SharedDownload(it, ShareSource.TIKTOK, titleHint) to
                 indexOfFirstHost(text, "tiktok.com")
         },
         extractInstagramUrl(text)?.let {
-            SharedDownload(it, ShareSource.INSTAGRAM) to
+            SharedDownload(it, ShareSource.INSTAGRAM, titleHint) to
                 indexOfFirstHost(text, "instagram.com")
         },
     )
     candidates.minByOrNull { it.second }?.let { return it.first }
-    return extractFirstUrl(text)?.let { SharedDownload(it, ShareSource.WEB) }
+    return extractFirstUrl(text)?.let {
+        SharedDownload(it, ShareSource.WEB, titleHint)
+    }
 }
 
 private fun indexOfFirstHost(text: String, vararg hosts: String): Int =
