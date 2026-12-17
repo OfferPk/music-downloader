@@ -22,6 +22,15 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
+      # What's-new pipeline gate: the notes source must sanitise to
+      # at most 500 shown characters, and the generator's own unit
+      # tests must pass, before a version can merge. A missing or
+      # comments-only release-notes.txt is allowed (no notes section).
+      - name: Validate release notes
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+          python3 .github/scripts/release_notes.py --check
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -61,8 +70,10 @@ jobs:
 
   # Rolling release so the APK is one tap away on the phone — no login,
   # no expiring artifact link. The landing page points at this asset.
-  # The notes carry the version (the app's update check reads it from
-  # the GitHub API when version.json is unreachable).
+  # The release body carries the version first, then the what's-new
+  # notes generated from release-notes.txt (the app's update check
+  # reads both from the GitHub API when version.json is unreachable;
+  # version.json itself gets the same notes in the last step below).
   # Runs only on pushes to main, and is the only job with write access.
   publish:
     needs: build
@@ -145,6 +156,25 @@ jobs:
               f.write(f"superseded={'true' if superseded else 'false'}\n")
           PY
 
+      # Generate the what's-new text from release-notes.txt as it was
+      # in the commit being published, sanitised and capped by the
+      # script (its '# version:' marker must match this release, or
+      # the notes are stale and dropped). Notes travel only through files (never shell text),
+      # and a missing/empty source just means no notes section — it
+      # must never block publishing the APK. The files live in
+      # RUNNER_TEMP so the version.json step's checkout of current
+      # main cannot swap in another version's notes.
+      - name: Prepare release notes
+        if: steps.version.outputs.superseded != 'true'
+        env:
+          VC: ${{ steps.version.outputs.version_code }}
+          VN: ${{ steps.version.outputs.version_name }}
+        run: |
+          python3 .github/scripts/release_notes.py \
+            --write-notes "$RUNNER_TEMP/whats-new.txt" \
+            --write-release-body "$RUNNER_TEMP/release-body.txt" \
+            --version-code "$VC" --version-name "$VN"
+
       # Replace the asset in place with --clobber: the download link
       # never disappears, unlike delete + recreate. Notes are edited
       # after the upload so they never advertise a version whose APK
@@ -156,22 +186,24 @@ jobs:
           VC: ${{ steps.version.outputs.version_code }}
           VN: ${{ steps.version.outputs.version_name }}
         run: |
-          notes="Debug APK built automatically from the main branch. versionCode: $VC / versionName: $VN / Download the APK below, allow 'Install unknown apps' for your browser when asked, then open the APK to install. No account, no ads, no server — your music stays on your phone."
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest music-downloader-debug.apk --clobber
             gh release edit latest \
               --title "Latest debug build (main)" \
-              --notes "$notes"
+              --notes-file "$RUNNER_TEMP/release-body.txt"
           else
             gh release create latest \
               --title "Latest debug build (main)" \
-              --notes "$notes" \
+              --notes-file "$RUNNER_TEMP/release-body.txt" \
               music-downloader-debug.apk
           fi
 
       # version.json goes live LAST, only after the APK above is in
       # the release — CI commits it itself, so it can no longer be
-      # forgotten or pushed early by hand. [skip ci] (plus the fact
+      # forgotten or pushed early by hand. The same script writes the
+      # generated what's-new text into its "notes" field (or removes
+      # a stale one when this release has no notes); older app
+      # versions ignore the extra field. [skip ci] (plus the fact
       # that GITHUB_TOKEN pushes do not retrigger workflows) keeps
       # this commit from starting another run. If the file already
       # matches, no commit is made. The commit is based on the
@@ -182,30 +214,14 @@ jobs:
           VC: ${{ steps.version.outputs.version_code }}
           VN: ${{ steps.version.outputs.version_name }}
           APK_URL: https://github.com/${{ github.repository }}/releases/download/latest/music-downloader-debug.apk
+          NOTES_FILE: ${{ runner.temp }}/whats-new.txt
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             git checkout -B main origin/main
-            python3 - <<'PY'
-          import json
-          import os
-
-          try:
-              with open("version.json") as f:
-                  data = json.load(f)
-          except (OSError, ValueError):
-              data = {}
-          data["apkUrl"] = os.environ["APK_URL"]
-          data["versionCode"] = int(os.environ["VC"])
-          data["versionName"] = os.environ["VN"]
-          ordered = {k: data[k] for k in ("apkUrl", "versionCode", "versionName")}
-          ordered.update({k: v for k, v in data.items() if k not in ordered})
-          with open("version.json", "w") as f:
-              json.dump(ordered, f, separators=(",", ":"))
-              f.write("\n")
-          PY
+            python3 .github/scripts/release_notes.py --apply-version-json
             if git diff --quiet -- version.json; then
               echo "version.json already at $VC / $VN; nothing to commit."
               exit 0
