@@ -434,8 +434,9 @@ class DownloadEngine(
      * Download one podcast episode into [podcastDir] only. This is
      * NOT the library path: no Song row, no category, no MediaStore
      * publish, no Songs/Naat/Qawwali folder. The caller
-     * (PodcastViewModel) owns the episode queue and runs one
-     * episode at a time; this engine call is a single episode.
+     * (PodcastDownloadManager, foreground-service backed since
+     * v2.62) owns the episode queue and runs one episode at a
+     * time; this engine call is a single episode.
      * Callbacks run on the main scope.
      */
     fun downloadPodcastEpisode(
