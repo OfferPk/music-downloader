@@ -691,4 +691,17 @@
     <string name="auto_backup_started">Automatic backup shuru ho gaya…</string>
     <string name="a11y_auto_backup_frequency">Automatic backup: %1$s</string>
     <string name="a11y_auto_backup_keep">Aakhri %1$d automatic backups rakho</string>
+    <string name="eq_auto_title">Output ke hisaab se automatic EQ</string>
+    <string name="eq_auto_output">Speaker, wired aur Bluetooth/car ke liye auto preset</string>
+    <string name="eq_auto_note">Automatic EQ on hai: maujooda output ka preset chalega, aur connect ya disconnect par narmi se badlega. Neeche wala manual EQ bilkul mehfooz hai.</string>
+    <string name="eq_manual_active_note">Automatic EQ off hai: neeche wala manual preset har output par chalega, bilkul pehle ki tarah.</string>
+    <string name="eq_route_speaker">Phone speaker</string>
+    <string name="eq_route_wired">Wired headphones</string>
+    <string name="eq_route_bluetooth_car">Bluetooth / car</string>
+    <string name="eq_category_override_title">Section override (ikhtiyari)</string>
+    <string name="eq_category_override_note">Kisi section ke liye preset chunein to jab woh section chale ga, wohi output preset par jeetega. None ka matlab output preset. Sections kabhi mix nahi hotay.</string>
+    <string name="eq_override_none">None</string>
+    <string name="eq_guard_note">Automatic preset har output ke liye mehfooz had rakhta hai — phone speaker par kam bass boost, wired aur car par zyada — taake zor daar gaane phatne ke bajaye saaf sunain.</string>
+    <string name="eq_use_manual">Manual EQ use karein</string>
+    <string name="eq_manual_title">Manual EQ</string>
 </resources>

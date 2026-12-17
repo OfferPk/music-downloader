@@ -691,4 +691,17 @@
     <string name="auto_backup_started">Automatic backup started…</string>
     <string name="a11y_auto_backup_frequency">Automatic backup: %1$s</string>
     <string name="a11y_auto_backup_keep">Keep last %1$d automatic backups</string>
+    <string name="eq_auto_title">Automatic EQ by output</string>
+    <string name="eq_auto_output">Auto preset for speaker, wired and Bluetooth/car</string>
+    <string name="eq_auto_note">Automatic EQ is on: the preset for the current output plays, and changes smoothly when you connect or disconnect. Your manual EQ below is saved untouched.</string>
+    <string name="eq_manual_active_note">Automatic EQ is off: your manual preset below plays on every output, exactly as before.</string>
+    <string name="eq_route_speaker">Phone speaker</string>
+    <string name="eq_route_wired">Wired headphones</string>
+    <string name="eq_route_bluetooth_car">Bluetooth / car</string>
+    <string name="eq_category_override_title">Section override (optional)</string>
+    <string name="eq_category_override_note">Pick a preset for a section and it wins over the output preset while that section plays. None means the output preset. Sections never mix.</string>
+    <string name="eq_override_none">None</string>
+    <string name="eq_guard_note">Automatic presets keep a safe limit per output — less bass boost on the phone speaker, more on wired and car — so loud tracks stay clear instead of distorting.</string>
+    <string name="eq_use_manual">Use manual EQ</string>
+    <string name="eq_manual_title">Manual EQ</string>
 </resources>

@@ -1,4 +1,4 @@
-# version: 2.59
+# version: 2.60
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Automatic backup: pick a folder once and the app saves your backup by itself, daily or weekly, keeping the last few. Only the app's own automatic backups are cleaned up - your songs and manual backups are never deleted. Manual Export/Import works as before.
-- The signing key is unchanged on purpose, so this update installs over your current version and keeps your library.
+- Automatic EQ by output (optional, off by default): pick a preset for phone speaker, wired headphones and Bluetooth/car, plus an optional Songs/Naat/Qawwali override. It changes smoothly when you connect or disconnect, with safe bass limits per output so loud tracks stay clear.
+- Your manual EQ is never overwritten: tap "Use manual EQ" in the equalizer to bring it back exactly as you left it.
