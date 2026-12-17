@@ -17,7 +17,11 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         return when {
             modelClass.isAssignableFrom(LibraryViewModel::class.java) ->
-                LibraryViewModel(app.repository, app.libraryRepository) as T
+                LibraryViewModel(
+                    app.repository,
+                    app.libraryRepository,
+                    app.applicationContext,
+                ) as T
             modelClass.isAssignableFrom(DownloadViewModel::class.java) ->
                 DownloadViewModel(app.downloadEngine, app.settings) as T
             modelClass.isAssignableFrom(FacebookViewModel::class.java) ->

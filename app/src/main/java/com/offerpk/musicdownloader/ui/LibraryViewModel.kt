@@ -1,7 +1,9 @@
 package com.offerpk.musicdownloader.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withContext
 class LibraryViewModel(
     private val repository: SongRepository,
     private val libraryRepository: LibraryRepository,
+    private val context: Context,
 ) : ViewModel() {
     val songs: StateFlow<List<Song>> = repository.getAllSongs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -103,30 +106,45 @@ class LibraryViewModel(
                     }
                 }
                 _autoSortResult.value = if (preview.moveCount == 0) {
-                    "Auto-sort: all ${preview.total} tracks are already " +
-                        "in the right category."
+                    context.getString(
+                        R.string.autosort_all_correct,
+                        preview.total,
+                    )
                 } else {
                     buildString {
-                        append("Auto-sort done: $moved file(s) moved")
+                        append(
+                            context.getString(
+                                R.string.autosort_done,
+                                moved,
+                            ),
+                        )
                         if (categoryOnly > 0) {
                             append(
-                                ", $categoryOnly category-only " +
-                                    "(file missing)",
+                                context.getString(
+                                    R.string.autosort_category_only,
+                                    categoryOnly,
+                                ),
                             )
                         }
                         if (failed > 0) {
-                            append(", $failed could not be moved")
+                            append(
+                                context.getString(
+                                    R.string.autosort_failed_part,
+                                    failed,
+                                ),
+                            )
                         }
                         append(
-                            ". ${preview.unchanged} already correct.",
+                            context.getString(
+                                R.string.autosort_already_correct,
+                                preview.unchanged,
+                            ),
                         )
                     }
                 }
             } catch (_: Exception) {
                 _autoSortResult.value =
-                    "Auto-sort stopped early. Some tracks may already " +
-                        "have moved; open the preview again to see " +
-                        "what is left."
+                    context.getString(R.string.autosort_stopped)
             } finally {
                 _autoSortRunning.value = false
             }
