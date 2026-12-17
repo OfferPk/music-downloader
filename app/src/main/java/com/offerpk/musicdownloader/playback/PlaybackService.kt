@@ -31,6 +31,7 @@ import com.google.common.util.concurrent.SettableFuture
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetPolicy
@@ -93,6 +94,18 @@ class PlaybackService : MediaLibraryService() {
     // category isolation are untouched.
     private var currentRoute: EqOutputRoute = EqOutputRoute.SPEAKER
     private var currentCategory: ContentCategory? = null
+
+    // Effective (custom-first) cover of the playing track for the
+    // home-screen widget (v2.65). The queue item's metadata artwork
+    // is stamped when the queue is built, so a cover picked or
+    // removed while the track plays would otherwise leave the
+    // widget showing the old cover until the next track. The songs
+    // collector below keeps this cache current; publishWidgetState
+    // prefers it for the playing track and falls back to the
+    // metadata artwork (podcast/preview streams, first publish).
+    private var widgetArtworkSongId: Long? = null
+    private var widgetArtworkUri: String? = null
+    private var widgetArtworkJob: Job? = null
 
     // Last curve/bass actually applied, so a route or category
     // change can ramp from there instead of jumping. Null = unknown
@@ -201,6 +214,24 @@ class PlaybackService : MediaLibraryService() {
         // default queue or resume a saved session.
         NowPlayingWidgetBridge.register { action -> handleWidgetAction(action) }
         publishWidgetState()
+        widgetArtworkJob = serviceScope.launch {
+            app.repository.getAllSongs().collect { songs ->
+                val songId = currentSongId() ?: return@collect
+                val song = songs.firstOrNull { it.id == songId }
+                    ?: return@collect
+                val uri = song.effectiveArtworkPath()?.let { path ->
+                    java.io.File(path).takeIf { it.isFile }
+                        ?.let { android.net.Uri.fromFile(it).toString() }
+                }
+                if (widgetArtworkSongId != songId ||
+                    widgetArtworkUri != uri
+                ) {
+                    widgetArtworkSongId = songId
+                    widgetArtworkUri = uri
+                    publishWidgetState()
+                }
+            }
+        }
         publishRepeatState()
         startSessionSaver()
         currentRoute = detectRoute()
@@ -587,7 +618,13 @@ class PlaybackService : MediaLibraryService() {
                 isPlaying = player.isPlaying,
                 hasNext = player.hasNextMediaItem(),
                 hasPrevious = player.hasPreviousMediaItem(),
-                artworkUri = metadata?.artworkUri?.toString(),
+                artworkUri = if (currentSongId() != null &&
+                    currentSongId() == widgetArtworkSongId
+                ) {
+                    widgetArtworkUri
+                } else {
+                    metadata?.artworkUri?.toString()
+                },
                 queueSize = player.mediaItemCount,
                 playerIdle =
                     player.playbackState == Player.STATE_IDLE,
@@ -644,6 +681,8 @@ class PlaybackService : MediaLibraryService() {
         // The session is going away: the widget must not keep
         // showing (or offering to play) a stale track.
         NowPlayingWidgetBridge.unregister(this)
+        widgetArtworkJob?.cancel()
+        widgetArtworkJob = null
         sessionSaveJob?.cancel()
         sessionSaveJob = null
         eqRampJob?.cancel()
@@ -1110,7 +1149,8 @@ class PlaybackService : MediaLibraryService() {
      * Playlist artwork for Android Auto: the custom cover when
      * set, else the first member's effective cover. Song items
      * themselves already carry effective artwork via
-     * [Song.toMediaItem]; there is no home-screen widget.
+     * [Song.toMediaItem]; the home-screen widget shows the
+     * playing track's effective cover the same way.
      */
     private suspend fun libraryArtworkPath(
         library: com.offerpk.musicdownloader.data.Library,

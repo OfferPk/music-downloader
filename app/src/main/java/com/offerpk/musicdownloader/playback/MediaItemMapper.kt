@@ -21,8 +21,10 @@ import java.io.File
  */
 fun Song.toMediaItem(queueSource: String? = null): MediaItem {
     // Custom cover first, original thumbnail fallback. This is
-    // the artwork Android Auto and the media notification show;
-    // the app has no home-screen widget.
+    // the artwork Android Auto, the media notification and the
+    // home-screen Now Playing widget show (the widget reads it
+    // from the session metadata; PlaybackService also refreshes
+    // it live when the playing track's cover changes).
     val artwork = effectiveArtworkPath()?.let { path ->
         File(path).takeIf { it.isFile }?.let { Uri.fromFile(it) }
     }
