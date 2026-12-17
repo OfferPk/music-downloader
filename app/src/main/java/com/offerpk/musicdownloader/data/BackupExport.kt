@@ -35,7 +35,11 @@ import org.json.JSONObject
  *    SONGS and the backup carries NAAT/QAWWALI — a differing category
  *    already chosen on this phone is kept and counted, not replaced;
  *  - lyrics only fill in what is missing (a missing synced or plain
- *    half); differing lyrics already on the phone are kept and counted;
+ *    half); differing lyrics already on the phone are kept and counted.
+ *    Lyrics the user pasted themselves (custom) and their per-track
+ *    timing offset travel in the backup: custom lyrics in a backup
+ *    replace merely-fetched lyrics on the phone, and fetched lyrics
+ *    in a backup never replace custom lyrics already on the phone;
  *  - playlist links are added in backup order after any existing
  *    tracks; existing links and their order are untouched;
  *  - settings from the backup are applied (that is what restoring
@@ -50,6 +54,10 @@ import org.json.JSONObject
 data class BackupLyrics(
     val syncedLrc: String?,
     val plainLyrics: String?,
+    /** True when the user pasted/edited these lyrics themselves. */
+    val isCustom: Boolean = false,
+    /** Per-track synced-lyrics timing adjustment, milliseconds. */
+    val offsetMs: Long = 0L,
 )
 
 /** One song as stored in a backup — identity and labels only, no paths. */
@@ -152,22 +160,65 @@ fun categoryMerge(existingCategory: String, backupCategory: String?): CategoryMe
 data class LyricsMerge(
     val syncedLrc: String?,
     val plainLyrics: String?,
-    /** True when a missing half was filled from the backup. */
+    /** True when the merged result differs from what is on the phone. */
     val changed: Boolean,
     /** True when a differing on-phone half was kept over the backup's. */
     val keptExistingConflict: Boolean,
+    val isCustom: Boolean = false,
+    val offsetMs: Long = 0L,
 )
 
 /**
  * Lyrics merge policy: fill only the missing half, never replace a
- * half that is already there (it may be the user's own pasted text).
+ * half that is already there — with one exception that protects the
+ * user's own words across phones: custom (pasted) lyrics in the
+ * backup replace merely-fetched lyrics on the phone, while fetched
+ * lyrics in a backup never replace custom lyrics on the phone. The
+ * timing offset follows whichever side's lyrics win, or fills in
+ * when the phone has none set.
  */
 fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
     if (backup == null) {
-        return LyricsMerge(existing?.syncedLrc, existing?.plainLyrics, false, false)
+        return LyricsMerge(
+            existing?.syncedLrc, existing?.plainLyrics, false, false,
+            existing?.isCustom ?: false, existing?.offsetMs ?: 0L,
+        )
     }
     if (existing == null) {
-        return LyricsMerge(backup.syncedLrc, backup.plainLyrics, true, false)
+        return LyricsMerge(
+            backup.syncedLrc, backup.plainLyrics, true, false,
+            backup.isCustom, LyricsOffset.clamp(backup.offsetMs),
+        )
+    }
+    if (existing.isCustom && !backup.isCustom) {
+        val differs = backup.syncedLrc != null &&
+            backup.syncedLrc != existing.syncedLrc ||
+            backup.plainLyrics != null &&
+            backup.plainLyrics != existing.plainLyrics
+        // Still fill a half the custom lyrics do not have.
+        val synced = existing.syncedLrc ?: backup.syncedLrc
+        val plain = existing.plainLyrics ?: backup.plainLyrics
+        return LyricsMerge(
+            synced, plain,
+            changed = synced != existing.syncedLrc ||
+                plain != existing.plainLyrics,
+            keptExistingConflict = differs,
+            isCustom = true,
+            offsetMs = existing.offsetMs,
+        )
+    }
+    if (backup.isCustom && !existing.isCustom) {
+        val synced = backup.syncedLrc ?: existing.syncedLrc
+        val plain = backup.plainLyrics ?: existing.plainLyrics
+        return LyricsMerge(
+            synced, plain,
+            changed = synced != existing.syncedLrc ||
+                plain != existing.plainLyrics || !existing.isCustom ||
+                LyricsOffset.clamp(backup.offsetMs) != existing.offsetMs,
+            keptExistingConflict = false,
+            isCustom = true,
+            offsetMs = LyricsOffset.clamp(backup.offsetMs),
+        )
     }
     var changed = false
     var conflict = false
@@ -197,7 +248,15 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
         }
         else -> null
     }
-    return LyricsMerge(synced, plain, changed, conflict)
+    val offsetMs = if (existing.offsetMs != 0L) {
+        existing.offsetMs
+    } else {
+        LyricsOffset.clamp(backup.offsetMs)
+    }
+    if (offsetMs != existing.offsetMs) changed = true
+    val isCustom = existing.isCustom || backup.isCustom
+    if (isCustom != existing.isCustom) changed = true
+    return LyricsMerge(synced, plain, changed, conflict, isCustom, offsetMs)
 }
 
 object BackupFormat {
@@ -220,6 +279,8 @@ object BackupFormat {
     private const val KEY_LYRICS = "lyrics"
     private const val KEY_SYNCED_LRC = "syncedLrc"
     private const val KEY_PLAIN_LYRICS = "plainLyrics"
+    private const val KEY_LYRICS_CUSTOM = "isCustom"
+    private const val KEY_LYRICS_OFFSET_MS = "offsetMs"
     private const val KEY_NAME = "name"
     private const val KEY_SONG_VIDEO_IDS = "songVideoIds"
 
@@ -245,6 +306,14 @@ object BackupFormat {
                     ?.let { lyricsObj.put(KEY_SYNCED_LRC, it) }
                 lyrics.plainLyrics?.takeIf { it.isNotBlank() }
                     ?.let { lyricsObj.put(KEY_PLAIN_LYRICS, it) }
+                // Custom flag / offset only when set, so older app
+                // versions reading this backup simply ignore them.
+                if (lyrics.isCustom) lyricsObj.put(KEY_LYRICS_CUSTOM, true)
+                if (lyrics.offsetMs != 0L) {
+                    lyricsObj.put(
+                        KEY_LYRICS_OFFSET_MS, LyricsOffset.clamp(lyrics.offsetMs),
+                    )
+                }
                 if (lyricsObj.length() > 0) obj.put(KEY_LYRICS, lyricsObj)
             }
             songs.put(obj)
@@ -373,7 +442,15 @@ object BackupFormat {
         return if (synced == null && plain == null) {
             null
         } else {
-            BackupLyrics(syncedLrc = synced, plainLyrics = plain)
+            BackupLyrics(
+                syncedLrc = synced,
+                plainLyrics = plain,
+                // Absent in older backups = fetched lyrics, no offset.
+                isCustom = obj.optBoolean(KEY_LYRICS_CUSTOM, false),
+                offsetMs = LyricsOffset.clamp(
+                    obj.optLong(KEY_LYRICS_OFFSET_MS, 0L),
+                ),
+            )
         }
     }
 
@@ -432,7 +509,12 @@ class BackupManager(
                 if (synced == null && plain == null) {
                     null
                 } else {
-                    BackupLyrics(syncedLrc = synced, plainLyrics = plain)
+                    BackupLyrics(
+                        syncedLrc = synced,
+                        plainLyrics = plain,
+                        isCustom = row.isCustom,
+                        offsetMs = row.offsetMs,
+                    )
                 }
             }
             BackupSong(
@@ -558,7 +640,11 @@ class BackupManager(
                         if (synced == null && plain == null) {
                             null
                         } else {
-                            BackupLyrics(synced, plain)
+                            BackupLyrics(
+                                synced, plain,
+                                isCustom = it.isCustom,
+                                offsetMs = it.offsetMs,
+                            )
                         }
                     }
                     val merged = mergeLyrics(existingLyrics, backupSong.lyrics)
@@ -570,6 +656,8 @@ class BackupManager(
                                 plainLyrics = merged.plainLyrics,
                                 fetchedAt = row?.fetchedAt
                                     ?: System.currentTimeMillis(),
+                                isCustom = merged.isCustom,
+                                offsetMs = merged.offsetMs,
                             ),
                         )
                         lyricsRestored++
