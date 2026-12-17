@@ -75,10 +75,28 @@ fun NetworkBackupSection(
                             ?.bufferedReader()?.readText() ?: ""
                     }
                     val result = backupManager.importJson(json)
+                    // Restored preferences take effect now, not next launch:
+                    // refresh the switches above and the download queue.
+                    wifiOnly = settings.wifiOnlyDownloads
+                    maxConcurrent = settings.maxConcurrentDownloads
+                    autoRetry = settings.autoRetryDownloads
+                    DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
+                    DownloadQueue.autoRetry = settings.autoRetryDownloads
                     summary = "Playlists created: ${result.librariesCreated}\n" +
                         "Songs linked: ${result.songsLinkedToLibraries}\n" +
                         "Favourites restored: ${result.favouritesRestored}\n" +
-                        "Not on this phone yet: ${result.missingSongs.size}"
+                        "Categories restored: ${result.categoriesRestored}" +
+                        " (kept yours: ${result.categoryConflictsKept})\n" +
+                        "Lyrics restored: ${result.lyricsRestored}" +
+                        " (kept yours: ${result.lyricsKeptExisting})\n" +
+                        "Settings restored: ${result.settingsRestored}\n" +
+                        "Not on this phone yet: ${result.missingSongs.size}" +
+                        if (result.lyricsForMissingSongs > 0) {
+                            " (${result.lyricsForMissingSongs} with lyrics" +
+                                " waiting — re-import after downloading)"
+                        } else {
+                            ""
+                        }
                 } catch (e: Exception) {
                     summary = "Import failed: ${e.message}"
                 }
@@ -136,8 +154,9 @@ fun NetworkBackupSection(
         }
         Text("Backup & Restore", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Playlists, favourites and track mappings as one JSON file. " +
-                "Import merges safely — nothing is overwritten or deleted.",
+            "Playlists, favourites, categories, lyrics and settings " +
+                "as one JSON file. Import merges safely — nothing is " +
+                "overwritten or deleted.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
