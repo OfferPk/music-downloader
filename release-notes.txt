@@ -1,4 +1,4 @@
-# version: 2.50
+# version: 2.53
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,6 +8,6 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- New Library Health screen (Library tab): missing files, duplicate titles, section counts and lyrics coverage in one place.
-- Safe cleanup with confirmation: missing entries removed without deleting audio; extra duplicate copies deleted only after you confirm.
-- Copy a counts-only health summary with no titles or file paths.
+- Library multi-select: long-press or tap Select, then favourite, add to a playlist, or move section for many tracks at once. No bulk delete.
+- Mixed Songs/Naat/Qawwali selections show a warning, and section moves ask first; the playing queue never changes.
+- Select all shown, clear, and selected count in the new bulk action bar.

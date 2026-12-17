@@ -95,6 +95,13 @@ fun LibraryScreen(
     /** Last playlist add outcome (added / duplicate skipped). */
     playlistMessage: String? = null,
     onOpenLibraryHealth: () -> Unit = {},
+    /** Multi-select bulk actions (v2.53). No bulk delete exists. */
+    onBulkSetFavourite: (List<Song>, Boolean) -> Unit = { _, _ -> },
+    onBulkMoveCategory: (List<Song>, ContentCategory) -> Unit = { _, _ -> },
+    onAddSongsToLibrary: (Long, List<Song>) -> Unit = { _, _ -> },
+    onCreateLibraryWithSongs: (String, List<Song>) -> Unit = { _, _ -> },
+    bulkMessage: String? = null,
+    bulkRunning: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -109,6 +116,30 @@ fun LibraryScreen(
     var showNewLibrary by remember { mutableStateOf(false) }
     var showAutoSortPreview by remember { mutableStateOf(false) }
     var newLibraryName by remember { mutableStateOf("") }
+    // Multi-select (v2.53): long-press a row or tap Select.
+    // Selection survives section/filter/search switches, so it
+    // can span Songs/Naat/Qawwali; the bulk bar then shows the
+    // isolation warning and category moves ask for confirmation.
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkAddToLibrary by remember { mutableStateOf(false) }
+    var showBulkCategoryPicker by remember { mutableStateOf(false) }
+    var pendingBulkCategory by remember {
+        mutableStateOf<ContentCategory?>(null)
+    }
+    // Songs deleted elsewhere leave the selection quietly.
+    LaunchedEffect(songs) {
+        selectedIds = LibraryBulkSelection.prune(selectedIds, songs)
+    }
+    val selectedSongs = remember(songs, selectedIds) {
+        LibraryBulkSelection.selectedSongs(songs, selectedIds)
+    }
+    val selectionMixed = remember(selectedSongs) {
+        LibraryBulkSelection.isMixedCategory(selectedSongs)
+    }
+    val selectionCounts = remember(selectedSongs) {
+        LibraryBulkSelection.countsByCategory(selectedSongs)
+    }
     // Search text is instant in the field, but re-filtering a large
     // library waits for a short typing pause. Clearing applies at
     // once so the full list comes back without a laggy beat.
@@ -128,6 +159,17 @@ fun LibraryScreen(
     }
     val favouriteCounts = remember(favourites) {
         LibraryListLogic.countsByCategory(favourites)
+    }
+    // Shown list hoisted out of the tab branch so the bulk bar's
+    // "select all shown" uses exactly what the list displays:
+    // this section, this filter, this search. Never mixed.
+    val source =
+        if (filter == LibraryFilter.FAVOURITES) favourites else songs
+    val base = remember(source, section) {
+        LibraryListLogic.inCategory(source, section.name)
+    }
+    val shown = remember(base, debouncedQuery, sort) {
+        LibraryListLogic.searchAndSort(base, debouncedQuery, sort)
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -266,6 +308,17 @@ fun LibraryScreen(
             )
         }
 
+        bulkMessage?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 16.dp, top = 8.dp, end = 16.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -297,22 +350,145 @@ fun LibraryScreen(
             )
         }
 
+        if (selectionMode) {
+            // Bulk action bar. Safe actions only — favourite,
+            // playlist, section move; there is no bulk delete.
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = 12.dp,
+                        vertical = 8.dp,
+                    ),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            selectionMode = false
+                            selectedIds = emptySet()
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(
+                                    R.string.bulk_exit_selection,
+                                ),
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                R.string.bulk_selected_count,
+                                selectedSongs.size,
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
+                        )
+                        TextButton(
+                            onClick = {
+                                selectedIds =
+                                    LibraryBulkSelection.selectAllShown(
+                                        selectedIds,
+                                        shown,
+                                    )
+                            },
+                            enabled = shown.isNotEmpty() &&
+                                filter != LibraryFilter.LIBRARIES,
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.bulk_select_all_shown,
+                                    shown.size,
+                                ),
+                            )
+                        }
+                        TextButton(
+                            onClick = { selectedIds = emptySet() },
+                            enabled = selectedIds.isNotEmpty(),
+                        ) {
+                            Text(stringResource(R.string.bulk_clear))
+                        }
+                    }
+                    if (selectionMixed) {
+                        Text(
+                            text = stringResource(
+                                R.string.bulk_mixed_warning,
+                                selectionCounts[
+                                    ContentCategory.SONGS.name
+                                ] ?: 0,
+                                selectionCounts[
+                                    ContentCategory.NAAT.name
+                                ] ?: 0,
+                                selectionCounts[
+                                    ContentCategory.QAWWALI.name
+                                ] ?: 0,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(
+                            rememberScrollState(),
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onBulkSetFavourite(selectedSongs, true)
+                            },
+                            enabled = selectedSongs.isNotEmpty() &&
+                                !bulkRunning,
+                        ) {
+                            Text(stringResource(R.string.bulk_favourite))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onBulkSetFavourite(selectedSongs, false)
+                            },
+                            enabled = selectedSongs.isNotEmpty() &&
+                                !bulkRunning,
+                        ) {
+                            Text(stringResource(R.string.bulk_unfavourite))
+                        }
+                        OutlinedButton(
+                            onClick = { showBulkAddToLibrary = true },
+                            enabled = selectedSongs.isNotEmpty() &&
+                                !bulkRunning,
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.bulk_add_to_playlist,
+                                ),
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showBulkCategoryPicker = true },
+                            enabled = selectedSongs.isNotEmpty() &&
+                                !bulkRunning,
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (bulkRunning) {
+                                        R.string.bulk_moving
+                                    } else {
+                                        R.string.bulk_move_section
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         when (filter) {
             LibraryFilter.ALL, LibraryFilter.FAVOURITES -> {
-                val source =
-                    if (filter == LibraryFilter.FAVOURITES) favourites else songs
-                // Memoised: a fresh filtered list on every
-                // recomposition also defeated the shown-list memo
-                // below (new list identity/equality scan each time).
-                val base = remember(source, section) {
-                    LibraryListLogic.inCategory(source, section.name)
-                }
-                // Case-insensitive title/artist match, then the chosen
-                // order, on the debounced query. All in memory: no
-                // database query per keystroke.
-                val shown = remember(base, debouncedQuery, sort) {
-                    LibraryListLogic.searchAndSort(base, debouncedQuery, sort)
-                }
                 // Paging window over the shown list: the lazy list
                 // only ever holds a page of rows, growing as the
                 // user nears the end. Play All / song tap still
@@ -368,21 +544,35 @@ fun LibraryScreen(
                         label = { Text(stringResource(R.string.library_sort_artist)) },
                     )
                 }
-                Button(
-                    // Exactly what is shown: this section, this
-                    // filter (All/Favourites), this search. Never
-                    // the whole mixed library.
-                    onClick = { onPlayAll(shown) },
-                    enabled = shown.isNotEmpty(),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
-                    Text(
-                        text = stringResource(R.string.library_play_all),
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
+                    Button(
+                        // Exactly what is shown: this section, this
+                        // filter (All/Favourites), this search. Never
+                        // the whole mixed library.
+                        onClick = { onPlayAll(shown) },
+                        enabled = shown.isNotEmpty() && !selectionMode,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
+                        Text(
+                            text = stringResource(R.string.library_play_all),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                    if (!selectionMode) {
+                        OutlinedButton(
+                            onClick = { selectionMode = true },
+                            enabled = shown.isNotEmpty(),
+                        ) {
+                            Text(stringResource(R.string.bulk_select))
+                        }
+                    }
                 }
 
                 if (shown.isEmpty() && base.isNotEmpty()) {
@@ -419,11 +609,20 @@ fun LibraryScreen(
                                 song = song,
                                 isCurrent = song.id == currentSongId,
                                 onTap = {
-                                    onSongTap(
-                                        song,
-                                        shown,
-                                        filter == LibraryFilter.FAVOURITES,
-                                    )
+                                    if (selectionMode) {
+                                        selectedIds =
+                                            LibraryBulkSelection.toggle(
+                                                selectedIds,
+                                                song.id,
+                                            )
+                                    } else {
+                                        onSongTap(
+                                            song,
+                                            shown,
+                                            filter ==
+                                                LibraryFilter.FAVOURITES,
+                                        )
+                                    }
                                 },
                                 onToggleFavourite = { onToggleFavourite(song) },
                                 onDelete = { songToDelete = song },
@@ -432,6 +631,16 @@ fun LibraryScreen(
                                 onAddToQueue = onAddToQueue,
                                 onTrim = onTrim,
                                 onMoveCategory = onMoveCategory,
+                                onLongPress = {
+                                    selectionMode = true
+                                    selectedIds =
+                                        LibraryBulkSelection.toggle(
+                                            selectedIds,
+                                            song.id,
+                                        )
+                                },
+                                selectionMode = selectionMode,
+                                isSelected = song.id in selectedIds,
                             )
                         }
                         if (visibleCount < shown.size) {
@@ -596,7 +805,8 @@ fun LibraryScreen(
 
     songToAdd?.let { song ->
         AddToLibraryDialog(
-            song = song,
+            title = stringResource(R.string.library_add_to_library_title),
+            subtitle = song.title,
             libraries = libraries,
             onPick = { libraryId ->
                 onAddSongToLibrary(libraryId, song)
@@ -607,6 +817,179 @@ fun LibraryScreen(
                 songToAdd = null
             },
             onDismiss = { songToAdd = null },
+        )
+    }
+
+    if (showBulkAddToLibrary) {
+        // A playlist is an intentional list, so a mixed-section
+        // selection may be added as-is; duplicates are skipped
+        // by the repository and reported in the result message.
+        AddToLibraryDialog(
+            title = stringResource(
+                R.string.bulk_add_to_playlist_title,
+                selectedSongs.size,
+            ),
+            subtitle = if (selectionMixed) {
+                stringResource(R.string.bulk_playlist_mixed_note)
+            } else {
+                stringResource(
+                    R.string.bulk_selected_count,
+                    selectedSongs.size,
+                )
+            },
+            libraries = libraries,
+            onPick = { libraryId ->
+                onAddSongsToLibrary(libraryId, selectedSongs)
+                showBulkAddToLibrary = false
+            },
+            onCreateNew = { name ->
+                onCreateLibraryWithSongs(name, selectedSongs)
+                showBulkAddToLibrary = false
+            },
+            onDismiss = { showBulkAddToLibrary = false },
+        )
+    }
+
+    if (showBulkCategoryPicker) {
+        AlertDialog(
+            onDismissRequest = { showBulkCategoryPicker = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.bulk_move_title,
+                        selectedSongs.size,
+                    ),
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (selectionMixed) {
+                        Text(
+                            text = stringResource(
+                                R.string.bulk_mixed_warning,
+                                selectionCounts[
+                                    ContentCategory.SONGS.name
+                                ] ?: 0,
+                                selectionCounts[
+                                    ContentCategory.NAAT.name
+                                ] ?: 0,
+                                selectionCounts[
+                                    ContentCategory.QAWWALI.name
+                                ] ?: 0,
+                            ),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    ContentCategory.entries.forEach { cat ->
+                        val plan = LibraryBulkPlanner.planCategoryChange(
+                            selectedSongs,
+                            cat,
+                        )
+                        TextButton(
+                            onClick = {
+                                showBulkCategoryPicker = false
+                                pendingBulkCategory = cat
+                            },
+                            enabled = plan.toMove.isNotEmpty(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.bulk_move_to_option,
+                                    cat.label,
+                                    plan.toMove.size,
+                                    plan.alreadyThere,
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showBulkCategoryPicker = false },
+                ) { Text(stringResource(R.string.library_cancel)) }
+            },
+        )
+    }
+
+    pendingBulkCategory?.let { target ->
+        val plan = LibraryBulkPlanner.planCategoryChange(
+            selectedSongs,
+            target,
+        )
+        AlertDialog(
+            onDismissRequest = { pendingBulkCategory = null },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.bulk_move_confirm_title,
+                        plan.toMove.size,
+                        target.label,
+                    ),
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.bulk_move_confirm_body,
+                            plan.toMove.size,
+                            target.label,
+                        ),
+                    )
+                    if (plan.alreadyThere > 0) {
+                        Text(
+                            stringResource(
+                                R.string.bulk_move_already_note,
+                                plan.alreadyThere,
+                                target.label,
+                            ),
+                        )
+                    }
+                    if (plan.mixedSource) {
+                        Text(
+                            text = stringResource(
+                                R.string.bulk_mixed_warning,
+                                plan.sourceCounts[
+                                    ContentCategory.SONGS.name
+                                ] ?: 0,
+                                plan.sourceCounts[
+                                    ContentCategory.NAAT.name
+                                ] ?: 0,
+                                plan.sourceCounts[
+                                    ContentCategory.QAWWALI.name
+                                ] ?: 0,
+                            ),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Text(stringResource(R.string.bulk_move_queue_note))
+                    Text(stringResource(R.string.bulk_move_safe_note))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onBulkMoveCategory(selectedSongs, target)
+                        pendingBulkCategory = null
+                        selectionMode = false
+                        selectedIds = emptySet()
+                    },
+                    enabled = plan.toMove.isNotEmpty() && !bulkRunning,
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.bulk_move_confirm,
+                            plan.toMove.size,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBulkCategory = null }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
         )
     }
 }
@@ -674,10 +1057,11 @@ private fun LibraryCard(
     }
 }
 
-/** Pick a library for a song — or create a new one on the spot. */
+/** Pick a library for a song/selection — or create one on the spot. */
 @Composable
 private fun AddToLibraryDialog(
-    song: Song,
+    title: String,
+    subtitle: String,
     libraries: List<LibraryWithCount>,
     onPick: (Long) -> Unit,
     onCreateNew: (String) -> Unit,
@@ -686,11 +1070,11 @@ private fun AddToLibraryDialog(
     var newName by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.library_add_to_library_title)) },
+        title = { Text(title) },
         text = {
             Column {
                 Text(
-                    text = song.title,
+                    text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

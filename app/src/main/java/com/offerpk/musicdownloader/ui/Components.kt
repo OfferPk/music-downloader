@@ -1,7 +1,9 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -49,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -64,7 +69,16 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.search.SearchResult
 import java.io.File
 
-/** One row in the library: artwork, title, artist + length, heart, delete. */
+/**
+ * One row in the library: artwork, title, artist + length, heart, delete.
+ *
+ * Multi-select (v2.53): long-press enters selection mode when
+ * [onLongPress] is set. In selection mode the row shows a checkbox
+ * and hides the favourite / delete / menu buttons, so a bulk
+ * selection can never delete anything by accident — there is no
+ * bulk delete. Tap then toggles selection (the caller routes it).
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRow(
     song: Song,
@@ -83,6 +97,10 @@ fun SongRow(
     onShareFile: ((Song) -> Unit)? = null,
     onTrim: ((Song) -> Unit)? = null,
     onMoveCategory: ((Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit)? = null,
+    /** Multi-select: long-press handler; null disables long-press. */
+    onLongPress: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -92,10 +110,52 @@ fun SongRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onTap)
+            .then(
+                if (selectionMode && isSelected) {
+                    Modifier.background(
+                        MaterialTheme.colorScheme.primaryContainer,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (onLongPress != null) {
+                    Modifier.combinedClickable(
+                        onClick = onTap,
+                        onLongClick = onLongPress,
+                    )
+                } else {
+                    Modifier.clickable(onClick = onTap)
+                },
+            )
+            .then(
+                if (selectionMode) {
+                    Modifier.semantics { selected = isSelected }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionMode) {
+            val checkboxLabel = stringResource(
+                if (isSelected) {
+                    R.string.bulk_deselect_track
+                } else {
+                    R.string.bulk_select_track
+                },
+                song.title,
+            )
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onTap() },
+                modifier = Modifier.semantics {
+                    contentDescription = checkboxLabel
+                },
+            )
+        }
         SongArtwork(
             thumbnailPath = song.thumbnailPath,
             modifier = Modifier.size(56.dp),
@@ -123,7 +183,7 @@ fun SongRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onToggleFavourite) {
+        if (!selectionMode) IconButton(onClick = onToggleFavourite) {
             Icon(
                 imageVector = if (song.isFavourite) Icons.Filled.Favorite
                 else Icons.Filled.FavoriteBorder,
@@ -135,7 +195,7 @@ fun SongRow(
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (showDelete) {
+        if (showDelete && !selectionMode) {
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Filled.Delete,
@@ -144,7 +204,7 @@ fun SongRow(
                 )
             }
         }
-        if (onRemoveFromLibrary != null) {
+        if (onRemoveFromLibrary != null && !selectionMode) {
             IconButton(onClick = { onRemoveFromLibrary(song) }) {
                 Icon(
                     imageVector = Icons.Filled.RemoveCircleOutline,
@@ -153,7 +213,7 @@ fun SongRow(
                 )
             }
         }
-        if (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null) {
+        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null)) {
             Box {
                 IconButton(onClick = { showMenu = true }) {
                     Icon(

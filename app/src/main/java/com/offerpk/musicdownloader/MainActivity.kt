@@ -285,6 +285,10 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val playlistMessage by libraryViewModel.playlistMessage
         .collectAsStateWithLifecycle()
+    val bulkMessage by libraryViewModel.bulkMessage
+        .collectAsStateWithLifecycle()
+    val bulkRunning by libraryViewModel.bulkRunning
+        .collectAsStateWithLifecycle()
     val missingFileSongIds by libraryViewModel.missingFileSongIds
         .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
@@ -931,6 +935,20 @@ private fun MainScreen(
                 autoSortResult = autoSortResult,
                 playlistMessage = playlistMessage,
                 onOpenLibraryHealth = { showLibraryHealth = true },
+                onBulkSetFavourite = { selected, favourite ->
+                    libraryViewModel.bulkSetFavourite(selected, favourite)
+                },
+                onBulkMoveCategory = { selected, cat ->
+                    libraryViewModel.bulkMoveCategory(selected, cat)
+                },
+                onAddSongsToLibrary = { libraryId, selected ->
+                    libraryViewModel.addSongsToLibrary(libraryId, selected)
+                },
+                onCreateLibraryWithSongs = { name, selected ->
+                    libraryViewModel.createLibraryWithSongs(name, selected)
+                },
+                bulkMessage = bulkMessage,
+                bulkRunning = bulkRunning,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
