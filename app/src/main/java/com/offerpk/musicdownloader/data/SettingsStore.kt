@@ -3,6 +3,8 @@ package com.offerpk.musicdownloader.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.offerpk.musicdownloader.playback.AudioFxPolicy
+import com.offerpk.musicdownloader.playback.EqOutputPolicy
+import com.offerpk.musicdownloader.playback.EqOutputRoute
 
 /** Small settings store (SharedPreferences — no account, no cloud, on-device only). */
 class SettingsStore(context: Context) {
@@ -148,6 +150,60 @@ class SettingsStore(context: Context) {
     }
 
     /**
+     * Automatic EQ preset per output (speaker / wired / Bluetooth-car),
+     * with an optional per-category override (v2.60). Default off:
+     * the manual preset / Custom curve above plays exactly as before
+     * until the user turns this on, and turning it off again brings
+     * the manual curve back — it is never overwritten either way.
+     */
+    var eqAutoOutput: Boolean
+        get() = prefs.getBoolean(KEY_EQ_AUTO_OUTPUT, false)
+        set(value) = prefs.edit().putBoolean(KEY_EQ_AUTO_OUTPUT, value).apply()
+
+    /** Preset chosen for one output; unknown/missing is its default. */
+    fun eqRoutePreset(route: EqOutputRoute): String =
+        EqOutputPolicy.normalizeRoutePreset(
+            route,
+            prefs.getString(KEY_EQ_ROUTE_PREFIX + route.name.lowercase(), null),
+        )
+
+    /**
+     * Optional preset override for one category, or null for none.
+     * Stored per category so a Naat override can never apply to
+     * Songs/Qawwali (or the reverse).
+     */
+    fun eqCategoryPreset(category: ContentCategory): String? =
+        EqOutputPolicy.normalizeCategoryPreset(
+            prefs.getString(
+                KEY_EQ_CATEGORY_PREFIX + category.name.lowercase(),
+                null,
+            ),
+        )
+
+    /** Save the whole automatic-EQ choice in one synchronous edit. */
+    fun saveEqOutputPresets(
+        autoOutput: Boolean,
+        routePresets: Map<EqOutputRoute, String?>,
+        categoryPresets: Map<ContentCategory, String?>,
+    ) {
+        val editor = prefs.edit().putBoolean(KEY_EQ_AUTO_OUTPUT, autoOutput)
+        EqOutputRoute.entries.forEach { route ->
+            editor.putString(
+                KEY_EQ_ROUTE_PREFIX + route.name.lowercase(),
+                EqOutputPolicy.normalizeRoutePreset(route, routePresets[route]),
+            )
+        }
+        ContentCategory.entries.forEach { category ->
+            val key = KEY_EQ_CATEGORY_PREFIX + category.name.lowercase()
+            val preset = EqOutputPolicy.normalizeCategoryPreset(
+                categoryPresets[category],
+            )
+            if (preset == null) editor.remove(key) else editor.putString(key, preset)
+        }
+        editor.commit()
+    }
+
+    /**
      * Legacy single music speed. Kept in step with the Songs speed
      * so older backups / downgrades still see it; new code should
      * use [speedForCategory].
@@ -277,6 +333,9 @@ class SettingsStore(context: Context) {
         const val KEY_EQ_PRESET = "eq_preset"
         const val KEY_EQ_BANDS = "eq_bands"
         const val KEY_BASS = "bass_boost"
+        const val KEY_EQ_AUTO_OUTPUT = "eq_auto_output"
+        const val KEY_EQ_ROUTE_PREFIX = "eq_route_preset_"
+        const val KEY_EQ_CATEGORY_PREFIX = "eq_category_preset_"
         const val KEY_MUSIC_SPEED = "music_speed"
         const val KEY_SPEED_PREFIX = "music_speed_"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
