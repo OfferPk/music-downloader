@@ -180,13 +180,13 @@ fun NetworkBackupSection(
             OutlinedButton(
                 enabled = backupManager != null,
                 onClick = { exportLauncher.launch("music-downloader-backup.json") },
-            }) { Text(stringResource(R.string.backup_export)) }
+            ) { Text(stringResource(R.string.backup_export)) }
             OutlinedButton(
                 enabled = backupManager != null,
                 onClick = {
                     importLauncher.launch(arrayOf("application/json", "*/*"))
                 },
-            }) { Text(stringResource(R.string.backup_import)) }
+            ) { Text(stringResource(R.string.backup_import)) }
         }
     }
 
