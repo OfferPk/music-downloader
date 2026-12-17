@@ -32,6 +32,10 @@ import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
+import com.offerpk.musicdownloader.widget.NowPlayingWidgetPolicy
+import com.offerpk.musicdownloader.widget.WidgetAction
+import com.offerpk.musicdownloader.widget.WidgetCommand
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -190,6 +194,13 @@ class PlaybackService : MediaLibraryService() {
             }
         mediaLibrarySession =
             MediaLibrarySession.Builder(this, player, LibrarySessionCallback()).build()
+        // Home-screen widget (v2.65): it controls this session
+        // directly while it lives, and shows its empty face
+        // otherwise. Registering here (not via a MediaController)
+        // is what guarantees a widget tap can never build a
+        // default queue or resume a saved session.
+        NowPlayingWidgetBridge.register { action -> handleWidgetAction(action) }
+        publishWidgetState()
         publishRepeatState()
         startSessionSaver()
         currentRoute = detectRoute()
@@ -486,6 +497,9 @@ class PlaybackService : MediaLibraryService() {
                 currentCategory = category
                 // Glide to this section's curve (override or output).
                 applyEqualizer(smooth = true)
+                // The widget's section label follows the real
+                // category once the lookup lands.
+                publishWidgetState()
             }
         }
     }
@@ -544,7 +558,92 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    // ---- home-screen Now Playing widget (v2.65) ----
+
+    /**
+     * Publish the widget face for the live player, or the empty
+     * face when there is no session (empty queue / stopped-idle
+     * player). Event-driven only — track change, play/pause,
+     * queue change, metadata change, destroy — and unchanged
+     * faces are dropped in the bridge, so this costs no periodic
+     * wakeups and no launcher churn.
+     */
+    private fun publishWidgetState() {
+        if (!::player.isInitialized) {
+            NowPlayingWidgetBridge.publish(this, null)
+            return
+        }
+        val item = player.currentMediaItem
+        val metadata = item?.mediaMetadata
+        NowPlayingWidgetBridge.publish(
+            this,
+            NowPlayingWidgetPolicy.stateFor(
+                mediaId = item?.mediaId,
+                title = metadata?.title?.toString(),
+                artist = metadata?.artist?.toString(),
+                categoryExtra = metadata?.extras
+                    ?.getString(EXTRA_CATEGORY)
+                    ?: currentCategory?.name,
+                isPlaying = player.isPlaying,
+                hasNext = player.hasNextMediaItem(),
+                hasPrevious = player.hasPreviousMediaItem(),
+                artworkUri = metadata?.artworkUri?.toString(),
+                queueSize = player.mediaItemCount,
+                playerIdle =
+                    player.playbackState == Player.STATE_IDLE,
+            ),
+        )
+    }
+
+    /**
+     * A widget tap, resolved against the existing session only.
+     * No session (or nowhere to go) is a no-op: the widget never
+     * builds a queue, never picks a category and never auto-plays
+     * — unlike a media-button Play on an empty queue, which is a
+     * different, deliberate path (see onPlayerCommandRequest).
+     * Next/previous stay inside the current queue, so section
+     * isolation is exactly as the queue was built.
+     */
+    private fun handleWidgetAction(action: WidgetAction) {
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem
+        val state = NowPlayingWidgetPolicy.stateFor(
+            mediaId = item?.mediaId,
+            title = item?.mediaMetadata?.title?.toString(),
+            artist = item?.mediaMetadata?.artist?.toString(),
+            categoryExtra = item?.mediaMetadata?.extras
+                ?.getString(EXTRA_CATEGORY),
+            isPlaying = player.isPlaying,
+            hasNext = player.hasNextMediaItem(),
+            hasPrevious = player.hasPreviousMediaItem(),
+            artworkUri = item?.mediaMetadata?.artworkUri?.toString(),
+            queueSize = player.mediaItemCount,
+            playerIdle = player.playbackState == Player.STATE_IDLE,
+        )
+        when (NowPlayingWidgetPolicy.resolve(action, state)) {
+            WidgetCommand.NONE -> publishWidgetState()
+            WidgetCommand.PLAY -> {
+                // Resume the existing session only. An ended queue
+                // restarts its current track; anything else just
+                // plays from where it paused.
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(player.currentMediaItemIndex, 0L)
+                }
+                player.prepare()
+                player.play()
+            }
+            WidgetCommand.PAUSE -> player.pause()
+            WidgetCommand.NEXT -> player.seekToNextMediaItem()
+            WidgetCommand.PREVIOUS_OR_RESTART ->
+                player.seekToPreviousMediaItem()
+        }
+        publishWidgetState()
+    }
+
     override fun onDestroy() {
+        // The session is going away: the widget must not keep
+        // showing (or offering to play) a stale track.
+        NowPlayingWidgetBridge.unregister(this)
         sessionSaveJob?.cancel()
         sessionSaveJob = null
         eqRampJob?.cancel()
@@ -796,6 +895,13 @@ class PlaybackService : MediaLibraryService() {
             }
             // A track that is actually sounding counts as played.
             if (isPlaying) maybeRecordPlay()
+            publishWidgetState()
+        }
+
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            // Title/artist/artwork landed after the transition:
+            // refresh the widget face (dedupe drops no-ops).
+            publishWidgetState()
         }
 
         override fun onTimelineChanged(
@@ -808,6 +914,9 @@ class PlaybackService : MediaLibraryService() {
                 Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED
             ) {
                 savePlaybackSession()
+                // Queue set/cleared/reordered: next/previous
+                // availability (or the empty face) may change.
+                publishWidgetState()
             }
         }
 
@@ -854,6 +963,9 @@ class PlaybackService : MediaLibraryService() {
             // session (the counter's transient repeat-one is not:
             // the snapshot stores the fallback while counting).
             savePlaybackSession()
+            // Repeat mode changes whether Next exists at the end
+            // of the queue, so the widget button follows it.
+            publishWidgetState()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -919,6 +1031,7 @@ class PlaybackService : MediaLibraryService() {
             if (equalizer == null || bassBoost == null) applyEqualizer()
             // Seamless advance: already playing, no isPlaying edge.
             maybeRecordPlay()
+            publishWidgetState()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -940,6 +1053,9 @@ class PlaybackService : MediaLibraryService() {
                 // like normal playback would have.
                 savePlaybackSession(commit = true)
             }
+            // Ready/ended/idle all change the widget face (idle
+            // after Stop clears it; ended shows Play to restart).
+            publishWidgetState()
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {

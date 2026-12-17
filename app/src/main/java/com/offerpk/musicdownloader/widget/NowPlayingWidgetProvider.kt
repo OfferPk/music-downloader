@@ -1,0 +1,382 @@
+package com.offerpk.musicdownloader.widget
+
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.view.View
+import android.widget.RemoteViews
+import com.offerpk.musicdownloader.MainActivity
+import com.offerpk.musicdownloader.R
+import java.io.File
+
+/**
+ * Bridge between the live [com.offerpk.musicdownloader.playback.PlaybackService]
+ * session and the home-screen widget (v2.65).
+ *
+ * The state lives only in memory, in the same process as the
+ * playback service. That is deliberate:
+ * - A widget tap reaches the existing session directly. It never
+ *   binds/starts the service and never goes through a
+ *   MediaController, so it cannot trigger the empty-queue default
+ *   queue or playback resumption — with no session a tap is a
+ *   no-op and the widget shows its empty face.
+ * - Nothing is persisted, so a dead process cannot leave a stale
+ *   "now playing" behind: the next process start (app open, widget
+ *   update, any broadcast) renders the empty face until a real
+ *   session publishes state again.
+ * - Updates are event-driven only (track change, play/pause,
+ *   queue change, service destroy). There is no periodic widget
+ *   update (`updatePeriodMillis=0`), no polling and no wake lock,
+ *   and unchanged states are dropped before they reach the
+ *   launcher (see [NowPlayingWidgetPolicy.shouldUpdate]).
+ */
+object NowPlayingWidgetBridge {
+
+    @Volatile
+    private var handler: ((WidgetAction) -> Unit)? = null
+
+    @Volatile
+    private var state: NowPlayingWidgetState? = null
+
+    /** The service registers itself while its session is alive. */
+    fun register(actionHandler: (WidgetAction) -> Unit) {
+        handler = actionHandler
+    }
+
+    /** Service going away: drop the handler and clear the widget. */
+    fun unregister(context: Context) {
+        handler = null
+        publish(context, null)
+    }
+
+    fun currentState(): NowPlayingWidgetState? = state
+
+    fun hasLiveSession(): Boolean = handler != null && state != null
+
+    /**
+     * Publish a new face. Identical states are ignored so player
+     * events that change nothing visible cost no launcher update.
+     */
+    fun publish(context: Context, next: NowPlayingWidgetState?) {
+        if (!NowPlayingWidgetPolicy.shouldUpdate(state, next)) return
+        state = next
+        NowPlayingWidgetProvider.renderAll(context.applicationContext, next)
+    }
+
+    /**
+     * Process-start stale sweep: a fresh process has no live
+     * session yet, so any face the launcher still shows from a
+     * previous process is stale and is cleared. If a session
+     * starts right after (e.g. Bluetooth autoplay), it publishes
+     * its real state over this.
+     */
+    fun clearStaleOnProcessStart(context: Context) {
+        if (handler == null) publish(context, null)
+    }
+
+    /**
+     * A widget tap. Returns false when there is no live session —
+     * the caller then re-renders the empty face and nothing plays.
+     */
+    fun handle(action: WidgetAction): Boolean {
+        val liveHandler = handler ?: return false
+        if (state == null) return false
+        liveHandler(action)
+        return true
+    }
+}
+
+/**
+ * Home-screen Now Playing widget: current track, artwork, section
+ * label (Songs / Naat / Qawwali, or Podcast / Preview for streams)
+ * and play-pause / next / previous for the existing session only.
+ * Tapping the body opens the app; there is no queue or category
+ * switching here.
+ */
+class NowPlayingWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
+        // Render whatever the live session last published. In a
+        // fresh process that is null, which clears any stale face
+        // the launcher kept from before the process died.
+        val state = NowPlayingWidgetBridge.currentState()
+        for (id in appWidgetIds) {
+            appWidgetManager.updateAppWidget(id, buildViews(context, state))
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = when (intent.action) {
+            ACTION_PLAY_PAUSE -> WidgetAction.PLAY_PAUSE
+            ACTION_NEXT -> WidgetAction.NEXT
+            ACTION_PREVIOUS -> WidgetAction.PREVIOUS
+            else -> null
+        }
+        if (action == null) {
+            super.onReceive(context, intent)
+            return
+        }
+        // Only the existing session is controlled. No session =
+        // no-op (never auto-play); re-render the empty face so a
+        // stale track cannot sit there looking playable.
+        if (!NowPlayingWidgetBridge.handle(action)) {
+            renderAll(context, null)
+        }
+    }
+
+    companion object {
+        const val ACTION_PLAY_PAUSE =
+            "com.offerpk.musicdownloader.widget.PLAY_PAUSE"
+        const val ACTION_NEXT =
+            "com.offerpk.musicdownloader.widget.NEXT"
+        const val ACTION_PREVIOUS =
+            "com.offerpk.musicdownloader.widget.PREVIOUS"
+
+        /** Artwork is decoded down to this size before RemoteViews. */
+        private const val ARTWORK_MAX_PX = 192
+
+        fun renderAll(context: Context, state: NowPlayingWidgetState?) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(
+                ComponentName(context, NowPlayingWidgetProvider::class.java),
+            )
+            if (ids.isEmpty()) return
+            val views = buildViews(context, state)
+            for (id in ids) manager.updateAppWidget(id, views)
+        }
+
+        private fun buildViews(
+            context: Context,
+            state: NowPlayingWidgetState?,
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_now_playing)
+
+            // Body tap opens the app (navigation only, never plays).
+            val openApp = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, openApp)
+
+            views.setOnClickPendingIntent(
+                R.id.widget_play,
+                actionIntent(context, ACTION_PLAY_PAUSE, 1),
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_pause,
+                actionIntent(context, ACTION_PLAY_PAUSE, 1),
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_next,
+                actionIntent(context, ACTION_NEXT, 2),
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_previous,
+                actionIntent(context, ACTION_PREVIOUS, 3),
+            )
+
+            if (state == null) {
+                // Safe empty state: no track, controls disabled,
+                // nothing here can start playback.
+                views.setTextViewText(
+                    R.id.widget_title,
+                    context.getString(R.string.widget_empty_title),
+                )
+                views.setTextViewText(
+                    R.id.widget_artist,
+                    context.getString(R.string.widget_empty_hint),
+                )
+                views.setViewVisibility(R.id.widget_category, View.GONE)
+                views.setImageViewResource(
+                    R.id.widget_artwork,
+                    R.mipmap.ic_launcher,
+                )
+                views.setViewVisibility(R.id.widget_play, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_pause, View.GONE)
+                setControlEnabled(views, R.id.widget_play, false)
+                setControlEnabled(views, R.id.widget_previous, false)
+                setControlEnabled(views, R.id.widget_next, false)
+                setSummaryDescription(
+                    views,
+                    context.getString(R.string.widget_empty_title) + ". " +
+                        context.getString(R.string.widget_empty_hint),
+                )
+                return views
+            }
+
+            views.setTextViewText(
+                R.id.widget_title,
+                state.title.ifBlank {
+                    context.getString(R.string.widget_unknown_title)
+                },
+            )
+            views.setTextViewText(R.id.widget_artist, state.artist)
+            views.setViewVisibility(
+                R.id.widget_artist,
+                if (state.artist.isBlank()) View.GONE else View.VISIBLE,
+            )
+            views.setViewVisibility(R.id.widget_category, View.VISIBLE)
+            views.setTextViewText(
+                R.id.widget_category,
+                context.getString(categoryLabelRes(state.category)),
+            )
+
+            val artwork = decodeArtwork(context, state.artworkUri)
+            if (artwork != null) {
+                views.setImageViewBitmap(R.id.widget_artwork, artwork)
+            } else {
+                views.setImageViewResource(
+                    R.id.widget_artwork,
+                    R.mipmap.ic_launcher,
+                )
+            }
+
+            // Separate Play and Pause buttons, each with its own
+            // static content description, so TalkBack always names
+            // the action correctly on every Android version.
+            views.setViewVisibility(
+                R.id.widget_play,
+                if (state.isPlaying) View.GONE else View.VISIBLE,
+            )
+            views.setViewVisibility(
+                R.id.widget_pause,
+                if (state.isPlaying) View.VISIBLE else View.GONE,
+            )
+            setControlEnabled(views, R.id.widget_play, true)
+            setControlEnabled(views, R.id.widget_pause, true)
+            setControlEnabled(views, R.id.widget_previous, true)
+            setControlEnabled(views, R.id.widget_next, state.hasNext)
+
+            setSummaryDescription(
+                views,
+                context.getString(
+                    R.string.widget_summary_a11y,
+                    state.title.ifBlank {
+                        context.getString(R.string.widget_unknown_title)
+                    },
+                    state.artist,
+                    context.getString(categoryLabelRes(state.category)),
+                ),
+            )
+            return views
+        }
+
+        private fun categoryLabelRes(category: WidgetCategory): Int =
+            when (category) {
+                WidgetCategory.SONGS -> R.string.widget_category_songs
+                WidgetCategory.NAAT -> R.string.widget_category_naat
+                WidgetCategory.QAWWALI -> R.string.widget_category_qawwali
+                WidgetCategory.PODCAST -> R.string.widget_category_podcast
+                WidgetCategory.PREVIEW -> R.string.widget_category_preview
+                WidgetCategory.UNKNOWN -> R.string.widget_category_unknown
+            }
+
+        private fun actionIntent(
+            context: Context,
+            action: String,
+            requestCode: Int,
+        ): PendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            Intent(context, NowPlayingWidgetProvider::class.java)
+                .setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        private fun setControlEnabled(
+            views: RemoteViews,
+            viewId: Int,
+            enabled: Boolean,
+        ) {
+            views.setBoolean(viewId, "setEnabled", enabled)
+            views.setFloat(viewId, "setAlpha", if (enabled) 1f else 0.35f)
+        }
+
+        /**
+         * Dynamic summary for TalkBack. RemoteViews gained
+         * setContentDescription in API 31; older versions keep the
+         * static descriptions from the layout.
+         */
+        @SuppressLint("NewApi")
+        private fun setSummaryDescription(views: RemoteViews, text: String) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                views.setContentDescription(R.id.widget_root, text)
+            }
+        }
+
+        /**
+         * Decode local artwork downsampled to [ARTWORK_MAX_PX] so
+         * the RemoteViews parcel stays small. Any failure (file
+         * moved, unreadable) falls back to the placeholder — the
+         * widget never crashes over artwork and never fetches a
+         * remote image.
+         */
+        private fun decodeArtwork(context: Context, uriString: String?): Bitmap? {
+            val local = NowPlayingWidgetPolicy.localArtworkOrNull(uriString)
+                ?: return null
+            val uri = Uri.parse(local)
+            return runCatching {
+                val bounds = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                openArtworkStream(context, uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                } ?: return null
+                var sample = 1
+                while (
+                    bounds.outWidth / (sample * 2) >= ARTWORK_MAX_PX &&
+                    bounds.outHeight / (sample * 2) >= ARTWORK_MAX_PX
+                ) {
+                    sample *= 2
+                }
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                }
+                val decoded = openArtworkStream(context, uri)?.use {
+                    BitmapFactory.decodeStream(it, null, options)
+                } ?: return null
+                if (
+                    decoded.width <= ARTWORK_MAX_PX &&
+                    decoded.height <= ARTWORK_MAX_PX
+                ) {
+                    decoded
+                } else {
+                    val scale = ARTWORK_MAX_PX.toFloat() /
+                        maxOf(decoded.width, decoded.height)
+                    Bitmap.createScaledBitmap(
+                        decoded,
+                        (decoded.width * scale).toInt().coerceAtLeast(1),
+                        (decoded.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                }
+            }.getOrNull()
+        }
+
+        private fun openArtworkStream(context: Context, uri: Uri) =
+            when (uri.scheme) {
+                "file" -> uri.path?.let { File(it) }
+                    ?.takeIf { it.isFile }
+                    ?.inputStream()
+                "content" -> context.contentResolver.openInputStream(uri)
+                else -> null
+            }
+    }
+}

@@ -704,4 +704,22 @@
     <string name="eq_guard_note">Automatic preset har output ke liye mehfooz had rakhta hai — phone speaker par kam bass boost, wired aur car par zyada — taake zor daar gaane phatne ke bajaye saaf sunain.</string>
     <string name="eq_use_manual">Manual EQ use karein</string>
     <string name="eq_manual_title">Manual EQ</string>
+    <string name="widget_name">Ab Chal Raha Hai</string>
+    <string name="widget_description">Maujooda track, play, pause, agla aur pichla. Sirf wohi control karta hai jo pehle se chal raha ho.</string>
+    <string name="widget_empty_title">Abhi kuch nahi chal raha</string>
+    <string name="widget_empty_hint">App kholne aur track chunne ke liye tap karein.</string>
+    <string name="widget_unknown_title">Na-maloom track</string>
+    <string name="widget_play">Chalao</string>
+    <string name="widget_pause">Roko</string>
+    <string name="widget_next">Agla track</string>
+    <string name="widget_previous">Pichla track</string>
+    <string name="widget_open_app">Music Downloader kholo</string>
+    <string name="widget_artwork">Track ki tasveer</string>
+    <string name="widget_category_songs">Gaane</string>
+    <string name="widget_category_naat">Naat</string>
+    <string name="widget_category_qawwali">Qawwali</string>
+    <string name="widget_category_podcast">Podcast</string>
+    <string name="widget_category_preview">Preview</string>
+    <string name="widget_category_unknown">Ab Chal Raha Hai</string>
+    <string name="widget_summary_a11y">Ab chal raha hai: %1$s, %2$s, %3$s. App kholne ke liye tap karein.</string>
 </resources>

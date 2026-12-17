@@ -33,13 +33,17 @@ fun Song.toMediaItem(queueSource: String? = null): MediaItem {
                 .setDurationMs(durationSec * 1000)
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
-                .apply {
+                .setExtras(Bundle().apply {
+                    // Section label for the home-screen widget (and
+                    // any other controller): the track's real
+                    // category, stamped here so nobody has to guess
+                    // or look it up. Queues stay one-section as
+                    // before; this only labels the item.
+                    putString(EXTRA_CATEGORY, category)
                     if (queueSource != null) {
-                        setExtras(Bundle().apply {
-                            putString(EXTRA_QUEUE_SOURCE, queueSource)
-                        })
+                        putString(EXTRA_QUEUE_SOURCE, queueSource)
                     }
-                }
+                })
                 .build(),
         )
         .build()
@@ -47,6 +51,14 @@ fun Song.toMediaItem(queueSource: String? = null): MediaItem {
 
 /** MediaMetadata extras key carrying the browse node id. */
 const val EXTRA_QUEUE_SOURCE = "queue_source"
+
+/**
+ * MediaMetadata extras key carrying the item's category label:
+ * SONGS / NAAT / QAWWALI for library tracks, PODCAST / PREVIEW
+ * for streams. Read by the home-screen widget for its section
+ * label; it never changes which queue a track belongs to.
+ */
+const val EXTRA_CATEGORY = "category"
 
 /**
  * A preview as a Media3 item. The uri is a REMOTE stream URL — this is
@@ -66,6 +78,9 @@ fun PreviewTrack.toPreviewMediaItem(): MediaItem {
                 .setArtist(artist)
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
+                .setExtras(Bundle().apply {
+                    putString(EXTRA_CATEGORY, "PREVIEW")
+                })
                 .build(),
         )
         .build()
@@ -89,6 +104,9 @@ fun PreviewTrack.toPodcastMediaItem(): MediaItem {
                 .setArtist(artist)
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
+                .setExtras(Bundle().apply {
+                    putString(EXTRA_CATEGORY, "PODCAST")
+                })
                 .build(),
         )
         .build()
