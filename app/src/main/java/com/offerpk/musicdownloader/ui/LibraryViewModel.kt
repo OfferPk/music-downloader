@@ -173,7 +173,7 @@ class LibraryViewModel(
     ): MoveOutcome = withContext(Dispatchers.IO) {
         val file = java.io.File(song.filePath)
         if (!file.isFile) {
-            repository.updateSong(song.copy(category = category.name))
+            repository.setCategory(song.id, category.name)
             return@withContext MoveOutcome.CATEGORY_ONLY
         }
         val parent = file.parentFile
@@ -191,7 +191,7 @@ class LibraryViewModel(
         }
         if (parent.canonicalPath == dir.canonicalPath) {
             // Already in the right folder; only the label changes.
-            repository.updateSong(song.copy(category = category.name))
+            repository.setCategory(song.id, category.name)
             return@withContext MoveOutcome.CATEGORY_ONLY
         }
         // First free target name — never overwrite another track.
@@ -228,11 +228,10 @@ class LibraryViewModel(
             return@withContext MoveOutcome.FAILED
         }
         try {
-            repository.updateSong(
-                song.copy(
-                    category = category.name,
-                    filePath = target.absolutePath,
-                ),
+            repository.setCategoryAndPath(
+                song.id,
+                category.name,
+                target.absolutePath,
             )
         } catch (_: Exception) {
             // Row still points at the original: put the file back.

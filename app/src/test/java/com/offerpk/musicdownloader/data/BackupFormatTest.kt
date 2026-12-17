@@ -153,6 +153,30 @@ class BackupFormatTest {
         assertNull(settings.autoResume)
     }
 
+    @Test fun playStatsSurviveRoundTripAndMergeUpwardOnly() {
+        val data = BackupData(
+            version = BackupFormat.VERSION,
+            exportedAt = 789L,
+            songs = listOf(
+                BackupSong(
+                    videoId = "abc", title = "T", uploader = "A",
+                    isFavourite = false, playCount = 12, lastPlayedAt = 555L,
+                ),
+                BackupSong("def", "U", "B", false),
+            ),
+            libraries = emptyList(),
+        )
+        val parsed = BackupFormat.parse(BackupFormat.toJson(data))
+        assertEquals(data.songs, parsed.songs)
+        assertEquals(0, parsed.songs[1].playCount)
+        assertNull(parsed.songs[1].lastPlayedAt)
+        // Higher count and later stamp win; restore never erases.
+        assertEquals(12 to 555L, mergePlayStats(3, 100L, 12, 555L))
+        assertEquals(20 to 900L, mergePlayStats(20, 900L, 12, 555L))
+        assertEquals(0 to null, mergePlayStats(0, null, 0, null))
+        assertEquals(5 to 42L, mergePlayStats(-1, null, 5, 42L))
+    }
+
     @Test fun categoryMergePolicy() {
         // Absent (v1) category never touches the phone.
         assertEquals(CategoryMerge.NO_CHANGE, categoryMerge("NAAT", null))

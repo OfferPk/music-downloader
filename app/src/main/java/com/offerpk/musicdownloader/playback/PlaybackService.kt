@@ -94,6 +94,20 @@ class PlaybackService : MediaLibraryService() {
      */
     private var cancelRepeatOnNextTransition = false
 
+    /**
+     * Listening-stats play counting (v2.58), owned here so plays
+     * count the same from the app, lock screen, car and Bluetooth.
+     * See [PlayCountTracker] for the one-count-per-instance rule.
+     */
+    private val playCountTracker = PlayCountTracker()
+
+    /** Records the play if the current local track just started sounding. */
+    private fun maybeRecordPlay() {
+        if (!player.isPlaying) return
+        val songId = playCountTracker.onPlaying(currentSongId()) ?: return
+        serviceScope.launch { app.repository.recordPlay(songId) }
+    }
+
     private val app get() = applicationContext as MusicApp
 
     /** Headphones/Bluetooth unplugged: pause instead of blasting the speaker. */
@@ -422,6 +436,8 @@ class PlaybackService : MediaLibraryService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             // Save the resume point whenever playback pauses or stops.
             if (!isPlaying) saveResumePoint()
+            // A track that is actually sounding counts as played.
+            if (isPlaying) maybeRecordPlay()
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
@@ -451,6 +467,11 @@ class PlaybackService : MediaLibraryService() {
             // (app, lock screen or car), PLAYLIST_CHANGED = a new
             // queue / preview / podcast replaced the counted track.
             val newSongId = mediaItem?.mediaId?.toLongOrNull()
+            // New playback instance for the stats counter; it is
+            // recorded only once it is really playing (below and
+            // in onIsPlayingChanged / STATE_READY), so a paused
+            // queue or an error-skipped file counts nothing.
+            playCountTracker.onTransition(newSongId)
             if (cancelRepeatOnNextTransition) {
                 cancelRepeatOnNextTransition = false
                 applyRepeatAction(repeatCounter.cancel())
@@ -490,6 +511,8 @@ class PlaybackService : MediaLibraryService() {
             // A new track is a natural, bounded moment to retry an
             // effect that failed to bind earlier in this session.
             if (equalizer == null || bassBoost == null) applyEqualizer()
+            // Seamless advance: already playing, no isPlaying edge.
+            maybeRecordPlay()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -500,6 +523,7 @@ class PlaybackService : MediaLibraryService() {
                 if (equalizer == null || bassBoost == null) {
                     applyEqualizer()
                 }
+                maybeRecordPlay()
             }
             if (playbackState == Player.STATE_ENDED) {
                 // Final counted play at the end of the queue with the
