@@ -271,7 +271,7 @@ class PlayerController(
      * single item with repeat off — when it ends, it ends. Starting a
      * local queue (or a new preview) replaces it.
      */
-    fun playPreview(track: PreviewTrack) {
+    fun playPreview(track: PreviewTrack, startPositionMs: Long = 0L) {
         val c = controller ?: return
         _preview.value = track
         _podcast.value = null
@@ -283,8 +283,17 @@ class PlayerController(
         // A stream must not inherit a counted repeat: cancel in the
         // service first, then set repeat-off for the preview itself.
         cancelRepeatCounter()
+        desiredRepeatTarget = null
         c.repeatMode = Player.REPEAT_MODE_OFF
-        c.setMediaItem(track.toPreviewMediaItem())
+        // startPositionMs resumes a re-resolved (expired) preview
+        // where it stopped; clamped so a stale point past the end
+        // can never reach the player.
+        c.setMediaItem(
+            track.toPreviewMediaItem(),
+            StreamRecoveryPolicy.clampSeek(
+                startPositionMs, track.durationSec * 1000L,
+            ),
+        )
         c.prepare()
         c.play()
     }
@@ -292,6 +301,9 @@ class PlayerController(
     /** Stops a preview and clears it — nothing is left behind. */
     fun stopPreview() {
         _preview.value = null
+        _playerError.value = null
+        _positionMs.value = 0L
+        _durationMs.value = 0L
         controller?.stop()
     }
 
@@ -313,11 +325,21 @@ class PlayerController(
         _currentIndex.value = 0
         // Keep the current speed: a resumed podcast (or one whose
         // expired stream was just re-resolved) stays at the speed
-        // the user picked instead of snapping back to 1x.
+        // the user picked instead of snapping back to 1x. Remember
+        // it as the desired speed too, so a controller reconnect
+        // (which re-applies desiredSpeed) cannot snap it back to a
+        // stale 1x left over from a preview or a local song.
         _playbackSpeed.value = c.playbackParameters.speed
+        desiredSpeed = c.playbackParameters.speed
         cancelRepeatCounter()
+        desiredRepeatTarget = null
         c.repeatMode = Player.REPEAT_MODE_OFF
-        c.setMediaItem(track.toPodcastMediaItem(), startPositionMs)
+        c.setMediaItem(
+            track.toPodcastMediaItem(),
+            StreamRecoveryPolicy.clampSeek(
+                startPositionMs, track.durationSec * 1000L,
+            ),
+        )
         c.prepare()
         c.play()
     }
@@ -325,6 +347,9 @@ class PlayerController(
     /** Stops a podcast and clears it — nothing is left behind. */
     fun stopPodcast() {
         _podcast.value = null
+        _playerError.value = null
+        _positionMs.value = 0L
+        _durationMs.value = 0L
         controller?.stop()
     }
 
@@ -426,7 +451,11 @@ class PlayerController(
     fun next() = controller?.seekToNextMediaItem()
     fun previous() = controller?.seekToPreviousMediaItem()
     fun seekTo(positionMs: Long) {
-        val target = positionMs.coerceAtLeast(0L)
+        // Clamp into the item: a slider/seek past the end (or a
+        // negative jump) must not put the player out of range,
+        // which on a stream surfaces as a read-position error.
+        val duration = controller?.duration ?: 0L
+        val target = StreamRecoveryPolicy.clampSeek(positionMs, duration)
         controller?.seekTo(target)
         _positionMs.value = target
     }
@@ -439,9 +468,9 @@ class PlayerController(
      */
     fun seekBy(deltaMs: Long) {
         val c = controller ?: return
-        val duration = c.duration
-        var target = (c.currentPosition + deltaMs).coerceAtLeast(0L)
-        if (duration > 0) target = target.coerceAtMost(duration)
+        val target = StreamRecoveryPolicy.clampSeek(
+            c.currentPosition + deltaMs, c.duration,
+        )
         c.seekTo(target)
         _positionMs.value = target
     }
@@ -477,6 +506,10 @@ class PlayerController(
      * connect if the service has no count running.
      */
     fun setRepeatTarget(target: Int, fallbackRepeatMode: Int) {
+        // A counted repeat belongs to a library track only: while a
+        // preview/podcast streams, refuse it outright instead of
+        // storing it to attach to whatever plays next.
+        if (_preview.value != null || _podcast.value != null) return
         val c = controller
         if (c == null) {
             desiredRepeatTarget = target to fallbackRepeatMode
@@ -552,6 +585,11 @@ class PlayerController(
     /** Send a pre-connect repeat choice, unless the service counts. */
     private fun flushDesiredRepeat() {
         if (controller == null) return
+        if (_preview.value != null || _podcast.value != null) {
+            desiredRepeatTarget = null
+            desiredRepeatFallback = null
+            return
+        }
         val desired = desiredRepeatTarget
         desiredRepeatTarget = null
         if (desired != null && !_repeatState.value.isActive &&
@@ -754,6 +792,7 @@ class PlayerController(
             .map { c.getMediaItemAt(it).mediaId }
         // A preview / podcast has a non-numeric id and no queue —
         // leave its state alone.
+        if (mediaIds.all { StreamRecoveryPolicy.isStreamMediaId(it) }) return
         if (mediaIds.none { it.toLongOrNull() != null }) return
         scope.launch {
             val songsById = mediaIds.mapNotNull { it.toLongOrNull() }
@@ -822,6 +861,12 @@ class PlayerController(
                     _preview.value = null
                     clearQueueState()
                 }
+                return
+            }
+            // Stream ids (preview:/podcast:) are not library songs:
+            // no current-song lookup, queue or history for them.
+            if (StreamRecoveryPolicy.isStreamMediaId(mediaItem.mediaId)) {
+                _currentSong.value = null
                 return
             }
             val id = mediaItem.mediaId.toLongOrNull() ?: return
