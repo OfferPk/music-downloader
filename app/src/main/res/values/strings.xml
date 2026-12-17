@@ -554,4 +554,12 @@
     <string name="diagnostics_error_meta_count">%1$s · happened %2$d times</string>
     <string name="diagnostics_clear_history">Clear Error History</string>
     <string name="diagnostics_clear_confirm">Tap again to clear</string>
+    <string name="shortcut_songs_short">Songs</string>
+    <string name="shortcut_songs_long">Open Songs library</string>
+    <string name="shortcut_naat_short">Naat</string>
+    <string name="shortcut_naat_long">Open Naat library</string>
+    <string name="shortcut_qawwali_short">Qawwali</string>
+    <string name="shortcut_qawwali_long">Open Qawwali library</string>
+    <string name="shortcut_download_short">Download</string>
+    <string name="shortcut_download_long">Open Download</string>
 </resources>

@@ -95,6 +95,9 @@ fun LibraryScreen(
     /** Last playlist add outcome (added / duplicate skipped). */
     playlistMessage: String? = null,
     onOpenLibraryHealth: () -> Unit = {},
+    /** Section a launcher shortcut asked for; consumed once below. */
+    requestedSection: ContentCategory? = null,
+    onRequestedSectionConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -103,6 +106,15 @@ fun LibraryScreen(
     var songToDelete by remember { mutableStateOf<Song?>(null) }
     var section by rememberSaveable {
         mutableStateOf(com.offerpk.musicdownloader.data.ContentCategory.SONGS)
+    }
+    // A launcher shortcut lands on its own section's list (the All
+    // filter, so the tracks themselves show), then hands control
+    // back to the chips. Navigation only: nothing plays.
+    LaunchedEffect(requestedSection) {
+        val sectionRequest = requestedSection ?: return@LaunchedEffect
+        section = sectionRequest
+        filter = LibraryFilter.ALL
+        onRequestedSectionConsumed()
     }
     var showRepeatPicker by remember { mutableStateOf(false) }
     var songToAdd by remember { mutableStateOf<Song?>(null) }

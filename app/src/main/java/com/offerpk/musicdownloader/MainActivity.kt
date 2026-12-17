@@ -86,6 +86,11 @@ class MainActivity : ComponentActivity() {
     private var sharedTab by mutableStateOf<Tab?>(null)
     private var sharedAutoDownload by mutableStateOf(false)
 
+    // A launcher long-press shortcut (Songs / Naat / Qawwali /
+    // Download): where to land. Navigation only -- a shortcut never
+    // starts playback. Null when this launch was not a shortcut.
+    private var shortcutTarget by mutableStateOf<ShortcutTarget?>(null)
+
     private val bluetoothPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             // Asked once, whatever the answer: a denial must not turn
@@ -114,6 +119,7 @@ class MainActivity : ComponentActivity() {
         app = application as MusicApp
         factory = AppViewModelFactory(app)
         handleShareIntent(intent)
+        handleShortcutIntent(intent)
         requestNotificationPermissionOnce()
         setContent {
             MusicDownloaderTheme {
@@ -128,6 +134,8 @@ class MainActivity : ComponentActivity() {
                         sharedTab = null
                         sharedAutoDownload = false
                     },
+                    shortcutTarget = shortcutTarget,
+                    onShortcutConsumed = { shortcutTarget = null },
                 )
             }
         }
@@ -139,6 +147,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent)
+        handleShortcutIntent(intent)
     }
 
     /**
@@ -172,6 +181,20 @@ class MainActivity : ComponentActivity() {
             sharedLink = text
             sharedAutoDownload = false
         }
+    }
+
+    /**
+     * A launcher shortcut: remember where it should land and let
+     * MainScreen navigate there. An unknown target parses to HOME
+     * (the normal Download tab); a non-shortcut intent parses to
+     * null and changes nothing. Nothing here touches playback.
+     */
+    private fun handleShortcutIntent(intent: Intent?) {
+        val target = AppShortcut.parse(
+            intent?.action,
+            intent?.getStringExtra(AppShortcut.EXTRA_TARGET),
+        ) ?: return
+        shortcutTarget = target
     }
 
     private fun String.indexOfFirstYouTube(): Int {
@@ -254,6 +277,8 @@ private fun MainScreen(
     sharedTab: Tab?,
     sharedAutoDownload: Boolean,
     onSharedLinkConsumed: () -> Unit,
+    shortcutTarget: ShortcutTarget?,
+    onShortcutConsumed: () -> Unit,
 ) {
     val libraryViewModel: LibraryViewModel = viewModel(factory = factory)
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
@@ -333,6 +358,17 @@ private fun MainScreen(
         )
     }
     var openLibraryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Section a launcher shortcut asked the Library to open; the
+    // Library consumes it once, then the chips are the user's again.
+    var librarySectionRequest by rememberSaveable {
+        mutableStateOf<ContentCategory?>(null)
+    }
+    // A cold start from a shortcut must not auto-resume the last
+    // track: the shortcut only navigates, and resuming could play
+    // a different section than the one just opened.
+    var shortcutSeen by rememberSaveable {
+        mutableStateOf(shortcutTarget != null)
+    }
     val scope = rememberCoroutineScope()
 
     // A share: bring its own tab forward (and leave the Now Playing
@@ -343,6 +379,31 @@ private fun MainScreen(
             tab = sharedTab ?: Tab.DOWNLOAD
             showNowPlaying = false
         }
+    }
+
+    // A launcher shortcut: land on its section / tab and leave any
+    // overlay screen. Navigation only -- playback (including a
+    // queue already playing) is never started, stopped or switched,
+    // so Songs / Naat / Qawwali stay isolated.
+    LaunchedEffect(shortcutTarget) {
+        val target = shortcutTarget ?: return@LaunchedEffect
+        shortcutSeen = true
+        val category = AppShortcut.categoryFor(target)
+        if (category != null) {
+            librarySectionRequest = category
+            tab = Tab.LIBRARY
+        } else {
+            // Download shortcut, and HOME (unknown shortcut): the
+            // normal home tab.
+            tab = Tab.DOWNLOAD
+        }
+        showNowPlaying = false
+        showDownloads = false
+        showDiagnostics = false
+        showLibraryHealth = false
+        showEqualizer = false
+        openLibraryId = null
+        onShortcutConsumed()
     }
 
     val downloadedVideoIds = remember(songs) { songs.map { it.videoId }.toSet() }
@@ -465,8 +526,8 @@ private fun MainScreen(
     // rebuilt from the database a moment later — a paused queue can still
     // look empty here, but its duration is already known.
     var resumedOnce by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(isConnected, songs) {
-        if (!isConnected || resumedOnce || songs.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(isConnected, songs, shortcutSeen) {
+        if (!isConnected || resumedOnce || shortcutSeen || songs.isEmpty()) return@LaunchedEffect
         // One decision per launch, whatever it is: later song-list changes
         // (a download finishing, a settings toggle mid-session) must not
         // start the music on their own.
@@ -931,6 +992,8 @@ private fun MainScreen(
                 autoSortResult = autoSortResult,
                 playlistMessage = playlistMessage,
                 onOpenLibraryHealth = { showLibraryHealth = true },
+                requestedSection = librarySectionRequest,
+                onRequestedSectionConsumed = { librarySectionRequest = null },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

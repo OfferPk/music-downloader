@@ -554,4 +554,12 @@
     <string name="diagnostics_error_meta_count">%1$s · %2$d بار ہوا</string>
     <string name="diagnostics_clear_history">خرابیوں کی تاریخ صاف کریں</string>
     <string name="diagnostics_clear_confirm">صاف کرنے کے لیے دوبارہ دبائیں</string>
+    <string name="shortcut_songs_short">Gaane</string>
+    <string name="shortcut_songs_long">Gaane library kholo</string>
+    <string name="shortcut_naat_short">Naat</string>
+    <string name="shortcut_naat_long">Naat library kholo</string>
+    <string name="shortcut_qawwali_short">Qawwali</string>
+    <string name="shortcut_qawwali_long">Qawwali library kholo</string>
+    <string name="shortcut_download_short">Download</string>
+    <string name="shortcut_download_long">Download kholo</string>
 </resources>

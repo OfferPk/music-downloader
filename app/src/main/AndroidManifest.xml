@@ -38,6 +38,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Launcher long-press shortcuts (res/xml/shortcuts.xml):
+                 Songs / Naat / Qawwali / Download. Navigation only,
+                 never auto-play; an unknown target opens home. -->
+            <intent-filter>
+                <action android:name="com.offerpk.musicdownloader.action.APP_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Share-to-download trampoline: TikTok / YouTube / Instagram /
