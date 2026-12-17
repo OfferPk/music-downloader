@@ -492,4 +492,11 @@
     <string name="diagnostics_copy">رپورٹ کاپی کریں</string>
     <string name="diagnostics_copied">رپورٹ کاپی ہو گئی ✓</string>
     <string name="diagnostics_refresh">تازہ کریں</string>
+    <string name="auto_section_songs">گانے</string>
+    <string name="auto_section_naat">نعت</string>
+    <string name="auto_section_qawwali">قوالی</string>
+    <string name="auto_section_all">تمام %1$s</string>
+    <string name="auto_section_recent">حالیہ %1$s</string>
+    <string name="auto_section_favourites">%1$s پسندیدہ</string>
+    <string name="auto_track_count">%1$d ٹریک</string>
 </resources>

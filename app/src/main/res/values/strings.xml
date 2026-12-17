@@ -492,4 +492,11 @@
     <string name="diagnostics_copy">Copy Report</string>
     <string name="diagnostics_copied">Report copied ✓</string>
     <string name="diagnostics_refresh">Refresh</string>
+    <string name="auto_section_songs">Songs</string>
+    <string name="auto_section_naat">Naat</string>
+    <string name="auto_section_qawwali">Qawwali</string>
+    <string name="auto_section_all">All %1$s</string>
+    <string name="auto_section_recent">Recent %1$s</string>
+    <string name="auto_section_favourites">%1$s Favourites</string>
+    <string name="auto_track_count">%1$d tracks</string>
 </resources>
