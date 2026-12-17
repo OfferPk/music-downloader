@@ -168,9 +168,17 @@ class DownloadEngine(
             currentJob?.cancel()
             currentJob = null
             _state.value = DownloadState.Idle
-            DownloadQueue.cleanStalePartFiles(listOf(musicDir))
+            // Explicit cancel: partials go at once (a failure would
+            // keep them for resume — see DownloadQueue).
+            DownloadQueue.cleanStalePartFiles(downloadDirs(), maxAgeMs = 0L)
         }
     }
+
+    /** Music folder plus its Songs/Naat/Qawwali subfolders. */
+    private fun downloadDirs(): List<File> =
+        listOf(musicDir) + ContentCategory.entries.map {
+            File(musicDir, it.folder)
+        }
 
     /** Queue callback: cancel the download that is actually running. */
     private fun cancelActiveDownload() {
@@ -285,7 +293,7 @@ class DownloadEngine(
                 owner = OWNER,
                 label = "YouTube download",
                 state = _state,
-                cleanupDirs = listOf(musicDir),
+                cleanupDirs = downloadDirs(),
                 start = { beginDownload(url, category) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
@@ -330,7 +338,7 @@ class DownloadEngine(
                 owner = OWNER,
                 label = "$sourceLabel download",
                 state = _state,
-                cleanupDirs = listOf(musicDir),
+                cleanupDirs = downloadDirs(),
                 start = { beginSharedAudioDownload(url, sourceLabel, category) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
@@ -366,6 +374,9 @@ class DownloadEngine(
                     .addOption("--no-playlist")
                     .addOption("-f", "bestaudio/best")
                     .addOption("-x")
+                    // Resume a kept .part from a failed/crashed attempt
+                    // instead of restarting from zero (see DownloadQueue).
+                    .addOption("--continue")
                     .addOption("--audio-format", format)
                     .addOption("--audio-quality", qualityBitrate())
                     .addOption("--write-thumbnail")
@@ -694,6 +705,9 @@ class DownloadEngine(
                 }
             }
             .addOption("-x")
+            // Resume a kept .part from a failed/crashed attempt
+            // instead of restarting from zero (see DownloadQueue).
+            .addOption("--continue")
             .addOption("--audio-format", format)
             .addOption("--audio-quality", qualityBitrate())
             .addOption("--write-thumbnail")
@@ -798,9 +812,34 @@ class DownloadEngine(
     ): String {
         val audioFile = findAudioFile(videoId, format)
             ?: throw DownloadFailure(
-                "Download finished but the audio file was not found.",
-                null,
+                "Download finished but the audio file was not found. " +
+                    "Tap retry to download it again.",
+                "integrity=MISSING videoId=$videoId",
             )
+        // Integrity gate, BEFORE the category move, the public
+        // publish and the library insert: exit code 0 does not
+        // prove the file is whole. A truncated/unreadable file is
+        // quarantined (renamed, never deleted) so it cannot enter
+        // the library and a retry downloads fresh instead of
+        // yt-dlp reporting "already downloaded" for the corrupt
+        // copy. An existing library row is left untouched here;
+        // the retry replaces the file and the row together.
+        val integrity = withContext(Dispatchers.IO) {
+            DownloadIntegrity.verify(
+                audioFile,
+                expectedDurationSec = info.duration.toLong(),
+                isVideo = false,
+            )
+        }
+        if (!integrity.ok) {
+            withContext(Dispatchers.IO) {
+                DownloadIntegrity.quarantine(audioFile)
+            }
+            throw DownloadFailure(
+                integrity.userMessage("song"),
+                integrity.details(),
+            )
+        }
         // Newest thumbnail wins (jpg breaks ties): on a re-download the
         // old .webp can still be sitting next to the fresh .jpg.
         val thumb = THUMBNAIL_EXTENSIONS
@@ -832,13 +871,28 @@ class DownloadEngine(
         // browsers never mix sections. Move is best-effort.
         val categoryDir = File(musicDir, category.folder).apply { mkdirs() }
         val movedAudio = File(categoryDir, audioFile.name)
-        val finalAudio = if (audioFile.parentFile != categoryDir &&
-            runCatching {
+        val finalAudio = if (audioFile.parentFile != categoryDir) {
+            // Copy, verify the copy is byte-complete, and only then
+            // remove the source. A short/failed copy is a partial:
+            // remove the copy and keep using the verified source,
+            // so the song is never lost to a half-finished move.
+            val moved = runCatching {
                 audioFile.copyTo(movedAudio, overwrite = true)
+                check(movedAudio.length() == audioFile.length()) {
+                    "category copy size mismatch"
+                }
                 audioFile.delete()
             }.isSuccess
-        ) {
-            movedAudio
+            if (moved) {
+                movedAudio
+            } else {
+                if (movedAudio.isFile &&
+                    movedAudio.length() != audioFile.length()
+                ) {
+                    movedAudio.delete()
+                }
+                audioFile
+            }
         } else {
             audioFile
         }
@@ -858,7 +912,10 @@ class DownloadEngine(
             videoId = videoId,
             title = title,
             uploader = uploader,
-            durationSec = info.duration.toLong().coerceAtLeast(0L),
+            // Source duration first; the verified file's own
+            // duration when the source reported none.
+            durationSec = info.duration.toLong().takeIf { it > 0L }
+                ?: integrity.durationSec,
             filePath = (published ?: finalAudio).absolutePath,
             thumbnailPath = thumb?.absolutePath,
             isFavourite = existing?.isFavourite ?: false,

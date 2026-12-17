@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -543,7 +544,12 @@ private fun MainScreen(
             currentSongId = currentSong?.id,
             onPlay = { playerViewModel.playSongs(it) },
             onSongTap = {
-                playerViewModel.playSong(it, detailSongs)
+                // Intentional playlist: tapped track first, then
+                // the rest of this library exactly as assembled
+                // (mixed categories kept on purpose). The old code
+                // category-filtered the playlist here, so a tap
+                // and the Play button queued different lists.
+                playerViewModel.playFromIntentionalList(it, detailSongs)
                 showNowPlaying = true
             },
             onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
@@ -747,9 +753,16 @@ private fun MainScreen(
                 favourites = favourites,
                 libraries = libraries,
                 currentSongId = currentSong?.id,
-                onPlayAll = { playerViewModel.playAll(songs) },
-                onSongTap = {
-                    playerViewModel.playSong(it, songs)
+                onPlayAll = { shown -> playerViewModel.playAll(shown) },
+                onSongTap = { song, shown, intentional ->
+                    if (intentional) {
+                        // Section favourites list: queue that list.
+                        playerViewModel.playFromIntentionalList(song, shown)
+                    } else {
+                        // Section list (incl. library search): queue
+                        // the song's whole section, favourites first.
+                        playerViewModel.playSong(song, songs)
+                    }
                     showNowPlaying = true
                 },
                 onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
@@ -768,8 +781,26 @@ private fun MainScreen(
                 onAddSongToLibrary = { libraryId, song ->
                     libraryViewModel.addSongToLibrary(libraryId, song)
                 },
-                onPlayNext = { playerViewModel.playNext(it) },
-                onAddToQueue = { playerViewModel.addToQueue(it) },
+                onPlayNext = { song ->
+                    if (!playerViewModel.playNext(song)) {
+                        Toast.makeText(
+                            app,
+                            "Playing queue doosri category ki hai — " +
+                                "yeh track us mein nahi milaya gaya.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                },
+                onAddToQueue = { song ->
+                    if (!playerViewModel.addToQueue(song)) {
+                        Toast.makeText(
+                            app,
+                            "Playing queue doosri category ki hai — " +
+                                "yeh track us mein nahi milaya gaya.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                },
                 onTrim = { trimSong = it },
                 onMoveCategory = { song, cat ->
                     libraryViewModel.moveCategory(song, cat)
