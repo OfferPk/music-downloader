@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader
 
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.ShareSource
 import com.offerpk.musicdownloader.download.extractFacebookUrl
 import com.offerpk.musicdownloader.download.extractFirstUrl
@@ -8,6 +9,8 @@ import com.offerpk.musicdownloader.download.extractSharedDownload
 import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.download.extractYouTubeVideoId
+import com.offerpk.musicdownloader.download.preselectedShareCategory
+import com.offerpk.musicdownloader.download.shareTitleHint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -119,6 +122,53 @@ class ShareLinkTest {
             "https://vt.tiktok.com/ZSabc123/ and https://youtu.be/dQw4w9WgXcQ",
         )
         assertEquals(ShareSource.TIKTOK, first?.source)
+    }
+
+    @Test
+    fun shareCategoryPreselection() {
+        // Caption keyword pre-selects Naat / Qawwali.
+        assertEquals(
+            ContentCategory.NAAT,
+            extractSharedDownload(
+                "Naat Sharif - Owais Raza Qadri\nhttps://youtu.be/dQw4w9WgXcQ",
+            )?.let { preselectedShareCategory(it) },
+        )
+        assertEquals(
+            ContentCategory.QAWWALI,
+            extractSharedDownload(
+                "Nusrat Fateh Ali Khan Qawwali\nhttps://vt.tiktok.com/ZSabc123/",
+            )?.let { preselectedShareCategory(it) },
+        )
+        // Subject counts too (YouTube shares put the title there).
+        assertEquals(
+            ContentCategory.NAAT,
+            extractSharedDownload(
+                "https://youtu.be/dQw4w9WgXcQ",
+                subject = "Beautiful Hamd 2024",
+            )?.let { preselectedShareCategory(it) },
+        )
+        // Bare link and plain songs stay Songs.
+        assertEquals(
+            ContentCategory.SONGS,
+            extractSharedDownload("https://youtu.be/dQw4w9WgXcQ")
+                ?.let { preselectedShareCategory(it) },
+        )
+        assertEquals(
+            ContentCategory.SONGS,
+            extractSharedDownload(
+                "Tum Hi Ho - Arijit Singh\nhttps://youtu.be/dQw4w9WgXcQ",
+            )?.let { preselectedShareCategory(it) },
+        )
+        // A keyword inside the URL slug alone must not pre-select.
+        assertEquals(
+            ContentCategory.SONGS,
+            extractSharedDownload("https://example.com/naat-sharif/video")
+                ?.let { preselectedShareCategory(it) },
+        )
+        assertEquals(
+            "Naat Sharif",
+            shareTitleHint("Naat Sharif https://youtu.be/dQw4w9WgXcQ"),
+        )
     }
 
     @Test
