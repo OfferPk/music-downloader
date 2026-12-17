@@ -3,6 +3,8 @@ package com.offerpk.musicdownloader.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.offerpk.musicdownloader.playback.AudioFxPolicy
+import com.offerpk.musicdownloader.playback.PlaybackSessionPolicy
+import com.offerpk.musicdownloader.playback.SavedPlaybackSession
 
 /** Small settings store (SharedPreferences — no account, no cloud, on-device only). */
 class SettingsStore(context: Context) {
@@ -212,6 +214,80 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_LAST_POSITION_MS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_POSITION_MS, value).apply()
 
+    /**
+     * Shuffle choice, remembered across process death (v2.57). The
+     * queue order itself carries the shuffle; this flag is what the
+     * shuffle button shows and what a restored session re-applies.
+     * Default on, matching the player's long-standing default.
+     */
+    var shuffleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SHUFFLE_ENABLED, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_SHUFFLE_ENABLED, value).apply()
+
+    /**
+     * Repeat mode (off / one / all as Player.REPEAT_MODE_* ints),
+     * remembered across process death (v2.57). An unknown saved
+     * value reads as repeat-all, the player's default.
+     */
+    var playbackRepeatMode: Int
+        get() = PlaybackSessionPolicy.sanitizeRepeatMode(
+            prefs.getInt(
+                KEY_PLAYBACK_REPEAT_MODE,
+                PlaybackSessionPolicy.MODE_ALL,
+            ),
+        )
+        set(value) = prefs.edit().putInt(
+            KEY_PLAYBACK_REPEAT_MODE,
+            PlaybackSessionPolicy.sanitizeRepeatMode(value),
+        ).apply()
+
+    /**
+     * The saved playback session (v2.57), encoded by
+     * [PlaybackSessionPolicy]: last one-section queue, current
+     * track, position, repeat, shuffle and section, so reopening
+     * the app after process death / force-stop / reboot restores
+     * it paused. Empty = no session saved. On-device only, like
+     * everything here; it holds song ids, never audio or paths.
+     */
+    val playbackSessionRaw: String
+        get() = prefs.getString(KEY_PLAYBACK_SESSION, "") ?: ""
+
+    /**
+     * Save [session] and the legacy last-song point in one edit,
+     * so the two can never disagree about where playback left off.
+     * [synchronous] commits to disk at once (pause / service
+     * destroy, where the process may die next); the periodic save
+     * while playing uses apply() and the previous snapshot simply
+     * survives if the process is killed mid-flush.
+     */
+    fun savePlaybackSession(
+        session: SavedPlaybackSession,
+        synchronous: Boolean = false,
+    ) {
+        val editor = prefs.edit()
+            .putString(
+                KEY_PLAYBACK_SESSION,
+                PlaybackSessionPolicy.encode(session),
+            )
+            .putLong(
+                KEY_LAST_SONG_ID,
+                session.queueIds[session.currentIndex],
+            )
+            .putLong(KEY_LAST_POSITION_MS, session.positionMs)
+        if (synchronous) editor.commit() else editor.apply()
+    }
+
+    /**
+     * Drop the saved session (mixed queue started, session expired,
+     * or every saved track gone). The legacy last-song point is
+     * kept: Bluetooth/car default playback still uses it.
+     */
+    fun clearPlaybackSession(synchronous: Boolean = false) {
+        val editor = prefs.edit().remove(KEY_PLAYBACK_SESSION)
+        if (synchronous) editor.commit() else editor.apply()
+    }
+
     /** Last time yt-dlp was checked for an update (epoch ms). */
     var lastYtdlpUpdateCheck: Long
         get() = prefs.getLong(KEY_YTDLP_UPDATE, 0L)
@@ -335,6 +411,9 @@ class SettingsStore(context: Context) {
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
+        const val KEY_SHUFFLE_ENABLED = "playback_shuffle_enabled"
+        const val KEY_PLAYBACK_REPEAT_MODE = "playback_repeat_mode"
+        const val KEY_PLAYBACK_SESSION = "playback_session"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
         const val KEY_APP_UPDATE_CHECK = "last_app_update_check"
         const val KEY_UPDATE_DOWNLOAD_ID = "update_download_id"

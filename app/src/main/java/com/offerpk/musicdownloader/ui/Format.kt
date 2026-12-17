@@ -10,6 +10,22 @@ fun formatDuration(totalSeconds: Long): String {
 
 fun formatDurationMillis(millis: Long): String = formatDuration(millis / 1000)
 
+/**
+ * "2h 5m" / "45m" / "30s" for a collection or library total, where
+ * "125:30" would be hard to read. Language-neutral units, like the
+ * file-size format below.
+ */
+fun formatTotalDuration(totalSeconds: Long): String {
+    val seconds = totalSeconds.coerceAtLeast(0L)
+    val hours = seconds / 3600
+    val minutes = (seconds % 3600) / 60
+    return when {
+        hours > 0 -> "${hours}h ${minutes}m"
+        minutes > 0 -> "${minutes}m"
+        else -> "${seconds}s"
+    }
+}
+
 /** "12.4 MB" / "856 KB" for a file size in bytes. */
 fun formatFileSize(bytes: Long): String {
     if (bytes < 1024) return "$bytes B"
