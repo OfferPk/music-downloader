@@ -7,7 +7,11 @@ import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.playback.buildDefaultSectionQueue
+import com.offerpk.musicdownloader.playback.buildIntentionalListQueue
 import com.offerpk.musicdownloader.playback.buildLazyQueue
+import com.offerpk.musicdownloader.playback.buildOrderedSectionQueue
+import com.offerpk.musicdownloader.playback.sectionSongs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,27 +102,59 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         super.onCleared()
     }
 
-    /** One tap: the whole library, favourites first, playing forever. */
+    /**
+     * Play All for the list on screen. The caller passes exactly
+     * what is shown — one section, optionally its favourites and/or
+     * the current library search — so Play All can never start a
+     * different section than the one the user is looking at (the
+     * old code queued the whole library scoped to whichever track
+     * happened to be first). The lazy-queue builder additionally
+     * drops any other category, defence in depth.
+     */
     fun playAll(songs: List<Song>) {
         if (songs.isEmpty()) return
-        // Strict category isolation: queue only the first track's
-        // section (Songs/Naat/Qawwali never mix, even on shuffle
-        // or car Next).
-        val section = songs.filter { it.category == songs.first().category }
-        controller.playQueue(lazyQueue(section))
+        controller.playQueue(lazyQueue(songs))
         applyModes()
     }
 
-    /** Play a given list (e.g. one custom library), repeating. */
+    /**
+     * Play an intentional list exactly as assembled — one custom
+     * library (playlist). Mixed categories are kept on purpose:
+     * the user put those tracks together. Section playback must
+     * use [playAll] / [playSong] instead, never this.
+     */
     fun playSongs(songs: List<Song>) {
         if (songs.isEmpty()) return
-        controller.playQueue(if (_shuffleEnabled.value) songs.shuffled() else songs)
+        controller.playQueue(
+            buildIntentionalListQueue(songs, shuffle = _shuffleEnabled.value),
+        )
         applyModes()
     }
 
-    /** Tap a song: it plays first, then the rest of the lazy queue. */
+    /**
+     * Tap a song inside an intentional list (custom library, or
+     * the section favourites list): that track first, then the
+     * rest of that same list — not the whole section, and not a
+     * category-filtered subset of the playlist.
+     */
+    fun playFromIntentionalList(song: Song, songs: List<Song>) {
+        if (songs.isEmpty()) return
+        controller.playQueue(
+            buildIntentionalListQueue(
+                songs, startSong = song, shuffle = _shuffleEnabled.value,
+            ),
+        )
+        applyModes()
+    }
+
+    /**
+     * Tap a song in a section (library All tab, library search,
+     * Search/Discover downloaded track, download finished): it
+     * plays first, then the rest of its own section's lazy queue.
+     * Other sections never enter, whatever list was handed over.
+     */
     fun playSong(song: Song, allSongs: List<Song>) {
-        val section = allSongs.filter { it.category == song.category }
+        val section = sectionSongs(allSongs, song.category)
             .ifEmpty { listOf(song) }
         controller.playQueue(lazyQueue(section, startSong = song))
         applyModes()
@@ -146,14 +182,27 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     /** Resume the saved song + position (auto-resume / already-connected car). */
     fun resumeLast(songs: List<Song>, lastSongId: Long, lastPositionMs: Long) {
         if (songs.isEmpty() || lastSongId == -1L) return
-        val queue = lazyQueue(songs)
-        val foundIndex = queue.indexOfFirst { it.id == lastSongId }
-        // The saved song may have been deleted since: then start the
-        // first song from the beginning — the old position belongs to
-        // the deleted song, not to whatever now sits at index 0.
-        val index = if (foundIndex >= 0) foundIndex else 0
-        val positionMs = if (foundIndex >= 0) lastPositionMs else 0L
-        controller.playQueue(queue, startIndex = index, startPositionMs = positionMs)
+        // One section only: the saved track's section (Songs when
+        // it was deleted). The old code queued the whole mixed
+        // library here, so resuming a Naat could shuffle into
+        // Songs on Next. Shuffle off keeps favourites-first order.
+        val queue = if (_shuffleEnabled.value) {
+            buildDefaultSectionQueue(songs, lastSongId)
+        } else {
+            val category = com.offerpk.musicdownloader.playback
+                .defaultQueueCategory(songs, lastSongId) ?: return
+            val start = songs.firstOrNull { it.id == lastSongId }
+            buildOrderedSectionQueue(
+                sectionSongs(songs, category), startSong = start,
+            )
+        }
+        if (queue.isEmpty()) return
+        val found = queue.firstOrNull()?.id == lastSongId
+        // The saved song may have been deleted since: then start
+        // the section queue from the beginning — the old position
+        // belongs to the deleted song, not to index 0.
+        val positionMs = if (found) lastPositionMs else 0L
+        controller.playQueue(queue, startIndex = 0, startPositionMs = positionMs)
         applyModes()
     }
 
@@ -169,8 +218,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         controller.setRepeatTarget(target, _repeatMode.value)
     }
 
-    fun playNext(song: Song) = controller.playNext(song)
-    fun addToQueue(song: Song) = controller.addToQueue(song)
+    /** False when refused: another section than the playing queue. */
+    fun playNext(song: Song): Boolean = controller.playNext(song)
+    fun addToQueue(song: Song): Boolean = controller.addToQueue(song)
     fun moveQueueItem(from: Int, to: Int) = controller.moveQueueItem(from, to)
     fun removeQueueItem(index: Int) = controller.removeQueueItem(index)
     fun clearUpcoming() = controller.clearUpcoming()
@@ -212,7 +262,17 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun toggleShuffle() {
         _shuffleEnabled.value = !_shuffleEnabled.value
         val current = controller.currentSong.value ?: return
-        val upcoming = controller.queue.value.filter { it.id != current.id }
+        // Rebuild from the queue already playing, so its scope is
+        // preserved exactly: a section queue stays that section, an
+        // intentional playlist stays that playlist. Only the
+        // playing occurrence is lifted out (duplicates survive).
+        val queueNow = controller.queue.value
+        val removeIndex = controller.currentIndex.value
+            .takeIf { queueNow.getOrNull(it)?.id == current.id }
+            ?: queueNow.indexOfFirst { it.id == current.id }
+        val upcoming = queueNow.filterIndexed { index, _ ->
+            index != removeIndex
+        }
         if (upcoming.isEmpty()) return
         val reordered = if (_shuffleEnabled.value) {
             upcoming.shuffled()
@@ -308,10 +368,10 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * The lazy queue, honouring the shuffle switch: shuffled when
      * on; favourites first in library order when off.
      */
-    private fun lazyQueue(songs: List<Song>, startSong: Song? = null): List<Song> {
-        if (_shuffleEnabled.value) return buildLazyQueue(songs, startSong)
-        val favourites = songs.filter { it.isFavourite && it.id != startSong?.id }
-        val rest = songs.filter { !it.isFavourite && it.id != startSong?.id }
-        return (startSong?.let { listOf(it) } ?: emptyList()) + favourites + rest
-    }
+    private fun lazyQueue(songs: List<Song>, startSong: Song? = null): List<Song> =
+        if (_shuffleEnabled.value) {
+            buildLazyQueue(songs, startSong)
+        } else {
+            buildOrderedSectionQueue(songs, startSong)
+        }
 }
