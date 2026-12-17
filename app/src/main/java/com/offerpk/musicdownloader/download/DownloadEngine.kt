@@ -129,6 +129,42 @@ class DownloadEngine(
             "MusicDownloader",
         ).apply { if (!exists()) mkdirs() }
 
+    /**
+     * Podcast-only folder (v2.61 episode manager), private to the
+     * app and far from the Songs/Naat/Qawwali library folders:
+     * downloaded episodes are never library songs, never published
+     * to MediaStore, and deleting one can only ever name a file in
+     * here (see PodcastEpisodePlanner.deletableFileName).
+     */
+    val podcastDir: File
+        get() = File(context.filesDir, "podcasts")
+            .apply { if (!exists()) mkdirs() }
+
+    private val _podcastDownloadState =
+        MutableStateFlow<DownloadState>(DownloadState.Idle)
+    val podcastDownloadState: StateFlow<DownloadState> =
+        _podcastDownloadState.asStateFlow()
+
+    @Volatile
+    private var podcastGeneration = 0
+    @Volatile
+    private var podcastJob: Job? = null
+    @Volatile
+    private var podcastActiveJob: Job? = null
+
+    /**
+     * True when Download-only-on-Wi-Fi currently blocks a download
+     * (setting on + metered connection). The podcast episode queue
+     * checks this before starting each episode, exactly like the
+     * song download gate in [download].
+     */
+    fun wifiOnlyBlocked(): Boolean =
+        settings.wifiOnlyDownloads && isMeteredConnection()
+
+    fun wifiOnlyEnabled(): Boolean = settings.wifiOnlyDownloads
+
+    fun isMetered(): Boolean = isMeteredConnection()
+
     /** First start unpacks Python + yt-dlp (a few seconds); later starts are fast. */
     fun init() {
         _state.value = DownloadState.Preparing
@@ -384,6 +420,157 @@ class DownloadEngine(
                 category = category,
             ),
         )
+    }
+
+    /** Result of one downloaded podcast episode. */
+    data class PodcastDownloadResult(
+        val file: File,
+        val title: String,
+        val show: String,
+        val durationMs: Long,
+    )
+
+    /**
+     * Download one podcast episode into [podcastDir] only. This is
+     * NOT the library path: no Song row, no category, no MediaStore
+     * publish, no Songs/Naat/Qawwali folder. The caller
+     * (PodcastViewModel) owns the episode queue and runs one
+     * episode at a time; this engine call is a single episode.
+     * Callbacks run on the main scope.
+     */
+    fun downloadPodcastEpisode(
+        url: String,
+        onProgress: (percent: Float) -> Unit,
+        onDone: (PodcastDownloadResult) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        if (!_engineReady.value) {
+            onError(context.getString(R.string.err_downloader_starting))
+            return
+        }
+        val gen = ++podcastGeneration
+        _podcastDownloadState.value = DownloadState.FetchingInfo(url)
+        podcastActiveJob = scope.launch {
+            try {
+                val info = fetchInfo(
+                    YoutubeDLRequest(url).addOption("--no-playlist"),
+                )
+                val videoId = info.id?.takeIf { it.isNotBlank() }
+                    ?: throw DownloadFailure(
+                        context.getString(R.string.err_video_unreadable),
+                        null,
+                    )
+                val title = info.fulltitle ?: info.title ?: "Podcast"
+                val format = settings.audioFormat
+                val request = YoutubeDLRequest(url)
+                    .addOption("--no-playlist")
+                    .addOption("-x")
+                    // Resume a kept .part instead of restarting.
+                    .addOption("--continue")
+                    .addOption("--audio-format", format)
+                    .addOption("--audio-quality", qualityBitrate())
+                    .addOption(
+                        "-o",
+                        File(
+                            podcastDir,
+                            PodcastEpisodePlanner.PODCAST_FILE_PREFIX +
+                                "$videoId.%(ext)s",
+                        ).absolutePath,
+                    )
+                val (exitCode, rawError) = runDownload(
+                    request, title, gen,
+                    targetState = _podcastDownloadState,
+                    isCurrent = { gen == podcastGeneration },
+                    onJob = { podcastJob = it },
+                    onProgress = onProgress,
+                )
+                if (exitCode != 0) {
+                    throw DownloadFailure(
+                        friendlyErrorMessage(rawError), rawError,
+                    )
+                }
+                val prefix = PodcastEpisodePlanner.PODCAST_FILE_PREFIX +
+                    videoId
+                val audioFile = podcastDir.listFiles()
+                    ?.filter {
+                        it.nameWithoutExtension == prefix &&
+                            it.extension.lowercase() in AUDIO_EXTENSIONS
+                    }
+                    ?.maxWithOrNull(
+                        compareBy<File> { it.lastModified() }
+                            .thenBy {
+                                it.extension.equals(
+                                    format, ignoreCase = true,
+                                )
+                            },
+                    )
+                    ?: throw DownloadFailure(
+                        context.getString(R.string.err_file_missing_song),
+                        "podcast integrity=MISSING videoId=$videoId",
+                    )
+                val integrity = withContext(Dispatchers.IO) {
+                    DownloadIntegrity.verify(
+                        audioFile,
+                        expectedDurationSec = info.duration.toLong(),
+                        isVideo = false,
+                    )
+                }
+                if (!integrity.ok) {
+                    withContext(Dispatchers.IO) {
+                        DownloadIntegrity.quarantine(audioFile)
+                    }
+                    throw DownloadFailure(
+                        context.getString(
+                            integrity.userMessageRes(isVideo = false),
+                        ),
+                        integrity.details(),
+                    )
+                }
+                if (gen != podcastGeneration) {
+                    throw CancellationException()
+                }
+                _podcastDownloadState.value = DownloadState.Done(title)
+                onDone(
+                    PodcastDownloadResult(
+                        file = audioFile,
+                        title = MetadataCleaner.cleanTitle(title),
+                        show = info.uploader?.trim().orEmpty(),
+                        durationMs = info.duration.toLong()
+                            .takeIf { it > 0L }
+                            ?.times(1000L)
+                            ?: (integrity.durationSec * 1000L),
+                    ),
+                )
+            } catch (_: CancellationException) {
+                // cancelPodcastDownload already reset the state.
+            } catch (e: DownloadFailure) {
+                if (gen == podcastGeneration) {
+                    _podcastDownloadState.value = e.toErrorState()
+                    onError(
+                        e.message ?: context.getString(
+                            R.string.err_download_failed_connection,
+                        ),
+                    )
+                }
+            } catch (e: Exception) {
+                if (gen == podcastGeneration) {
+                    val message = friendlyError(e)
+                    _podcastDownloadState.value =
+                        DownloadState.Error(message, e.message)
+                    onError(message)
+                }
+            }
+        }
+    }
+
+    /** Cancel the episode download in flight; partials stay for resume. */
+    fun cancelPodcastDownload() {
+        podcastGeneration++
+        podcastActiveJob?.cancel()
+        podcastActiveJob = null
+        podcastJob?.cancel()
+        podcastJob = null
+        _podcastDownloadState.value = DownloadState.Idle
     }
 
     /**
@@ -878,6 +1065,10 @@ context.getString(R.string.err_link_unreadable),
         request: YoutubeDLRequest,
         progressTitle: String,
         gen: Int,
+        targetState: MutableStateFlow<DownloadState> = _state,
+        isCurrent: () -> Boolean = { gen == generation },
+        onJob: (Job) -> Unit = { currentJob = it },
+        onProgress: ((Float) -> Unit)? = null,
     ): Pair<Int, String> = suspendCancellableCoroutine { cont ->
         val job = YoutubeDL.download(
             request = request,
@@ -885,9 +1076,10 @@ context.getString(R.string.err_link_unreadable),
                 // Called on a background thread; StateFlow is thread-safe.
                 // The generation guard keeps a late progress tick
                 // from reviving the Downloading state after a cancel.
-                if (gen == generation) {
-                    _state.value =
+                if (isCurrent()) {
+                    targetState.value =
                         DownloadState.Downloading(progressTitle, percent, bytes, status)
+                    onProgress?.invoke(percent)
                 }
             },
             onStartProcess = { },
@@ -904,7 +1096,7 @@ context.getString(R.string.err_link_unreadable),
                 }
             },
         )
-        currentJob = job
+        onJob(job)
         cont.invokeOnCancellation { job.cancel() }
     }
 
