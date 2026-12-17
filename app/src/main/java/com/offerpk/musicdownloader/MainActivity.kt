@@ -799,31 +799,46 @@ private fun MainScreen(
                     ),
                     app.settings,
                 ),
-                onBatchDownload = { urls ->
-                    urls.forEach { link ->
-                        val shared =
-                            com.offerpk.musicdownloader.download.extractSharedDownload(link)
-                        // A Naat/Qawwali signal in the pasted text
-                        // routes explicitly; Songs/no-signal stays
-                        // null so the real title auto-classifies.
-                        val category = shared?.let {
+                onBatchDownload = { intake ->
+                    // Only READY links queue: intake already extracted
+                    // them from mixed text, stripped tracking params,
+                    // removed duplicates and marked unsupported /
+                    // private-looking links, which never reach here.
+                    intake.readyItems.forEach { item ->
+                        val url = item.normalizedUrl ?: return@forEach
+                        // The batch category choice is preserved for
+                        // every link; Auto (null) keeps the old
+                        // behaviour: a Naat/Qawwali signal in the
+                        // pasted line routes explicitly, Songs /
+                        // no-signal stays null so the real title
+                        // auto-classifies.
+                        val category = intake.category ?: item.titleHint
+                            .takeIf { it.isNotBlank() }
+                            ?.let {
+                                com.offerpk.musicdownloader.data
+                                    .ContentCategoryClassifier.classify(it)
+                            }?.takeIf {
+                                it != com.offerpk.musicdownloader.data
+                                    .ContentCategory.SONGS
+                            }
+                        when (item.platform) {
                             com.offerpk.musicdownloader.download
-                                .preselectedShareCategory(it)
-                        }?.takeIf {
-                            it != com.offerpk.musicdownloader.data
-                                .ContentCategory.SONGS
-                        }
-                        when (shared?.source) {
-                            com.offerpk.musicdownloader.download.ShareSource.TIKTOK ->
-                                tiktokViewModel.download(shared.url, category)
-                            com.offerpk.musicdownloader.download.ShareSource.FACEBOOK ->
-                                facebookViewModel.download(shared.url, category)
-                            com.offerpk.musicdownloader.download.ShareSource.INSTAGRAM,
-                            com.offerpk.musicdownloader.download.ShareSource.WEB ->
+                                .BatchPlatform.TIKTOK ->
+                                tiktokViewModel.download(url, category)
+                            com.offerpk.musicdownloader.download
+                                .BatchPlatform.FACEBOOK ->
+                                facebookViewModel.download(url, category)
+                            com.offerpk.musicdownloader.download
+                                .BatchPlatform.INSTAGRAM ->
                                 app.downloadEngine.downloadSharedAudio(
-                                    shared.url, shared.source.label, category,
+                                    url, "Instagram", category,
                                 )
-                            else -> downloadViewModel.download(link, category)
+                            com.offerpk.musicdownloader.download
+                                .BatchPlatform.WEB ->
+                                app.downloadEngine.downloadSharedAudio(
+                                    url, "Web link", category,
+                                )
+                            else -> downloadViewModel.download(url, category)
                         }
                     }
                     showDownloads = true
