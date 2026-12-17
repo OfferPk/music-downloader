@@ -1,4 +1,4 @@
-# version: 2.47
+# version: 2.48
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,6 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Safer re-downloads: an earlier published copy is only replaced when it is proven identical.
-- A same-named song with different content is now always kept, never deleted silently.
+- Android Auto polish: Songs, Naat and Qawwali now show Recent and Favourites lists in the car, each section separate.
+- Car browse labels follow your phone language, English or Urdu.
+- Voice search understands "play", "chalao" and section names like "play naat", and matches words in any order.

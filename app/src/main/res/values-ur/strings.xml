@@ -492,6 +492,13 @@
     <string name="diagnostics_copy">رپورٹ کاپی کریں</string>
     <string name="diagnostics_copied">رپورٹ کاپی ہو گئی ✓</string>
     <string name="diagnostics_refresh">تازہ کریں</string>
+    <string name="auto_section_songs">گانے</string>
+    <string name="auto_section_naat">نعت</string>
+    <string name="auto_section_qawwali">قوالی</string>
+    <string name="auto_section_all">تمام %1$s</string>
+    <string name="auto_section_recent">حالیہ %1$s</string>
+    <string name="auto_section_favourites">%1$s پسندیدہ</string>
+    <string name="auto_track_count">%1$d ٹریک</string>
     <string name="diagnostics_history_note">صرف اسی فون پر محفوظ: تازہ ترین 20 خرابیاں، 30 دن تک۔ لنک، فائل کے راستے اور ٹوکن محفوظ کرنے سے پہلے ہٹا دیے جاتے ہیں۔</string>
     <string name="diagnostics_error_meta">%1$s</string>
     <string name="diagnostics_error_meta_count">%1$s · %2$d بار ہوا</string>
