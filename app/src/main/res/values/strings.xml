@@ -212,7 +212,9 @@
     <string name="duplicate_play">Play Now</string>
     <string name="duplicate_anyway">Download Anyway</string>
     <string name="storage_title">Storage &amp; Downloads</string>
-    <string name="storage_breakdown">Music Library %1$s · TikTok folder %2$s · Cache %3$s</string>
+    <string name="storage_breakdown">Music Library %1$s · TikTok folder %2$s · Videos %3$s · Cache %4$s</string>
+    <string name="storage_leftovers">Leftovers: %1$d partial (%2$s) · %3$d quarantined (%4$s) · %5$d temp (%6$s). Partials and quarantined files auto-clean after 7 days, temps after 1 day. Songs and videos are never auto-deleted.</string>
+    <string name="storage_scanning">Checking storage…</string>
     <string name="storage_clear_cache">Clear Cache</string>
     <string name="storage_cleanup_broken">Clean Up Broken Entries</string>
     <string name="storage_cleanup_body">Library entries whose audio files were deleted outside the app will be removed. Downloaded files are never touched.</string>
