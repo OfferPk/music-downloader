@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +21,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -38,12 +43,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.playback.queueDragStep
 
 /**
  * Big controls for the car: artwork, seek bar, huge play/pause, and the
@@ -453,33 +472,215 @@ fun NowPlayingScreen(
                     Text(stringResource(R.string.queue_clear))
                 }
             }
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                itemsIndexed(upcoming, key = { index, _ -> index }) { index, nextSong ->
+            // Drag-to-reorder (v2.21): drag the handle on the right of
+            // a row; each swap goes through onMoveQueueItem, the same
+            // path as the arrows, which stay for accessibility (and
+            // the handle itself offers Move up/down custom actions).
+            // Only Up Next rows move — queueDragStep clamps the drag
+            // to after the playing track, so the current song, the
+            // played history and the Songs/Naat/Qawwali section of
+            // the queue are never disturbed.
+            var draggingQueueIndex by remember { mutableStateOf<Int?>(null) }
+            var dragOffsetY by remember { mutableFloatStateOf(0f) }
+            var queueRowHeightPx by remember { mutableIntStateOf(0) }
+            val haptics = LocalHapticFeedback.current
+            // Latest values for the drag gesture, whose pointerInput
+            // must not restart (and cancel the drag) when the queue
+            // reorders underneath the finger.
+            val latestCurrentIndex by rememberUpdatedState(currentIndex)
+            val latestUpcomingSize by rememberUpdatedState(upcoming.size)
+            val latestOnMoveQueueItem by rememberUpdatedState(onMoveQueueItem)
+            // Stable row identity across reorders (occurrence number
+            // keeps duplicate queue entries unique), so neighbours
+            // animate into the vacated slot instead of jumping.
+            val upcomingKeys = remember(upcoming) {
+                val seen = mutableMapOf<Long, Int>()
+                upcoming.map { song ->
+                    val occurrence = seen[song.id] ?: 0
+                    seen[song.id] = occurrence + 1
+                    song.id to occurrence
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                // The list must not scroll away under a drag.
+                userScrollEnabled = draggingQueueIndex == null,
+            ) {
+                itemsIndexed(
+                    upcoming,
+                    key = { index, _ -> upcomingKeys[index] },
+                ) { index, nextSong ->
                     val queueIndex = currentIndex + 1 + index
-                    Column {
-                        SongRow(
-                            song = nextSong,
-                            isCurrent = false,
-                            showDelete = false,
-                            onTap = { onQueueTap(queueIndex) },
-                            onToggleFavourite = { onToggleFavourite(nextSong) },
-                            onDelete = { },
-                        )
-                        Row(
-                            modifier = Modifier.padding(start = 84.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    val isDragging = draggingQueueIndex == queueIndex
+                    val latestIndex by rememberUpdatedState(index)
+                    val moveUpLabel =
+                        stringResource(R.string.queue_move_up, nextSong.title)
+                    val moveDownLabel =
+                        stringResource(R.string.queue_move_down, nextSong.title)
+                    val dragLabel =
+                        stringResource(R.string.queue_drag_handle, nextSong.title)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { queueRowHeightPx = it.height }
+                            .then(
+                                if (isDragging) {
+                                    Modifier
+                                        .zIndex(1f)
+                                        .graphicsLayer {
+                                            translationY = dragOffsetY
+                                            shadowElevation = 12f
+                                            shape = RoundedCornerShape(12.dp)
+                                        }
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceVariant,
+                                            RoundedCornerShape(12.dp),
+                                        )
+                                } else {
+                                    Modifier.animateItem()
+                                },
+                            ),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            SongRow(
+                                song = nextSong,
+                                isCurrent = false,
+                                showDelete = false,
+                                onTap = { onQueueTap(queueIndex) },
+                                onToggleFavourite = { onToggleFavourite(nextSong) },
+                                onDelete = { },
+                            )
+                            Row(
+                                modifier = Modifier.padding(start = 84.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onMoveQueueItem(queueIndex, queueIndex - 1)
+                                    },
+                                    enabled = index > 0,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowUp,
+                                        contentDescription = moveUpLabel,
+                                        tint = if (index > 0) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                .copy(alpha = 0.38f)
+                                        },
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        onMoveQueueItem(queueIndex, queueIndex + 1)
+                                    },
+                                    enabled = index < upcoming.lastIndex,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = moveDownLabel,
+                                        tint = if (index < upcoming.lastIndex) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                .copy(alpha = 0.38f)
+                                        },
+                                    )
+                                }
+                                androidx.compose.material3.TextButton(
+                                    onClick = { onRemoveQueueItem(queueIndex) },
+                                ) { Text(stringResource(R.string.queue_remove)) }
+                            }
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = dragLabel
+                                    customActions = listOf(
+                                        CustomAccessibilityAction(moveUpLabel) {
+                                            if (index > 0) {
+                                                onMoveQueueItem(
+                                                    queueIndex, queueIndex - 1,
+                                                )
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                        CustomAccessibilityAction(moveDownLabel) {
+                                            if (index < upcoming.lastIndex) {
+                                                onMoveQueueItem(
+                                                    queueIndex, queueIndex + 1,
+                                                )
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                    )
+                                }
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            draggingQueueIndex =
+                                                latestCurrentIndex + 1 + latestIndex
+                                            dragOffsetY = 0f
+                                            haptics.performHapticFeedback(
+                                                HapticFeedbackType.LongPress,
+                                            )
+                                        },
+                                        onDragEnd = {
+                                            draggingQueueIndex = null
+                                            dragOffsetY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggingQueueIndex = null
+                                            dragOffsetY = 0f
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val dragging = draggingQueueIndex
+                                                ?: return@detectVerticalDragGestures
+                                            val step = queueDragStep(
+                                                draggingIndex = dragging,
+                                                offsetPx = dragOffsetY + dragAmount,
+                                                rowHeightPx = queueRowHeightPx,
+                                                firstMovableIndex =
+                                                    latestCurrentIndex + 1,
+                                                lastMovableIndex =
+                                                    latestCurrentIndex +
+                                                        latestUpcomingSize,
+                                            )
+                                            step.moves.forEach { (from, to) ->
+                                                latestOnMoveQueueItem(from, to)
+                                            }
+                                            if (step.moves.isNotEmpty()) {
+                                                haptics.performHapticFeedback(
+                                                    HapticFeedbackType.TextHandleMove,
+                                                )
+                                            }
+                                            draggingQueueIndex = step.newIndex
+                                            dragOffsetY = step.remainingOffsetPx
+                                        },
+                                    )
+                                },
                         ) {
-                            androidx.compose.material3.TextButton(
-                                onClick = { onMoveQueueItem(queueIndex, queueIndex - 1) },
-                                enabled = index > 0,
-                            ) { Text("↑") }
-                            androidx.compose.material3.TextButton(
-                                onClick = { onMoveQueueItem(queueIndex, queueIndex + 1) },
-                                enabled = index < upcoming.lastIndex,
-                            ) { Text("↓") }
-                            androidx.compose.material3.TextButton(
-                                onClick = { onRemoveQueueItem(queueIndex) },
-                            ) { Text(stringResource(R.string.queue_remove)) }
+                            Icon(
+                                imageVector = Icons.Filled.DragHandle,
+                                contentDescription = null,
+                                tint = if (isDragging) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
                     }
                 }
