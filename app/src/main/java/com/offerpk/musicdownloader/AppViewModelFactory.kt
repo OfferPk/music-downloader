@@ -29,11 +29,17 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
             modelClass.isAssignableFrom(TikTokViewModel::class.java) ->
                 TikTokViewModel(app.tiktokAudioEngine) as T
             modelClass.isAssignableFrom(PodcastViewModel::class.java) ->
-                PodcastViewModel(app.searchEngine, app.downloadEngine) as T
+                PodcastViewModel(
+                    app.applicationContext, app.searchEngine,
+                    app.downloadEngine,
+                ) as T
             modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
                 PlayerViewModel(app) as T
             modelClass.isAssignableFrom(SearchViewModel::class.java) ->
-                SearchViewModel(app.searchEngine, app.downloadEngine) as T
+                SearchViewModel(
+                    app.applicationContext, app.searchEngine,
+                    app.downloadEngine,
+                ) as T
             modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
                 DiscoverViewModel(app.searchEngine, app.repository, app.settings) as T
             modelClass.isAssignableFrom(UpdateViewModel::class.java) ->

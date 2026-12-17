@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.update
 
+import com.offerpk.musicdownloader.R
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,16 +45,35 @@ class UpdateLogicTest {
 
     @Test
     fun downloadErrorMessage_knownReasons() {
-        assertTrue(UpdateLogic.downloadErrorMessage(1005).contains("free space"))
-        assertTrue(UpdateLogic.downloadErrorMessage(1007).contains("resumed"))
-        assertTrue(UpdateLogic.downloadErrorMessage(404).contains("404"))
-        assertTrue(UpdateLogic.downloadErrorMessage(1000).contains("internet"))
+        // Localized resources (EN/UR in strings.xml), resolved by
+        // the ViewModel; the server code rides as the format arg.
+        assertEquals(
+            R.string.err_update_no_space,
+            UpdateLogic.downloadErrorMessage(1005).resId,
+        )
+        assertEquals(
+            R.string.err_update_could_not_resume,
+            UpdateLogic.downloadErrorMessage(1007).resId,
+        )
+        val refused = UpdateLogic.downloadErrorMessage(404)
+        assertEquals(R.string.err_update_server_refused, refused.resId)
+        assertEquals(listOf(404), refused.args)
+        assertEquals(
+            R.string.err_update_download_failed,
+            UpdateLogic.downloadErrorMessage(1000).resId,
+        )
     }
 
     @Test
     fun pausedMessage_reasons() {
-        assertTrue(UpdateLogic.pausedMessage(2)!!.contains("internet"))
-        assertTrue(UpdateLogic.pausedMessage(3)!!.contains("Wi-Fi"))
+        assertEquals(
+            R.string.err_update_paused_internet,
+            UpdateLogic.pausedMessage(2)!!.resId,
+        )
+        assertEquals(
+            R.string.err_update_paused_wifi,
+            UpdateLogic.pausedMessage(3)!!.resId,
+        )
         assertNull(UpdateLogic.pausedMessage(0))
     }
 
@@ -77,7 +98,10 @@ class UpdateLogicTest {
     fun apkVerdict_wrongPackageIsBad() {
         val v = verdict(pkg = "com.other.app")
         assertTrue(v is UpdateLogic.ApkVerdict.Bad)
-        assertTrue((v as UpdateLogic.ApkVerdict.Bad).message.contains("isn't an update"))
+        assertEquals(
+            R.string.err_update_wrong_app,
+            (v as UpdateLogic.ApkVerdict.Bad).message.resId,
+        )
     }
 
     @Test
@@ -90,7 +114,10 @@ class UpdateLogicTest {
     fun apkVerdict_signerMismatchOrUnknownIsBad() {
         val v = verdict(signer = false)
         assertTrue(v is UpdateLogic.ApkVerdict.Bad)
-        assertTrue((v as UpdateLogic.ApkVerdict.Bad).message.contains("signed differently"))
+        assertEquals(
+            R.string.err_update_signed_differently,
+            (v as UpdateLogic.ApkVerdict.Bad).message.resId,
+        )
         assertTrue(verdict(signer = null) is UpdateLogic.ApkVerdict.Bad)
     }
 

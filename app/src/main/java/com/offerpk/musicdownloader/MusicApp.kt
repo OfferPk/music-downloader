@@ -52,7 +52,7 @@ class MusicApp : Application() {
         downloadEngine.init()
         facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
         tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
-        searchEngine = SearchEngine()
+        searchEngine = SearchEngine(this)
         // Sweep only week-old partials (plus week-old quarantined
         // corrupt files and day-old orphan auto-sort/trim temps)
         // from every download folder, category subfolders and the
