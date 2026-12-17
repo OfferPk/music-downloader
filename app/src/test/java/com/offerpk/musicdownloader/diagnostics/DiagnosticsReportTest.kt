@@ -94,7 +94,7 @@ class DiagnosticsReportTest {
     @Test
     fun sanitizeTruncatesAndCollapsesWhitespace() {
         val cleaned = DiagnosticsReport.sanitize(
-            "line one\n\n   line   two " + "x".repeat(400),
+            "line one\n\n   line   two " + "word ".repeat(100),
             maxChars = 40,
         )
         assertFalse(cleaned.contains("\n"))
