@@ -63,8 +63,14 @@ fun LibraryScreen(
     favourites: List<Song>,
     libraries: List<LibraryWithCount>,
     currentSongId: Long?,
-    onPlayAll: () -> Unit,
-    onSongTap: (Song) -> Unit,
+    /** Play All receives exactly the shown list (section/favourites/search). */
+    onPlayAll: (List<Song>) -> Unit,
+    /**
+     * Song tap: the song, the shown list, and whether that list is
+     * intentional (the section favourites list) rather than a
+     * section list whose tap queues the whole section.
+     */
+    onSongTap: (Song, List<Song>, Boolean) -> Unit,
     onToggleFavourite: (Song) -> Unit,
     onDelete: (Song) -> Unit,
     onCreateLibrary: (String) -> Unit,
@@ -226,12 +232,22 @@ fun LibraryScreen(
             FilterChip(
                 selected = filter == LibraryFilter.ALL,
                 onClick = { filter = LibraryFilter.ALL },
-                label = { Text("${stringResource(R.string.library_all)} (${songs.size})") },
+                label = {
+                    Text(
+                        "${stringResource(R.string.library_all)} (" +
+                            "${songs.count { it.category == section.name }})",
+                    )
+                },
             )
             FilterChip(
                 selected = filter == LibraryFilter.FAVOURITES,
                 onClick = { filter = LibraryFilter.FAVOURITES },
-                label = { Text("${stringResource(R.string.library_favourites)} (${favourites.size})") },
+                label = {
+                    Text(
+                        "${stringResource(R.string.library_favourites)} (" +
+                            "${favourites.count { it.category == section.name }})",
+                    )
+                },
             )
             FilterChip(
                 selected = filter == LibraryFilter.LIBRARIES,
@@ -295,8 +311,11 @@ fun LibraryScreen(
                     )
                 }
                 Button(
-                    onClick = onPlayAll,
-                    enabled = songs.isNotEmpty(),
+                    // Exactly what is shown: this section, this
+                    // filter (All/Favourites), this search. Never
+                    // the whole mixed library.
+                    onClick = { onPlayAll(shown) },
+                    enabled = shown.isNotEmpty(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
@@ -334,7 +353,13 @@ fun LibraryScreen(
                             SongRow(
                                 song = song,
                                 isCurrent = song.id == currentSongId,
-                                onTap = { onSongTap(song) },
+                                onTap = {
+                                    onSongTap(
+                                        song,
+                                        shown,
+                                        filter == LibraryFilter.FAVOURITES,
+                                    )
+                                },
                                 onToggleFavourite = { onToggleFavourite(song) },
                                 onDelete = { songToDelete = song },
                                 onAddToLibrary = { songToAdd = it },

@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.playback
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.offerpk.musicdownloader.data.Song
@@ -10,7 +11,14 @@ import java.io.File
  * A downloaded song as a Media3 item. The uri is a LOCAL file — playback
  * is fully offline, nothing is ever streamed.
  */
-fun Song.toMediaItem(): MediaItem {
+/**
+ * [queueSource] tags browse-tree items with the node they came
+ * from (a section node, a section-favourites node, or
+ * "library:<id>" for a custom library) so PlaybackService can tell
+ * an intentional playlist queue from a section queue when a car
+ * controller sends items back. Null for in-app queues.
+ */
+fun Song.toMediaItem(queueSource: String? = null): MediaItem {
     val artwork = thumbnailPath?.let { path ->
         File(path).takeIf { it.exists() }?.let { Uri.fromFile(it) }
     }
@@ -25,10 +33,20 @@ fun Song.toMediaItem(): MediaItem {
                 .setDurationMs(durationSec * 1000)
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
+                .apply {
+                    if (queueSource != null) {
+                        setExtras(Bundle().apply {
+                            putString(EXTRA_QUEUE_SOURCE, queueSource)
+                        })
+                    }
+                }
                 .build(),
         )
         .build()
 }
+
+/** MediaMetadata extras key carrying the browse node id. */
+const val EXTRA_QUEUE_SOURCE = "queue_source"
 
 /**
  * A preview as a Media3 item. The uri is a REMOTE stream URL — this is
