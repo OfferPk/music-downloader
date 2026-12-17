@@ -45,9 +45,6 @@
                 <action android:name="com.offerpk.musicdownloader.action.APP_SHORTCUT" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Share-to-download trampoline: TikTok / YouTube / Instagram /
