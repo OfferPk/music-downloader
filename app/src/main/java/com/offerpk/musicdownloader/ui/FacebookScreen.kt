@@ -256,7 +256,7 @@ fun FacebookScreen(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 },
-                text = "Queued for Wi-Fi",
+                text = stringResource(R.string.queued_wifi_title),
                 actionLabel = stringResource(R.string.library_cancel),
                 onAction = { viewModel.clearState() },
             )
@@ -289,9 +289,7 @@ fun FacebookScreen(
             )
             if (videos.isNotEmpty()) {
                 Text(
-                    text = "${videos.size} " +
-                        "${if (videos.size == 1) "video" else "videos"} • " +
-                        "${formatFileSize(videos.sumOf { it.sizeBytes })} total",
+                    text = stringResource(R.string.fb_count_total, videos.size, formatFileSize(videos.sumOf { it.sizeBytes })),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -320,7 +318,7 @@ fun FacebookScreen(
             onDismissRequest = { videoToDelete = null },
             // No string resource for a video yet (the Library one says
             // "song"); the body, Delete and Cancel reuse the Library's.
-            title = { Text("Delete this video?") },
+            title = { Text(stringResource(R.string.fb_delete_video_title)) },
             text = {
                 Text(
                     "${stringResource(R.string.library_delete_body)}\n" +

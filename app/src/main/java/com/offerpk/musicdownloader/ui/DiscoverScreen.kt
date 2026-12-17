@@ -28,6 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
@@ -120,9 +122,13 @@ fun DiscoverScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val hindiUrduLabel = stringResource(R.string.discover_hindi_urdu_only)
             Switch(
                 checked = hindiUrduOnly,
                 onCheckedChange = { viewModel.setHindiUrduOnly(it) },
+                modifier = Modifier.semantics {
+                    contentDescription = hindiUrduLabel
+                },
             )
         }
 

@@ -256,7 +256,7 @@ fun TikTokScreen(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 },
-                text = "Queued for Wi-Fi",
+                text = stringResource(R.string.queued_wifi_title),
                 actionLabel = stringResource(R.string.library_cancel),
                 onAction = { viewModel.clearState() },
             )
@@ -289,9 +289,7 @@ fun TikTokScreen(
             )
             if (songs.isNotEmpty()) {
                 Text(
-                    text = "${songs.size} " +
-                        "${if (songs.size == 1) "song" else "songs"} • " +
-                        "${formatFileSize(songs.sumOf { it.sizeBytes })} total",
+                    text = stringResource(R.string.tt_count_total, songs.size, formatFileSize(songs.sumOf { it.sizeBytes })),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
