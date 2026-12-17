@@ -34,8 +34,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.diagnostics.DiagnosticsReport
+import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
 import com.offerpk.musicdownloader.download.DownloadQueue
-import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
@@ -44,12 +44,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * Diagnostics (v2.45): app version, storage, download-queue state
- * and the last download errors on one screen, with a copyable
- * report for support. The report is built by [DiagnosticsReport],
- * which includes only counts, sizes, versions and sanitized error
- * text — never titles, links, file paths, account details or
- * tokens. Nothing here changes or deletes anything.
+ * Diagnostics (v2.45, error history v2.46): app version, storage,
+ * download-queue state and the persistent download-error history
+ * on one screen, with a copyable report for support. The report is
+ * built by [DiagnosticsReport], which includes only counts, sizes,
+ * versions and sanitized error text — never titles, links, file
+ * paths, account details or tokens. The history itself was scrubbed
+ * before storage, is capped, expires, and can be cleared here;
+ * nothing else on this screen changes or deletes anything.
  */
 @Composable
 fun DiagnosticsScreen(
@@ -61,6 +63,7 @@ fun DiagnosticsScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val snapshots by DownloadQueue.snapshots.collectAsState()
+    val errorHistory by ErrorHistoryStore.entries.collectAsState()
     val ready by engineReady.collectAsState()
     val ytdlp by ytdlpVersion.collectAsState()
 
@@ -75,6 +78,7 @@ fun DiagnosticsScreen(
 
     var refresh by rememberSaveable { mutableStateOf(0) }
     var copied by rememberSaveable { mutableStateOf(false) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
     var summary by remember {
         mutableStateOf<StorageSafety.Summary?>(null)
     }
@@ -83,6 +87,10 @@ fun DiagnosticsScreen(
 
     LaunchedEffect(refresh) {
         copied = false
+        confirmClear = false
+        withContext(Dispatchers.IO) {
+            runCatching { ErrorHistoryStore.load(context) }
+        }
         val scanned = withContext(Dispatchers.IO) {
             val musicRoot = context.getExternalFilesDir(
                 Environment.DIRECTORY_MUSIC,
@@ -130,18 +138,19 @@ fun DiagnosticsScreen(
     val activeOwners = snapshots
         .filter { it.status == DownloadQueue.JobStatus.ACTIVE }
         .map { it.owner }
+    // Persistent history (v2.46): scrubbed before storage, capped
+    // and expiring, so it survives process death and Clear really
+    // empties the list. The copyable report carries the newest few.
     val errors = DiagnosticsReport.cleanErrors(
-        snapshots
-            .filter { it.status == DownloadQueue.JobStatus.FAILED }
-            .mapNotNull { job ->
-                (job.state as? DownloadState.Error)?.let { error ->
-                    DiagnosticsReport.ErrorEntry(
-                        owner = job.owner,
-                        message = error.message,
-                        details = error.details,
-                    )
-                }
-            },
+        errorHistory.map { entry ->
+            DiagnosticsReport.ErrorEntry(
+                owner = entry.owner,
+                message = entry.message,
+                details = entry.details,
+                timestampMs = entry.timestampMs,
+                count = entry.count,
+            )
+        },
     )
 
     val currentSummary = summary
@@ -318,15 +327,22 @@ fun DiagnosticsScreen(
         DiagnosticsCard(
             title = stringResource(R.string.diagnostics_last_errors),
         ) {
-            if (errors.isEmpty()) {
+            Text(
+                text = stringResource(
+                    R.string.diagnostics_history_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (errorHistory.isEmpty()) {
                 Text(stringResource(R.string.diagnostics_no_errors))
             } else {
-                errors.forEach { error ->
+                errorHistory.forEach { entry ->
                     Text(
-                        text = "[${error.owner}] ${error.message}",
+                        text = "[${entry.owner}] ${entry.message}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    error.details?.let { details ->
+                    entry.details?.let { details ->
                         Text(
                             text = details,
                             style = MaterialTheme.typography.bodySmall,
@@ -334,6 +350,49 @@ fun DiagnosticsScreen(
                                 .onSurfaceVariant,
                         )
                     }
+                    val time = DiagnosticsReport.formatErrorTime(
+                        entry.timestampMs,
+                    )
+                    Text(
+                        text = if (entry.count > 1) {
+                            stringResource(
+                                R.string.diagnostics_error_meta_count,
+                                time,
+                                entry.count,
+                            )
+                        } else {
+                            stringResource(
+                                R.string.diagnostics_error_meta,
+                                time,
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                // Two taps to clear, so a stray touch cannot wipe
+                // the history a support report still needs.
+                OutlinedButton(
+                    onClick = {
+                        if (confirmClear) {
+                            ErrorHistoryStore.clear(context)
+                            confirmClear = false
+                            copied = false
+                        } else {
+                            confirmClear = true
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            if (confirmClear) {
+                                R.string.diagnostics_clear_confirm
+                            } else {
+                                R.string.diagnostics_clear_history
+                            },
+                        ),
+                    )
                 }
             }
         }

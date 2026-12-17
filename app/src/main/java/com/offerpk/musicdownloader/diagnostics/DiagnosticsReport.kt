@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.diagnostics
 
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -32,6 +34,10 @@ object DiagnosticsReport {
         val owner: String,
         val message: String,
         val details: String? = null,
+        /** When it last happened (history entries); 0 = unknown. */
+        val timestampMs: Long = 0L,
+        /** How many times this same error repeated. */
+        val count: Int = 1,
     )
 
     data class Input(
@@ -140,18 +146,48 @@ object DiagnosticsReport {
         }
     }
 
-    /** Sanitized, de-duplicated, newest-first errors, capped. */
-    fun cleanErrors(errors: List<ErrorEntry>): List<ErrorEntry> =
+    /**
+     * Sanitized, de-duplicated, newest-first errors, capped.
+     * Repeats of the same error merge into one entry whose count
+     * sums them and whose time is the latest occurrence.
+     */
+    fun cleanErrors(errors: List<ErrorEntry>): List<ErrorEntry> {
+        val merged = LinkedHashMap<String, ErrorEntry>()
         errors.map {
             ErrorEntry(
                 owner = safeOwner(it.owner),
                 message = sanitize(it.message),
                 details = it.details?.let { d -> sanitize(d) }
                     ?.ifBlank { null },
+                timestampMs = it.timestampMs.coerceAtLeast(0L),
+                count = it.count.coerceIn(1, 999),
             )
         }.filter { it.message.isNotBlank() || it.details != null }
-            .distinctBy { "${it.owner}|${it.message}|${it.details}" }
-            .take(MAX_ERRORS)
+            .forEach { entry ->
+                val key = "${entry.owner}|${entry.message}|${entry.details}"
+                val existing = merged[key]
+                merged[key] = if (existing == null) {
+                    entry
+                } else {
+                    existing.copy(
+                        timestampMs = maxOf(
+                            existing.timestampMs,
+                            entry.timestampMs,
+                        ),
+                        count = (existing.count + entry.count)
+                            .coerceAtMost(999),
+                    )
+                }
+            }
+        return merged.values.take(MAX_ERRORS)
+    }
+
+    /** "2026-12-17 20:56" in the phone's timezone; "" when unknown. */
+    fun formatErrorTime(timestampMs: Long): String {
+        if (timestampMs <= 0L) return ""
+        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+            .format(Date(timestampMs))
+    }
 
     fun build(input: Input): String {
         val lines = mutableListOf<String>()
@@ -198,8 +234,14 @@ object DiagnosticsReport {
         } else {
             errors.forEachIndexed { index, error ->
                 val detail = error.details?.let { " — $it" }.orEmpty()
+                val time = formatErrorTime(error.timestampMs)
+                val meta = listOfNotNull(
+                    time.ifBlank { null },
+                    if (error.count > 1) "x${error.count}" else null,
+                ).joinToString(", ")
+                val metaText = if (meta.isBlank()) "" else " ($meta)"
                 lines += "${index + 1}. [${error.owner}] " +
-                    "${error.message}$detail"
+                    "${error.message}$detail$metaText"
             }
         }
         lines += ""
