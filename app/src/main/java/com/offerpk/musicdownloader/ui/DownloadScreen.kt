@@ -65,6 +65,7 @@ fun DownloadScreen(
     onPlaySongId: (Long) -> Unit = {},
     onCleanupBroken: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
     onBatchDownload: (List<String>) -> Unit = {},
     backupManager: com.offerpk.musicdownloader.data.BackupManager? = null,
     modifier: Modifier = Modifier,
@@ -487,6 +488,22 @@ fun DownloadScreen(
         NetworkBackupSection(settings = settings, backupManager = backupManager)
 
         StorageManagerSection(onCleanupBroken = onCleanupBroken)
+
+        // Diagnostics: version, storage, queue state and last
+        // errors, with a copyable report that carries no personal
+        // data or tokens.
+        Text(
+            text = stringResource(R.string.diagnostics_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            text = stringResource(R.string.diagnostics_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(onClick = onOpenDiagnostics) {
+            Text(stringResource(R.string.diagnostics_open))
+        }
 
         // App updates — the in-app refresh: check for a new version
         // yourself, or let the app check quietly on launch.

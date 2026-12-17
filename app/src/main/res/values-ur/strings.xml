@@ -363,4 +363,24 @@
     <string name="autosort_stopped">Auto-sort beech mein ruk gaya. Kuch tracks shayad move ho chuke hon; preview dobara khol kar dekhein kya baqi hai.</string>
     <string name="a11y_select_item">%1$s chunein</string>
     <string name="a11y_max_concurrent">Ek saath zyada se zyada downloads: %1$d</string>
+    <string name="diagnostics_title">تشخیص (Diagnostics)</string>
+    <string name="diagnostics_open">تشخیص کھولیں</string>
+    <string name="diagnostics_note">ایپ کا ورژن، اسٹوریج، ڈاؤن لوڈ قطار اور آخری خرابیاں۔ کاپی ہونے والی رپورٹ میں کوئی لنک، عنوان، فائل کا راستہ، اکاؤنٹ کی تفصیل یا ٹوکن شامل نہیں۔</string>
+    <string name="diagnostics_app">ایپ</string>
+    <string name="diagnostics_version">ورژن %1$s (%2$d)</string>
+    <string name="diagnostics_android">اینڈرائیڈ %1$s (SDK %2$d)</string>
+    <string name="diagnostics_engine_ready">ڈاؤن لوڈ انجن: تیار ہے</string>
+    <string name="diagnostics_engine_not_ready">ڈاؤن لوڈ انجن: ابھی تیار نہیں</string>
+    <string name="diagnostics_ytdlp">yt-dlp %1$s</string>
+    <string name="diagnostics_library_songs">لائبریری کے گانے: %1$d</string>
+    <string name="diagnostics_device_free">ڈیوائس اسٹوریج خالی: %2$s میں سے %1$s</string>
+    <string name="diagnostics_queue">ڈاؤن لوڈ قطار</string>
+    <string name="diagnostics_queue_counts">جاری %1$d · قطار میں %2$d · مکمل %3$d · ناکام %4$d · منسوخ %5$d</string>
+    <string name="diagnostics_active_engines">جاری انجن: %1$s</string>
+    <string name="diagnostics_none">کوئی نہیں</string>
+    <string name="diagnostics_last_errors">آخری خرابیاں</string>
+    <string name="diagnostics_no_errors">کوئی ڈاؤن لوڈ خرابی درج نہیں۔</string>
+    <string name="diagnostics_copy">رپورٹ کاپی کریں</string>
+    <string name="diagnostics_copied">رپورٹ کاپی ہو گئی ✓</string>
+    <string name="diagnostics_refresh">تازہ کریں</string>
 </resources>

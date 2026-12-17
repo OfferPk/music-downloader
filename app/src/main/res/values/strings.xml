@@ -363,4 +363,24 @@
     <string name="autosort_stopped">Auto-sort stopped early. Some tracks may already have moved; open the preview again to see what is left.</string>
     <string name="a11y_select_item">Select %1$s</string>
     <string name="a11y_max_concurrent">Max concurrent downloads: %1$d</string>
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_open">Open Diagnostics</string>
+    <string name="diagnostics_note">App version, storage, download queue and last errors. The copyable report has no links, titles, file paths, account details or tokens.</string>
+    <string name="diagnostics_app">App</string>
+    <string name="diagnostics_version">Version %1$s (%2$d)</string>
+    <string name="diagnostics_android">Android %1$s (SDK %2$d)</string>
+    <string name="diagnostics_engine_ready">Download engine: ready</string>
+    <string name="diagnostics_engine_not_ready">Download engine: not ready yet</string>
+    <string name="diagnostics_ytdlp">yt-dlp %1$s</string>
+    <string name="diagnostics_library_songs">Library songs: %1$d</string>
+    <string name="diagnostics_device_free">Device storage free: %1$s of %2$s</string>
+    <string name="diagnostics_queue">Download queue</string>
+    <string name="diagnostics_queue_counts">Active %1$d · Queued %2$d · Done %3$d · Failed %4$d · Cancelled %5$d</string>
+    <string name="diagnostics_active_engines">Active engines: %1$s</string>
+    <string name="diagnostics_none">none</string>
+    <string name="diagnostics_last_errors">Last errors</string>
+    <string name="diagnostics_no_errors">No download errors recorded.</string>
+    <string name="diagnostics_copy">Copy Report</string>
+    <string name="diagnostics_copied">Report copied ✓</string>
+    <string name="diagnostics_refresh">Refresh</string>
 </resources>
