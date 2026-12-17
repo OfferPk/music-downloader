@@ -74,6 +74,10 @@ interface SongDao {
     )
     suspend fun recordPlay(id: Long, now: Long)
 
+    /** Custom cover pointer only; audio/original thumbnail untouched. */
+    @Query("UPDATE songs SET customArtworkPath = :path WHERE id = :id")
+    suspend fun setCustomArtworkPath(id: Long, path: String?)
+
     /** Restores listening stats from a backup (already merged: max wins). */
     @Query(
         "UPDATE songs SET playCount = :playCount, " +

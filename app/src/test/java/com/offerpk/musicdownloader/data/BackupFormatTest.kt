@@ -230,6 +230,9 @@ class BackupFormatTest {
                         plainLyrics = null,
                         isCustom = true,
                         offsetMs = 1_500L,
+                        // A non-zero offset is a saved per-song
+                        // profile; it must round-trip as one.
+                        hasOffsetProfile = true,
                     ),
                 ),
             ),
@@ -239,6 +242,7 @@ class BackupFormatTest {
         assertEquals(data.songs, parsed.songs)
         assertTrue(parsed.songs[0].lyrics!!.isCustom)
         assertEquals(1_500L, parsed.songs[0].lyrics!!.offsetMs)
+        assertTrue(parsed.songs[0].lyrics!!.hasOffsetProfile)
     }
 
     @Test fun oldBackupLyricsDefaultToFetchedNoOffset() {

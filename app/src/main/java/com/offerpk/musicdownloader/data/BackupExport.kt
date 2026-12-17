@@ -19,10 +19,14 @@ import org.json.JSONObject
  * jobs, last-played position, permission-asked flags and update-check
  * timestamps are meaningless or harmful on another phone.
  *
- * What is NOT exported: audio files, thumbnails and absolute file paths —
- * paths are meaningless on another phone, and the files themselves are
- * re-downloadable by videoId. A backup is therefore small enough to share
- * as a plain .json file.
+ * What is NOT exported: audio files, thumbnails, custom-cover image
+ * bytes and absolute file paths — paths are meaningless on another
+ * phone, and the files themselves are re-downloadable by videoId.
+ * Custom artwork contributes only its managed file name as metadata
+ * (v2.63): on the same phone, if that copy still exists, import can
+ * relink a fresh copy; on another phone the original thumbnail is
+ * used until the user picks a cover again. A backup therefore stays
+ * small enough to share as a plain .json file.
  *
  * Backward compatibility: format v1 documents (songs + libraries only)
  * still parse; every field v1 did not have stays null/absent, and an
@@ -59,6 +63,10 @@ data class BackupLyrics(
     val isCustom: Boolean = false,
     /** Per-track synced-lyrics timing adjustment, milliseconds. */
     val offsetMs: Long = 0L,
+    /** True when the user saved this track's own offset profile
+     * (an explicit 0 included), so the all-songs default must not
+     * override it after a restore. */
+    val hasOffsetProfile: Boolean = false,
 )
 
 /** One song as stored in a backup — identity and labels only, no paths. */
@@ -76,6 +84,8 @@ data class BackupSong(
     /** Listening stats (v2.58); 0 / null when the backup predates them. */
     val playCount: Int = 0,
     val lastPlayedAt: Long? = null,
+    /** Managed custom-cover file name only, never bytes or a path. */
+    val customArtworkFileName: String? = null,
 )
 
 /**
@@ -101,6 +111,8 @@ fun mergePlayStats(
 data class BackupLibrary(
     val name: String,
     val songVideoIds: List<String>,
+    /** Managed custom-cover file name only, never bytes or a path. */
+    val customArtworkFileName: String? = null,
 )
 
 /**
@@ -125,6 +137,8 @@ data class BackupSettings(
     val musicSpeed: Float? = null,
     val naatSpeed: Float? = null,
     val qawwaliSpeed: Float? = null,
+    /** All-songs default lyrics timing offset, milliseconds. */
+    val lyricsGlobalOffsetMs: Long? = null,
 )
 
 /** A whole parsed backup document. */
@@ -192,6 +206,7 @@ data class LyricsMerge(
     val keptExistingConflict: Boolean,
     val isCustom: Boolean = false,
     val offsetMs: Long = 0L,
+    val hasOffsetProfile: Boolean = false,
 )
 
 /**
@@ -208,12 +223,14 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
         return LyricsMerge(
             existing?.syncedLrc, existing?.plainLyrics, false, false,
             existing?.isCustom ?: false, existing?.offsetMs ?: 0L,
+            existing?.hasOffsetProfile ?: false,
         )
     }
     if (existing == null) {
         return LyricsMerge(
             backup.syncedLrc, backup.plainLyrics, true, false,
             backup.isCustom, LyricsOffset.clamp(backup.offsetMs),
+            backup.hasOffsetProfile,
         )
     }
     if (existing.isCustom && !backup.isCustom) {
@@ -231,6 +248,7 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
             keptExistingConflict = differs,
             isCustom = true,
             offsetMs = existing.offsetMs,
+            hasOffsetProfile = existing.hasOffsetProfile,
         )
     }
     if (backup.isCustom && !existing.isCustom) {
@@ -240,10 +258,12 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
             synced, plain,
             changed = synced != existing.syncedLrc ||
                 plain != existing.plainLyrics || !existing.isCustom ||
-                LyricsOffset.clamp(backup.offsetMs) != existing.offsetMs,
+                LyricsOffset.clamp(backup.offsetMs) != existing.offsetMs ||
+                backup.hasOffsetProfile != existing.hasOffsetProfile,
             keptExistingConflict = false,
             isCustom = true,
             offsetMs = LyricsOffset.clamp(backup.offsetMs),
+            hasOffsetProfile = backup.hasOffsetProfile,
         )
     }
     var changed = false
@@ -274,15 +294,29 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
         }
         else -> null
     }
-    val offsetMs = if (existing.offsetMs != 0L) {
-        existing.offsetMs
+    // A saved per-song profile on the phone wins as-is (explicit 0
+    // included); only a track still following the default adopts
+    // the backup's profile.
+    val offsetMs: Long
+    val hasOffsetProfile: Boolean
+    if (existing.hasOffsetProfile) {
+        offsetMs = existing.offsetMs
+        hasOffsetProfile = true
     } else {
-        LyricsOffset.clamp(backup.offsetMs)
+        offsetMs = LyricsOffset.clamp(backup.offsetMs)
+        hasOffsetProfile = backup.hasOffsetProfile
     }
-    if (offsetMs != existing.offsetMs) changed = true
+    if (offsetMs != existing.offsetMs ||
+        hasOffsetProfile != existing.hasOffsetProfile
+    ) {
+        changed = true
+    }
     val isCustom = existing.isCustom || backup.isCustom
     if (isCustom != existing.isCustom) changed = true
-    return LyricsMerge(synced, plain, changed, conflict, isCustom, offsetMs)
+    return LyricsMerge(
+        synced, plain, changed, conflict, isCustom, offsetMs,
+        hasOffsetProfile,
+    )
 }
 
 object BackupFormat {
@@ -309,8 +343,10 @@ object BackupFormat {
     private const val KEY_PLAIN_LYRICS = "plainLyrics"
     private const val KEY_LYRICS_CUSTOM = "isCustom"
     private const val KEY_LYRICS_OFFSET_MS = "offsetMs"
+    private const val KEY_LYRICS_OFFSET_PROFILE = "hasOffsetProfile"
     private const val KEY_NAME = "name"
     private const val KEY_SONG_VIDEO_IDS = "songVideoIds"
+    private const val KEY_CUSTOM_ARTWORK_FILE = "customArtworkFileName"
 
     /** Serializes [data] to pretty-printed JSON, safe to save/share. */
     fun toJson(data: BackupData): String {
@@ -331,6 +367,9 @@ object BackupFormat {
                 ?.let { obj.put(KEY_LAST_PLAYED_AT, it) }
             song.qualityLabel?.takeIf { it.isNotBlank() }
                 ?.let { obj.put(KEY_QUALITY_LABEL, it) }
+            CustomArtwork.sanitizedBackupFileName(
+                song.customArtworkFileName, CustomArtwork.Owner.SONG,
+            )?.let { obj.put(KEY_CUSTOM_ARTWORK_FILE, it) }
             song.lyrics?.let { lyrics ->
                 val lyricsObj = JSONObject()
                 lyrics.syncedLrc?.takeIf { it.isNotBlank() }
@@ -345,17 +384,22 @@ object BackupFormat {
                         KEY_LYRICS_OFFSET_MS, LyricsOffset.clamp(lyrics.offsetMs),
                     )
                 }
+                if (lyrics.hasOffsetProfile) {
+                    lyricsObj.put(KEY_LYRICS_OFFSET_PROFILE, true)
+                }
                 if (lyricsObj.length() > 0) obj.put(KEY_LYRICS, lyricsObj)
             }
             songs.put(obj)
         }
         val libraries = JSONArray()
         data.libraries.forEach { library ->
-            libraries.put(
-                JSONObject()
-                    .put(KEY_NAME, library.name)
-                    .put(KEY_SONG_VIDEO_IDS, JSONArray(library.songVideoIds)),
-            )
+            val obj = JSONObject()
+                .put(KEY_NAME, library.name)
+                .put(KEY_SONG_VIDEO_IDS, JSONArray(library.songVideoIds))
+            CustomArtwork.sanitizedBackupFileName(
+                library.customArtworkFileName, CustomArtwork.Owner.PLAYLIST,
+            )?.let { obj.put(KEY_CUSTOM_ARTWORK_FILE, it) }
+            libraries.put(obj)
         }
         val root = JSONObject()
             .put(KEY_VERSION, data.version)
@@ -383,6 +427,9 @@ object BackupFormat {
         settings.musicSpeed?.let { obj.put("musicSpeed", it.toDouble()) }
         settings.naatSpeed?.let { obj.put("naatSpeed", it.toDouble()) }
         settings.qawwaliSpeed?.let { obj.put("qawwaliSpeed", it.toDouble()) }
+        settings.lyricsGlobalOffsetMs?.let {
+            obj.put("lyricsGlobalOffsetMs", LyricsOffset.clamp(it))
+        }
         return obj
     }
 
@@ -440,6 +487,10 @@ object BackupFormat {
                 playCount = obj.optInt(KEY_PLAY_COUNT, 0).coerceAtLeast(0),
                 lastPlayedAt = obj.optLong(KEY_LAST_PLAYED_AT, 0L)
                     .takeIf { it > 0L },
+                customArtworkFileName = CustomArtwork.sanitizedBackupFileName(
+                    obj.optString(KEY_CUSTOM_ARTWORK_FILE),
+                    CustomArtwork.Owner.SONG,
+                ),
             )
         }
 
@@ -457,7 +508,14 @@ object BackupFormat {
                 val videoId = idsArray.optString(j).trim()
                 if (videoId.isNotEmpty() && seenIds.add(videoId)) ids += videoId
             }
-            libraries += BackupLibrary(name = name, songVideoIds = ids)
+            libraries += BackupLibrary(
+                name = name,
+                songVideoIds = ids,
+                customArtworkFileName = CustomArtwork.sanitizedBackupFileName(
+                    obj.optString(KEY_CUSTOM_ARTWORK_FILE),
+                    CustomArtwork.Owner.PLAYLIST,
+                ),
+            )
         }
 
         return BackupData(
@@ -481,11 +539,16 @@ object BackupFormat {
             BackupLyrics(
                 syncedLrc = synced,
                 plainLyrics = plain,
-                // Absent in older backups = fetched lyrics, no offset.
+                // Absent in older backups = fetched lyrics; a
+                // non-zero offset there was user-set, so it counts
+                // as a saved profile even without the newer flag.
                 isCustom = obj.optBoolean(KEY_LYRICS_CUSTOM, false),
                 offsetMs = LyricsOffset.clamp(
                     obj.optLong(KEY_LYRICS_OFFSET_MS, 0L),
                 ),
+                hasOffsetProfile = obj.optBoolean(
+                    KEY_LYRICS_OFFSET_PROFILE, false,
+                ) || obj.optLong(KEY_LYRICS_OFFSET_MS, 0L) != 0L,
             )
         }
     }
@@ -521,6 +584,8 @@ object BackupFormat {
                 ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
             qawwaliSpeed = (obj.opt("qawwaliSpeed") as? Number)?.toFloat()
                 ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
+            lyricsGlobalOffsetMs = (obj.opt("lyricsGlobalOffsetMs")
+                as? Number)?.toLong()?.let { LyricsOffset.clamp(it) },
         )
     }
 }
@@ -537,6 +602,8 @@ class BackupManager(
     private val libraryRepository: LibraryRepository,
     private val lyricsRepository: LyricsRepository? = null,
     private val settings: SettingsStore? = null,
+    /** App-private custom_artwork folder, for same-phone relink only. */
+    private val artworkDir: java.io.File? = null,
 ) {
     /** Builds the backup JSON for everything currently in the database. */
     suspend fun exportJson(): String {
@@ -554,6 +621,7 @@ class BackupManager(
                         plainLyrics = plain,
                         isCustom = row.isCustom,
                         offsetMs = row.offsetMs,
+                        hasOffsetProfile = row.hasOffsetProfile,
                     )
                 }
             }
@@ -569,6 +637,9 @@ class BackupManager(
                 lyrics = lyrics,
                 playCount = song.playCount,
                 lastPlayedAt = song.lastPlayedAt,
+                customArtworkFileName = CustomArtwork.backupFileName(
+                    song.customArtworkPath, CustomArtwork.Owner.SONG,
+                ),
             )
         }
         val libraries = libraryRepository.getLibrariesOnce().map { library ->
@@ -577,6 +648,9 @@ class BackupManager(
                 songVideoIds = libraryRepository
                     .getLibrarySongsOnce(library.id)
                     .map { it.videoId },
+                customArtworkFileName = CustomArtwork.backupFileName(
+                    library.customArtworkPath, CustomArtwork.Owner.PLAYLIST,
+                ),
             )
         }
         return BackupFormat.toJson(
@@ -607,6 +681,7 @@ class BackupManager(
             musicSpeed = store.speedForCategory(ContentCategory.SONGS),
             naatSpeed = store.speedForCategory(ContentCategory.NAAT),
             qawwaliSpeed = store.speedForCategory(ContentCategory.QAWWALI),
+            lyricsGlobalOffsetMs = store.lyricsGlobalOffsetMs,
         )
 
     /**
@@ -672,6 +747,23 @@ class BackupManager(
                 metadataRestored++
             }
 
+            // Custom cover metadata: relink only when this phone
+            // has no custom cover and the managed copy still exists
+            // here. Never overwrite a cover chosen on this phone,
+            // and image bytes never travel in the backup.
+            if (existing.customArtworkPath.isNullOrBlank() &&
+                backupSong.customArtworkFileName != null
+            ) {
+                val relinked = CustomArtworkStore.copyManagedForBackup(
+                    artworkDir, backupSong.customArtworkFileName,
+                    CustomArtwork.Owner.SONG, existing.id,
+                )
+                if (relinked != null) {
+                    songRepository.setCustomArtworkPath(existing.id, relinked)
+                    metadataRestored++
+                }
+            }
+
             // Listening stats merge upward only (see mergePlayStats).
             val (mergedCount, mergedLast) = mergePlayStats(
                 existing.playCount,
@@ -702,6 +794,7 @@ class BackupManager(
                                 synced, plain,
                                 isCustom = it.isCustom,
                                 offsetMs = it.offsetMs,
+                                hasOffsetProfile = it.hasOffsetProfile,
                             )
                         }
                     }
@@ -716,6 +809,7 @@ class BackupManager(
                                     ?: System.currentTimeMillis(),
                                 isCustom = merged.isCustom,
                                 offsetMs = merged.offsetMs,
+                                hasOffsetProfile = merged.hasOffsetProfile,
                             ),
                         )
                         lyricsRestored++
@@ -738,6 +832,18 @@ class BackupManager(
             val libraryId = existingLibrary?.id
                 ?: libraryRepository.createLibrary(backupLibrary.name)
                     .also { librariesCreated++ }
+            if (existingLibrary?.customArtworkPath.isNullOrBlank() &&
+                backupLibrary.customArtworkFileName != null
+            ) {
+                val relinked = CustomArtworkStore.copyManagedForBackup(
+                    artworkDir, backupLibrary.customArtworkFileName,
+                    CustomArtwork.Owner.PLAYLIST, libraryId,
+                )
+                if (relinked != null) {
+                    libraryRepository.setCustomArtworkPath(libraryId, relinked)
+                    metadataRestored++
+                }
+            }
             var nextSortOrder = if (existingLibrary == null) {
                 0L
             } else {
@@ -838,6 +944,9 @@ class BackupManager(
             backup.qawwaliSpeed,
             store.speedForCategory(ContentCategory.QAWWALI),
         ) { store.setSpeedForCategory(ContentCategory.QAWWALI, it) }
+        apply(backup.lyricsGlobalOffsetMs, store.lyricsGlobalOffsetMs) {
+            store.lyricsGlobalOffsetMs = it
+        }
         return changed
     }
 }

@@ -37,6 +37,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     val isConnected: StateFlow<Boolean> = controller.isConnected
     val isPlaying: StateFlow<Boolean> = controller.isPlaying
     val positionMs: StateFlow<Long> = controller.positionMs
+
+    /** Current playback speed (1f = normal), for lyrics timing. */
+    val playbackSpeed: StateFlow<Float> = controller.playbackSpeed
     val durationMs: StateFlow<Long> = controller.durationMs
     val queue: StateFlow<List<Song>> = controller.queue
     val currentIndex: StateFlow<Int> = controller.currentIndex

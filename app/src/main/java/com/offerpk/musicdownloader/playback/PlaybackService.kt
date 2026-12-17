@@ -1087,6 +1087,7 @@ class PlaybackService : MediaLibraryService() {
         id: String,
         title: String,
         subtitle: String? = null,
+        artworkPath: String? = null,
     ): MediaItem =
         MediaItem.Builder()
             .setMediaId(id)
@@ -1094,10 +1095,36 @@ class PlaybackService : MediaLibraryService() {
                 MediaMetadata.Builder()
                     .setTitle(title)
                     .setSubtitle(subtitle)
+                    .setArtworkUri(
+                        artworkPath?.let { path ->
+                            java.io.File(path).takeIf { it.isFile }
+                                ?.let { android.net.Uri.fromFile(it) }
+                        },
+                    )
                     .setIsBrowsable(true)
                     .build(),
             )
             .build()
+
+    /**
+     * Playlist artwork for Android Auto: the custom cover when
+     * set, else the first member's effective cover. Song items
+     * themselves already carry effective artwork via
+     * [Song.toMediaItem]; there is no home-screen widget.
+     */
+    private suspend fun libraryArtworkPath(
+        library: com.offerpk.musicdownloader.data.Library,
+    ): String? {
+        val custom = library.customArtworkPath
+            ?.takeIf { java.io.File(it).isFile }
+        if (custom != null) return custom
+        return app.libraryRepository.getLibrarySongsOnce(library.id)
+            .firstNotNullOfOrNull {
+                com.offerpk.musicdownloader.data.CustomArtwork.select(
+                    it.customArtworkPath, it.thumbnailPath,
+                ) { path -> java.io.File(path).isFile }
+            }
+    }
 
     /** Localised section label (English / Urdu) for the car. */
     private fun sectionLabel(category: ContentCategory): String =
@@ -1132,7 +1159,10 @@ class PlaybackService : MediaLibraryService() {
             )
         }.toMutableList()
         app.libraryRepository.getLibrariesOnce().forEach { library ->
-            nodes += browsableNode(libraryNodeId(library.id), library.name)
+            nodes += browsableNode(
+                libraryNodeId(library.id), library.name,
+                artworkPath = libraryArtworkPath(library),
+            )
         }
         return nodes
     }
@@ -1270,7 +1300,12 @@ class PlaybackService : MediaLibraryService() {
             val id = mediaId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
                 ?: return null
             app.libraryRepository.getLibraryById(id)
-                ?.let { browsableNode(mediaId, it.name) }
+                ?.let {
+                    browsableNode(
+                        mediaId, it.name,
+                        artworkPath = libraryArtworkPath(it),
+                    )
+                }
         }
         else -> mediaId.toLongOrNull()
             ?.let { app.repository.getSongById(it)?.toMediaItem() }

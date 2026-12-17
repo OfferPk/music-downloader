@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import java.io.File
 
 /**
@@ -19,8 +20,11 @@ import java.io.File
  * controller sends items back. Null for in-app queues.
  */
 fun Song.toMediaItem(queueSource: String? = null): MediaItem {
-    val artwork = thumbnailPath?.let { path ->
-        File(path).takeIf { it.exists() }?.let { Uri.fromFile(it) }
+    // Custom cover first, original thumbnail fallback. This is
+    // the artwork Android Auto and the media notification show;
+    // the app has no home-screen widget.
+    val artwork = effectiveArtworkPath()?.let { path ->
+        File(path).takeIf { it.isFile }?.let { Uri.fromFile(it) }
     }
     return MediaItem.Builder()
         .setMediaId(id.toString())

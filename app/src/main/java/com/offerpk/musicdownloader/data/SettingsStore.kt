@@ -78,6 +78,19 @@ class SettingsStore(context: Context) {
                 .apply()
         }
 
+    /**
+     * All-songs default synced-lyrics timing offset. A track with its
+     * own saved profile ignores this; every other track follows it.
+     * Clamped on read and write (see [LyricsOffset]).
+     */
+    var lyricsGlobalOffsetMs: Long
+        get() = LyricsOffset.clamp(
+            prefs.getLong(KEY_LYRICS_GLOBAL_OFFSET_MS, 0L),
+        )
+        set(value) = prefs.edit()
+            .putLong(KEY_LYRICS_GLOBAL_OFFSET_MS, LyricsOffset.clamp(value))
+            .apply()
+
     var wifiOnlyDownloads: Boolean
         get() = prefs.getBoolean(KEY_WIFI_ONLY, false)
         set(value) = prefs.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
@@ -454,6 +467,7 @@ class SettingsStore(context: Context) {
         const val QUALITY_MP3_128 = "mp3_128"
         const val QUALITY_MP3_320 = "mp3_320"
         const val QUALITY_M4A_BEST = "m4a_best"
+        const val KEY_LYRICS_GLOBAL_OFFSET_MS = "lyrics_global_offset_ms"
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_MAX_CONCURRENT = "max_concurrent"
         const val KEY_AUTO_RETRY = "auto_retry"

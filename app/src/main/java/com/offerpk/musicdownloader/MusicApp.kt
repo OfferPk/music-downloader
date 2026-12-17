@@ -13,6 +13,7 @@ import com.offerpk.musicdownloader.download.DownloadEngine
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.PodcastDownloadManager
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.ThumbnailCache
 import coil.ImageLoader
@@ -65,6 +66,13 @@ class MusicApp : Application(), ImageLoaderFactory {
         settings = SettingsStore(this)
         downloadEngine = DownloadEngine(this, settings, repository)
         downloadEngine.init()
+        // Podcast episode queue (v2.62): app-scoped and foreground-
+        // service backed, so episodes keep downloading in the
+        // background. Init also re-queues an episode a process
+        // death interrupted; it restarts (partial resumed) once the
+        // engine is ready, Wi-Fi gate respected, without the user
+        // having to open the Podcast tab.
+        PodcastDownloadManager.init(this, downloadEngine)
         facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
         tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
         searchEngine = SearchEngine(this)
@@ -111,7 +119,7 @@ class MusicApp : Application(), ImageLoaderFactory {
             }
             runCatching {
                 val referenced = repository.getAllSongsOnce()
-                    .mapNotNull { it.thumbnailPath }
+                    .flatMap { listOfNotNull(it.thumbnailPath, it.customArtworkPath) }
                     .toSet()
                 ThumbnailCache.cleanOrphans(
                     listOf(downloadEngine.musicDir),

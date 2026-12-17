@@ -20,7 +20,10 @@ import org.json.JSONObject
  * Cached lyrics, one row per track; works fully offline after fetch.
  * [isCustom] marks lyrics the user pasted/edited themselves: a network
  * refresh must never replace them. [offsetMs] is the user's per-track
- * timing adjustment for synced lyrics (see [LyricsOffset]).
+ * timing adjustment for synced lyrics (see [LyricsOffset]);
+ * [hasOffsetProfile] says the user set it for this track on purpose,
+ * so an explicit 0 is honoured instead of falling back to the
+ * all-songs default offset.
  */
 @Entity(tableName = "track_lyrics")
 data class TrackLyrics(
@@ -30,6 +33,7 @@ data class TrackLyrics(
     val fetchedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "0") val isCustom: Boolean = false,
     @ColumnInfo(defaultValue = "0") val offsetMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val hasOffsetProfile: Boolean = false,
 )
 
 @Dao
@@ -109,6 +113,87 @@ object LyricsOffset {
 
     fun seekTarget(lineTimeMs: Long, offsetMs: Long): Long =
         (lineTimeMs - clamp(offsetMs)).coerceAtLeast(0L)
+
+    /**
+     * The offset that actually applies: this track's own profile when
+     * the user saved one (an explicit 0 included), otherwise the
+     * all-songs default. Both sides are clamped, so a hand-edited
+     * backup or preference can never push lyrics minutes away.
+     */
+    fun resolve(
+        hasPerSongProfile: Boolean,
+        perSongOffsetMs: Long,
+        globalDefaultMs: Long,
+    ): Long = clamp(
+        if (hasPerSongProfile) perSongOffsetMs else globalDefaultMs,
+    )
+
+    /**
+     * Tap-to-sync: the user taps the line being sung right now, so
+     * the offset that makes that line active at the current media
+     * position is line-time minus position. Clamped like every
+     * offset, so one stray tap cannot throw timing far away.
+     */
+    fun tapToSyncOffset(lineTimeMs: Long, positionMs: Long): Long =
+        clamp(lineTimeMs - positionMs.coerceAtLeast(0L))
+
+    /** A speed the timing maths can trust; anything odd is 1x. */
+    fun sanitizeSpeed(speed: Float): Float =
+        if (speed.isFinite() && speed > 0f) {
+            speed.coerceIn(0.25f, 4f)
+        } else {
+            1f
+        }
+
+    /**
+     * Media position [elapsedWallMs] after [positionMs] at [speed].
+     * The offset itself lives in media time and is never scaled by
+     * speed: at 2x the song reaches a line sooner in wall time, but
+     * the line still starts at the same media timestamp, so the
+     * highlight stays correct across speed changes. Negative elapsed
+     * (clock hiccup) never moves the position backwards.
+     */
+    fun projectedPosition(
+        positionMs: Long,
+        elapsedWallMs: Long,
+        speed: Float,
+    ): Long {
+        val elapsed = elapsedWallMs.coerceAtLeast(0L)
+        val advanced = (elapsed * sanitizeSpeed(speed)).toLong()
+        return (positionMs.coerceAtLeast(0L) + advanced).coerceAtLeast(0L)
+    }
+
+    /** Effective (offset-shifted) position after wall-clock elapsed. */
+    fun effectivePositionAt(
+        positionMs: Long,
+        elapsedWallMs: Long,
+        speed: Float,
+        offsetMs: Long,
+    ): Long = effectivePosition(
+        projectedPosition(positionMs, elapsedWallMs, speed),
+        offsetMs,
+    )
+}
+
+/** Which lyrics view is safe to show for a cached row. */
+enum class LyricsDisplay { SYNCED, PLAIN, NONE }
+
+/**
+ * Unsynced-lyrics safe fallback (pure, unit-tested): synced text that
+ * parses to no timed lines (a pasted header, a broken fetch) must
+ * never render as an empty synced list — the plain half shows
+ * instead, and with neither half the honest "no lyrics" state shows.
+ * Timing controls only ever attach to [LyricsDisplay.SYNCED].
+ */
+object LyricsDisplayPolicy {
+    fun decide(syncedLrc: String?, plainLyrics: String?): LyricsDisplay =
+        when {
+            !syncedLrc.isNullOrBlank() &&
+                LrcParser.parse(syncedLrc).isNotEmpty() ->
+                LyricsDisplay.SYNCED
+            !plainLyrics.isNullOrBlank() -> LyricsDisplay.PLAIN
+            else -> LyricsDisplay.NONE
+        }
 }
 
 /** One LRCLIB result, before the match guard decides to trust it. */
@@ -311,7 +396,10 @@ class LyricsRepository(private val dao: LyricsDao) {
         val existing = dao.get(song.id)
         if (existing?.isCustom == true) return existing
         val fetched = fetchFromLrclib(song) ?: return existing
-        val toSave = fetched.copy(offsetMs = existing?.offsetMs ?: 0L)
+        val toSave = fetched.copy(
+            offsetMs = existing?.offsetMs ?: 0L,
+            hasOffsetProfile = existing?.hasOffsetProfile ?: false,
+        )
         dao.upsert(toSave)
         return toSave
     }
