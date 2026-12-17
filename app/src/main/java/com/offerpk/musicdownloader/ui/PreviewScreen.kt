@@ -77,6 +77,12 @@ fun PreviewScreen(
     onPrevious: (() -> Unit)? = null,
     /** Skip to the next search result. Null hides the button. */
     onNext: (() -> Unit)? = null,
+    /** Plain stream error to show, or null. Never a raw log. */
+    errorMessage: String? = null,
+    /** True while an expired stream link is being re-resolved. */
+    isRecovering: Boolean = false,
+    /** Retry after [errorMessage]. Null hides the button. */
+    onRetry: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -247,6 +253,39 @@ fun PreviewScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            // Stream trouble, in plain words, where the user is
+            // looking — a dead preview must never just sit paused
+            // with no explanation.
+            if (isRecovering) {
+                Text(
+                    text = "Stream link expired — reconnecting…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            } else if (errorMessage != null) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                )
+                if (onRetry != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(onClick = onRetry) {
+                        Text("Try again")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
 
         // Pinned at the bottom: always fully visible, never under the

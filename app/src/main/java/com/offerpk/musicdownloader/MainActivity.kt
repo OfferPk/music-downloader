@@ -43,7 +43,6 @@ import com.offerpk.musicdownloader.download.extractFacebookUrl
 import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
-import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
@@ -297,6 +296,9 @@ private fun MainScreen(
     val podcastPlayRequest by podcastViewModel.playRequest.collectAsState()
     val playerError by playerViewModel.playerError.collectAsState()
     val previewRequest by searchViewModel.previewRequest.collectAsState()
+    val previewError by searchViewModel.previewError.collectAsState()
+    val previewRecovering by searchViewModel.previewRecovering
+        .collectAsState()
     val searchState by searchViewModel.state.collectAsStateWithLifecycle()
     val downloadState by downloadViewModel.state.collectAsStateWithLifecycle()
 
@@ -324,9 +326,13 @@ private fun MainScreen(
 
     // A resolved preview: hand it to the player, then clear the request.
     LaunchedEffect(previewRequest) {
-        val track: PreviewTrack? = previewRequest
-        if (track != null) {
-            playerViewModel.playPreview(track)
+        val request = previewRequest
+        if (request != null) {
+            // startPositionMs resumes a re-resolved preview whose
+            // stream link expired mid-play, where it stopped.
+            playerViewModel.playPreview(
+                request.track, request.startPositionMs,
+            )
             searchViewModel.clearPreviewRequest()
         }
     }
@@ -343,14 +349,20 @@ private fun MainScreen(
         podcastViewModel.clearPlayRequest()
     }
 
-    // A player error while a podcast streams: let the podcast tab
-    // decide — it re-resolves an expired stream URL once and resumes,
-    // or fails plainly. Errors with no podcast playing are ignored
-    // there. positionMs is where playback stopped (polled every 500 ms
-    // while playing, frozen once the error hit).
+    // A player error while a stream plays: route it to whichever
+    // stream owns it — preview first, else podcast. Each re-resolves
+    // an expired stream URL once per incident and resumes, or fails
+    // plainly on its own screen; a library song's error belongs to
+    // neither and is left to the queue's own handling. positionMs is
+    // where playback stopped (polled every 500 ms while playing,
+    // frozen once the error hit).
     LaunchedEffect(playerError) {
         val error = playerError ?: return@LaunchedEffect
-        podcastViewModel.onPlayerError(error, positionMs)
+        if (preview != null) {
+            searchViewModel.onPlayerError(error, positionMs)
+        } else if (podcast != null) {
+            podcastViewModel.onPlayerError(error, positionMs)
+        }
     }
 
     // The stream stopped outside the app (Stop from the notification,
@@ -471,7 +483,13 @@ private fun MainScreen(
                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
                 onSeek = { playerViewModel.seekTo(it) },
                 onDownload = { downloadViewModel.download(track.watchUrl) },
-                onBack = { playerViewModel.stopPreview() },
+                onBack = {
+                    playerViewModel.stopPreview()
+                    searchViewModel.clearPreviewSession()
+                },
+                errorMessage = previewError,
+                isRecovering = previewRecovering,
+                onRetry = { searchViewModel.retryPreview() },
                 onPrevious = previousResult?.let { result -> { searchViewModel.preview(result) } },
                 onNext = nextResult?.let { result -> { searchViewModel.preview(result) } },
             )

@@ -58,7 +58,7 @@ const val EXTRA_QUEUE_SOURCE = "queue_source"
 fun PreviewTrack.toPreviewMediaItem(): MediaItem {
     val artwork = thumbnailUrl?.let { Uri.parse(it) }
     return MediaItem.Builder()
-        .setMediaId("preview:$videoId")
+        .setMediaId("${StreamRecoveryPolicy.PREVIEW_PREFIX}$videoId")
         .setUri(streamUrl)
         .setMediaMetadata(
             MediaMetadata.Builder()
@@ -81,7 +81,7 @@ fun PreviewTrack.toPreviewMediaItem(): MediaItem {
 fun PreviewTrack.toPodcastMediaItem(): MediaItem {
     val artwork = thumbnailUrl?.let { Uri.parse(it) }
     return MediaItem.Builder()
-        .setMediaId("podcast:$videoId")
+        .setMediaId("${StreamRecoveryPolicy.PODCAST_PREFIX}$videoId")
         .setUri(streamUrl)
         .setMediaMetadata(
             MediaMetadata.Builder()

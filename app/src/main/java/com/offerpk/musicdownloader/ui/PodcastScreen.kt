@@ -63,6 +63,7 @@ import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.SavedPodcast
 import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
 import kotlin.math.abs
 
 /**
@@ -242,7 +243,19 @@ fun PodcastScreen(
                 )
             }
             Button(
-                onClick = { viewModel.play(url) },
+                onClick = {
+                    // Speed persists across podcasts: a fresh link
+                    // starts at the last chosen speed, not silently
+                    // back at 1x because a preview/song reset it.
+                    savedPodcast?.let {
+                        transport?.setPlaybackSpeed(
+                            StreamRecoveryPolicy.sanitizeSpeed(
+                                it.speed, SavedPodcast.SPEEDS,
+                            ),
+                        )
+                    }
+                    viewModel.play(url)
+                },
                 enabled = url.isNotBlank() && ready && !resolving,
                 modifier = Modifier.weight(1f),
             ) {
@@ -335,7 +348,33 @@ fun PodcastScreen(
                     durationMs = durationMs,
                     speed = speed,
                     onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                    onSeek = { playerViewModel.seekTo(it) },
+                    onSeek = { target ->
+                        playerViewModel.seekTo(target)
+                        // Persist the seek at once: leaving the tab
+                        // or the app dying right after a jump must
+                        // resume from the jumped-to point, not the
+                        // last periodic save.
+                        val clamped = StreamRecoveryPolicy.clampSeek(
+                            target, durationMs,
+                        )
+                        if (clamped >= SAVE_MIN_POSITION_MS &&
+                            !(durationMs > 0 &&
+                                clamped >=
+                                durationMs -
+                                SavedPodcast.RESUME_END_MARGIN_MS)
+                        ) {
+                            val toSave = SavedPodcast(
+                                url = track.watchUrl,
+                                title = track.title,
+                                positionMs = clamped,
+                                durationMs = durationMs,
+                                speed = speed,
+                            )
+                            writeSavedPodcast(prefs, toSave)
+                            savedPodcast = toSave
+                            lastSavedPositionMs = clamped
+                        }
+                    },
                     onJump = { deltaMs ->
                         if (transport != null) {
                             transport.seekBy(deltaMs)
@@ -352,7 +391,12 @@ fun PodcastScreen(
                         transport?.setPlaybackSpeed(selected)
                         // Keep the saved speed in step, so a later
                         // resume comes back at this speed.
-                        prefs.edit().putFloat(KEY_SPEED, selected).apply()
+                        prefs.edit().putFloat(
+                            KEY_SPEED,
+                            StreamRecoveryPolicy.sanitizeSpeed(
+                                selected, SavedPodcast.SPEEDS,
+                            ),
+                        ).apply()
                         savedPodcast = savedPodcast?.copy(speed = selected)
                     },
                     onStop = {
@@ -644,7 +688,10 @@ private fun readSavedPodcast(prefs: SharedPreferences): SavedPodcast? {
         title = prefs.getString(KEY_TITLE, "") ?: "",
         positionMs = prefs.getLong(KEY_POSITION_MS, 0L),
         durationMs = prefs.getLong(KEY_DURATION_MS, 0L),
-        speed = prefs.getFloat(KEY_SPEED, 1f),
+        // A corrupt/old saved speed snaps to an offered chip value.
+        speed = StreamRecoveryPolicy.sanitizeSpeed(
+            prefs.getFloat(KEY_SPEED, 1f), SavedPodcast.SPEEDS,
+        ),
     )
 }
 

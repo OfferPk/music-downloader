@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.playback.StreamKind
+import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
+import com.offerpk.musicdownloader.playback.StreamRecoveryTracker
 import com.offerpk.musicdownloader.search.SearchEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,10 +73,12 @@ data class SavedPodcast(
  * background, and across tab switches, until the user stops it.
  *
  * Stream URLs expire after a few hours (YouTube time-limits them), so
- * a long podcast can die mid-play with an HTTP 403. When that
- * happens, the stream is re-resolved ONCE and playback resumes where
- * it stopped; if that fails too, the user gets a plain error and a
- * Play button — never a silent stop, never a retry loop.
+ * a long podcast can die mid-play with an HTTP 403 — possibly more
+ * than once in one sitting. Each expiry incident is re-resolved and
+ * playback resumes where it stopped (see StreamRecoveryTracker: a
+ * new recovery needs real progress or time since the last, so a
+ * dead stream can never spin a retry loop); anything else fails
+ * with a plain error and a Play button — never a silent stop.
  *
  * A new link while one plays stops the old stream and starts the new
  * one (the player holds one item; handing it a new track replaces
@@ -101,8 +106,8 @@ class PodcastViewModel(
     private var currentVideoId: String? = null
     private var currentTrack: PreviewTrack? = null
 
-    /** True once the current stream URL has already been re-resolved. */
-    private var retryUsed: Boolean = false
+    /** Expired-URL recoveries for the current stream, once per incident. */
+    private val recovery = StreamRecoveryTracker()
 
     /**
      * Resolve the link and ask the player to stream it.
@@ -128,7 +133,7 @@ class PodcastViewModel(
         resolveJob?.cancel()
         currentVideoId = videoId
         currentTrack = null
-        retryUsed = false
+        recovery.reset()
         _state.value = PodcastState.Resolving(url)
         resolveJob = viewModelScope.launch {
             searchEngine.resolveTrack(videoId)
@@ -137,7 +142,10 @@ class PodcastViewModel(
                     _state.value = PodcastState.Playing(track)
                     _playRequest.value = PodcastPlayRequest(
                         track,
-                        startPositionMs.coerceAtLeast(0L),
+                        StreamRecoveryPolicy.clampSeek(
+                            startPositionMs,
+                            track.durationSec * 1000L,
+                        ),
                     )
                 }
                 .onFailure { error ->
@@ -157,24 +165,33 @@ class PodcastViewModel(
     /**
      * The player reported an error while a podcast was playing.
      * [positionMs] is where playback stopped. Only an expired /
-     * invalid stream URL is retried, and only once — any other error
-     * (no internet, a removed video) fails plainly instead of
-     * looping. Called from MainActivity, which watches the player's
-     * error flow.
+     * invalid stream URL is retried, once per incident — any other
+     * error (no internet, a removed video) fails plainly instead of
+     * looping or silently pretending to still play. Called from
+     * MainActivity, which watches the player's error flow.
      */
     fun onPlayerError(error: PlaybackException, positionMs: Long) {
         val track = currentTrack ?: return
         if (_state.value !is PodcastState.Playing) return
-        if (error.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return
-        if (retryUsed) {
+        // Any player error ends the "Playing" claim: recover an
+        // expired URL, otherwise say plainly what happened. (Before,
+        // a non-403 error returned silently and the tab kept showing
+        // a playing podcast that had actually stopped.)
+        if (!recovery.shouldRetry(
+                error.errorCode, positionMs, System.currentTimeMillis(),
+            )
+        ) {
             _state.value = PodcastState.Error(
-                "The stream stopped and could not be restarted. " +
-                    "Press Play to try again.",
+                StreamRecoveryPolicy.errorMessage(
+                    error.errorCode, StreamKind.PODCAST,
+                ),
             )
             return
         }
         val videoId = currentVideoId ?: return
-        retryUsed = true
+        val resumeMs = StreamRecoveryPolicy.clampSeek(
+            positionMs, track.durationSec * 1000L,
+        )
         _state.value = PodcastState.Resolving(track.watchUrl)
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
@@ -182,7 +199,12 @@ class PodcastViewModel(
                 .onSuccess { newTrack ->
                     currentTrack = newTrack
                     _state.value = PodcastState.Playing(newTrack)
-                    _playRequest.value = PodcastPlayRequest(newTrack, positionMs)
+                    _playRequest.value = PodcastPlayRequest(
+                        newTrack,
+                        StreamRecoveryPolicy.clampSeek(
+                            resumeMs, newTrack.durationSec * 1000L,
+                        ),
+                    )
                 }
                 .onFailure { err ->
                     _state.value = PodcastState.Error(
@@ -204,7 +226,7 @@ class PodcastViewModel(
         resolveJob?.cancel()
         currentVideoId = null
         currentTrack = null
-        retryUsed = false
+        recovery.reset()
         _state.value = PodcastState.Idle
     }
 
@@ -213,7 +235,7 @@ class PodcastViewModel(
         resolveJob?.cancel()
         currentVideoId = null
         currentTrack = null
-        retryUsed = false
+        recovery.reset()
         _playRequest.value = null
         _state.value = PodcastState.Idle
     }
@@ -234,6 +256,13 @@ class PodcastViewModel(
                 "Video unavailable — check the link and try again."
             "no audio stream found" in lower ->
                 "No audio stream found for this video."
+            "403" in raw || "410" in raw ->
+                "The stream link expired. Press Play to try again."
+            "timed out" in lower || "timeout" in lower ->
+                "The connection timed out. Check your connection and try again."
+            "unknownhost" in lower || "unable to resolve host" in lower ||
+                "network is unreachable" in lower ->
+                "No internet connection. Check your connection and try again."
             "429" in raw ->
                 "YouTube is rate-limiting right now. Wait a few minutes and try again."
             "unable to download" in lower ->
