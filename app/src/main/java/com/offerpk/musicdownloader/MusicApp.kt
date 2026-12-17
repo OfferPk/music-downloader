@@ -11,6 +11,11 @@ import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.download.DownloadEngine
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.StorageSafety
+import com.offerpk.musicdownloader.download.ThumbnailCache
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
@@ -22,7 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-class MusicApp : Application() {
+class MusicApp : Application(), ImageLoaderFactory {
     lateinit var database: MusicDatabase
         private set
     lateinit var repository: SongRepository
@@ -52,7 +57,7 @@ class MusicApp : Application() {
         downloadEngine.init()
         facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
         tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
-        searchEngine = SearchEngine()
+        searchEngine = SearchEngine(this)
         // Sweep only week-old partials (plus week-old quarantined
         // corrupt files and day-old orphan auto-sort/trim temps)
         // from every download folder, category subfolders and the
@@ -83,10 +88,24 @@ class MusicApp : Application() {
         // Cache limit: trim app cache back to the cap, oldest
         // first, off the main thread. Cache roots only — library
         // audio/video is never a cache file and never touched.
+        // Then sweep orphan thumbnails: covers no library row
+        // references any more, only once they are past the grace
+        // period. The referenced set is read fresh here; if that
+        // read fails the sweep is skipped entirely — cleanup
+        // never runs against an unknown referenced set.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching {
                 StorageSafety.trimCache(
                     listOfNotNull(cacheDir, externalCacheDir),
+                )
+            }
+            runCatching {
+                val referenced = repository.getAllSongsOnce()
+                    .mapNotNull { it.thumbnailPath }
+                    .toSet()
+                ThumbnailCache.cleanOrphans(
+                    listOf(downloadEngine.musicDir),
+                    referenced,
                 )
             }
         }
@@ -95,6 +114,34 @@ class MusicApp : Application() {
         restorePendingDownloads()
         registerBluetoothReceiver()
     }
+
+    /**
+     * Artwork cache limits (v2.42): remote thumbnails (search /
+     * discover) get a bounded Coil disk + memory cache instead
+     * of Coil's defaults, so cover art can never quietly grow
+     * past its slice of the overall cache cap. The directory is
+     * Coil's own default (`image_cache`), so existing cached
+     * artwork is reused, not orphaned. Local song covers are
+     * files in the music folder and are not part of this cache.
+     */
+    override fun newImageLoader(): ImageLoader =
+        ImageLoader.Builder(this)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(
+                        ThumbnailCache.ARTWORK_MEMORY_CACHE_PERCENT,
+                    )
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "image_cache"))
+                    .maxSizeBytes(
+                        ThumbnailCache.ARTWORK_DISK_CACHE_LIMIT_BYTES,
+                    )
+                    .build()
+            }
+            .build()
 
     /**
      * Dynamic receiver (the app process must be alive — open the app once

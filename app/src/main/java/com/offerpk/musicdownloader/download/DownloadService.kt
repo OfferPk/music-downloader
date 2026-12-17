@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.offerpk.musicdownloader.MainActivity
+import com.offerpk.musicdownloader.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,9 +49,11 @@ class DownloadService : Service() {
         super.onCreate()
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Downloads",
+            getString(R.string.notif_downloads_channel),
             NotificationManager.IMPORTANCE_LOW,
-        ).apply { description = "Download progress" }
+        ).apply {
+            description = getString(R.string.notif_download_progress)
+        }
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(channel)
     }
@@ -114,15 +117,18 @@ class DownloadService : Service() {
         val state = status?.state
         val title = when (state) {
             is DownloadState.Downloading -> state.title
-            is DownloadState.FetchingInfo -> "Preparing download…"
-            else -> status?.label ?: "Downloading…"
+            is DownloadState.FetchingInfo ->
+                getString(R.string.notif_preparing_download)
+            else -> status?.label ?: getString(R.string.notif_downloading)
         }
         val percent = (state as? DownloadState.Downloading)?.percent ?: -1f
         val queued = status?.queuedCount ?: 0
         val text = buildString {
             if (percent >= 0) append("${percent.toInt()}%")
-            else append("Downloading…")
-            if (queued > 0) append(" • $queued queued")
+            else append(getString(R.string.notif_downloading))
+            if (queued > 0) {
+                append(getString(R.string.notif_queued_count, queued))
+            }
         }
 
         val openApp = PendingIntent.getActivity(
@@ -147,7 +153,11 @@ class DownloadService : Service() {
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setContentIntent(openApp)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancel)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.download_cancel),
+                cancel,
+            )
             .build()
     }
 

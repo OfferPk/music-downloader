@@ -1,7 +1,9 @@
 package com.offerpk.musicdownloader.search
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadEngine
 import androidx.media3.common.PlaybackException
@@ -32,6 +34,7 @@ data class PreviewPlayRequest(val track: PreviewTrack, val startPositionMs: Long
  * second route: search by song name, listen first, then download.
  */
 class SearchViewModel(
+    private val context: Context,
     private val engine: SearchEngine,
     private val downloadEngine: DownloadEngine,
     private val settings: SettingsStore? = null,
@@ -108,7 +111,7 @@ class SearchViewModel(
         recordRecentSearch(query)
         if (!downloadEngine.engineReady.value) {
             _state.value = SearchUiState.Error(
-                "Downloader is still starting — try again in a few seconds.",
+                context.getString(R.string.err_downloader_starting),
             )
             return
         }
@@ -122,14 +125,16 @@ class SearchViewModel(
                     val results = SearchResultsPolicy.dedupe(rawResults)
                     _state.value = if (results.isEmpty()) {
                         SearchUiState.Error(
-                            "No results for \"$query\". Try different words.",
+                            context.getString(
+                                R.string.err_search_no_results, query,
+                            ),
                         )
                     } else {
                         SearchUiState.Results(results)
                     }
                 }
                 .onFailure { error ->
-                    _state.value = SearchUiState.Error(SearchEngine.friendlyError(error))
+                    _state.value = SearchUiState.Error(engine.friendlyError(error))
                 }
         }
     }
@@ -222,24 +227,21 @@ class SearchViewModel(
      */
     private fun previewErrorMessage(error: Throwable): String {
         val raw = (error.message ?: "").lowercase()
-        return when {
-            "403" in raw || "410" in raw ->
-                "The preview stream link expired. Tap play to try again."
-            "timed out" in raw || "timeout" in raw ->
-                "The connection timed out. Check your connection and tap play again."
-            "unknownhost" in raw || "unable to resolve host" in raw ||
-                "network is unreachable" in raw ->
-                "No internet connection. Check your connection and tap play again."
-            "429" in raw ->
-                "YouTube is rate-limiting right now. " +
-                    "Wait a few minutes and tap play again."
-            "sign in" in raw && "bot" in raw ->
-                "YouTube asked to confirm you are not a bot. " +
-                    "Wait a few minutes and tap play again."
-            else ->
-                "Couldn't play this preview. " +
-                    "Check your connection and tap play again."
-        }
+        return context.getString(
+            when {
+                SearchEngine.NO_AUDIO_STREAM in raw ->
+                    R.string.err_no_audio_stream_song
+                "403" in raw || "410" in raw -> R.string.err_preview_expired
+                "timed out" in raw || "timeout" in raw ->
+                    R.string.err_timed_out_tap_play
+                "unknownhost" in raw || "unable to resolve host" in raw ||
+                    "network is unreachable" in raw ->
+                    R.string.err_no_internet_tap_play
+                "429" in raw -> R.string.err_yt_rate_limit_preview
+                "sign in" in raw && "bot" in raw -> R.string.err_yt_bot_preview
+                else -> R.string.err_preview_failed
+            },
+        )
     }
 
     /**
@@ -260,7 +262,7 @@ class SearchViewModel(
             _previewRecovering.value = false
             _previewError.value = StreamRecoveryPolicy.errorMessage(
                 error.errorCode, StreamKind.PREVIEW,
-            )
+            ).resolve(context)
             return true
         }
         _previewRecovering.value = true
