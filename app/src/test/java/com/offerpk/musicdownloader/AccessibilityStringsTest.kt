@@ -14,15 +14,18 @@ import org.junit.Test
 class AccessibilityStringsTest {
 
     private fun stringsFile(relative: String): File {
-        // Gradle unit tests run from the module dir, but stay robust if
-        // the working directory is the repo root instead.
-        val candidates = listOf(
-            File(relative),
-            File("app/$relative"),
-            File("../$relative"),
-        )
-        return candidates.firstOrNull { it.isFile }
-            ?: error("strings file not found: $relative (cwd=${File(".").absolutePath})")
+        // The unit-test working directory varies (module dir, repo
+        // root, or a build subdir), so walk up from it looking for
+        // the resource file in either layout.
+        var dir: File? = File(".").absoluteFile
+        repeat(10) {
+            val base = dir ?: return@repeat
+            for (candidate in listOf(File(base, relative), File(base, "app/$relative"))) {
+                if (candidate.isFile) return candidate
+            }
+            dir = base.parentFile
+        }
+        error("strings file not found: $relative (cwd=${File(".").absolutePath})")
     }
 
     private fun parse(file: File): Map<String, String> {
