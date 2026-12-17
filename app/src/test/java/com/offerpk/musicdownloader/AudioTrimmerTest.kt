@@ -1,10 +1,8 @@
 package com.offerpk.musicdownloader
 
 import com.offerpk.musicdownloader.download.AudioTrimmer
-import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AudioTrimmerTest {
@@ -51,7 +49,6 @@ class AudioTrimmerTest {
         assertEquals(44, header.size)
         assertEquals("RIFF", String(header.copyOfRange(0, 4)))
         assertEquals("WAVE", String(header.copyOfRange(8, 12)))
-        assertTrue(File("x").name == "x")
         assertEquals("01:05.250", AudioTrimmer.formatTimestamp(65_250))
     }
 }
