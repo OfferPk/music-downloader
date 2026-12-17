@@ -400,6 +400,121 @@ class LibraryViewModel(
         }
     }
 
+    // ---- Multi-select bulk actions (v2.53) --------------------
+    // Safe set only: favourite / unfavourite, add to playlist,
+    // move section. There is deliberately no bulk delete.
+
+    /** Outcome of the last bulk action, for the Library UI. */
+    private val _bulkMessage = MutableStateFlow<String?>(null)
+    val bulkMessage: StateFlow<String?> = _bulkMessage.asStateFlow()
+
+    /** True while a confirmed bulk section move is applying. */
+    private val _bulkRunning = MutableStateFlow(false)
+    val bulkRunning: StateFlow<Boolean> = _bulkRunning.asStateFlow()
+
+    /**
+     * Bulk favourite / unfavourite. Only tracks whose flag
+     * actually changes are written, so an existing favourite
+     * keeps its original favouritedAt time.
+     */
+    fun bulkSetFavourite(selected: List<Song>, favourite: Boolean) {
+        if (selected.isEmpty()) return
+        viewModelScope.launch {
+            val plan = LibraryBulkPlanner.planFavourite(selected, favourite)
+            plan.toChange.forEach { song ->
+                repository.setFavourite(song.id, favourite)
+            }
+            _bulkMessage.value = context.getString(
+                if (favourite) {
+                    R.string.bulk_favourited_result
+                } else {
+                    R.string.bulk_unfavourited_result
+                },
+                plan.toChange.size,
+                plan.alreadyInState,
+            )
+        }
+    }
+
+    /** Creates a library and adds the whole selection to it. */
+    fun createLibraryWithSongs(name: String, selected: List<Song>) {
+        if (name.isBlank() || selected.isEmpty()) return
+        viewModelScope.launch {
+            val id = libraryRepository.createLibrary(name)
+            val (added, skipped) = libraryRepository.addSongsToLibrary(
+                id,
+                LibraryBulkPlanner.planPlaylistSongIds(selected),
+            )
+            _playlistMessage.value = context.getString(
+                R.string.playlist_added_count,
+                added,
+                skipped,
+            )
+        }
+    }
+
+    /**
+     * Bulk section move, one track at a time through the same
+     * safe mover as auto-sort (never overwrites, never deletes
+     * audio; a failed copy leaves the original in place). Call
+     * only after the confirmation dialog, which warns when the
+     * selection mixes sections. The playback queue is not
+     * touched: the playing queue stays as built, and the next
+     * rebuilt queue follows the new sections (QueueHelper).
+     */
+    fun bulkMoveCategory(selected: List<Song>, target: ContentCategory) {
+        if (selected.isEmpty() || _bulkRunning.value) return
+        viewModelScope.launch {
+            _bulkRunning.value = true
+            try {
+                val plan = LibraryBulkPlanner.planCategoryChange(
+                    selected,
+                    target,
+                )
+                var moved = 0
+                var categoryOnly = 0
+                var failed = 0
+                for (song in plan.toMove) {
+                    when (moveCategorySafely(song, target)) {
+                        MoveOutcome.MOVED -> moved++
+                        MoveOutcome.CATEGORY_ONLY -> categoryOnly++
+                        MoveOutcome.FAILED -> failed++
+                    }
+                }
+                _bulkMessage.value = buildString {
+                    append(
+                        context.getString(
+                            R.string.bulk_moved_result,
+                            moved + categoryOnly,
+                            target.label,
+                        ),
+                    )
+                    if (plan.alreadyThere > 0) {
+                        append(
+                            context.getString(
+                                R.string.bulk_already_there_part,
+                                plan.alreadyThere,
+                            ),
+                        )
+                    }
+                    if (failed > 0) {
+                        append(
+                            context.getString(
+                                R.string.bulk_move_failed_part,
+                                failed,
+                            ),
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                _bulkMessage.value =
+                    context.getString(R.string.bulk_move_stopped)
+            } finally {
+                _bulkRunning.value = false
+            }
+        }
+    }
+
     fun removeSongFromLibrary(libraryId: Long, song: Song) {
         viewModelScope.launch {
             libraryRepository.removeSongFromLibrary(libraryId, song.id)
