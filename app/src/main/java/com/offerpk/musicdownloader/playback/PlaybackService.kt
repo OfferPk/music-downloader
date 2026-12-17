@@ -45,7 +45,8 @@ import kotlinx.coroutines.launch
  *
  * Android Auto: this is a MediaLibraryService, so the car shows the
  * library itself — one node per section (Songs / Naat / Qawwali,
- * each with All + Favourites) and one node per custom library —
+ * each with All + Recent + Favourites, labels in the phone's
+ * English/Urdu) and one node per custom library —
  * and plays from it. Section queues are strictly one category;
  * only a custom library the user assembled may mix. The browse
  * tree serves the same local songs the phone UI plays — playback
@@ -525,21 +526,41 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- Android Auto browse tree ----
     //
-    // Root -> Songs / Naat / Qawwali (each: All + Favourites) /
-    // one node per custom library.
+    // Root -> Songs / Naat / Qawwali (each: All + Recent +
+    // Favourites, strictly that section) / one node per custom
+    // library. Labels come from strings.xml so the car follows
+    // the phone language (English / Urdu).
     // Song items are the same local MediaItems as the phone UI (their
     // media id is the numeric song id, so the resume logic keeps working).
 
-    private fun browsableNode(id: String, title: String): MediaItem =
+    private fun browsableNode(
+        id: String,
+        title: String,
+        subtitle: String? = null,
+    ): MediaItem =
         MediaItem.Builder()
             .setMediaId(id)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
+                    .setSubtitle(subtitle)
                     .setIsBrowsable(true)
                     .build(),
             )
             .build()
+
+    /** Localised section label (English / Urdu) for the car. */
+    private fun sectionLabel(category: ContentCategory): String =
+        getString(
+            when (category) {
+                ContentCategory.SONGS -> R.string.auto_section_songs
+                ContentCategory.NAAT -> R.string.auto_section_naat
+                ContentCategory.QAWWALI -> R.string.auto_section_qawwali
+            },
+        )
+
+    private fun trackCount(count: Int): String =
+        getString(R.string.auto_track_count, count)
 
     private fun rootItem(): MediaItem =
         browsableNode(ROOT_ID, getString(R.string.app_name))
@@ -550,8 +571,15 @@ class PlaybackService : MediaLibraryService() {
         // queues that may mix categories, because the user
         // assembled them). There is deliberately no mixed
         // "All songs" / mixed "Favourites" node any more.
+        val all = app.repository.getAllSongsOnce()
         val nodes = ContentCategory.entries.map { category ->
-            browsableNode(sectionNodeId(category), category.label)
+            browsableNode(
+                sectionNodeId(category),
+                sectionLabel(category),
+                trackCount(
+                    all.count { it.category == category.name },
+                ),
+            )
         }.toMutableList()
         app.libraryRepository.getLibrariesOnce().forEach { library ->
             nodes += browsableNode(libraryNodeId(library.id), library.name)
@@ -559,17 +587,33 @@ class PlaybackService : MediaLibraryService() {
         return nodes
     }
 
-    private fun sectionChildren(category: ContentCategory): List<MediaItem> =
-        listOf(
+    private suspend fun sectionChildren(
+        category: ContentCategory,
+    ): List<MediaItem> {
+        val all = app.repository.getAllSongsOnce()
+        val label = sectionLabel(category)
+        return listOf(
             browsableNode(
                 sectionAllNodeId(category),
-                "All ${category.label}",
+                getString(R.string.auto_section_all, label),
+                trackCount(sectionSongs(all, category.name).size),
+            ),
+            browsableNode(
+                sectionRecentNodeId(category),
+                getString(R.string.auto_section_recent, label),
+                trackCount(
+                    recentSectionSongs(all, category.name).size,
+                ),
             ),
             browsableNode(
                 sectionFavouritesNodeId(category),
-                "${category.label} Favourites",
+                getString(R.string.auto_section_favourites, label),
+                trackCount(
+                    favouriteSectionSongs(all, category.name).size,
+                ),
             ),
         )
+    }
 
     /** Songs for a playable browse node, tagged with that node. */
     private suspend fun songsOf(parentId: String): List<Song> = when {
@@ -580,21 +624,28 @@ class PlaybackService : MediaLibraryService() {
                 ContentCategory.SONGS.name,
             )
         parentId == NODE_FAVOURITES ->
-            sectionSongs(
+            favouriteSectionSongs(
                 app.repository.getAllSongsOnce(),
                 ContentCategory.SONGS.name,
-            ).filter { it.isFavourite }
+            )
         parentId.startsWith(SECTION_ALL_PREFIX) -> {
             val category = categoryOf(parentId, SECTION_ALL_PREFIX)
             if (category == null) emptyList()
             else sectionSongs(app.repository.getAllSongsOnce(), category.name)
         }
+        parentId.startsWith(SECTION_RECENT_PREFIX) -> {
+            val category = categoryOf(parentId, SECTION_RECENT_PREFIX)
+            if (category == null) emptyList()
+            else recentSectionSongs(
+                app.repository.getAllSongsOnce(), category.name,
+            )
+        }
         parentId.startsWith(SECTION_FAVOURITES_PREFIX) -> {
             val category = categoryOf(parentId, SECTION_FAVOURITES_PREFIX)
             if (category == null) emptyList()
-            else sectionSongs(
+            else favouriteSectionSongs(
                 app.repository.getAllSongsOnce(), category.name,
-            ).filter { it.isFavourite }
+            )
         }
         parentId.startsWith(LIBRARY_PREFIX) -> {
             val id = parentId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
@@ -619,23 +670,51 @@ class PlaybackService : MediaLibraryService() {
         mediaId == ROOT_ID -> rootItem()
         mediaId == NODE_ALL -> browsableNode(
             sectionAllNodeId(ContentCategory.SONGS),
-            "All ${ContentCategory.SONGS.label}",
+            getString(
+                R.string.auto_section_all,
+                sectionLabel(ContentCategory.SONGS),
+            ),
         )
         mediaId == NODE_FAVOURITES -> browsableNode(
             sectionFavouritesNodeId(ContentCategory.SONGS),
-            "${ContentCategory.SONGS.label} Favourites",
+            getString(
+                R.string.auto_section_favourites,
+                sectionLabel(ContentCategory.SONGS),
+            ),
         )
         mediaId.startsWith(SECTION_ALL_PREFIX) ->
             categoryOf(mediaId, SECTION_ALL_PREFIX)?.let { category ->
-                browsableNode(mediaId, "All ${category.label}")
+                browsableNode(
+                    mediaId,
+                    getString(
+                        R.string.auto_section_all,
+                        sectionLabel(category),
+                    ),
+                )
+            }
+        mediaId.startsWith(SECTION_RECENT_PREFIX) ->
+            categoryOf(mediaId, SECTION_RECENT_PREFIX)?.let { category ->
+                browsableNode(
+                    mediaId,
+                    getString(
+                        R.string.auto_section_recent,
+                        sectionLabel(category),
+                    ),
+                )
             }
         mediaId.startsWith(SECTION_FAVOURITES_PREFIX) ->
             categoryOf(mediaId, SECTION_FAVOURITES_PREFIX)?.let { category ->
-                browsableNode(mediaId, "${category.label} Favourites")
+                browsableNode(
+                    mediaId,
+                    getString(
+                        R.string.auto_section_favourites,
+                        sectionLabel(category),
+                    ),
+                )
             }
         mediaId.startsWith(SECTION_PREFIX) ->
             categoryOf(mediaId, SECTION_PREFIX)?.let { category ->
-                browsableNode(mediaId, category.label)
+                browsableNode(mediaId, sectionLabel(category))
             }
         mediaId.startsWith(LIBRARY_PREFIX) -> {
             val id = mediaId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
@@ -647,15 +726,18 @@ class PlaybackService : MediaLibraryService() {
             ?.let { app.repository.getSongById(it)?.toMediaItem() }
     }
 
-    /** Local search for the car: title/artist match, tagged "search". */
-    private suspend fun searchSongs(query: String): List<Song> {
-        val needle = query.trim()
-        if (needle.isEmpty()) return emptyList()
-        return app.repository.getAllSongsOnce().filter { song ->
-            song.title.contains(needle, ignoreCase = true) ||
-                song.uploader.contains(needle, ignoreCase = true)
-        }
-    }
+    /**
+     * Local voice/text search for the car, tagged "search".
+     * [searchCarSongs] strips voice filler ("play", "chalao",
+     * Urdu-script equivalents), honours a spoken section hint
+     * ("play naat …" searches Naat only) and matches title/artist
+     * tokens in any order, so a slightly misheard command still
+     * finds the track. Results may span sections only when no
+     * section was spoken; picking one still queues only its own
+     * section (see resolveExternalQueue).
+     */
+    private suspend fun searchSongs(query: String): List<Song> =
+        searchCarSongs(app.repository.getAllSongsOnce(), query)
 
     /**
      * Resolve a queue an external controller (Android Auto, a
@@ -930,9 +1012,13 @@ class PlaybackService : MediaLibraryService() {
                 // onSetMediaItems, so playback never mixes.
                 val all = searchSongs(query)
                     .map { it.toMediaItem(SEARCH_SOURCE) }
-                val from = (page.toLong() * pageSize.toLong())
+                // A head unit asking for a zero/negative page
+                // must get an empty page, never a crash.
+                val safePage = page.coerceAtLeast(0)
+                val safeSize = pageSize.coerceAtLeast(0)
+                val from = (safePage.toLong() * safeSize.toLong())
                     .coerceAtMost(all.size.toLong()).toInt()
-                val to = (from + pageSize).coerceAtMost(all.size)
+                val to = (from + safeSize).coerceAtMost(all.size)
                 future.set(
                     LibraryResult.ofItemList(all.subList(from, to), params),
                 )
@@ -959,9 +1045,13 @@ class PlaybackService : MediaLibraryService() {
                 SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
             serviceScope.launch {
                 val all = childrenOf(parentId)
-                val from = (page.toLong() * pageSize.toLong())
+                // A head unit asking for a zero/negative page
+                // must get an empty page, never a crash.
+                val safePage = page.coerceAtLeast(0)
+                val safeSize = pageSize.coerceAtLeast(0)
+                val from = (safePage.toLong() * safeSize.toLong())
                     .coerceAtMost(all.size.toLong()).toInt()
-                val to = (from + pageSize).coerceAtMost(all.size)
+                val to = (from + safeSize).coerceAtMost(all.size)
                 future.set(
                     // 1.4.1 names the list factory ofItemList, not ofItems.
                     LibraryResult.ofItemList(all.subList(from, to), params),
@@ -1023,6 +1113,7 @@ class PlaybackService : MediaLibraryService() {
         private const val NODE_FAVOURITES = "favourites"
         private const val SECTION_PREFIX = "section:"
         private const val SECTION_ALL_PREFIX = "section-all:"
+        private const val SECTION_RECENT_PREFIX = "section-recent:"
         private const val SECTION_FAVOURITES_PREFIX = "section-fav:"
         private const val LIBRARY_PREFIX = "library:"
         private const val SEARCH_SOURCE = "search"
@@ -1031,6 +1122,8 @@ class PlaybackService : MediaLibraryService() {
             "$SECTION_PREFIX${category.name}"
         private fun sectionAllNodeId(category: ContentCategory) =
             "$SECTION_ALL_PREFIX${category.name}"
+        private fun sectionRecentNodeId(category: ContentCategory) =
+            "$SECTION_RECENT_PREFIX${category.name}"
         private fun sectionFavouritesNodeId(category: ContentCategory) =
             "$SECTION_FAVOURITES_PREFIX${category.name}"
         private fun categoryOf(

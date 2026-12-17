@@ -512,4 +512,16 @@
     <string name="downloads_clear_failed">Fail saaf karo (%1$d)</string>
     <string name="downloads_wifi_waiting_body">Sirf Wi-Fi wala option on hai aur ye connection mobile data hai, is liye ye download abhi shuru nahi hua aur mobile data istemal nahi ho raha. Jab Wi-Fi (bina meter wala connection) milega to ye khud shuru ho jayega, aur app band ho jaye to bhi ye save rehta hai. Ya abhi mobile data par shuru karein:</string>
     <string name="downloads_wifi_cancel">Intezaar cancel karo</string>
+    <string name="auto_section_songs">گانے</string>
+    <string name="auto_section_naat">نعت</string>
+    <string name="auto_section_qawwali">قوالی</string>
+    <string name="auto_section_all">تمام %1$s</string>
+    <string name="auto_section_recent">حالیہ %1$s</string>
+    <string name="auto_section_favourites">%1$s پسندیدہ</string>
+    <string name="auto_track_count">%1$d ٹریک</string>
+    <string name="diagnostics_history_note">صرف اسی فون پر محفوظ: تازہ ترین 20 خرابیاں، 30 دن تک۔ لنک، فائل کے راستے اور ٹوکن محفوظ کرنے سے پہلے ہٹا دیے جاتے ہیں۔</string>
+    <string name="diagnostics_error_meta">%1$s</string>
+    <string name="diagnostics_error_meta_count">%1$s · %2$d بار ہوا</string>
+    <string name="diagnostics_clear_history">خرابیوں کی تاریخ صاف کریں</string>
+    <string name="diagnostics_clear_confirm">صاف کرنے کے لیے دوبارہ دبائیں</string>
 </resources>

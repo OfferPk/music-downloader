@@ -512,4 +512,16 @@
     <string name="downloads_clear_failed">Clear Failed (%1$d)</string>
     <string name="downloads_wifi_waiting_body">Wi-Fi Only is on and this connection uses mobile data, so this download has not started and no mobile data is being used. It starts by itself when an unmetered (Wi-Fi) connection is available, and it stays saved if the app closes. Or start it now on mobile data:</string>
     <string name="downloads_wifi_cancel">Cancel Waiting</string>
+    <string name="auto_section_songs">Songs</string>
+    <string name="auto_section_naat">Naat</string>
+    <string name="auto_section_qawwali">Qawwali</string>
+    <string name="auto_section_all">All %1$s</string>
+    <string name="auto_section_recent">Recent %1$s</string>
+    <string name="auto_section_favourites">%1$s Favourites</string>
+    <string name="auto_track_count">%1$d tracks</string>
+    <string name="diagnostics_history_note">Saved on this phone only: newest 20 errors, kept for 30 days. Links, file paths and tokens are removed before saving.</string>
+    <string name="diagnostics_error_meta">%1$s</string>
+    <string name="diagnostics_error_meta_count">%1$s · happened %2$d times</string>
+    <string name="diagnostics_clear_history">Clear Error History</string>
+    <string name="diagnostics_clear_confirm">Tap again to clear</string>
 </resources>
