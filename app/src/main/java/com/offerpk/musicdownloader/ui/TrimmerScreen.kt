@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -122,9 +123,9 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
                 runCatching {
                     RingtoneManager.setActualDefaultRingtoneUri(context, type, uri)
                 }
-                Toast.makeText(context, "Done ✓", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.trim_done, Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(context, "Could not make clip", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.trim_clip_failed, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -133,7 +134,11 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(stringResource(R.string.trim_title), style = MaterialTheme.typography.headlineSmall)
+        Text(
+            stringResource(R.string.trim_title),
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() },
+        )
         Text(song.title, style = MaterialTheme.typography.bodyLarge)
         Text(
             stringResource(R.string.trim_range, AudioTrimmer.formatTimestamp(range.start.toLong()), AudioTrimmer.formatTimestamp(range.endInclusive.toLong()), AudioTrimmer.formatTimestamp((range.endInclusive - range.start).toLong())),
@@ -168,7 +173,8 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
                 busy = false
                 Toast.makeText(
                     context,
-                    if (clip != null) "Saved: ${clip.name}" else "Could not make clip",
+                    if (clip != null) context.getString(R.string.trim_clip_saved, clip.name)
+                    else context.getString(R.string.trim_clip_failed),
                     Toast.LENGTH_SHORT,
                 ).show()
             }

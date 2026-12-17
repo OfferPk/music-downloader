@@ -22,7 +22,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.platform.LocalContext
@@ -64,7 +67,7 @@ fun NetworkBackupSection(
                         it.write(json.toByteArray())
                     }
                 }
-                Toast.makeText(context, "Backup saved ✓", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.backup_saved, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -86,23 +89,50 @@ fun NetworkBackupSection(
                     autoRetry = settings.autoRetryDownloads
                     DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
                     DownloadQueue.autoRetry = settings.autoRetryDownloads
-                    summary = "Playlists created: ${result.librariesCreated}\n" +
-                        "Songs linked: ${result.songsLinkedToLibraries}\n" +
-                        "Favourites restored: ${result.favouritesRestored}\n" +
-                        "Categories restored: ${result.categoriesRestored}" +
-                        " (kept yours: ${result.categoryConflictsKept})\n" +
-                        "Lyrics restored: ${result.lyricsRestored}" +
-                        " (kept yours: ${result.lyricsKeptExisting})\n" +
-                        "Settings restored: ${result.settingsRestored}\n" +
-                        "Not on this phone yet: ${result.missingSongs.size}" +
-                        if (result.lyricsForMissingSongs > 0) {
-                            " (${result.lyricsForMissingSongs} with lyrics" +
-                                " waiting — re-import after downloading)"
+                    summary = listOf(
+                        context.getString(
+                            R.string.backup_summary_playlists,
+                            result.librariesCreated,
+                        ),
+                        context.getString(
+                            R.string.backup_summary_songs,
+                            result.songsLinkedToLibraries,
+                        ),
+                        context.getString(
+                            R.string.backup_summary_favourites,
+                            result.favouritesRestored,
+                        ),
+                        context.getString(
+                            R.string.backup_summary_categories,
+                            result.categoriesRestored,
+                            result.categoryConflictsKept,
+                        ),
+                        context.getString(
+                            R.string.backup_summary_lyrics,
+                            result.lyricsRestored,
+                            result.lyricsKeptExisting,
+                        ),
+                        context.getString(
+                            R.string.backup_summary_settings,
+                            result.settingsRestored,
+                        ),
+                        context.getString(
+                            R.string.backup_summary_missing,
+                            result.missingSongs.size,
+                        ) + if (result.lyricsForMissingSongs > 0) {
+                            context.getString(
+                                R.string.backup_summary_missing_lyrics,
+                                result.lyricsForMissingSongs,
+                            )
                         } else {
                             ""
-                        }
+                        },
+                    ).joinToString("\n")
                 } catch (e: Exception) {
-                    summary = "Import failed: ${e.message}"
+                    summary = context.getString(
+                        R.string.backup_import_failed,
+                        e.message ?: "",
+                    )
                 }
             }
         }
@@ -112,7 +142,11 @@ fun NetworkBackupSection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(stringResource(R.string.network_backup_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.network_backup_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.network_wifi_only))
@@ -167,10 +201,20 @@ fun NetworkBackupSection(
                         DownloadQueue.maxConcurrent = value
                     },
                     label = { Text(value.toString()) },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(
+                            R.string.a11y_max_concurrent,
+                            value,
+                        )
+                    },
                 )
             }
         }
-        Text(stringResource(R.string.backup_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.backup_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         Text(
             stringResource(R.string.backup_note),
             style = MaterialTheme.typography.bodySmall,
@@ -194,7 +238,14 @@ fun NetworkBackupSection(
         AlertDialog(
             onDismissRequest = { summary = null },
             title = { Text(stringResource(R.string.backup_restore_summary)) },
-            text = { Text(text) },
+            text = {
+                Text(
+                    text,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { summary = null }) { Text(stringResource(R.string.update_ok)) }
             },

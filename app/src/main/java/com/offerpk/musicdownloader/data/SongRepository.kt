@@ -78,6 +78,22 @@ class SongRepository(private val dao: SongDao) {
             songs.filterNot { audioFileExists(it) }.map { it.id }.toSet()
         }
 
+    /**
+     * Remove only the library row of a song whose audio file is
+     * already gone (broken-entry cleanup, stale duplicate row).
+     * Never deletes any file: the cleanup confirmation covers
+     * dead entries, not user audio, and a file that reappeared
+     * since the missing-check (card remounted, sync finished)
+     * must survive — so existence is re-checked here and the row
+     * is kept if the audio is back. Returns true if removed.
+     */
+    suspend fun deleteMissingEntry(song: Song): Boolean {
+        if (audioFileExists(song)) return false
+        _deletedSongIds.tryEmit(song.id)
+        dao.delete(song)
+        return true
+    }
+
     /** Deletes the record and the audio + thumbnail files from the phone. */
     suspend fun deleteSong(song: Song) {
         // Tell the player first, so it drops the song from the queue
