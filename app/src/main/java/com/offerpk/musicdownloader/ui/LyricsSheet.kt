@@ -28,6 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.offerpk.musicdownloader.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,9 +73,9 @@ fun LyricsSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Lyrics", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.lyrics_title), style = MaterialTheme.typography.titleLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Small" to 14, "Medium" to 16, "Large" to 20)
+                listOf(stringResource(R.string.lyrics_size_small) to 14, stringResource(R.string.lyrics_size_medium) to 16, stringResource(R.string.lyrics_size_large) to 20)
                     .forEach { (label, size) ->
                         FilterChip(
                             selected = fontSize == size,
@@ -85,16 +89,16 @@ fun LyricsSheet(
                         lyrics = repository.fetchAndCache(song)
                         loading = false
                     }
-                }) { Text("Refresh") }
+                }) { Text(stringResource(R.string.lyrics_refresh)) }
                 TextButton(onClick = {
                     pasteText = lyrics?.plainLyrics ?: lyrics?.syncedLrc ?: ""
                     showPaste = true
-                }) { Text("Paste / Edit") }
+                }) { Text(stringResource(R.string.lyrics_paste_edit)) }
             }
 
             val current = lyrics
             when {
-                loading -> Text("Looking for lyrics…")
+                loading -> Text(stringResource(R.string.lyrics_looking))
                 current?.syncedLrc != null -> {
                     val lines = remember(current.syncedLrc) {
                         LrcParser.parse(current.syncedLrc)
@@ -111,6 +115,9 @@ fun LyricsSheet(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                     ) {
                         itemsIndexed(lines) { index, line ->
+                            val lineLabel = stringResource(
+                                R.string.lyrics_line_seek, line.text,
+                            )
                             Text(
                                 text = line.text.ifBlank { "♪" },
                                 fontSize = fontSize.sp,
@@ -125,7 +132,11 @@ fun LyricsSheet(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 modifier = Modifier.fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable { onSeek(line.timeMs) }
+                                    .semantics {
+                                        contentDescription = lineLabel
+                                    }
                                     .padding(vertical = 6.dp),
                             )
                         }
@@ -139,10 +150,7 @@ fun LyricsSheet(
                             .verticalScroll(rememberScrollState()),
                     )
                 }
-                else -> Text(
-                    "No lyrics found for this track. Use Paste / Edit to " +
-                        "add your own — they stay saved offline.",
-                )
+                else -> Text(stringResource(R.string.lyrics_none))
             }
         }
     }
@@ -150,7 +158,7 @@ fun LyricsSheet(
     if (showPaste) {
         AlertDialog(
             onDismissRequest = { showPaste = false },
-            title = { Text("Paste / Edit Lyrics") },
+            title = { Text(stringResource(R.string.lyrics_paste_title)) },
             text = {
                 OutlinedTextField(
                     value = pasteText,
@@ -173,10 +181,10 @@ fun LyricsSheet(
                         lyrics = saved
                     }
                     showPaste = false
-                }) { Text("Save") }
+                }) { Text(stringResource(R.string.lyrics_save)) }
             },
             dismissButton = {
-                TextButton(onClick = { showPaste = false }) { Text("Cancel") }
+                TextButton(onClick = { showPaste = false }) { Text(stringResource(R.string.library_cancel)) }
             },
         )
     }
