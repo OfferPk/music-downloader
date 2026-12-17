@@ -61,6 +61,7 @@ import com.offerpk.musicdownloader.ui.TikTokScreen
 import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryHealthScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
+import com.offerpk.musicdownloader.ui.LyricsSheet
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.MainBottomBar
 import com.offerpk.musicdownloader.ui.MusicDownloaderTheme
@@ -319,6 +320,7 @@ private fun MainScreen(
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
+    val playbackSpeed by playerViewModel.playbackSpeed.collectAsState()
     val durationMs by playerViewModel.durationMs.collectAsStateWithLifecycle()
     // Repeat counting lives in PlaybackService (accurate screen-locked
     // / in the car); the UI only observes the badge it publishes.
@@ -345,6 +347,7 @@ private fun MainScreen(
 
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showLibraryHealth by rememberSaveable { mutableStateOf(false) }
@@ -626,10 +629,25 @@ private fun MainScreen(
                 sleepTimerMinutes = sleepTimerMinutes,
                 sleepRemainingMs = sleepRemainingMs,
                 sleepEndOfTrack = sleepEndOfTrack,
+                onShowLyrics = { showLyrics = true },
                 onSetSleepTimer = { playerViewModel.setSleepTimer(it) },
                 onSleepEndOfTrack = { playerViewModel.setSleepEndOfTrack() },
                 onBack = { showNowPlaying = false },
             )
+            val lyricsSong = currentSong
+            if (showLyrics && lyricsSong != null) {
+                LyricsSheet(
+                    song = lyricsSong,
+                    positionMs = positionMs,
+                    repository = com.offerpk.musicdownloader.data
+                        .LyricsRepository(app.database.lyricsDao()),
+                    settings = app.settings,
+                    isPlaying = isPlaying,
+                    playbackSpeed = playbackSpeed,
+                    onSeek = { playerViewModel.seekTo(it) },
+                    onDismiss = { showLyrics = false },
+                )
+            }
         }
         return
     }
