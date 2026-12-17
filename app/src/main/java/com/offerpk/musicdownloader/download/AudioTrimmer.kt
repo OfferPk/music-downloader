@@ -1,22 +1,92 @@
 package com.offerpk.musicdownloader.download
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMuxer
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Trims a segment by decoding to 16-bit PCM WAV. The original file
- * is only read, never modified. WAV keeps this dependency-free and
- * every Android ringtone picker accepts it.
+ * Trims a segment by decoding to 16-bit PCM, then encoding AAC in an
+ * M4A (MPEG-4) container: a fraction of the WAV size, and every
+ * Android ringtone picker accepts it. WAV stays as a fallback for the
+ * rare device whose AAC encoder refuses. The original file is only
+ * read, never modified; clips always go to a fresh file name (see
+ * [uniqueClipFile]) and an existing output file is never overwritten,
+ * so an earlier clip survives a second trim too.
  */
 object AudioTrimmer {
 
+    private class DecodedPcm(
+        val sampleRate: Int,
+        val channels: Int,
+        val chunks: List<ByteArray>,
+        val totalBytes: Long,
+    )
+
+    /**
+     * Primary export: AAC/M4A clip. Returns false (leaving no partial
+     * file behind) if decoding or encoding fails, so the caller can
+     * fall back to [trimToWav].
+     */
+    fun trimToM4a(source: File, startMs: Long, endMs: Long, output: File): Boolean {
+        if (output.exists()) return false
+        val pcm = decodePcm(source, startMs, endMs) ?: return false
+        return encodeAacM4a(pcm, output)
+    }
+
+    /** Fallback export: uncompressed 16-bit PCM WAV clip. */
     fun trimToWav(source: File, startMs: Long, endMs: Long, output: File): Boolean {
-        if (!source.exists() || endMs <= startMs) return false
+        if (output.exists()) return false
+        val pcm = decodePcm(source, startMs, endMs) ?: return false
+        return try {
+            output.parentFile?.mkdirs()
+            FileOutputStream(output).use { out ->
+                out.write(wavHeader(pcm.sampleRate, pcm.channels, pcm.totalBytes))
+                pcm.chunks.forEach { out.write(it) }
+            }
+            output.exists() && output.length() > 44
+        } catch (_: Exception) {
+            // Only the fresh clip file this call created is removed.
+            runCatching { output.delete() }
+            false
+        }
+    }
+
+    /** AAC bit rate by channel count: plenty for a ringtone/clip. */
+    fun aacBitRate(channels: Int): Int = when {
+        channels <= 1 -> 96_000
+        channels == 2 -> 160_000
+        else -> 192_000
+    }
+
+    /** MediaStore MIME type for a clip file name. */
+    fun clipMimeType(fileName: String): String = when {
+        fileName.endsWith(".m4a", ignoreCase = true) -> "audio/mp4"
+        fileName.endsWith(".wav", ignoreCase = true) -> "audio/wav"
+        else -> "audio/*"
+    }
+
+    /**
+     * First free "<stem>.<extension>" in [dir], then "<stem> (2).",
+     * "<stem> (3)." ... so saving a clip never overwrites an older one.
+     */
+    fun uniqueClipFile(dir: File, stem: String, extension: String): File {
+        var candidate = File(dir, "$stem.$extension")
+        var suffix = 2
+        while (candidate.exists()) {
+            candidate = File(dir, "$stem ($suffix).$extension")
+            suffix++
+        }
+        return candidate
+    }
+
+    private fun decodePcm(source: File, startMs: Long, endMs: Long): DecodedPcm? {
+        if (!source.exists() || endMs <= startMs) return null
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -31,16 +101,16 @@ object AudioTrimmer {
                     break
                 }
             }
-            if (trackIndex < 0 || format == null) return false
+            if (trackIndex < 0 || format == null) return null
             extractor.selectTrack(trackIndex)
             extractor.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: return false
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
             codec.start()
 
-            val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             val pcm = mutableListOf<ByteArray>()
             var pcmBytes = 0L
             val info = MediaCodec.BufferInfo()
@@ -85,22 +155,161 @@ object AudioTrimmer {
                         }
                     }
                     outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        // Format already known from the track.
+                        // The decoder's real output rate/channels win over
+                        // the container's claim (e.g. a downmix).
+                        val outFormat = codec.outputFormat
+                        if (outFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = outFormat.getInteger(
+                                MediaFormat.KEY_SAMPLE_RATE,
+                            )
+                        }
+                        if (outFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channels = outFormat.getInteger(
+                                MediaFormat.KEY_CHANNEL_COUNT,
+                            )
+                        }
                     }
                 }
             }
-            if (pcmBytes == 0L) return false
-            output.parentFile?.mkdirs()
-            FileOutputStream(output).use { out ->
-                out.write(wavHeader(sampleRate, channels, pcmBytes))
-                pcm.forEach { out.write(it) }
-            }
-            return output.exists() && output.length() > 44
+            if (pcmBytes == 0L || sampleRate <= 0 || channels <= 0) return null
+            return DecodedPcm(sampleRate, channels, pcm, pcmBytes)
         } catch (_: Exception) {
-            return false
+            return null
         } finally {
             runCatching { codec?.stop(); codec?.release() }
             extractor.release()
+        }
+    }
+
+    private fun encodeAacM4a(pcm: DecodedPcm, output: File): Boolean {
+        var encoder: MediaCodec? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            output.parentFile?.mkdirs()
+            val format = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_AAC, pcm.sampleRate, pcm.channels,
+            ).apply {
+                setInteger(
+                    MediaFormat.KEY_AAC_PROFILE,
+                    MediaCodecInfo.CodecProfileLevel.AACObjectLC,
+                )
+                setInteger(MediaFormat.KEY_BIT_RATE, aacBitRate(pcm.channels))
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
+            }
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+            muxer = MediaMuxer(
+                output.absolutePath,
+                MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
+            )
+
+            val frameBytes = pcm.channels * 2 // 16-bit PCM
+            // Drop a trailing partial frame; the encoder needs whole ones.
+            val usableBytes = pcm.totalBytes - (pcm.totalBytes % frameBytes)
+            if (usableBytes == 0L) return false
+            var chunkIndex = 0
+            var chunkOffset = 0
+            var bytesFed = 0L
+            var trackIndex = -1
+            var lastPtsUs = -1L
+            var inputDone = false
+            var outputDone = false
+            val info = MediaCodec.BufferInfo()
+            while (!outputDone) {
+                if (!inputDone) {
+                    val inIndex = encoder.dequeueInputBuffer(10_000)
+                    if (inIndex >= 0) {
+                        val buffer = encoder.getInputBuffer(inIndex)!!
+                        buffer.clear()
+                        var written = 0
+                        while (written < buffer.capacity() &&
+                            bytesFed + written < usableBytes &&
+                            chunkIndex < pcm.chunks.size
+                        ) {
+                            val chunk = pcm.chunks[chunkIndex]
+                            val take = minOf(
+                                chunk.size - chunkOffset,
+                                buffer.capacity() - written,
+                                (usableBytes - bytesFed - written).toInt(),
+                            )
+                            // Keep every input buffer frame-aligned.
+                            val aligned = take - (take % frameBytes)
+                            if (aligned == 0) break
+                            buffer.put(chunk, chunkOffset, aligned)
+                            chunkOffset += aligned
+                            written += aligned
+                            if (chunkOffset >= chunk.size) {
+                                chunkIndex++
+                                chunkOffset = 0
+                            }
+                        }
+                        val ptsUs = (bytesFed / frameBytes) * 1_000_000L /
+                            pcm.sampleRate
+                        bytesFed += written
+                        val last = bytesFed >= usableBytes
+                        encoder.queueInputBuffer(
+                            inIndex, 0, written, ptsUs,
+                            if (last) {
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            } else {
+                                0
+                            },
+                        )
+                        if (last) inputDone = true
+                    }
+                }
+                val outIndex = encoder.dequeueOutputBuffer(info, 10_000)
+                when {
+                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        check(!muxerStarted) { "encoder format changed twice" }
+                        trackIndex = muxer.addTrack(encoder.outputFormat)
+                        muxer.start()
+                        muxerStarted = true
+                    }
+                    outIndex >= 0 -> {
+                        val buffer = encoder.getOutputBuffer(outIndex)!!
+                        if (info.size > 0 && muxerStarted &&
+                            info.flags and
+                            MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
+                        ) {
+                            // Some encoders report a negative first PTS
+                            // (priming delay); MediaMuxer needs PTS >= 0
+                            // and strictly increasing.
+                            if (info.presentationTimeUs <= lastPtsUs) {
+                                info.presentationTimeUs = lastPtsUs +
+                                    1024L * 1_000_000L / pcm.sampleRate
+                            }
+                            lastPtsUs = info.presentationTimeUs
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            muxer.writeSampleData(trackIndex, buffer, info)
+                        }
+                        encoder.releaseOutputBuffer(outIndex, false)
+                        if (info.flags and
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        ) {
+                            outputDone = true
+                        }
+                    }
+                }
+            }
+            if (!muxerStarted) return false
+            muxer.stop()
+            muxerStarted = false
+            return output.exists() && output.length() > 0
+        } catch (_: Exception) {
+            return false
+        } finally {
+            runCatching { if (muxerStarted) muxer?.stop() }
+            runCatching { muxer?.release() }
+            runCatching { encoder?.stop(); encoder?.release() }
+            if (!output.exists() || output.length() == 0L) {
+                // Remove only the empty/partial clip this call created;
+                // the caller then falls back to WAV under a fresh name.
+                runCatching { output.delete() }
+            }
         }
     }
 
