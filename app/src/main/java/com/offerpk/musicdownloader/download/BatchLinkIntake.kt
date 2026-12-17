@@ -1,0 +1,349 @@
+package com.offerpk.musicdownloader.download
+
+import com.offerpk.musicdownloader.data.ContentCategory
+
+/** Where a pasted batch link belongs — decides which engine queues it. */
+enum class BatchPlatform {
+    YOUTUBE, FACEBOOK, TIKTOK, INSTAGRAM, WEB, UNKNOWN,
+}
+
+/** What the intake decided about one pasted link. Only READY is queued. */
+enum class BatchLinkStatus {
+    READY, DUPLICATE, UNSUPPORTED, PRIVATE_LOOKING,
+}
+
+/** Why a link was not queued, so the preview can say it plainly. */
+enum class BatchLinkReason {
+    NONE,
+    DUPLICATE,
+    UNSUPPORTED_HOST,
+    NOT_A_VIDEO_LINK,
+    PRIVATE_PLAYLIST,
+    PRIVATE_OR_LOGIN_LINK,
+    CREDENTIALS_IN_LINK,
+    LOCAL_OR_PRIVATE_HOST,
+    MALFORMED,
+}
+
+/**
+ * One link found in pasted text. [normalizedUrl] is the clean,
+ * tracking-free form that would be queued (null when nothing may be
+ * queued); [raw] is kept only for the preview and is never opened.
+ * [category] is the batch-wide choice the user picked (null = Auto,
+ * classify from [titleHint] / the real title later).
+ */
+data class BatchLinkItem(
+    val raw: String,
+    val normalizedUrl: String?,
+    val platform: BatchPlatform,
+    val status: BatchLinkStatus,
+    val reason: BatchLinkReason = BatchLinkReason.NONE,
+    val titleHint: String = "",
+    val category: ContentCategory? = null,
+    val isPlaylist: Boolean = false,
+) {
+    /** Host shown in the preview for problem links (never the full raw link). */
+    val displayHost: String
+        get() = BatchLinkIntake.hostOf(raw) ?: platform.name.lowercase()
+}
+
+/**
+ * The whole pasted batch after intake: every link found, in paste
+ * order, with duplicates / unsupported / private-looking links marked
+ * instead of silently queued. [category] is the one choice preserved
+ * for the whole batch (null = Auto per link).
+ */
+data class BatchIntakeResult(
+    val items: List<BatchLinkItem>,
+    val category: ContentCategory? = null,
+    val truncatedCount: Int = 0,
+) {
+    val readyItems: List<BatchLinkItem>
+        get() = items.filter { it.status == BatchLinkStatus.READY }
+    val duplicateCount: Int
+        get() = items.count { it.status == BatchLinkStatus.DUPLICATE }
+    val unsupportedCount: Int
+        get() = items.count { it.status == BatchLinkStatus.UNSUPPORTED }
+    val privateLookingCount: Int
+        get() = items.count { it.status == BatchLinkStatus.PRIVATE_LOOKING }
+    val hasProblems: Boolean
+        get() = duplicateCount + unsupportedCount + privateLookingCount > 0
+
+    /** Ready count per platform, for the preview line before queueing. */
+    fun readyCount(platform: BatchPlatform): Int =
+        readyItems.count { it.platform == platform }
+}
+
+/**
+ * Batch paste intake: pulls YouTube / Facebook / TikTok (plus the
+ * Instagram / generic-web links the batch path already supported) out
+ * of multi-line or mixed caption text, normalises tracking parameters
+ * away, removes duplicates, and clearly marks unsupported or
+ * private-looking links instead of queueing them. Pure and
+ * side-effect free — nothing here opens, fetches or queues a link;
+ * the user sees the preview counts and taps Download first.
+ */
+object BatchLinkIntake {
+
+    /** Safety cap: a giant paste can never queue an unbounded batch. */
+    const val MAX_LINKS = 200
+
+    private val LINK_TOKEN = Regex(
+        "(?i)\\b(?:https?://[^\\s<>\"'()\\[\\]{}]+" +
+            "|(?:www\\.|m\\.|music\\.)?" +
+            "(?:youtube\\.com|facebook\\.com|tiktok\\.com|instagram\\.com)" +
+            "/[^\\s<>\"'()\\[\\]{}]*" +
+            "|(?:youtu\\.be|fb\\.watch|vt\\.tiktok\\.com|vm\\.tiktok\\.com)" +
+            "/[^\\s<>\"'()\\[\\]{}]*)",
+    )
+
+    private val CREDENTIALS = Regex("(?i)^https?://[^/\\s@]+@")
+    private val SENSITIVE_PARAM = Regex(
+        "(?i)[?&](access_token|auth_token|password|passwd|secret|" +
+            "api_key|apikey|session|sessionid|token)=",
+    )
+    private val PRIVATE_PLAYLIST = Regex("[?&]list=(WL|LL)(?=&|$|#)")
+
+    /** Hosts that need a login or are not downloadable media at all. */
+    private val UNSUPPORTED_HOSTS = listOf(
+        "x.com", "twitter.com", "threads.net", "snapchat.com",
+        "whatsapp.com", "wa.me", "t.me", "telegram.me",
+        "discord.com", "discord.gg", "drive.google.com",
+        "docs.google.com", "dropbox.com", "spotify.com",
+        "music.apple.com", "tidal.com", "deezer.com",
+    )
+
+    private val TRACKING_KEYS = setOf(
+        "fbclid", "gclid", "dclid", "msclkid", "igshid", "igsh",
+        "si", "feature", "ref", "ref_src", "ref_url", "mibextid",
+        "share_id", "_r", "_t", "_d", "ttclid", "twclid", "yclid",
+        "mc_cid", "mc_eid", "spm", "scm", "s", "t",
+    )
+
+    fun parse(
+        text: String,
+        category: ContentCategory? = null,
+    ): BatchIntakeResult {
+        val matches = LINK_TOKEN.findAll(text).toList()
+        val truncated = (matches.size - MAX_LINKS).coerceAtLeast(0)
+        val seen = mutableSetOf<String>()
+        val items = matches.take(MAX_LINKS).map { match ->
+            val raw = match.value.trimEnd('.', ',', ';', ':', '!', '?')
+            val item = classify(raw, titleHint(text, match.range), category)
+            val key = item.normalizedUrl
+            if (item.status == BatchLinkStatus.READY && key != null &&
+                !seen.add(key)
+            ) {
+                item.copy(
+                    status = BatchLinkStatus.DUPLICATE,
+                    reason = BatchLinkReason.DUPLICATE,
+                )
+            } else {
+                item
+            }
+        }
+        return BatchIntakeResult(items, category, truncated)
+    }
+
+    private fun classify(
+        raw: String,
+        titleHint: String,
+        category: ContentCategory?,
+    ): BatchLinkItem {
+        fun item(
+            normalized: String?,
+            platform: BatchPlatform,
+            status: BatchLinkStatus,
+            reason: BatchLinkReason = BatchLinkReason.NONE,
+            isPlaylist: Boolean = false,
+        ) = BatchLinkItem(
+            raw = raw,
+            normalizedUrl = normalized,
+            platform = platform,
+            status = status,
+            reason = reason,
+            titleHint = titleHint,
+            category = category,
+            isPlaylist = isPlaylist,
+        )
+
+        val host = hostOf(raw)
+            ?: return item(
+                null, BatchPlatform.UNKNOWN,
+                BatchLinkStatus.UNSUPPORTED, BatchLinkReason.MALFORMED,
+            )
+        val platform = platformOf(host)
+
+        // Private-looking first: these are marked, never queued and
+        // never opened, whatever platform they claim to be.
+        if (CREDENTIALS.containsMatchIn(raw)) {
+            return item(
+                null, platform, BatchLinkStatus.PRIVATE_LOOKING,
+                BatchLinkReason.CREDENTIALS_IN_LINK,
+            )
+        }
+        if (isLocalOrPrivateHost(host)) {
+            return item(
+                null, platform, BatchLinkStatus.PRIVATE_LOOKING,
+                BatchLinkReason.LOCAL_OR_PRIVATE_HOST,
+            )
+        }
+        if (SENSITIVE_PARAM.containsMatchIn(raw)) {
+            return item(
+                null, platform, BatchLinkStatus.PRIVATE_LOOKING,
+                BatchLinkReason.PRIVATE_OR_LOGIN_LINK,
+            )
+        }
+        if (platform == BatchPlatform.YOUTUBE &&
+            PRIVATE_PLAYLIST.containsMatchIn(raw)
+        ) {
+            return item(
+                null, platform, BatchLinkStatus.PRIVATE_LOOKING,
+                BatchLinkReason.PRIVATE_PLAYLIST,
+            )
+        }
+        if (platform == BatchPlatform.FACEBOOK &&
+            pathOf(raw).startsWith("/groups/")
+        ) {
+            return item(
+                null, platform, BatchLinkStatus.PRIVATE_LOOKING,
+                BatchLinkReason.PRIVATE_OR_LOGIN_LINK,
+            )
+        }
+        if (UNSUPPORTED_HOSTS.any { host == it || host.endsWith(".$it") }) {
+            return item(
+                null, BatchPlatform.UNKNOWN,
+                BatchLinkStatus.UNSUPPORTED,
+                BatchLinkReason.UNSUPPORTED_HOST,
+            )
+        }
+
+        // Supported platforms reuse the share extractors, which
+        // already normalise to a clean id-only URL (tracking gone).
+        // Bare domains (no scheme) get one so the share extractors,
+        // which scan for https:// tokens, can normalise them too.
+        val withScheme = if (raw.contains("://")) raw else "https://$raw"
+        val normalized = when (platform) {
+            BatchPlatform.YOUTUBE -> extractYouTubeUrl(withScheme)
+            BatchPlatform.FACEBOOK -> extractFacebookUrl(withScheme)
+            BatchPlatform.TIKTOK -> extractTikTokUrl(withScheme)
+            BatchPlatform.INSTAGRAM -> extractInstagramUrl(withScheme)
+            BatchPlatform.WEB -> normalizeWebUrl(withScheme)
+            BatchPlatform.UNKNOWN -> null
+        }
+        if (normalized == null) {
+            // A channel / profile / feed link on a known platform is
+            // not a video; a malformed generic link is just unusable.
+            val reason = if (platform == BatchPlatform.WEB ||
+                platform == BatchPlatform.UNKNOWN
+            ) {
+                BatchLinkReason.MALFORMED
+            } else {
+                BatchLinkReason.NOT_A_VIDEO_LINK
+            }
+            return item(
+                null, platform, BatchLinkStatus.UNSUPPORTED, reason,
+            )
+        }
+        return item(
+            normalized, platform, BatchLinkStatus.READY,
+            isPlaylist = normalized.contains("/playlist?list="),
+        )
+    }
+
+    private fun platformOf(host: String): BatchPlatform = when {
+        host == "youtu.be" || host.endsWith("youtube.com") ->
+            BatchPlatform.YOUTUBE
+        host == "fb.watch" || host.endsWith("facebook.com") ->
+            BatchPlatform.FACEBOOK
+        host.endsWith("tiktok.com") -> BatchPlatform.TIKTOK
+        host.endsWith("instagram.com") -> BatchPlatform.INSTAGRAM
+        else -> BatchPlatform.WEB
+    }
+
+    /** Lowercase host of a link token, or null when there is none. */
+    fun hostOf(raw: String): String? {
+        val afterScheme = raw.substringAfter("://", raw)
+        val authority = afterScheme.substringBefore('/')
+            .substringBefore('?').substringBefore('#')
+        val hostPort = authority.substringAfterLast('@')
+        val host = hostPort.substringBefore(':').lowercase()
+        return host.takeIf { it.isNotEmpty() }
+    }
+
+    private fun pathOf(raw: String): String {
+        val afterScheme = raw.substringAfter("://", raw)
+        val slash = afterScheme.indexOf('/')
+        if (slash < 0) return ""
+        return afterScheme.substring(slash)
+            .substringBefore('?').substringBefore('#').lowercase()
+    }
+
+    private fun isLocalOrPrivateHost(host: String): Boolean {
+        if (host == "localhost" || host.endsWith(".local") ||
+            host == "::1" || host == "0.0.0.0"
+        ) return true
+        val parts = host.split('.').map { it.toIntOrNull() }
+        if (parts.size != 4 || parts.any { it == null }) return false
+        val a = parts[0]!!; val b = parts[1]!!
+        return a == 127 || a == 10 || (a == 192 && b == 168) ||
+            (a == 172 && b in 16..31) || (a == 169 && b == 254)
+    }
+
+    /**
+     * Generic web link with tracking parameters and fragment removed,
+     * host lowercased, default port dropped and remaining parameters
+     * sorted — so the same link pasted twice with different tracking
+     * dedupes to one. Null when the host is not a real dotted host.
+     */
+    fun normalizeWebUrl(raw: String): String? {
+        val host = hostOf(raw) ?: return null
+        if (!host.contains('.') || host.startsWith(".") ||
+            host.endsWith(".")
+        ) return null
+        val scheme = raw.substringBefore("://", "https").lowercase()
+        val afterScheme = raw.substringAfter("://", raw)
+        val authority = afterScheme.substringBefore('/')
+            .substringBefore('?').substringBefore('#')
+        val port = authority.substringAfterLast('@')
+            .substringAfter(':', "")
+        val keepPort = port.takeIf {
+            it.isNotEmpty() &&
+                !(scheme == "https" && it == "443") &&
+                !(scheme == "http" && it == "80")
+        }
+        var rest = afterScheme.removePrefix(authority)
+        rest = rest.substringBefore('#')
+        val path = rest.substringBefore('?').ifEmpty { "/" }
+            .let { if (it.length > 1) it.trimEnd('/') else it }
+        val query = rest.substringAfter('?', "")
+        val params = query.split('&').filter { it.isNotEmpty() }
+            .map { it.substringBefore('=') to it }
+            .filter { (key, _) ->
+                val k = key.lowercase()
+                !k.startsWith("utm_") && k !in TRACKING_KEYS
+            }
+            .sortedBy { it.second }
+            .map { it.second }
+        return buildString {
+            append(scheme).append("://").append(host)
+            if (keepPort != null) append(':').append(keepPort)
+            append(path)
+            if (params.isNotEmpty()) {
+                append('?').append(params.joinToString("&"))
+            }
+        }
+    }
+
+    /** Non-URL text on the link's own line — the category hint. */
+    private fun titleHint(text: String, range: IntRange): String {
+        val lineStart = text.lastIndexOf('\n', range.first)
+            .let { if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', range.last)
+            .let { if (it < 0) text.length else it }
+        return LINK_TOKEN.replace(text.substring(lineStart, lineEnd), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(120)
+    }
+}
