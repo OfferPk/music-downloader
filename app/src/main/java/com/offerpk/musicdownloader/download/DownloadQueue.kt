@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.download
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.offerpk.musicdownloader.data.ContentCategory
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,12 @@ object DownloadQueue {
         val onRemovedFromQueue: () -> Unit,
         /** Source URL, for the queue screen, retry and persistence. */
         val url: String = "",
+        /**
+         * Explicit Songs/Naat/Qawwali choice (share-sheet chip), so
+         * retry and process-death restore keep the same routing.
+         * Null = auto-classify as before.
+         */
+        val category: ContentCategory? = null,
     )
 
     enum class JobStatus { ACTIVE, QUEUED, DONE, FAILED, CANCELLED }
@@ -61,6 +68,7 @@ object DownloadQueue {
         val url: String,
         val status: JobStatus,
         val state: DownloadState,
+        val category: ContentCategory? = null,
     )
 
     data class Status(
@@ -213,6 +221,7 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
                             else -> JobStatus.CANCELLED
                         },
                         terminal,
+                        task.category,
                     ),
                 )
                 while (history.size > 50) history.removeLast()
@@ -252,9 +261,15 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
         }
         _snapshots.value = synchronized(lock) {
             activeTasks.map {
-                Snapshot(it.owner, it.label, it.url, JobStatus.ACTIVE, it.state.value)
+                Snapshot(
+                    it.owner, it.label, it.url, JobStatus.ACTIVE,
+                    it.state.value, it.category,
+                )
             } + pending.map {
-                Snapshot(it.owner, it.label, it.url, JobStatus.QUEUED, it.state.value)
+                Snapshot(
+                    it.owner, it.label, it.url, JobStatus.QUEUED,
+                    it.state.value, it.category,
+                )
             } + history.toList()
         }
         _status.value = when {

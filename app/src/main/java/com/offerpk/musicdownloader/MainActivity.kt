@@ -279,9 +279,8 @@ private fun MainScreen(
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
     val durationMs by playerViewModel.durationMs.collectAsStateWithLifecycle()
-    LaunchedEffect(positionMs, durationMs) {
-        playerViewModel.onPlaybackPosition(positionMs, durationMs)
-    }
+    // Repeat counting lives in PlaybackService (accurate screen-locked
+    // / in the car); the UI only observes the badge it publishes.
     val queue by playerViewModel.queue.collectAsStateWithLifecycle()
     val currentIndex by playerViewModel.currentIndex.collectAsStateWithLifecycle()
     val repeatAll by playerViewModel.repeatAll.collectAsStateWithLifecycle()
@@ -614,10 +613,15 @@ private fun MainScreen(
                 ) { androidx.compose.material3.Text("← Back") }
                 DownloadsQueueScreen(
                     onRetry = { job ->
+                        // Retry keeps the job's category chip choice.
                         when (job.owner) {
-                            "facebook" -> facebookViewModel.download(job.url)
-                            "tiktok" -> tiktokViewModel.download(job.url)
-                            else -> downloadViewModel.downloadAnyway(job.url)
+                            "facebook" ->
+                                facebookViewModel.download(job.url, job.category)
+                            "tiktok" ->
+                                tiktokViewModel.download(job.url, job.category)
+                            else -> downloadViewModel.downloadAnyway(
+                                job.url, job.category,
+                            )
                         }
                     },
                     onCancelOwner = { owner ->
@@ -671,17 +675,27 @@ private fun MainScreen(
                     urls.forEach { link ->
                         val shared =
                             com.offerpk.musicdownloader.download.extractSharedDownload(link)
+                        // A Naat/Qawwali signal in the pasted text
+                        // routes explicitly; Songs/no-signal stays
+                        // null so the real title auto-classifies.
+                        val category = shared?.let {
+                            com.offerpk.musicdownloader.download
+                                .preselectedShareCategory(it)
+                        }?.takeIf {
+                            it != com.offerpk.musicdownloader.data
+                                .ContentCategory.SONGS
+                        }
                         when (shared?.source) {
                             com.offerpk.musicdownloader.download.ShareSource.TIKTOK ->
-                                tiktokViewModel.download(shared.url)
+                                tiktokViewModel.download(shared.url, category)
                             com.offerpk.musicdownloader.download.ShareSource.FACEBOOK ->
-                                facebookViewModel.download(shared.url)
+                                facebookViewModel.download(shared.url, category)
                             com.offerpk.musicdownloader.download.ShareSource.INSTAGRAM,
                             com.offerpk.musicdownloader.download.ShareSource.WEB ->
                                 app.downloadEngine.downloadSharedAudio(
-                                    shared.url, shared.source.label,
+                                    shared.url, shared.source.label, category,
                                 )
-                            else -> downloadViewModel.download(link)
+                            else -> downloadViewModel.download(link, category)
                         }
                     }
                     showDownloads = true

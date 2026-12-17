@@ -55,12 +55,16 @@ sealed interface DownloadState {
 
     /** Already in the library: UI asks Play / Download anyway / Cancel. */
     /** Wi-Fi Only is on and this connection is metered. */
-    data class QueuedForWifi(val url: String) : DownloadState
+    data class QueuedForWifi(
+        val url: String,
+        val category: ContentCategory? = null,
+    ) : DownloadState
 
     data class Duplicate(
         val title: String,
         val songId: Long,
         val url: String,
+        val category: ContentCategory? = null,
     ) : DownloadState
     /**
      * Short plain-language [message] for the user; the raw yt-dlp log
@@ -180,7 +184,18 @@ class DownloadEngine(
         _state.value = DownloadState.Idle
     }
 
-    fun download(rawUrl: String, ignoreWifiGate: Boolean = false) {
+    /**
+     * [category] is the caller's explicit Songs/Naat/Qawwali choice
+     * (share-sheet chip); it rides with this download through the
+     * queue and decides folder + library category. Null keeps the
+     * old behaviour: legacy chip override, existing row, then
+     * auto-classify from the real title.
+     */
+    fun download(
+        rawUrl: String,
+        ignoreWifiGate: Boolean = false,
+        category: ContentCategory? = null,
+    ) {
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -205,7 +220,7 @@ class DownloadEngine(
         // spending mobile data.
         if (!ignoreWifiGate && settings.wifiOnlyDownloads && isMeteredConnection()) {
             if (!DownloadQueue.isBusy(OWNER)) {
-                _state.value = DownloadState.QueuedForWifi(url)
+                _state.value = DownloadState.QueuedForWifi(url, category)
             }
             return
         }
@@ -217,20 +232,20 @@ class DownloadEngine(
             scope.launch {
                 val existing = repository.getSongByVideoId(videoId)
                 when {
-                    existing == null -> enqueueDownload(url)
+                    existing == null -> enqueueDownload(url, category)
                     repository.audioFileExists(existing) ->
                         _state.value = DownloadState.Duplicate(
-                            existing.title, existing.id, url,
+                            existing.title, existing.id, url, category,
                         )
                     else -> {
                         repository.deleteSong(existing)
-                        enqueueDownload(url)
+                        enqueueDownload(url, category)
                     }
                 }
             }
             return
         }
-        enqueueDownload(url)
+        enqueueDownload(url, category)
     }
 
     /** Download anyway from the duplicate dialog (keeps both rows' file). */
@@ -238,7 +253,8 @@ class DownloadEngine(
     @Volatile
     var nextDownloadCategory: ContentCategory? = null
 
-    fun downloadNowAnyway(url: String) = download(url, ignoreWifiGate = true)
+    fun downloadNowAnyway(url: String, category: ContentCategory? = null) =
+        download(url, ignoreWifiGate = true, category = category)
 
     private fun isMeteredConnection(): Boolean = try {
         val manager = context.getSystemService(
@@ -249,12 +265,12 @@ class DownloadEngine(
         false
     }
 
-    fun downloadAnyway(url: String) {
+    fun downloadAnyway(url: String, category: ContentCategory? = null) {
         _state.value = DownloadState.Idle
-        enqueueDownload(url)
+        enqueueDownload(url, category)
     }
 
-    private fun enqueueDownload(url: String) {
+    private fun enqueueDownload(url: String, category: ContentCategory?) {
         // One download at a time across all engines; this one waits
         // in line if another is running.
         _state.value = DownloadState.Downloading(
@@ -270,10 +286,11 @@ class DownloadEngine(
                 label = "YouTube download",
                 state = _state,
                 cleanupDirs = listOf(musicDir),
-                start = { beginDownload(url) },
+                start = { beginDownload(url, category) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
                 url = url,
+                category = category,
             ),
         )
     }
@@ -288,7 +305,11 @@ class DownloadEngine(
      * another site's id. A link yt-dlp cannot read fails with the
      * usual plain-language error, never a crash.
      */
-    fun downloadSharedAudio(url: String, sourceLabel: String) {
+    fun downloadSharedAudio(
+        url: String,
+        sourceLabel: String,
+        category: ContentCategory? = null,
+    ) {
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -310,15 +331,20 @@ class DownloadEngine(
                 label = "$sourceLabel download",
                 state = _state,
                 cleanupDirs = listOf(musicDir),
-                start = { beginSharedAudioDownload(url, sourceLabel) },
+                start = { beginSharedAudioDownload(url, sourceLabel, category) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = { _state.value = DownloadState.Idle },
                 url = url,
+                category = category,
             ),
         )
     }
 
-    private fun beginSharedAudioDownload(url: String, sourceLabel: String) {
+    private fun beginSharedAudioDownload(
+        url: String,
+        sourceLabel: String,
+        category: ContentCategory?,
+    ) {
         val gen = ++generation
         activeJob = scope.launch {
             _state.value = DownloadState.FetchingInfo(url)
@@ -363,7 +389,8 @@ class DownloadEngine(
                 if (exitCode != 0) {
                     throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
                 }
-                val doneTitle = finishDownload(libraryId, info, format, gen)
+                val doneTitle =
+                    finishDownload(libraryId, info, format, gen, category)
                 if (gen == generation) _state.value = DownloadState.Done(doneTitle)
             } catch (_: CancellationException) {
                 // cancelCurrent() already put the state back to Idle.
@@ -373,7 +400,7 @@ class DownloadEngine(
         }
     }
 
-    private fun beginDownload(url: String) {
+    private fun beginDownload(url: String, category: ContentCategory?) {
         val gen = ++generation
         // A link carrying list= is a playlist: download all of it.
         // The whole playlist is one queue task, so other engines
@@ -381,18 +408,27 @@ class DownloadEngine(
         val playlistId = extractYouTubePlaylistId(url)
         activeJob = scope.launch {
             try {
-                if (playlistId != null) downloadPlaylist(playlistId, gen)
-                else downloadSingle(url, gen)
+                if (playlistId != null) {
+                    downloadPlaylist(playlistId, gen, category)
+                } else {
+                    downloadSingle(url, gen, category)
+                }
             } catch (_: CancellationException) {
                 // cancelCurrent() already put the state back to Idle.
             }
         }
     }
 
-    private suspend fun downloadSingle(url: String, gen: Int) {
+    private suspend fun downloadSingle(
+        url: String,
+        gen: Int,
+        category: ContentCategory?,
+    ) {
         _state.value = DownloadState.FetchingInfo(url)
         try {
-            val title = downloadOne(url, progressPrefix = null, gen = gen)
+            val title = downloadOne(
+                url, progressPrefix = null, gen = gen, category = category,
+            )
             if (gen == generation) _state.value = DownloadState.Done(title)
         } catch (e: DownloadFailure) {
             if (gen == generation) _state.value = e.toErrorState()
@@ -407,7 +443,11 @@ class DownloadEngine(
      * rides in the normal Downloading state as "Playlist 3/20: title",
      * so every screen that watches downloads keeps working unchanged.
      */
-    private suspend fun downloadPlaylist(playlistId: String, gen: Int) {
+    private suspend fun downloadPlaylist(
+        playlistId: String,
+        gen: Int,
+        category: ContentCategory?,
+    ) {
         val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
         _state.value = DownloadState.FetchingInfo(playlistUrl)
         val entries = try {
@@ -452,10 +492,14 @@ class DownloadEngine(
                 status = "",
             )
             try {
+                // An explicit chip category applies to the whole
+                // playlist the user shared; null auto-classifies
+                // each song from its own title as before.
                 downloadOne(
                     "https://www.youtube.com/watch?v=${entry.videoId}",
                     progressPrefix = prefix,
                     gen = gen,
+                    category = category,
                 )
                 downloaded++
             } catch (_: DownloadFailure) {
@@ -596,11 +640,16 @@ class DownloadEngine(
      * at once. [progressPrefix] (the playlist position) rides in
      * front of the title in progress updates.
      */
-    private suspend fun downloadOne(url: String, progressPrefix: String?, gen: Int): String {
+    private suspend fun downloadOne(
+        url: String,
+        progressPrefix: String?,
+        gen: Int,
+        category: ContentCategory?,
+    ): String {
         var lastFailure: DownloadFailure? = null
         for (clientIndex in YoutubeClients.ORDERED.indices) {
             try {
-                return attemptDownload(url, clientIndex, progressPrefix, gen)
+                return attemptDownload(url, clientIndex, progressPrefix, gen, category)
             } catch (e: DownloadFailure) {
                 lastFailure = e
                 val raw = e.details ?: e.message ?: ""
@@ -620,6 +669,7 @@ class DownloadEngine(
         clientIndex: Int,
         progressPrefix: String?,
         gen: Int,
+        category: ContentCategory?,
     ): String {
         val client = YoutubeClients.ORDERED[clientIndex]
         val infoRequest = YoutubeDLRequest(url)
@@ -682,7 +732,7 @@ class DownloadEngine(
         if (exitCode != 0) {
             throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
         }
-        return finishDownload(videoId, info, format, gen)
+        return finishDownload(videoId, info, format, gen, category)
     }
 
     private suspend fun fetchInfo(request: YoutubeDLRequest): VideoInfo =
@@ -744,6 +794,7 @@ class DownloadEngine(
         info: VideoInfo,
         format: String,
         gen: Int,
+        categoryOverride: ContentCategory?,
     ): String {
         val audioFile = findAudioFile(videoId, format)
             ?: throw DownloadFailure(
@@ -764,14 +815,19 @@ class DownloadEngine(
         )
         val uploader = MetadataCleaner.cleanArtist(info.uploader)
         val existing = repository.getSongByVideoId(videoId)
-        val category = nextDownloadCategory
+        // Explicit chip choice wins outright — even SONGS over an
+        // existing Naat row, because the user just said so. The
+        // legacy next-download slot is only consumed when no
+        // explicit category rode with this download.
+        val category = categoryOverride
+            ?: nextDownloadCategory
             ?: existing?.let { ContentCategory.fromName(it.category) }
                 ?.takeIf { existing.category != "SONGS" }
             ?: ContentCategoryClassifier.classify(
                 info.fulltitle ?: info.title ?: "",
                 info.uploader ?: "",
             )
-        nextDownloadCategory = null
+        if (categoryOverride == null) nextDownloadCategory = null
         // Category subfolder (Songs/Naat/Qawwali) so car USB/media
         // browsers never mix sections. Move is best-effort.
         val categoryDir = File(musicDir, category.folder).apply { mkdirs() }

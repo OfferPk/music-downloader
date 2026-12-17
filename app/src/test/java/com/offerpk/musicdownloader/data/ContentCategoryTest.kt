@@ -1,8 +1,6 @@
 package com.offerpk.musicdownloader.data
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContentCategoryTest {
@@ -71,21 +69,5 @@ class ContentCategoryTest {
         assertEquals(0, preview.total)
         assertEquals(0, preview.unchanged)
         assertEquals(0, preview.moveCount)
-    }
-
-    @Test fun repeatCounterExact() {
-        val counter = RepeatCounter()
-        counter.setTarget(3, 42L)
-        assertFalse(counter.onPlayCompleted())
-        assertEquals("Repeat: 1/3", counter.badge())
-        assertFalse(counter.onPlayCompleted())
-        assertTrue(counter.onPlayCompleted())
-    }
-    @Test fun repeatCounterResetOnTrackChange() {
-        val counter = RepeatCounter()
-        counter.setTarget(10, 1L)
-        counter.onPlayCompleted()
-        counter.onTrackChanged(2L)
-        assertEquals(0, counter.completed)
     }
 }

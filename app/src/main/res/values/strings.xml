@@ -171,6 +171,8 @@
     <string name="settings_auto_start_share">Auto-start share downloads</string>
     <string name="settings_auto_start_share_desc">When you share a link to this app, the download starts at once — no confirmation sheet.</string>
     <string name="share_title">Download from %1$s</string>
+    <string name="share_category">Save in</string>
+    <string name="share_category_hint">Auto-selected from the shared title — tap to change.</string>
     <string name="share_format_video">Video — MP4, best playable quality</string>
     <string name="share_format_tiktok">Song only — MP3 at TikTok quality (128 kbps)</string>
     <string name="share_started">Download started — progress is in the notification</string>
@@ -186,7 +188,10 @@
     <string name="queue_share_file">Share File</string>
     <string name="queue_remove">Remove</string>
     <string name="queue_clear">Clear queue</string>
-    <string name="queue_hint">Tap to play · arrows reorder</string>
+    <string name="queue_hint">Tap to play · drag the handle or use arrows to reorder</string>
+    <string name="queue_drag_handle">Drag to reorder %1$s</string>
+    <string name="queue_move_up">Move %1$s up</string>
+    <string name="queue_move_down">Move %1$s down</string>
     <string name="duplicate_title">Already in your Library</string>
     <string name="duplicate_body">"%1$s" is already downloaded. Play it now, or download it again?</string>
     <string name="duplicate_play">Play Now</string>
