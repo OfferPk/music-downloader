@@ -92,6 +92,8 @@ fun LibraryScreen(
     onAutoSortExisting: () -> Unit = {},
     autoSortRunning: Boolean = false,
     autoSortResult: String? = null,
+    /** Last playlist add outcome (added / duplicate skipped). */
+    playlistMessage: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -237,6 +239,16 @@ fun LibraryScreen(
         autoSortResult?.let { result ->
             Text(
                 text = result,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 16.dp, top = 8.dp, end = 16.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        playlistMessage?.let { message ->
+            Text(
+                text = message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -609,11 +621,9 @@ private fun LibraryCard(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.Filled.QueueMusic,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp),
+            PlaylistCoverCollage(
+                coverPaths = PlaylistPolish.coverPathsFromConcat(item.coverPaths),
+                modifier = Modifier.size(56.dp),
             )
             Column(
                 modifier = Modifier
@@ -626,7 +636,11 @@ private fun LibraryCard(
                     maxLines = 1,
                 )
                 Text(
-                    text = stringResource(R.string.library_card_count, item.songCount),
+                    text = stringResource(
+                        R.string.library_card_count_duration,
+                        item.songCount,
+                        PlaylistPolish.formatTotalDuration(item.totalDurationSec),
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

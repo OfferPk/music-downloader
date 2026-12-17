@@ -52,4 +52,13 @@ data class LibrarySong(
 data class LibraryWithCount(
     @Embedded val library: Library,
     val songCount: Int,
+    /** Sum of the member songs' durations, seconds (0 when empty). */
+    val totalDurationSec: Long = 0L,
+    /**
+     * Up to four member thumbnail paths joined by the unit-separator
+     * character (\u001F), in playlist order, for the card cover
+     * collage. Null when no member has artwork. A separator that
+     * cannot appear in a file path keeps the split unambiguous.
+     */
+    val coverPaths: String? = null,
 )
