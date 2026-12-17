@@ -34,6 +34,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.FacebookViewModel
@@ -312,7 +313,16 @@ private fun MainScreen(
     val repeatBadge by playerViewModel.repeatBadge.collectAsState()
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var trimSong by remember { mutableStateOf<com.offerpk.musicdownloader.data.Song?>(null) }
-    var musicSpeed by rememberSaveable { mutableStateOf(app.settings.musicSpeed) }
+    // Playback speed per section (Songs / Naat / Qawwali), read
+    // from settings; the service applies each section's own speed
+    // when its tracks play.
+    var categorySpeeds by remember {
+        mutableStateOf(
+            ContentCategory.entries.associateWith {
+                app.settings.speedForCategory(it)
+            },
+        )
+    }
     var openLibraryId by rememberSaveable { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -626,11 +636,18 @@ private fun MainScreen(
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 EqualizerScreen(
                     settings = app.settings,
-                    speed = musicSpeed,
-                    onSpeedChange = { value ->
-                        musicSpeed = value
-                        app.settings.musicSpeed = value
-                        playerViewModel.setSpeed(value)
+                    speeds = categorySpeeds,
+                    onSpeedChange = { category, value ->
+                        categorySpeeds = categorySpeeds + (category to value)
+                        app.settings.setSpeedForCategory(category, value)
+                        // Apply live only when that very section is
+                        // playing; setting Naat speed must not change
+                        // a Songs track (or a preview/podcast) now.
+                        if (preview == null && podcast == null &&
+                            currentSong?.category == category.name
+                        ) {
+                            playerViewModel.setSpeed(value)
+                        }
                     },
                     onApply = { playerViewModel.applyEqualizer() },
                 )

@@ -98,7 +98,10 @@ data class BackupSettings(
     val eqPreset: String? = null,
     val eqCustomBands: String? = null,
     val bassBoost: Int? = null,
+    /** Songs speed (legacy field name, kept for old backups). */
     val musicSpeed: Float? = null,
+    val naatSpeed: Float? = null,
+    val qawwaliSpeed: Float? = null,
 )
 
 /** A whole parsed backup document. */
@@ -350,6 +353,8 @@ object BackupFormat {
         settings.eqCustomBands?.let { obj.put("eqCustomBands", it) }
         settings.bassBoost?.let { obj.put("bassBoost", it) }
         settings.musicSpeed?.let { obj.put("musicSpeed", it.toDouble()) }
+        settings.naatSpeed?.let { obj.put("naatSpeed", it.toDouble()) }
+        settings.qawwaliSpeed?.let { obj.put("qawwaliSpeed", it.toDouble()) }
         return obj
     }
 
@@ -481,6 +486,10 @@ object BackupFormat {
             bassBoost = int("bassBoost")?.coerceIn(0, 1000),
             musicSpeed = (obj.opt("musicSpeed") as? Number)?.toFloat()
                 ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
+            naatSpeed = (obj.opt("naatSpeed") as? Number)?.toFloat()
+                ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
+            qawwaliSpeed = (obj.opt("qawwaliSpeed") as? Number)?.toFloat()
+                ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
         )
     }
 }
@@ -562,7 +571,9 @@ class BackupManager(
             eqPreset = store.eqPreset,
             eqCustomBands = store.eqCustomBands,
             bassBoost = store.bassBoost,
-            musicSpeed = store.musicSpeed,
+            musicSpeed = store.speedForCategory(ContentCategory.SONGS),
+            naatSpeed = store.speedForCategory(ContentCategory.NAAT),
+            qawwaliSpeed = store.speedForCategory(ContentCategory.QAWWALI),
         )
 
     /**
@@ -766,7 +777,20 @@ class BackupManager(
         apply(backup.eqPreset, store.eqPreset) { store.eqPreset = it }
         apply(backup.eqCustomBands, store.eqCustomBands) { store.eqCustomBands = it }
         apply(backup.bassBoost, store.bassBoost) { store.bassBoost = it }
-        apply(backup.musicSpeed, store.musicSpeed) { store.musicSpeed = it }
+        // Old backups carry only musicSpeed: that is the Songs
+        // speed, and must not be spread into Naat/Qawwali.
+        apply(
+            backup.musicSpeed,
+            store.speedForCategory(ContentCategory.SONGS),
+        ) { store.setSpeedForCategory(ContentCategory.SONGS, it) }
+        apply(
+            backup.naatSpeed,
+            store.speedForCategory(ContentCategory.NAAT),
+        ) { store.setSpeedForCategory(ContentCategory.NAAT, it) }
+        apply(
+            backup.qawwaliSpeed,
+            store.speedForCategory(ContentCategory.QAWWALI),
+        ) { store.setSpeedForCategory(ContentCategory.QAWWALI, it) }
         return changed
     }
 }

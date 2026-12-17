@@ -89,6 +89,22 @@ class PlayerController(
      */
     private var desiredSpeed: Float? = null
 
+    /**
+     * True only while [desiredSpeed] has not reached the player
+     * yet (chosen before connecting). Once applied, a reconnect
+     * must adopt the player's real speed instead of re-imposing a
+     * stale choice — e.g. an old podcast speed snapping a library
+     * queue (whose per-category speed the service owns) back.
+     */
+    private var desiredSpeedPending: Boolean = false
+
+    /**
+     * An equalizer change made before the controller connected.
+     * The command used to be dropped on the floor, so the saved
+     * settings only took effect after the next change or restart.
+     */
+    private var pendingEqApply: Boolean = false
+
 
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
@@ -191,6 +207,10 @@ class PlayerController(
                 newController.addListener(ControllerListener())
                 _isConnected.value = true
                 refreshFromController()
+                if (pendingEqApply) {
+                    pendingEqApply = false
+                    applyEqualizer()
+                }
                 flushDesiredRepeat()
                 startPositionPolling()
             } catch (e: CancellationException) {
@@ -256,7 +276,14 @@ class PlayerController(
         _queue.value = playable
         _currentIndex.value = newStartIndex
         _currentSong.value = playable.getOrNull(newStartIndex)
-        setPlaybackSpeed(1f)
+        // No speed reset here: the service applies the saved
+        // per-category speed on the track transition, so starting
+        // a Naat queue cannot inherit a Songs (or podcast) speed
+        // and a saved category speed survives a new queue. The old
+        // reset to 1x silently discarded the equalizer screen's
+        // saved speed on every queue start.
+        desiredSpeed = null
+        desiredSpeedPending = false
         c.setMediaItems(
             playable.map { it.toMediaItem() },
             newStartIndex,
@@ -331,6 +358,7 @@ class PlayerController(
         // stale 1x left over from a preview or a local song.
         _playbackSpeed.value = c.playbackParameters.speed
         desiredSpeed = c.playbackParameters.speed
+        desiredSpeedPending = false
         cancelRepeatCounter()
         desiredRepeatTarget = null
         c.repeatMode = Player.REPEAT_MODE_OFF
@@ -434,7 +462,12 @@ class PlayerController(
     }
 
     fun applyEqualizer() {
-        controller?.sendCustomCommand(
+        val c = controller
+        if (c == null) {
+            pendingEqApply = true
+            return
+        }
+        c.sendCustomCommand(
             androidx.media3.session.SessionCommand(
                 PlaybackService.COMMAND_APPLY_EQ, android.os.Bundle.EMPTY,
             ),
@@ -484,7 +517,13 @@ class PlayerController(
         val clamped = speed.coerceIn(MIN_SPEED, MAX_SPEED)
         desiredSpeed = clamped
         _playbackSpeed.value = clamped
-        controller?.setPlaybackSpeed(clamped)
+        val c = controller
+        if (c == null) {
+            desiredSpeedPending = true
+        } else {
+            desiredSpeedPending = false
+            c.setPlaybackSpeed(clamped)
+        }
     }
 
     fun setRepeatAll(enabled: Boolean) {
@@ -773,10 +812,14 @@ class PlayerController(
         // adopt its counter state as-is.
         applyRepeatExtras(c.sessionExtras)
         val desired = desiredSpeed
-        if (desired != null) {
+        if (desired != null && desiredSpeedPending) {
+            desiredSpeedPending = false
             c.setPlaybackSpeed(desired)
             _playbackSpeed.value = desired
         } else {
+            // Already-applied or no choice: the player's speed is
+            // the truth (the service may have set the category
+            // speed while this controller was away).
             _playbackSpeed.value = c.playbackParameters.speed
         }
         _positionMs.value = c.currentPosition.coerceAtLeast(0L)
