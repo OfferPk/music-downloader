@@ -32,8 +32,13 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Owns the player. Media3 handles the foreground service + media
@@ -94,6 +99,22 @@ class PlaybackService : MediaLibraryService() {
      */
     private var cancelRepeatOnNextTransition = false
 
+    /**
+     * Playback session snapshot (v2.57): the last one-section queue
+     * is saved so it can come back paused after process death,
+     * force-stop or reboot. Saves are serialised through
+     * [sessionSaveMutex] and capture the player state when they
+     * run, so a slow save can never overwrite a newer one with
+     * stale queue/position. [lastSavedSession] is the in-memory
+     * copy that lets onDestroy save synchronously without a
+     * database lookup while the process is going away.
+     */
+    private val sessionSaveMutex = Mutex()
+    private var sessionSaveQueued = false
+    private var sessionSaveCommitPending = false
+    private var sessionSaveJob: Job? = null
+    private var lastSavedSession: SavedPlaybackSession? = null
+
     private val app get() = applicationContext as MusicApp
 
     /** Headphones/Bluetooth unplugged: pause instead of blasting the speaker. */
@@ -124,6 +145,7 @@ class PlaybackService : MediaLibraryService() {
         mediaLibrarySession =
             MediaLibrarySession.Builder(this, player, LibrarySessionCallback()).build()
         publishRepeatState()
+        startSessionSaver()
         applyEqualizer()
         registerReceiver(
             noisyReceiver,
@@ -349,10 +371,13 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        sessionSaveJob?.cancel()
+        sessionSaveJob = null
         releaseEqualizer()
         releaseBassBoost()
         runCatching { unregisterReceiver(noisyReceiver) }
         saveResumePoint()
+        savePlaybackSessionSync()
         mediaLibrarySession?.run {
             player.release()
             release()
@@ -379,27 +404,79 @@ class PlaybackService : MediaLibraryService() {
      * whole mixed library here, so car Next could cross from
      * Songs into Naat/Qawwali (or the reverse).
      */
-    private suspend fun buildDefaultQueue(): List<Song> =
-        buildDefaultSectionQueue(
-            app.repository.getAllSongsOnce(),
-            app.settings.lastSongId,
-        )
+    /**
+     * The queue to load when playback is asked to resume with an
+     * empty player (media button / car resumption, car Play,
+     * Bluetooth auto-play): the saved session exactly as it was
+     * left (v2.57) when it is still usable, otherwise the legacy
+     * default section queue. An expired or emptied session is
+     * cleared here too, so it cannot resurrect later; the default
+     * queue is only ever reached on an explicit play request or
+     * the Bluetooth auto-play setting, never by restoring alone.
+     */
+    private suspend fun restoredPlanOrDefault(): PlaybackRestorePlan =
+        withContext(Dispatchers.IO) {
+            val all = app.repository.getAllSongsOnce()
+            val plan = PlaybackSessionPolicy.planRestore(
+                raw = app.settings.playbackSessionRaw,
+                library = all,
+                isPlayable = { app.repository.audioFileExists(it) },
+                nowMs = System.currentTimeMillis(),
+            )
+            if (plan.status == PlaybackRestoreStatus.RESTORED) {
+                return@withContext plan
+            }
+            if (plan.status != PlaybackRestoreStatus.NO_SESSION) {
+                app.settings.clearPlaybackSession()
+                lastSavedSession = null
+            }
+            val queue = buildDefaultSectionQueue(
+                all,
+                app.settings.lastSongId,
+            )
+            // Saved track first when it exists; its position applies
+            // only then (a deleted track's position must not seek
+            // whatever now sits at index 0).
+            val startPosition =
+                if (queue.firstOrNull()?.id == app.settings.lastSongId) {
+                    app.settings.lastPositionMs
+                } else {
+                    0L
+                }
+            PlaybackRestorePlan(
+                status = plan.status,
+                queue = queue,
+                startIndex = 0,
+                startPositionMs = startPosition,
+                repeatMode = app.settings.playbackRepeatMode,
+                shuffleEnabled = app.settings.shuffleEnabled,
+                category = queue.firstOrNull()?.category
+                    ?: ContentCategory.SONGS.name,
+            )
+        }
 
-    /** Car connected: start the section queue by itself. */
+    /** Apply a restore plan's repeat/shuffle to player + settings. */
+    private fun applyRestoredModes(plan: PlaybackRestorePlan) {
+        player.repeatMode = plan.repeatMode
+        // The queue order itself carries the shuffle (see
+        // QueueHelper); the player's own shuffle order stays off.
+        player.shuffleModeEnabled = false
+        app.settings.playbackRepeatMode = plan.repeatMode
+        app.settings.shuffleEnabled = plan.shuffleEnabled
+    }
+
+    /** Car connected: start the restored/default queue by itself. */
     private suspend fun autoplayOnBluetooth() {
         if (!app.settings.bluetoothAutoplay) return
         if (player.isPlaying) return
-        val queue = buildDefaultQueue()
-        if (queue.isEmpty()) return
-        // Saved track first when it exists; its position applies
-        // only then (a deleted track's position must not seek
-        // whatever now sits at index 0).
-        val startPosition = if (queue.first().id == app.settings.lastSongId) {
-            app.settings.lastPositionMs
-        } else {
-            0L
-        }
-        player.setMediaItems(queue.map { it.toMediaItem() }, 0, startPosition)
+        val plan = restoredPlanOrDefault()
+        if (plan.queue.isEmpty()) return
+        applyRestoredModes(plan)
+        player.setMediaItems(
+            plan.queue.map { it.toMediaItem() },
+            plan.startIndex,
+            plan.startPositionMs,
+        )
         player.prepare()
         player.play()
     }
@@ -414,14 +491,160 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    // ---- playback session snapshot (v2.57) ----
+
+    /** The user's repeat mode, ignoring the counter's repeat-one. */
+    private fun effectiveRepeatMode(): Int =
+        if (repeatCounter.isActive) {
+            repeatCounter.fallbackRepeatMode
+        } else {
+            player.repeatMode
+        }
+
+    /**
+     * Save the playing one-section queue as the restore session.
+     * Called on track changes, queue edits, seeks, repeat/shuffle
+     * changes, pause and periodically while playing, so even a
+     * force-stop or reboot mid-song loses at most a few seconds
+     * of position. A preview/podcast (non-numeric id) never
+     * overwrites the last library session; a mixed or
+     * unknown-section queue clears it, so a mixed queue can never
+     * be restored. [commit] writes through to disk at once.
+     */
+    private fun savePlaybackSession(commit: Boolean = false) {
+        if (!::player.isInitialized) return
+        // Coalesce bursts (a queue set fires timeline + transition
+        // + repeat together): the queued save captures the player
+        // state when it runs, which is the latest, so dropping the
+        // duplicates loses nothing. A commit request is remembered
+        // and honoured by that queued save.
+        if (sessionSaveQueued) {
+            if (commit) sessionSaveCommitPending = true
+            return
+        }
+        sessionSaveQueued = true
+        serviceScope.launch {
+            sessionSaveMutex.withLock {
+                sessionSaveQueued = false
+                val commitNow = commit || sessionSaveCommitPending
+                sessionSaveCommitPending = false
+                savePlaybackSessionLocked(commitNow)
+            }
+        }
+    }
+
+    private suspend fun savePlaybackSessionLocked(commit: Boolean) {
+        if (player.mediaItemCount == 0) return
+        val ids = (0 until player.mediaItemCount).map { index ->
+            player.getMediaItemAt(index).mediaId.toLongOrNull()
+        }
+        // A stream (preview/podcast) is not a library session:
+        // keep the last library queue restorable instead.
+        if (ids.any { it == null }) return
+        val byId = app.repository.getAllSongsOnce().associateBy { it.id }
+        val entries = ids.map { id ->
+            SessionQueueEntry(id!!, byId[id]?.category)
+        }
+        val session = PlaybackSessionPolicy.build(
+            entries = entries,
+            currentIndex = player.currentMediaItemIndex,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            repeatMode = effectiveRepeatMode(),
+            shuffleEnabled = app.settings.shuffleEnabled,
+            savedAtMs = System.currentTimeMillis(),
+        )
+        if (session == null) {
+            // Mixed / unknown-section queue: never restorable.
+            app.settings.clearPlaybackSession()
+            lastSavedSession = null
+            return
+        }
+        lastSavedSession = session
+        app.settings.savePlaybackSession(session, synchronous = commit)
+    }
+
+    /**
+     * Synchronous save for onDestroy, from the in-memory snapshot:
+     * no database lookup while the process is going away. Only
+     * when the queue still matches the last saved one.
+     */
+    private fun savePlaybackSessionSync() {
+        if (!::player.isInitialized) return
+        val cached = lastSavedSession ?: return
+        if (player.mediaItemCount != cached.queueIds.size) return
+        val ids = (0 until player.mediaItemCount).map { index ->
+            player.getMediaItemAt(index).mediaId.toLongOrNull()
+        }
+        if (ids != cached.queueIds) return
+        val updated = cached.copy(
+            currentIndex = player.currentMediaItemIndex
+                .coerceIn(0, cached.queueIds.lastIndex),
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            repeatMode = effectiveRepeatMode(),
+            shuffleEnabled = app.settings.shuffleEnabled,
+            savedAtMs = System.currentTimeMillis(),
+        )
+        lastSavedSession = updated
+        app.settings.savePlaybackSession(updated, synchronous = true)
+    }
+
+    /** Periodic position save while playing (force-stop safety). */
+    private fun startSessionSaver() {
+        if (sessionSaveJob?.isActive == true) return
+        sessionSaveJob = serviceScope.launch {
+            while (true) {
+                delay(SESSION_SAVE_INTERVAL_MS)
+                if (::player.isInitialized && player.isPlaying) {
+                    savePlaybackSession()
+                }
+            }
+        }
+    }
+
     private inner class PlayerListener : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             applyEqualizer()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            // Save the resume point whenever playback pauses or stops.
-            if (!isPlaying) saveResumePoint()
+            // Save the resume point and the session snapshot
+            // whenever playback pauses or stops, committed to disk:
+            // the process may be killed next.
+            if (!isPlaying) {
+                saveResumePoint()
+                savePlaybackSession(commit = true)
+            }
+        }
+
+        override fun onTimelineChanged(
+            timeline: androidx.media3.common.Timeline,
+            reason: Int,
+        ) {
+            // Queue set / added / removed / reordered: the saved
+            // session must match the queue as it now stands.
+            if (reason ==
+                Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED
+            ) {
+                savePlaybackSession()
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+            ) {
+                savePlaybackSession()
+            }
+        }
+
+        override fun onShuffleModeEnabledChanged(
+            shuffleModeEnabled: Boolean,
+        ) {
+            savePlaybackSession()
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
@@ -430,18 +653,25 @@ class PlaybackService : MediaLibraryService() {
             // new queue starts, or a car controller) must not break
             // the exact count. Repeat-one holds until the final
             // counted play, then the fallback holds.
-            if (!repeatCounter.isActive) return
-            if (repeatCounter.trackId == null) return
-            if (currentSongId() != repeatCounter.trackId) return
-            val expected = if (
-                repeatCounter.target == -1 ||
-                (repeatCounter.target > 1 && !repeatCounter.isFinalPlay)
+            if (repeatCounter.isActive &&
+                repeatCounter.trackId != null &&
+                currentSongId() == repeatCounter.trackId
             ) {
-                Player.REPEAT_MODE_ONE
-            } else {
-                repeatCounter.fallbackRepeatMode
+                val expected = if (
+                    repeatCounter.target == -1 ||
+                    (repeatCounter.target > 1 &&
+                        !repeatCounter.isFinalPlay)
+                ) {
+                    Player.REPEAT_MODE_ONE
+                } else {
+                    repeatCounter.fallbackRepeatMode
+                }
+                if (repeatMode != expected) player.repeatMode = expected
             }
-            if (repeatMode != expected) player.repeatMode = expected
+            // The user's repeat choice is part of the saved
+            // session (the counter's transient repeat-one is not:
+            // the snapshot stores the fallback while counting).
+            savePlaybackSession()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -487,6 +717,9 @@ class PlaybackService : MediaLibraryService() {
                 app.settings.lastPositionMs = 0L
                 applyCategorySpeed(songId)
             }
+            // New current track: refresh the saved session so a
+            // process death restores this track, not the last one.
+            savePlaybackSession()
             // A new track is a natural, bounded moment to retry an
             // effect that failed to bind earlier in this session.
             if (equalizer == null || bassBoost == null) applyEqualizer()
@@ -505,6 +738,10 @@ class PlaybackService : MediaLibraryService() {
                 // Final counted play at the end of the queue with the
                 // fallback off: it completes without an AUTO advance.
                 applyRepeatAction(repeatCounter.onPlaybackEnded())
+                // Save the finished position too: the restore
+                // planner advances/wraps/rewinds from it exactly
+                // like normal playback would have.
+                savePlaybackSession(commit = true)
             }
         }
 
@@ -810,6 +1047,7 @@ class PlaybackService : MediaLibraryService() {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == COMMAND_SET_REPEAT_TARGET) {
+                savePlaybackSession()
                 setRepeatTarget(
                     args.getInt(ARG_REPEAT_TARGET, 0),
                     args.getInt(
@@ -823,6 +1061,7 @@ class PlaybackService : MediaLibraryService() {
                 )
             }
             if (customCommand.customAction == COMMAND_SET_REPEAT_FALLBACK) {
+                savePlaybackSession()
                 applyRepeatAction(
                     repeatCounter.updateFallback(
                         args.getInt(
@@ -868,9 +1107,14 @@ class PlaybackService : MediaLibraryService() {
             // section, favourites first) instead of doing nothing.
             if (playerCommand == Player.COMMAND_PLAY_PAUSE && player.mediaItemCount == 0) {
                 serviceScope.launch {
-                    val queue = buildDefaultQueue()
-                    if (queue.isNotEmpty()) {
-                        player.setMediaItems(queue.map { it.toMediaItem() })
+                    val plan = restoredPlanOrDefault()
+                    if (plan.queue.isNotEmpty()) {
+                        applyRestoredModes(plan)
+                        player.setMediaItems(
+                            plan.queue.map { it.toMediaItem() },
+                            plan.startIndex,
+                            plan.startPositionMs,
+                        )
                         player.prepare()
                         player.play()
                     }
@@ -883,24 +1127,20 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            // Resume from the saved song + position (media buttons / the car
-            // asking to resume after the app was swiped away).
+            // Resume the saved session exactly (media buttons / the
+            // car asking to resume after the app was swiped away,
+            // force-stopped or the phone rebooted). This is an
+            // explicit play request, so Media3 playing the result
+            // is the user asking — restoring alone never auto-plays.
             val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             serviceScope.launch {
-                val queue = buildDefaultQueue()
-                // Saved track first when it exists; a deleted
-                // track's position must not seek index 0.
-                val position =
-                    if (queue.firstOrNull()?.id == app.settings.lastSongId) {
-                        app.settings.lastPositionMs
-                    } else {
-                        0L
-                    }
+                val plan = restoredPlanOrDefault()
+                applyRestoredModes(plan)
                 future.set(
                     MediaSession.MediaItemsWithStartPosition(
-                        queue.map { it.toMediaItem() },
-                        0,
-                        position,
+                        plan.queue.map { it.toMediaItem() },
+                        plan.startIndex,
+                        plan.startPositionMs,
                     ),
                 )
             }
@@ -1080,6 +1320,9 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         const val ACTION_AUTOPLAY_BT = "com.offerpk.musicdownloader.ACTION_AUTOPLAY_BT"
         private const val MAX_CONSECUTIVE_SKIPS = 3
+
+        /** How often the session position is saved while playing. */
+        private const val SESSION_SAVE_INTERVAL_MS = 5_000L
 
         /** Custom command the notification's Stop button sends. */
         const val COMMAND_STOP_PODCAST = "com.offerpk.musicdownloader.STOP_PODCAST"

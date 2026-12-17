@@ -55,7 +55,9 @@
     <string name="settings_bt_autoplay">Auto-play on car Bluetooth</string>
     <string name="settings_bt_autoplay_desc">When your car connects, the music starts by itself (favourites first, shuffled).</string>
     <string name="settings_auto_resume">Resume where you left off</string>
-    <string name="settings_auto_resume_desc">Reopen the app and pick up from the last song and position.</string>
+    <string name="settings_auto_resume_desc">Your last queue always comes back paused when you reopen the app. Turn this on to also start playing by itself.</string>
+    <string name="settings_session_restore">Last queue restored</string>
+    <string name="settings_session_restore_desc">After the app is closed, force-stopped or the phone restarts, your last queue, song, position, repeat and shuffle come back paused for up to 7 days. Songs that were deleted or moved are skipped, and Songs, Naat and Qawwali queues always stay separate.</string>
     <string name="settings_bt_permission">Bluetooth permission is needed so the app can notice your car connecting. Grant it when asked.</string>
 
     <string name="settings_updates_title">App updates</string>

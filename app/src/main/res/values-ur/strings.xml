@@ -55,7 +55,9 @@
     <string name="settings_bt_autoplay">گاڑی کے بلوٹوتھ پر خودکار چلانا</string>
     <string name="settings_bt_autoplay_desc">جب آپ کی گاڑی منسلک ہوتی ہے تو موسیقی خود بخود شروع ہو جاتی ہے (پہلے پسندیدہ گانے، شفل کے ساتھ)۔</string>
     <string name="settings_auto_resume">جہاں چھوڑا تھا وہیں سے جاری رکھیں</string>
-    <string name="settings_auto_resume_desc">ایپ دوبارہ کھولیں اور آخری گانے اور اسی مقام سے جاری رکھیں۔</string>
+    <string name="settings_auto_resume_desc">App dobara kholne par aap ki aakhri queue hamesha ruki hui (paused) wapas aati hai. Ye on karein to music khud bhi chal parega.</string>
+    <string name="settings_session_restore">Aakhri queue wapas</string>
+    <string name="settings_session_restore_desc">App band, force-stop ya phone restart ke baad aap ki aakhri queue, gaana, position, repeat aur shuffle 7 din tak ruke hue (paused) wapas aate hain. Jo gaane delete ya move ho gaye woh skip ho jate hain, aur Songs, Naat aur Qawwali ki queues hamesha alag rehti hain.</string>
     <string name="settings_bt_permission">بلوٹوتھ کی اجازت ضروری ہے تاکہ ایپ کو آپ کی گاڑی کے منسلک ہونے کا پتا چل سکے۔ جب مانگی جائے تو اجازت دے دیں۔</string>
 
     <string name="settings_updates_title">ایپ کی تازہ کاریاں</string>
