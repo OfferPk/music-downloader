@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.offerpk.musicdownloader.data.LrcParser
+import com.offerpk.musicdownloader.data.LyricsOffset
 import com.offerpk.musicdownloader.data.LyricsRepository
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackLyrics
@@ -96,6 +97,14 @@ fun LyricsSheet(
                 }) { Text(stringResource(R.string.lyrics_paste_edit)) }
             }
 
+            if (lyrics?.isCustom == true) {
+                Text(
+                    stringResource(R.string.lyrics_custom_saved),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             val current = lyrics
             when {
                 loading -> Text(stringResource(R.string.lyrics_looking))
@@ -103,11 +112,50 @@ fun LyricsSheet(
                     val lines = remember(current.syncedLrc) {
                         LrcParser.parse(current.syncedLrc)
                     }
-                    val active = LrcParser.activeIndex(lines, positionMs)
+                    val offsetMs = current.offsetMs
+                    val active = LrcParser.activeIndex(
+                        lines,
+                        LyricsOffset.effectivePosition(positionMs, offsetMs),
+                    )
                     val listState = rememberLazyListState()
                     LaunchedEffect(active) {
                         if (active >= 0) {
                             listState.animateScrollToItem(maxOf(0, active - 2))
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.lyrics_timing,
+                                formatOffset(offsetMs),
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                        TextButton(onClick = {
+                            val updated = current.copy(
+                                offsetMs = LyricsOffset.adjust(offsetMs, 1),
+                            )
+                            lyrics = updated
+                            scope.launch { repository.save(updated) }
+                        }) { Text(stringResource(R.string.lyrics_timing_earlier)) }
+                        TextButton(onClick = {
+                            val updated = current.copy(
+                                offsetMs = LyricsOffset.adjust(offsetMs, -1),
+                            )
+                            lyrics = updated
+                            scope.launch { repository.save(updated) }
+                        }) { Text(stringResource(R.string.lyrics_timing_later)) }
+                        if (offsetMs != 0L) {
+                            TextButton(onClick = {
+                                val updated = current.copy(offsetMs = 0L)
+                                lyrics = updated
+                                scope.launch { repository.save(updated) }
+                            }) {
+                                Text(stringResource(R.string.lyrics_timing_reset))
+                            }
                         }
                     }
                     LazyColumn(
@@ -133,7 +181,13 @@ fun LyricsSheet(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clickable { onSeek(line.timeMs) }
+                                    .clickable {
+                                        onSeek(
+                                            LyricsOffset.seekTarget(
+                                                line.timeMs, offsetMs,
+                                            ),
+                                        )
+                                    }
                                     .semantics {
                                         contentDescription = lineLabel
                                     }
@@ -170,15 +224,24 @@ fun LyricsSheet(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val isSynced = pasteText.contains(Regex("""\[\d+:\d{2}"""))
-                    scope.launch {
-                        val saved = TrackLyrics(
-                            songId = song.id,
-                            syncedLrc = if (isSynced) pasteText else null,
-                            plainLyrics = if (isSynced) null else pasteText,
+                    // Blank paste must not wipe lyrics already saved.
+                    if (pasteText.isNotBlank()) {
+                        val isSynced = pasteText.contains(
+                            Regex("""\[\d+:\d{2}"""),
                         )
-                        repository.save(saved)
-                        lyrics = saved
+                        scope.launch {
+                            val saved = TrackLyrics(
+                                songId = song.id,
+                                syncedLrc = if (isSynced) pasteText else null,
+                                plainLyrics = if (isSynced) null else pasteText,
+                                // User's own words: Refresh and backup
+                                // import must never replace them.
+                                isCustom = true,
+                                offsetMs = lyrics?.offsetMs ?: 0L,
+                            )
+                            repository.save(saved)
+                            lyrics = saved
+                        }
                     }
                     showPaste = false
                 }) { Text(stringResource(R.string.lyrics_save)) }
@@ -188,4 +251,11 @@ fun LyricsSheet(
             },
         )
     }
+}
+
+/** Signed seconds label for a timing offset, e.g. "+1.5s" / "-0.5s". */
+private fun formatOffset(offsetMs: Long): String {
+    val sign = if (offsetMs < 0) "-" else "+"
+    val absMs = kotlin.math.abs(offsetMs)
+    return "$sign${absMs / 1000}.${(absMs % 1000) / 100}s"
 }

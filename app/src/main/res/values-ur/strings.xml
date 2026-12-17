@@ -296,6 +296,11 @@
     <string name="lyrics_paste_title">Lyrics Paste / Edit Karo</string>
     <string name="lyrics_save">Save Karo</string>
     <string name="lyrics_line_seek">Lyrics line: %1$s</string>
+    <string name="lyrics_custom_saved">Aap ke apne lyrics — Refresh inhein nahi badlega.</string>
+    <string name="lyrics_timing">Timing %1$s</string>
+    <string name="lyrics_timing_earlier">Pehle</string>
+    <string name="lyrics_timing_later">Baad mein</string>
+    <string name="lyrics_timing_reset">Reset karo</string>
     <string name="network_backup_title">Network aur Backup</string>
     <string name="network_wifi_only">Sirf Wi-Fi Par Download</string>
     <string name="network_wifi_only_desc">Mobile data par pehle poocha jayega</string>
