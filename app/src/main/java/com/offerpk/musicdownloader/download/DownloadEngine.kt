@@ -145,8 +145,11 @@ class DownloadEngine(
             onError = { error ->
                 _engineReady.value = false
                 _state.value = DownloadState.Error(
-                    "Downloader could not start: ${error.message ?: "unknown error"}. " +
-                        "This app needs an ARM phone — it will not start on an x86 emulator.",
+                    context.getString(
+                        R.string.err_downloader_could_not_start,
+                        error.message
+                            ?: context.getString(R.string.err_unknown_error),
+                    ),
                 )
             },
         )
@@ -208,7 +211,7 @@ class DownloadEngine(
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    "Downloader is still starting — try again in a few seconds.",
+                    context.getString(R.string.err_downloader_starting),
                 )
             }
             return
@@ -219,7 +222,7 @@ class DownloadEngine(
             // look like that download finished — ignore the bad call.
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    "That does not look like a YouTube link. Paste a full YouTube video or playlist link.",
+                    context.getString(R.string.err_not_youtube_download_link),
                 )
             }
             return
@@ -286,10 +289,10 @@ class DownloadEngine(
         // One download at a time across all engines; this one waits
         // in line if another is running.
         _state.value = DownloadState.Downloading(
-            title = "Queued — waiting to download",
+            title = context.getString(R.string.download_queued_title),
             percent = -1f,
             downloadedBytes = 0L,
-            status = "Queued",
+            status = context.getString(R.string.download_queued_status),
         )
         DownloadQueue.enqueue(
             context,
@@ -325,16 +328,16 @@ class DownloadEngine(
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    "Downloader is still starting — try again in a few seconds.",
+                    context.getString(R.string.err_downloader_starting),
                 )
             }
             return
         }
         _state.value = DownloadState.Downloading(
-            title = "Queued — waiting to download",
+            title = context.getString(R.string.download_queued_title),
             percent = -1f,
             downloadedBytes = 0L,
-            status = "Queued",
+            status = context.getString(R.string.download_queued_status),
         )
         DownloadQueue.enqueue(
             context,
@@ -366,8 +369,7 @@ class DownloadEngine(
                 )
                 val rawId = info.id?.takeIf { it.isNotBlank() }
                     ?: throw DownloadFailure(
-                        "Could not read this link. It may need a login, " +
-                            "or the site is not supported. Try another link.",
+context.getString(R.string.err_link_unreadable),
                         null,
                     )
                 val prefix = if (sourceLabel == "Instagram") "ig" else "web"
@@ -473,7 +475,7 @@ class DownloadEngine(
         }
         if (entries.isEmpty()) {
             _state.value = DownloadState.Error(
-                "No songs found in this playlist — check the link and try again.",
+                context.getString(R.string.err_playlist_empty),
             )
             return
         }
@@ -567,7 +569,7 @@ class DownloadEngine(
     private fun DownloadFailure.toErrorState(): DownloadState.Error =
         DownloadState.Error(
             message = message
-                ?: "Download failed. Check your connection and try again.",
+                ?: context.getString(R.string.err_download_failed_connection),
             details = details?.take(DETAILS_MAX_CHARS)?.takeIf { it.isNotBlank() },
         )
 
@@ -600,7 +602,9 @@ class DownloadEngine(
             }
         }
         throw lastFailure
-            ?: DownloadFailure("Could not read this playlist. Try again.", null)
+            ?: DownloadFailure(
+                context.getString(R.string.err_playlist_unreadable), null,
+            )
     }
 
     private suspend fun fetchPlaylistEntriesWithClient(
@@ -694,7 +698,7 @@ class DownloadEngine(
             }
         }
         throw lastFailure ?: DownloadFailure(
-            "Download failed. Check your connection and try again.",
+            context.getString(R.string.err_download_failed_connection),
             null,
         )
     }
@@ -717,7 +721,9 @@ class DownloadEngine(
         val info = fetchInfo(infoRequest)
         val videoId = info.id
         if (videoId.isNullOrBlank()) {
-            throw DownloadFailure("Could not read this video. Try another link.", null)
+            throw DownloadFailure(
+                context.getString(R.string.err_video_unreadable), null,
+            )
         }
         val title = info.fulltitle ?: info.title ?: "Unknown song"
         val format = settings.audioFormat
@@ -836,8 +842,7 @@ class DownloadEngine(
     ): String {
         val audioFile = findAudioFile(videoId, format)
             ?: throw DownloadFailure(
-                "Download finished but the audio file was not found. " +
-                    "Tap retry to download it again.",
+context.getString(R.string.err_file_missing_song),
                 "integrity=MISSING videoId=$videoId",
             )
         // Integrity gate, BEFORE the category move, the public
@@ -860,7 +865,7 @@ class DownloadEngine(
                 DownloadIntegrity.quarantine(audioFile)
             }
             throw DownloadFailure(
-                integrity.userMessage("song"),
+                context.getString(integrity.userMessageRes(isVideo = false)),
                 integrity.details(),
             )
         }
@@ -1089,24 +1094,24 @@ class DownloadEngine(
         val lower = raw.lowercase()
         return when {
             "age" in lower && ("confirm" in lower || "sign in" in lower) ->
-                "This video is age-restricted and needs a YouTube sign-in, so it cannot be downloaded. Try another song."
+                context.getString(R.string.err_age_restricted_download)
             "playlist does not exist" in lower ||
                 ("playlist" in lower && "private" in lower) ->
-                "This playlist is private or does not exist. Check the link and try again."
+                context.getString(R.string.err_playlist_private)
             "private video" in lower ->
-                "This video is private."
+                context.getString(R.string.err_video_private)
             "video unavailable" in lower ->
-                "Video unavailable — check the link and try again."
+                context.getString(R.string.err_video_unavailable)
             "429" in raw ->
-                "YouTube is rate-limiting downloads right now. Wait a few minutes and try again."
+                context.getString(R.string.err_yt_rate_limit_download)
             "unable to download" in lower ->
-                "Could not download this video. Check your connection and try again."
+                context.getString(R.string.err_could_not_download_video)
             raw.isBlank() ->
-                "Download failed. Check your connection and try again."
+                context.getString(R.string.err_download_failed_connection)
             // Generic failure: one short line in the user's own words.
             // The raw yt-dlp log rides in Error.details, behind a
             // "Details" toggle — never as the main message.
-            else -> "Download nahi ho saka — dobara try karein"
+            else -> context.getString(R.string.err_download_generic)
         }
     }
 

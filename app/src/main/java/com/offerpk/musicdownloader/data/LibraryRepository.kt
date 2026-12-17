@@ -33,9 +33,15 @@ class LibraryRepository(private val dao: LibraryDao) {
         dao.deleteLibrary(library)
     }
 
-    suspend fun addSongToLibrary(libraryId: Long, songId: Long) {
-        dao.addSongToLibrary(LibrarySong(libraryId = libraryId, songId = songId))
-    }
+    /**
+     * Adds one song; returns false when it was already in this
+     * library (duplicate guard — the existing entry, including its
+     * playlist position, is left exactly as it was).
+     */
+    suspend fun addSongToLibrary(libraryId: Long, songId: Long): Boolean =
+        dao.addSongToLibrary(
+            LibrarySong(libraryId = libraryId, songId = songId),
+        ) != -1L
 
     /** Adds at an explicit playlist position (backup import keeps backup order). */
     suspend fun addSongToLibrary(libraryId: Long, songId: Long, sortOrder: Long) {
@@ -47,10 +53,22 @@ class LibraryRepository(private val dao: LibraryDao) {
     /** Highest playlist position in use, or null when the library is empty. */
     suspend fun maxSortOrder(libraryId: Long): Long? = dao.maxSortOrder(libraryId)
 
-    suspend fun addSongsToLibrary(libraryId: Long, songIds: List<Long>) {
-        songIds.forEach { songId ->
-            dao.addSongToLibrary(LibrarySong(libraryId = libraryId, songId = songId))
+    /**
+     * Adds a batch, skipping songs already in the library and
+     * repeats inside the batch itself. Returns (added, skipped).
+     * Membership is the only filter — a custom playlist may mix
+     * Songs / Naat / Qawwali on purpose, so category never blocks
+     * an add here.
+     */
+    suspend fun addSongsToLibrary(
+        libraryId: Long,
+        songIds: List<Long>,
+    ): Pair<Int, Int> {
+        var added = 0
+        for (songId in songIds.distinct()) {
+            if (addSongToLibrary(libraryId, songId)) added++
         }
+        return added to (songIds.size - added)
     }
 
     /** Removes the song from this library only — the file stays downloaded. */

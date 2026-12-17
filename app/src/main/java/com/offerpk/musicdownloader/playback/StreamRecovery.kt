@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.playback
 
 import androidx.media3.common.PlaybackException
+import com.offerpk.musicdownloader.LocalizedMessage
+import com.offerpk.musicdownloader.R
 import kotlin.math.abs
 
 /** Which streamed (never downloaded) playback a recovery is for. */
@@ -32,26 +34,38 @@ object StreamRecoveryPolicy {
         else -> false
     }
 
-    /** Plain words for a stream failure — never a raw player/yt-dlp log. */
-    fun errorMessage(errorCode: Int, kind: StreamKind): String {
-        val what = if (kind == StreamKind.PODCAST) "podcast" else "preview"
-        return when (errorCode) {
-            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
-            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-            -> "The $what stream link expired and could not be " +
-                "restarted. Press Play to try again."
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
-                "No internet connection. Check your connection and " +
-                    "press Play to try again."
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                "The connection timed out. Press Play to try again."
-            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ->
-                "That part of the $what could not be played. " +
-                    "Press Play to try again."
-            else -> "The $what stopped and could not be restarted. " +
-                "Press Play to try again."
-        }
-    }
+    /**
+     * Plain words for a stream failure — never a raw player/yt-dlp
+     * log — as a string resource the ViewModel resolves in the
+     * phone language (EN/UR), naming the podcast/preview.
+     */
+    fun errorMessage(errorCode: Int, kind: StreamKind): LocalizedMessage =
+        LocalizedMessage(
+            when (errorCode) {
+                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                -> if (kind == StreamKind.PODCAST) {
+                    R.string.err_stream_expired_podcast
+                } else {
+                    R.string.err_stream_expired_preview
+                }
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                    R.string.err_no_internet_press_play
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                    R.string.err_timed_out_press_play
+                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ->
+                    if (kind == StreamKind.PODCAST) {
+                        R.string.err_stream_part_podcast
+                    } else {
+                        R.string.err_stream_part_preview
+                    }
+                else -> if (kind == StreamKind.PODCAST) {
+                    R.string.err_stream_stopped_podcast
+                } else {
+                    R.string.err_stream_stopped_preview
+                }
+            },
+        )
 
     /**
      * Clamp a seek/resume target into the stream. A negative or

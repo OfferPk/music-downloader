@@ -294,13 +294,35 @@ class LibraryViewModel(
         viewModelScope.launch { libraryRepository.deleteLibrary(library) }
     }
 
+    /** Last playlist add outcome (added / already there), for the UI. */
+    private val _playlistMessage = MutableStateFlow<String?>(null)
+    val playlistMessage: StateFlow<String?> = _playlistMessage.asStateFlow()
+
     fun addSongToLibrary(libraryId: Long, song: Song) {
-        viewModelScope.launch { libraryRepository.addSongToLibrary(libraryId, song.id) }
+        viewModelScope.launch {
+            val added = libraryRepository.addSongToLibrary(libraryId, song.id)
+            _playlistMessage.value = context.getString(
+                if (added) {
+                    R.string.playlist_added_to
+                } else {
+                    R.string.playlist_already_in
+                },
+                song.title,
+            )
+        }
     }
 
     fun addSongsToLibrary(libraryId: Long, songs: List<Song>) {
         viewModelScope.launch {
-            libraryRepository.addSongsToLibrary(libraryId, songs.map { it.id })
+            val (added, skipped) = libraryRepository.addSongsToLibrary(
+                libraryId,
+                songs.map { it.id },
+            )
+            _playlistMessage.value = context.getString(
+                R.string.playlist_added_count,
+                added,
+                skipped,
+            )
         }
     }
 

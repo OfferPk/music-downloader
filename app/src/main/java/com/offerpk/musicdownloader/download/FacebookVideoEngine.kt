@@ -5,6 +5,7 @@ import android.os.Environment
 import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -159,7 +160,7 @@ class FacebookVideoEngine(
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    "Downloader is still starting — try again in a few seconds.",
+                    context.getString(R.string.err_downloader_starting),
                 )
             }
             return
@@ -168,18 +169,16 @@ class FacebookVideoEngine(
         if (url == null) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    "That does not look like a Facebook video link. Paste a link " +
-                        "from a public Facebook video or Reel — watch, reel, videos " +
-                        "or fb.watch.",
+context.getString(R.string.err_not_facebook_link),
                 )
             }
             return
         }
         _state.value = DownloadState.Downloading(
-            title = "Queued — waiting to download",
+            title = context.getString(R.string.download_queued_title),
             percent = -1f,
             downloadedBytes = 0L,
-            status = "Queued",
+            status = context.getString(R.string.download_queued_status),
         )
         DownloadQueue.enqueue(
             context,
@@ -274,9 +273,9 @@ class FacebookVideoEngine(
                                 refreshVideos()
                                 if (gen == generation) {
                                     _state.value = DownloadState.Error(
-                                        message = "Download finished but the " +
-                                            "video file was not found. Tap " +
-                                            "retry to download it again.",
+message = context.getString(
+                                            R.string.err_file_missing_video,
+                                        ),
                                         details = "integrity=MISSING",
                                     )
                                 }
@@ -286,7 +285,9 @@ class FacebookVideoEngine(
                                 refreshVideos()
                                 if (gen == generation) {
                                     _state.value = DownloadState.Error(
-                                        message = integrity.userMessage("video"),
+                                        message = context.getString(
+                                            integrity.userMessageRes(isVideo = true),
+                                        ),
                                         details = integrity.details(),
                                     )
                                 }
@@ -385,13 +386,13 @@ class FacebookVideoEngine(
         friendlyDownloadErrorMessage(
             raw = raw,
             privateNeedle = "private video",
-            loginMessage = "This video needs login — only public Facebook videos download in this version.",
-            unsupportedUrlMessage = "That link is not a Facebook video. Paste a link from a public " +
-                "video or Reel — if it is a short fb.watch or share link, " +
-                "open it in a browser first and paste the full watch or reel link.",
-            unavailableMessage = "Video unavailable — check the link and try again.",
-            rateLimitMessage = "Facebook is rate-limiting downloads right now. Wait a few minutes and try again.",
-            unableToDownloadMessage = "Could not download this video. Check your connection and try again.",
+            loginMessage = context.getString(R.string.err_fb_login),
+unsupportedUrlMessage = context.getString(R.string.err_fb_unsupported),
+            unavailableMessage = context.getString(R.string.err_video_unavailable),
+            rateLimitMessage = context.getString(R.string.err_fb_rate_limit),
+            unableToDownloadMessage = context.getString(R.string.err_could_not_download_video),
+            blankMessage = context.getString(R.string.err_download_failed_connection),
+            fallbackMessage = context.getString(R.string.err_download_generic),
         )
 
     companion object {

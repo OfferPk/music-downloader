@@ -281,6 +281,8 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val autoSortResult by libraryViewModel.autoSortResult
         .collectAsStateWithLifecycle()
+    val playlistMessage by libraryViewModel.playlistMessage
+        .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
@@ -586,13 +588,12 @@ private fun MainScreen(
             allSongs = songs,
             currentSongId = currentSong?.id,
             onPlay = { playerViewModel.playSongs(it) },
-            onSongTap = {
+            onSongTap = { song, shown ->
                 // Intentional playlist: tapped track first, then
-                // the rest of this library exactly as assembled
-                // (mixed categories kept on purpose). The old code
-                // category-filtered the playlist here, so a tap
-                // and the Play button queued different lists.
-                playerViewModel.playFromIntentionalList(it, detailSongs)
+                // the rest of this library exactly as shown (sort
+                // applied, mixed categories kept on purpose), so a
+                // tap and the Play button queue the same list.
+                playerViewModel.playFromIntentionalList(song, shown)
                 showNowPlaying = true
             },
             onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
@@ -606,6 +607,7 @@ private fun MainScreen(
                 openLibraryId = null
             },
             onBack = { openLibraryId = null },
+            playlistMessage = playlistMessage,
             )
         }
         return
@@ -815,6 +817,7 @@ private fun MainScreen(
                 viewModel = searchViewModel,
                 downloadViewModel = downloadViewModel,
                 downloadedVideoIds = downloadedVideoIds,
+                downloadedSongs = songs,
                 onPlayDownloaded = { playDownloaded(it) },
                 modifier = Modifier
                     .fillMaxSize()
@@ -882,6 +885,7 @@ private fun MainScreen(
                 },
                 autoSortRunning = autoSortRunning,
                 autoSortResult = autoSortResult,
+                playlistMessage = playlistMessage,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
