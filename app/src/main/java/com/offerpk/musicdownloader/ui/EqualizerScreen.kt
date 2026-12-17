@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +35,7 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.playback.AudioFxPolicy
+import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.playback.EqualizerPresets
 
 /**
@@ -46,7 +48,11 @@ import com.offerpk.musicdownloader.playback.EqualizerPresets
  *    curve — tapping Custom brings the user's own sliders back;
  *  - moving a band slider switches to Custom and updates that
  *    saved curve;
- *  - Reset returns to Normal with no bass, and still keeps Custom.
+ *  - Reset returns to Normal with no bass, and still keeps Custom;
+ *  - automatic output EQ (v2.60) is opt-in and separate: while it
+ *    is on, the output/category presets below play and the manual
+ *    controls are paused; "Use manual EQ" turns it off and the
+ *    manual curve — never overwritten — plays again at once.
  */
 @Composable
 fun EqualizerScreen(
@@ -70,6 +76,19 @@ fun EqualizerScreen(
     }
     var bass by remember { mutableStateOf(settings.bassBoost.toFloat()) }
     var speedCategory by remember { mutableStateOf(ContentCategory.SONGS) }
+    var autoOutput by remember { mutableStateOf(settings.eqAutoOutput) }
+    var routePresets by remember {
+        mutableStateOf(
+            EqOutputRoute.entries.associateWith { settings.eqRoutePreset(it) },
+        )
+    }
+    var categoryPresets by remember {
+        mutableStateOf(
+            ContentCategory.entries.associateWith {
+                settings.eqCategoryPreset(it)
+            },
+        )
+    }
 
     fun save() {
         settings.saveEqualizer(
@@ -77,6 +96,11 @@ fun EqualizerScreen(
             preset = preset,
             customBands = customBands,
             bassStrength = bass.toInt(),
+        )
+        settings.saveEqOutputPresets(
+            autoOutput = autoOutput,
+            routePresets = routePresets,
+            categoryPresets = categoryPresets,
         )
         onApply()
     }
@@ -108,12 +132,96 @@ fun EqualizerScreen(
                 },
             )
         }
-        // Preset chips, two rows.
+        // Automatic EQ per output / category (opt-in, v2.60).
+        Text(
+            stringResource(R.string.eq_auto_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.eq_auto_output),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            val autoLabel = stringResource(R.string.eq_auto_output)
+            Switch(
+                checked = autoOutput,
+                onCheckedChange = { autoOutput = it; save() },
+                modifier = Modifier.semantics {
+                    contentDescription = autoLabel
+                },
+            )
+        }
+        Text(
+            stringResource(
+                if (autoOutput) {
+                    R.string.eq_auto_note
+                } else {
+                    R.string.eq_manual_active_note
+                },
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (autoOutput) {
+            EqOutputRoute.entries.forEach { route ->
+                Text(
+                    stringResource(routeLabelRes(route)),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                PresetChipRow(
+                    selected = routePresets[route],
+                    allowNone = false,
+                    onSelect = { name ->
+                        if (name != null) {
+                            routePresets = routePresets + (route to name)
+                            save()
+                        }
+                    },
+                )
+            }
+            Text(
+                stringResource(R.string.eq_category_override_title),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                stringResource(R.string.eq_category_override_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ContentCategory.entries.forEach { category ->
+                Text(category.label, style = MaterialTheme.typography.bodyLarge)
+                PresetChipRow(
+                    selected = categoryPresets[category],
+                    allowNone = true,
+                    onSelect = { name ->
+                        categoryPresets = categoryPresets + (category to name)
+                        save()
+                    },
+                )
+            }
+            Text(
+                stringResource(R.string.eq_guard_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = {
+                autoOutput = false
+                save()
+            }) { Text(stringResource(R.string.eq_use_manual)) }
+        }
+        Text(
+            stringResource(R.string.eq_manual_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        // Preset chips, two rows. Paused while automatic EQ is on,
+        // so what plays is never a surprise mix of both.
         EqualizerPresets.PRESETS.keys.chunked(4).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { name ->
                     FilterChip(
                         selected = preset == name,
+                        enabled = !autoOutput,
                         onClick = {
                             preset = name
                             bands = if (name == "Custom") {
@@ -161,7 +269,7 @@ fun EqualizerScreen(
                             },
                             onValueChangeFinished = { save() },
                             valueRange = -1500f..1500f,
-                            enabled = enabled,
+                            enabled = enabled && !autoOutput,
                             modifier = Modifier
                                 .width(160.dp)
                                 .graphicsLayer { rotationZ = -90f }
@@ -184,12 +292,12 @@ fun EqualizerScreen(
             onValueChange = { bass = it },
             onValueChangeFinished = { save() },
             valueRange = 0f..1000f,
-            enabled = enabled,
+            enabled = enabled && !autoOutput,
             modifier = Modifier.semantics {
                 contentDescription = bassLabel
             },
         )
-        OutlinedButton(onClick = {
+        OutlinedButton(enabled = !autoOutput, onClick = {
             preset = "Normal"
             bands = EqualizerPresets.PRESETS.getValue("Normal")
             bass = 0f
@@ -243,4 +351,41 @@ private fun presetDescriptionRes(preset: String): Int = when (preset) {
     "Vocal" -> R.string.eq_preset_vocal
     "Custom" -> R.string.eq_preset_custom
     else -> R.string.eq_preset_normal
+}
+
+/** One horizontally scrolling row of preset chips (plus optional None). */
+@Composable
+private fun PresetChipRow(
+    selected: String?,
+    allowNone: Boolean,
+    onSelect: (String?) -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+    ) {
+        if (allowNone) {
+            FilterChip(
+                selected = selected == null,
+                onClick = { onSelect(null) },
+                label = { Text(stringResource(R.string.eq_override_none)) },
+            )
+        }
+        EqualizerPresets.PRESETS.keys.forEach { name ->
+            FilterChip(
+                selected = selected == name,
+                onClick = { onSelect(name) },
+                label = { Text(name) },
+            )
+        }
+    }
+}
+
+/** Plain-words label of each output route. */
+private fun routeLabelRes(route: EqOutputRoute): Int = when (route) {
+    EqOutputRoute.SPEAKER -> R.string.eq_route_speaker
+    EqOutputRoute.WIRED -> R.string.eq_route_wired
+    EqOutputRoute.BLUETOOTH_CAR -> R.string.eq_route_bluetooth_car
 }

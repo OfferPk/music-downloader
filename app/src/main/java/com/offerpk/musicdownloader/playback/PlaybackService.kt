@@ -3,6 +3,8 @@ package com.offerpk.musicdownloader.playback
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
@@ -32,8 +34,14 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Owns the player. Media3 handles the foreground service + media
@@ -74,6 +82,35 @@ class PlaybackService : MediaLibraryService() {
     private var bassFailedSessionId: Int = 0
     private var bassFailedAttempts: Int = 0
 
+    // Automatic EQ per output/category (v2.60): the route the sound
+    // is going to and the category of the track playing now (null
+    // for podcast/preview/nothing, which never gets a category
+    // override). Only the EQ curve follows these — queues and
+    // category isolation are untouched.
+    private var currentRoute: EqOutputRoute = EqOutputRoute.SPEAKER
+    private var currentCategory: ContentCategory? = null
+
+    // Last curve/bass actually applied, so a route or category
+    // change can ramp from there instead of jumping. Null = unknown
+    // (nothing applied yet), which applies directly.
+    private var lastAppliedLevels: List<Int>? = null
+    private var lastAppliedBass: Int? = null
+    private var eqRampJob: Job? = null
+    private var bassRampJob: Job? = null
+
+    /** Output plugged/unplugged (car, earbuds, wired): re-resolve EQ. */
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
+            refreshRouteAndApply()
+        }
+
+        override fun onAudioDevicesRemoved(
+            removedDevices: Array<AudioDeviceInfo>,
+        ) {
+            refreshRouteAndApply()
+        }
+    }
+
     /** Guards against an endless skip loop if every file in the queue is bad. */
     private var consecutiveErrors = 0
 
@@ -93,6 +130,36 @@ class PlaybackService : MediaLibraryService() {
      * next track the way a manual Next does.
      */
     private var cancelRepeatOnNextTransition = false
+
+    /**
+     * Listening-stats play counting (v2.58), owned here so plays
+     * count the same from the app, lock screen, car and Bluetooth.
+     * See [PlayCountTracker] for the one-count-per-instance rule.
+     */
+    private val playCountTracker = PlayCountTracker()
+
+    /** Records the play if the current local track just started sounding. */
+    private fun maybeRecordPlay() {
+        if (!player.isPlaying) return
+        val songId = playCountTracker.onPlaying(currentSongId()) ?: return
+        serviceScope.launch { app.repository.recordPlay(songId) }
+    }
+
+    /**
+     * Playback session snapshot (v2.57): the last one-section queue
+     * is saved so it can come back paused after process death,
+     * force-stop or reboot. Saves are serialised through
+     * [sessionSaveMutex] and capture the player state when they
+     * run, so a slow save can never overwrite a newer one with
+     * stale queue/position. [lastSavedSession] is the in-memory
+     * copy that lets onDestroy save synchronously without a
+     * database lookup while the process is going away.
+     */
+    private val sessionSaveMutex = Mutex()
+    private var sessionSaveQueued = false
+    private var sessionSaveCommitPending = false
+    private var sessionSaveJob: Job? = null
+    private var lastSavedSession: SavedPlaybackSession? = null
 
     private val app get() = applicationContext as MusicApp
 
@@ -124,7 +191,13 @@ class PlaybackService : MediaLibraryService() {
         mediaLibrarySession =
             MediaLibrarySession.Builder(this, player, LibrarySessionCallback()).build()
         publishRepeatState()
+        startSessionSaver()
+        currentRoute = detectRoute()
         applyEqualizer()
+        runCatching {
+            (getSystemService(AUDIO_SERVICE) as AudioManager)
+                .registerAudioDeviceCallback(audioDeviceCallback, null)
+        }
         registerReceiver(
             noisyReceiver,
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
@@ -154,14 +227,68 @@ class PlaybackService : MediaLibraryService() {
      * [explicitRetry] is true when the user just changed a setting
      * (the apply command), which always retries a failed bind.
      */
-    private fun applyEqualizer(explicitRetry: Boolean = false) {
+    private fun applyEqualizer(
+        explicitRetry: Boolean = false,
+        smooth: Boolean = false,
+    ) {
         if (!::player.isInitialized) return
         val sessionId = player.audioSessionId
-        applyEqualizerEffect(sessionId, explicitRetry)
-        applyBassEffect(sessionId, explicitRetry)
+        val resolved = resolvedEq()
+        applyEqualizerEffect(sessionId, explicitRetry, resolved, smooth)
+        applyBassEffect(sessionId, explicitRetry, resolved, smooth)
     }
 
-    private fun applyEqualizerEffect(sessionId: Int, explicitRetry: Boolean) {
+    /** The curve for the current route + category (see EqOutputPolicy). */
+    private fun resolvedEq(): ResolvedEqPreset {
+        val settings = app.settings
+        return EqOutputPolicy.resolve(
+            autoOutput = settings.eqAutoOutput,
+            route = currentRoute,
+            category = currentCategory,
+            manualPreset = settings.eqPreset,
+            customCsv = settings.eqCustomBands,
+            manualBassStrength = settings.bassBoost,
+            routePresets = EqOutputRoute.entries.associateWith {
+                settings.eqRoutePreset(it)
+            },
+            categoryPresets = ContentCategory.entries.associateWith {
+                settings.eqCategoryPreset(it)
+            },
+        )
+    }
+
+    /**
+     * Which output the sound is going to, from connected output
+     * devices: Bluetooth (car/earbuds/speaker) wins over wired,
+     * wired over the phone speaker. A detection failure is the
+     * speaker — the safest curve — never a crash.
+     */
+    private fun detectRoute(): EqOutputRoute = runCatching {
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        val types = audioManager
+            .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .map { it.type }
+            .toSet()
+        EqOutputPolicy.classifyRoute(
+            hasBluetoothOutput = types.any { it in BLUETOOTH_OUTPUT_TYPES },
+            hasWiredOutput = types.any { it in WIRED_OUTPUT_TYPES },
+        )
+    }.getOrDefault(EqOutputRoute.SPEAKER)
+
+    /** Route changed: glide to the new output's curve. */
+    private fun refreshRouteAndApply() {
+        val route = detectRoute()
+        if (route == currentRoute) return
+        currentRoute = route
+        applyEqualizer(smooth = true)
+    }
+
+    private fun applyEqualizerEffect(
+        sessionId: Int,
+        explicitRetry: Boolean,
+        resolved: ResolvedEqPreset,
+        smooth: Boolean,
+    ) {
         val action = AudioFxPolicy.bindAction(
             boundSessionId = eqBoundSessionId,
             failedSessionId = eqFailedSessionId,
@@ -190,33 +317,65 @@ class PlaybackService : MediaLibraryService() {
             val eq = equalizer ?: return
             val settings = app.settings
             eq.enabled = settings.eqEnabled
-            if (settings.eqEnabled) {
-                val levels = EqualizerPresets.levelsFor(
-                    settings.eqPreset, settings.eqCustomBands,
-                )
-                val range = eq.bandLevelRange
-                val deviceLevels = AudioFxPolicy.mapLevelsToDeviceBands(
+            if (!settings.eqEnabled) {
+                eqRampJob?.cancel()
+                lastAppliedLevels = List(AudioFxPolicy.BAND_COUNT) { 0 }
+                return
+            }
+            val range = eq.bandLevelRange
+            fun writeLevels(levels: List<Int>) {
+                AudioFxPolicy.mapLevelsToDeviceBands(
                     levels,
                     deviceBandCount = eq.numberOfBands.toInt(),
                     rangeMin = range[0].toInt(),
                     rangeMax = range[1].toInt(),
-                )
-                deviceLevels.forEachIndexed { band, level ->
+                ).forEachIndexed { band, level ->
                     eq.setBandLevel(band.toShort(), level.toShort())
                 }
+                lastAppliedLevels = levels
+            }
+            val from = lastAppliedLevels
+            if (smooth && from != null && from != resolved.levels &&
+                player.isPlaying
+            ) {
+                // Glide through interpolated steps (~240 ms total)
+                // instead of jumping bands mid-song. A newer apply
+                // cancels this ramp and starts from wherever the
+                // curve currently is.
+                eqRampJob?.cancel()
+                eqRampJob = serviceScope.launch {
+                    try {
+                        EqOutputPolicy.transitionSteps(from, resolved.levels)
+                            .forEach { step ->
+                                writeLevels(step)
+                                delay(EQ_RAMP_STEP_MS)
+                            }
+                    } catch (_: Exception) {
+                        // Effect released mid-ramp; next apply rebinds.
+                    }
+                }
+            } else {
+                eqRampJob?.cancel()
+                writeLevels(resolved.levels)
             }
         } catch (_: Exception) {
             // No (working) hardware equalizer on this phone for this
             // session: drop it, remember the failure so automatic
             // retries stay bounded, and let bass keep working.
             releaseEqualizer()
+            lastAppliedLevels = null
             eqFailedAttempts =
                 if (eqFailedSessionId == sessionId) eqFailedAttempts + 1 else 1
             eqFailedSessionId = sessionId
         }
     }
 
-    private fun applyBassEffect(sessionId: Int, explicitRetry: Boolean) {
+    private fun applyBassEffect(
+        sessionId: Int,
+        explicitRetry: Boolean,
+        resolved: ResolvedEqPreset,
+        smooth: Boolean,
+    ) {
         val action = AudioFxPolicy.bindAction(
             boundSessionId = bassBoundSessionId,
             failedSessionId = bassFailedSessionId,
@@ -244,12 +403,44 @@ class PlaybackService : MediaLibraryService() {
             }
             val bass = bassBoost ?: return
             val settings = app.settings
-            bass.enabled = settings.eqEnabled && settings.bassBoost > 0
-            if (bass.enabled && bass.strengthSupported) {
-                bass.setStrength(settings.bassBoost.toShort())
+            val target = if (settings.eqEnabled) {
+                resolved.bassStrength
+            } else {
+                0
+            }
+            val from = lastAppliedBass
+            if (smooth && from != null && from != target &&
+                player.isPlaying && bass.strengthSupported
+            ) {
+                // Ramp with the bands; strength 0 at the end disables.
+                bass.enabled = true
+                bassRampJob?.cancel()
+                bassRampJob = serviceScope.launch {
+                    try {
+                        EqOutputPolicy.bassTransitionSteps(from, target)
+                            .forEach { step ->
+                                if (step > 0) {
+                                    bass.setStrength(step.toShort())
+                                }
+                                lastAppliedBass = step
+                                delay(EQ_RAMP_STEP_MS)
+                            }
+                        bass.enabled = target > 0
+                    } catch (_: Exception) {
+                        // Effect released mid-ramp; next apply rebinds.
+                    }
+                }
+            } else {
+                bassRampJob?.cancel()
+                bass.enabled = target > 0
+                if (bass.enabled && bass.strengthSupported) {
+                    bass.setStrength(target.toShort())
+                }
+                lastAppliedBass = target
             }
         } catch (_: Exception) {
             releaseBassBoost()
+            lastAppliedBass = null
             bassFailedAttempts =
                 if (bassFailedSessionId == sessionId) {
                     bassFailedAttempts + 1
@@ -273,23 +464,28 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Apply the saved speed for [songId]'s category. Owned here in
-     * the service so every entry point gets it — phone UI, car,
-     * Bluetooth autoplay, resumption — and so a podcast/preview
-     * speed can never leak into a library queue (or a Songs speed
-     * into Naat/Qawwali). Only the speed follows the track; queues
-     * themselves stay strictly one section as before.
+     * Apply the saved speed and EQ category for [songId]'s category.
+     * Owned here in the service so every entry point gets it — phone
+     * UI, car, Bluetooth autoplay, resumption — and so a
+     * podcast/preview speed can never leak into a library queue (or
+     * a Songs speed into Naat/Qawwali). Only speed and the EQ curve
+     * follow the track; queues themselves stay strictly one section
+     * as before, and a category EQ override never crosses sections.
      */
-    private fun applyCategorySpeed(songId: Long) {
+    private fun applyCategorySettings(songId: Long) {
         serviceScope.launch {
             val song = app.repository.getSongById(songId) ?: return@launch
             // Playback may have moved on while the lookup ran.
             if (currentSongId() != songId) return@launch
-            val speed = app.settings.speedForCategory(
-                ContentCategory.fromName(song.category),
-            )
+            val category = ContentCategory.fromName(song.category)
+            val speed = app.settings.speedForCategory(category)
             if (player.playbackParameters.speed != speed) {
                 player.setPlaybackSpeed(speed)
+            }
+            if (category != currentCategory) {
+                currentCategory = category
+                // Glide to this section's curve (override or output).
+                applyEqualizer(smooth = true)
             }
         }
     }
@@ -349,10 +545,19 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        sessionSaveJob?.cancel()
+        sessionSaveJob = null
+        eqRampJob?.cancel()
+        bassRampJob?.cancel()
         releaseEqualizer()
         releaseBassBoost()
+        runCatching {
+            (getSystemService(AUDIO_SERVICE) as AudioManager)
+                .unregisterAudioDeviceCallback(audioDeviceCallback)
+        }
         runCatching { unregisterReceiver(noisyReceiver) }
         saveResumePoint()
+        savePlaybackSessionSync()
         mediaLibrarySession?.run {
             player.release()
             release()
@@ -379,27 +584,79 @@ class PlaybackService : MediaLibraryService() {
      * whole mixed library here, so car Next could cross from
      * Songs into Naat/Qawwali (or the reverse).
      */
-    private suspend fun buildDefaultQueue(): List<Song> =
-        buildDefaultSectionQueue(
-            app.repository.getAllSongsOnce(),
-            app.settings.lastSongId,
-        )
+    /**
+     * The queue to load when playback is asked to resume with an
+     * empty player (media button / car resumption, car Play,
+     * Bluetooth auto-play): the saved session exactly as it was
+     * left (v2.57) when it is still usable, otherwise the legacy
+     * default section queue. An expired or emptied session is
+     * cleared here too, so it cannot resurrect later; the default
+     * queue is only ever reached on an explicit play request or
+     * the Bluetooth auto-play setting, never by restoring alone.
+     */
+    private suspend fun restoredPlanOrDefault(): PlaybackRestorePlan =
+        withContext(Dispatchers.IO) {
+            val all = app.repository.getAllSongsOnce()
+            val plan = PlaybackSessionPolicy.planRestore(
+                raw = app.settings.playbackSessionRaw,
+                library = all,
+                isPlayable = { app.repository.audioFileExists(it) },
+                nowMs = System.currentTimeMillis(),
+            )
+            if (plan.status == PlaybackRestoreStatus.RESTORED) {
+                return@withContext plan
+            }
+            if (plan.status != PlaybackRestoreStatus.NO_SESSION) {
+                app.settings.clearPlaybackSession()
+                lastSavedSession = null
+            }
+            val queue = buildDefaultSectionQueue(
+                all,
+                app.settings.lastSongId,
+            )
+            // Saved track first when it exists; its position applies
+            // only then (a deleted track's position must not seek
+            // whatever now sits at index 0).
+            val startPosition =
+                if (queue.firstOrNull()?.id == app.settings.lastSongId) {
+                    app.settings.lastPositionMs
+                } else {
+                    0L
+                }
+            PlaybackRestorePlan(
+                status = plan.status,
+                queue = queue,
+                startIndex = 0,
+                startPositionMs = startPosition,
+                repeatMode = app.settings.playbackRepeatMode,
+                shuffleEnabled = app.settings.shuffleEnabled,
+                category = queue.firstOrNull()?.category
+                    ?: ContentCategory.SONGS.name,
+            )
+        }
 
-    /** Car connected: start the section queue by itself. */
+    /** Apply a restore plan's repeat/shuffle to player + settings. */
+    private fun applyRestoredModes(plan: PlaybackRestorePlan) {
+        player.repeatMode = plan.repeatMode
+        // The queue order itself carries the shuffle (see
+        // QueueHelper); the player's own shuffle order stays off.
+        player.shuffleModeEnabled = false
+        app.settings.playbackRepeatMode = plan.repeatMode
+        app.settings.shuffleEnabled = plan.shuffleEnabled
+    }
+
+    /** Car connected: start the restored/default queue by itself. */
     private suspend fun autoplayOnBluetooth() {
         if (!app.settings.bluetoothAutoplay) return
         if (player.isPlaying) return
-        val queue = buildDefaultQueue()
-        if (queue.isEmpty()) return
-        // Saved track first when it exists; its position applies
-        // only then (a deleted track's position must not seek
-        // whatever now sits at index 0).
-        val startPosition = if (queue.first().id == app.settings.lastSongId) {
-            app.settings.lastPositionMs
-        } else {
-            0L
-        }
-        player.setMediaItems(queue.map { it.toMediaItem() }, 0, startPosition)
+        val plan = restoredPlanOrDefault()
+        if (plan.queue.isEmpty()) return
+        applyRestoredModes(plan)
+        player.setMediaItems(
+            plan.queue.map { it.toMediaItem() },
+            plan.startIndex,
+            plan.startPositionMs,
+        )
         player.prepare()
         player.play()
     }
@@ -414,14 +671,162 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    // ---- playback session snapshot (v2.57) ----
+
+    /** The user's repeat mode, ignoring the counter's repeat-one. */
+    private fun effectiveRepeatMode(): Int =
+        if (repeatCounter.isActive) {
+            repeatCounter.fallbackRepeatMode
+        } else {
+            player.repeatMode
+        }
+
+    /**
+     * Save the playing one-section queue as the restore session.
+     * Called on track changes, queue edits, seeks, repeat/shuffle
+     * changes, pause and periodically while playing, so even a
+     * force-stop or reboot mid-song loses at most a few seconds
+     * of position. A preview/podcast (non-numeric id) never
+     * overwrites the last library session; a mixed or
+     * unknown-section queue clears it, so a mixed queue can never
+     * be restored. [commit] writes through to disk at once.
+     */
+    private fun savePlaybackSession(commit: Boolean = false) {
+        if (!::player.isInitialized) return
+        // Coalesce bursts (a queue set fires timeline + transition
+        // + repeat together): the queued save captures the player
+        // state when it runs, which is the latest, so dropping the
+        // duplicates loses nothing. A commit request is remembered
+        // and honoured by that queued save.
+        if (sessionSaveQueued) {
+            if (commit) sessionSaveCommitPending = true
+            return
+        }
+        sessionSaveQueued = true
+        serviceScope.launch {
+            sessionSaveMutex.withLock {
+                sessionSaveQueued = false
+                val commitNow = commit || sessionSaveCommitPending
+                sessionSaveCommitPending = false
+                savePlaybackSessionLocked(commitNow)
+            }
+        }
+    }
+
+    private suspend fun savePlaybackSessionLocked(commit: Boolean) {
+        if (player.mediaItemCount == 0) return
+        val ids = (0 until player.mediaItemCount).map { index ->
+            player.getMediaItemAt(index).mediaId.toLongOrNull()
+        }
+        // A stream (preview/podcast) is not a library session:
+        // keep the last library queue restorable instead.
+        if (ids.any { it == null }) return
+        val byId = app.repository.getAllSongsOnce().associateBy { it.id }
+        val entries = ids.map { id ->
+            SessionQueueEntry(id!!, byId[id]?.category)
+        }
+        val session = PlaybackSessionPolicy.build(
+            entries = entries,
+            currentIndex = player.currentMediaItemIndex,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            repeatMode = effectiveRepeatMode(),
+            shuffleEnabled = app.settings.shuffleEnabled,
+            savedAtMs = System.currentTimeMillis(),
+        )
+        if (session == null) {
+            // Mixed / unknown-section queue: never restorable.
+            app.settings.clearPlaybackSession()
+            lastSavedSession = null
+            return
+        }
+        lastSavedSession = session
+        app.settings.savePlaybackSession(session, synchronous = commit)
+    }
+
+    /**
+     * Synchronous save for onDestroy, from the in-memory snapshot:
+     * no database lookup while the process is going away. Only
+     * when the queue still matches the last saved one.
+     */
+    private fun savePlaybackSessionSync() {
+        if (!::player.isInitialized) return
+        val cached = lastSavedSession ?: return
+        if (player.mediaItemCount != cached.queueIds.size) return
+        val ids = (0 until player.mediaItemCount).map { index ->
+            player.getMediaItemAt(index).mediaId.toLongOrNull()
+        }
+        if (ids != cached.queueIds) return
+        val updated = cached.copy(
+            currentIndex = player.currentMediaItemIndex
+                .coerceIn(0, cached.queueIds.lastIndex),
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            repeatMode = effectiveRepeatMode(),
+            shuffleEnabled = app.settings.shuffleEnabled,
+            savedAtMs = System.currentTimeMillis(),
+        )
+        lastSavedSession = updated
+        app.settings.savePlaybackSession(updated, synchronous = true)
+    }
+
+    /** Periodic position save while playing (force-stop safety). */
+    private fun startSessionSaver() {
+        if (sessionSaveJob?.isActive == true) return
+        sessionSaveJob = serviceScope.launch {
+            while (true) {
+                delay(SESSION_SAVE_INTERVAL_MS)
+                if (::player.isInitialized && player.isPlaying) {
+                    savePlaybackSession()
+                }
+            }
+        }
+    }
+
     private inner class PlayerListener : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             applyEqualizer()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            // Save the resume point whenever playback pauses or stops.
-            if (!isPlaying) saveResumePoint()
+            // Save the resume point and the session snapshot
+            // whenever playback pauses or stops, committed to disk:
+            // the process may be killed next.
+            if (!isPlaying) {
+                saveResumePoint()
+                savePlaybackSession(commit = true)
+            }
+            // A track that is actually sounding counts as played.
+            if (isPlaying) maybeRecordPlay()
+        }
+
+        override fun onTimelineChanged(
+            timeline: androidx.media3.common.Timeline,
+            reason: Int,
+        ) {
+            // Queue set / added / removed / reordered: the saved
+            // session must match the queue as it now stands.
+            if (reason ==
+                Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED
+            ) {
+                savePlaybackSession()
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK ||
+                reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+            ) {
+                savePlaybackSession()
+            }
+        }
+
+        override fun onShuffleModeEnabledChanged(
+            shuffleModeEnabled: Boolean,
+        ) {
+            savePlaybackSession()
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
@@ -430,18 +835,25 @@ class PlaybackService : MediaLibraryService() {
             // new queue starts, or a car controller) must not break
             // the exact count. Repeat-one holds until the final
             // counted play, then the fallback holds.
-            if (!repeatCounter.isActive) return
-            if (repeatCounter.trackId == null) return
-            if (currentSongId() != repeatCounter.trackId) return
-            val expected = if (
-                repeatCounter.target == -1 ||
-                (repeatCounter.target > 1 && !repeatCounter.isFinalPlay)
+            if (repeatCounter.isActive &&
+                repeatCounter.trackId != null &&
+                currentSongId() == repeatCounter.trackId
             ) {
-                Player.REPEAT_MODE_ONE
-            } else {
-                repeatCounter.fallbackRepeatMode
+                val expected = if (
+                    repeatCounter.target == -1 ||
+                    (repeatCounter.target > 1 &&
+                        !repeatCounter.isFinalPlay)
+                ) {
+                    Player.REPEAT_MODE_ONE
+                } else {
+                    repeatCounter.fallbackRepeatMode
+                }
+                if (repeatMode != expected) player.repeatMode = expected
             }
-            if (repeatMode != expected) player.repeatMode = expected
+            // The user's repeat choice is part of the saved
+            // session (the counter's transient repeat-one is not:
+            // the snapshot stores the fallback while counting).
+            savePlaybackSession()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -451,6 +863,11 @@ class PlaybackService : MediaLibraryService() {
             // (app, lock screen or car), PLAYLIST_CHANGED = a new
             // queue / preview / podcast replaced the counted track.
             val newSongId = mediaItem?.mediaId?.toLongOrNull()
+            // New playback instance for the stats counter; it is
+            // recorded only once it is really playing (below and
+            // in onIsPlayingChanged / STATE_READY), so a paused
+            // queue or an error-skipped file counts nothing.
+            playCountTracker.onTransition(newSongId)
             if (cancelRepeatOnNextTransition) {
                 cancelRepeatOnNextTransition = false
                 applyRepeatAction(repeatCounter.cancel())
@@ -485,11 +902,23 @@ class PlaybackService : MediaLibraryService() {
             mediaItem?.mediaId?.toLongOrNull()?.let { songId ->
                 app.settings.lastSongId = songId
                 app.settings.lastPositionMs = 0L
-                applyCategorySpeed(songId)
+                applyCategorySettings(songId)
+            } ?: run {
+                // Podcast/preview: no category, so no category EQ
+                // override may linger from the previous song.
+                if (currentCategory != null) {
+                    currentCategory = null
+                    applyEqualizer(smooth = true)
+                }
             }
+            // New current track: refresh the saved session so a
+            // process death restores this track, not the last one.
+            savePlaybackSession()
             // A new track is a natural, bounded moment to retry an
             // effect that failed to bind earlier in this session.
             if (equalizer == null || bassBoost == null) applyEqualizer()
+            // Seamless advance: already playing, no isPlaying edge.
+            maybeRecordPlay()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -500,11 +929,16 @@ class PlaybackService : MediaLibraryService() {
                 if (equalizer == null || bassBoost == null) {
                     applyEqualizer()
                 }
+                maybeRecordPlay()
             }
             if (playbackState == Player.STATE_ENDED) {
                 // Final counted play at the end of the queue with the
                 // fallback off: it completes without an AUTO advance.
                 applyRepeatAction(repeatCounter.onPlaybackEnded())
+                // Save the finished position too: the restore
+                // planner advances/wraps/rewinds from it exactly
+                // like normal playback would have.
+                savePlaybackSession(commit = true)
             }
         }
 
@@ -806,10 +1240,11 @@ class PlaybackService : MediaLibraryService() {
             if (customCommand.customAction == COMMAND_APPLY_EQ) {
                 // The user just changed a setting: always retry a
                 // previously failed bind.
-                applyEqualizer(explicitRetry = true)
+                applyEqualizer(explicitRetry = true, smooth = true)
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == COMMAND_SET_REPEAT_TARGET) {
+                savePlaybackSession()
                 setRepeatTarget(
                     args.getInt(ARG_REPEAT_TARGET, 0),
                     args.getInt(
@@ -823,6 +1258,7 @@ class PlaybackService : MediaLibraryService() {
                 )
             }
             if (customCommand.customAction == COMMAND_SET_REPEAT_FALLBACK) {
+                savePlaybackSession()
                 applyRepeatAction(
                     repeatCounter.updateFallback(
                         args.getInt(
@@ -868,9 +1304,14 @@ class PlaybackService : MediaLibraryService() {
             // section, favourites first) instead of doing nothing.
             if (playerCommand == Player.COMMAND_PLAY_PAUSE && player.mediaItemCount == 0) {
                 serviceScope.launch {
-                    val queue = buildDefaultQueue()
-                    if (queue.isNotEmpty()) {
-                        player.setMediaItems(queue.map { it.toMediaItem() })
+                    val plan = restoredPlanOrDefault()
+                    if (plan.queue.isNotEmpty()) {
+                        applyRestoredModes(plan)
+                        player.setMediaItems(
+                            plan.queue.map { it.toMediaItem() },
+                            plan.startIndex,
+                            plan.startPositionMs,
+                        )
                         player.prepare()
                         player.play()
                     }
@@ -883,24 +1324,20 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            // Resume from the saved song + position (media buttons / the car
-            // asking to resume after the app was swiped away).
+            // Resume the saved session exactly (media buttons / the
+            // car asking to resume after the app was swiped away,
+            // force-stopped or the phone rebooted). This is an
+            // explicit play request, so Media3 playing the result
+            // is the user asking — restoring alone never auto-plays.
             val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             serviceScope.launch {
-                val queue = buildDefaultQueue()
-                // Saved track first when it exists; a deleted
-                // track's position must not seek index 0.
-                val position =
-                    if (queue.firstOrNull()?.id == app.settings.lastSongId) {
-                        app.settings.lastPositionMs
-                    } else {
-                        0L
-                    }
+                val plan = restoredPlanOrDefault()
+                applyRestoredModes(plan)
                 future.set(
                     MediaSession.MediaItemsWithStartPosition(
-                        queue.map { it.toMediaItem() },
-                        0,
-                        position,
+                        plan.queue.map { it.toMediaItem() },
+                        plan.startIndex,
+                        plan.startPositionMs,
                     ),
                 )
             }
@@ -1081,9 +1518,34 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_AUTOPLAY_BT = "com.offerpk.musicdownloader.ACTION_AUTOPLAY_BT"
         private const val MAX_CONSECUTIVE_SKIPS = 3
 
+        /** How often the session position is saved while playing. */
+        private const val SESSION_SAVE_INTERVAL_MS = 5_000L
+
         /** Custom command the notification's Stop button sends. */
         const val COMMAND_STOP_PODCAST = "com.offerpk.musicdownloader.STOP_PODCAST"
         const val COMMAND_APPLY_EQ = "com.offerpk.musicdownloader.APPLY_EQ"
+
+        /** Delay between EQ ramp steps on a route/category change. */
+        private const val EQ_RAMP_STEP_MS = 40L
+
+        // Output device types counted as Bluetooth/car and wired
+        // for automatic EQ. BLE/hearing-aid constants are inlined
+        // ints, so naming them is safe on older Android too.
+        private val BLUETOOTH_OUTPUT_TYPES = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_HEARING_AID,
+        )
+        private val WIRED_OUTPUT_TYPES = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_LINE_ANALOG,
+            AudioDeviceInfo.TYPE_LINE_DIGITAL,
+            AudioDeviceInfo.TYPE_HDMI,
+        )
 
         /** Repeat-counter commands from the UI controller. */
         const val COMMAND_SET_REPEAT_TARGET =

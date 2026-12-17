@@ -30,11 +30,18 @@ import androidx.compose.ui.semantics.semantics
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.documentfile.provider.DocumentFile
+import com.offerpk.musicdownloader.data.AutoBackupFrequency
+import com.offerpk.musicdownloader.data.AutoBackupPlan
+import com.offerpk.musicdownloader.data.AutoBackupScheduler
+import com.offerpk.musicdownloader.data.AutoBackupStatus
 import com.offerpk.musicdownloader.data.BackupManager
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.withContext
 
 /**
@@ -55,6 +62,46 @@ fun NetworkBackupSection(
     }
     var autoRetry by remember { mutableStateOf(settings.autoRetryDownloads) }
     var summary by remember { mutableStateOf<String?>(null) }
+    // Auto-backup (v2.59) state, refreshed from settings on change.
+    var autoFrequency by remember {
+        mutableStateOf(
+            AutoBackupPlan.parseFrequency(settings.autoBackupFrequency),
+        )
+    }
+    var autoFolderName by remember {
+        mutableStateOf(settings.autoBackupFolderName)
+    }
+    var autoKeep by remember { mutableStateOf(settings.autoBackupKeep) }
+    var autoRefresh by remember { mutableStateOf(0) }
+    val autoFolderUri = settings.autoBackupFolderUri
+    val autoPermissionLost = autoRefresh.let {
+        autoFolderUri.isNotBlank() &&
+            !AutoBackupScheduler.hasPersistedWritePermission(
+                context, autoFolderUri,
+            )
+    }
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            // Persist read+write so the scheduled worker can write
+            // there later, with the app closed. If persisting fails,
+            // the permission-lost warning below says so plainly.
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, AutoBackupScheduler.PICKER_FLAGS,
+                )
+            }
+            settings.autoBackupFolderUri = uri.toString()
+            val name = runCatching {
+                DocumentFile.fromTreeUri(context, uri)?.name
+            }.getOrNull().orEmpty()
+            settings.autoBackupFolderName = name
+            autoFolderName = name
+            autoRefresh++
+            AutoBackupScheduler.sync(context)
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -231,6 +278,143 @@ fun NetworkBackupSection(
                     importLauncher.launch(arrayOf("application/json", "*/*"))
                 },
             ) { Text(stringResource(R.string.backup_import)) }
+        }
+        Text(
+            stringResource(R.string.auto_backup_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            stringResource(R.string.auto_backup_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                AutoBackupFrequency.OFF to R.string.auto_backup_off,
+                AutoBackupFrequency.DAILY to R.string.auto_backup_daily,
+                AutoBackupFrequency.WEEKLY to R.string.auto_backup_weekly,
+            ).forEach { (frequency, labelRes) ->
+                val label = stringResource(labelRes)
+                FilterChip(
+                    selected = autoFrequency == frequency,
+                    onClick = {
+                        autoFrequency = frequency
+                        settings.autoBackupFrequency = frequency.name
+                        AutoBackupScheduler.sync(context)
+                        autoRefresh++
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(
+                            R.string.a11y_auto_backup_frequency, label,
+                        )
+                    },
+                )
+            }
+        }
+        Text(
+            if (autoFolderName.isBlank()) {
+                stringResource(R.string.auto_backup_folder_none)
+            } else {
+                stringResource(
+                    R.string.auto_backup_folder_chosen, autoFolderName,
+                )
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (
+            autoFrequency != AutoBackupFrequency.OFF &&
+            autoFolderUri.isBlank()
+        ) {
+            Text(
+                stringResource(R.string.auto_backup_need_folder),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+        }
+        if (autoPermissionLost) {
+            Text(
+                stringResource(R.string.auto_backup_permission_lost),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+        }
+        Text(stringResource(R.string.auto_backup_keep))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AutoBackupPlan.KEEP_CHOICES.forEach { value ->
+                FilterChip(
+                    selected = autoKeep == value,
+                    onClick = {
+                        autoKeep = value
+                        settings.autoBackupKeep = value
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.auto_backup_keep_count, value,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(
+                            R.string.a11y_auto_backup_keep, value,
+                        )
+                    },
+                )
+            }
+        }
+        val lastSuccess = settings.autoBackupLastSuccessAt
+        Text(
+            if (lastSuccess <= 0L) {
+                stringResource(R.string.auto_backup_last_never)
+            } else {
+                stringResource(
+                    R.string.auto_backup_last_at,
+                    DateFormat.getDateTimeInstance()
+                        .format(Date(lastSuccess)),
+                )
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        when (AutoBackupPlan.parseStatus(settings.autoBackupLastStatus)) {
+            AutoBackupStatus.SUCCESS -> Text(
+                stringResource(R.string.auto_backup_status_success),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            AutoBackupStatus.FAILED -> Text(
+                stringResource(R.string.auto_backup_status_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            // PERMISSION_LOST is the warning above; NEVER needs no line.
+            else -> Unit
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = { folderLauncher.launch(null) }) {
+                Text(stringResource(R.string.auto_backup_choose_folder))
+            }
+            OutlinedButton(
+                enabled = autoFrequency != AutoBackupFrequency.OFF &&
+                    autoFolderUri.isNotBlank() && !autoPermissionLost,
+                onClick = {
+                    AutoBackupScheduler.runNow(context)
+                    Toast.makeText(
+                        context,
+                        R.string.auto_backup_started,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            ) { Text(stringResource(R.string.auto_backup_run_now)) }
         }
     }
 

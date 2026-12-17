@@ -17,6 +17,10 @@ import androidx.room.PrimaryKey
         Index("dateAdded"),
         Index(value = ["isFavourite", "dateAdded"]),
         Index("videoId"),
+        // Listening stats (DB v10, additive indexes only):
+        // recently-played and most-played ranking.
+        Index("lastPlayedAt"),
+        Index("playCount"),
     ],
 )
 data class Song(
@@ -43,4 +47,13 @@ data class Song(
     val sourceHash: String? = null,
     /** SONGS / NAAT / QAWWALI — strict playback isolation. */
     val category: String = "SONGS",
+    /**
+     * How many times this track has actually started playing
+     * (v2.58). Counting starts when this version first runs —
+     * older listening was never recorded, so existing rows start
+     * at 0 rather than carrying an invented history.
+     */
+    val playCount: Int = 0,
+    /** When it last started playing (epoch ms), null if never. */
+    val lastPlayedAt: Long? = null,
 )

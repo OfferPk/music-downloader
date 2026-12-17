@@ -46,6 +46,15 @@ class SongRepository(private val dao: SongDao) {
         dao.setCategory(songId, category)
     }
 
+    /** Category + moved file path, without rewriting the whole row. */
+    suspend fun setCategoryAndPath(
+        songId: Long,
+        category: String,
+        filePath: String,
+    ) {
+        dao.setCategoryAndPath(songId, category, filePath)
+    }
+
     /** Fills in a missing duration (backup import; never overwrites). */
     suspend fun setDurationSec(songId: Long, durationSec: Long) {
         dao.setDurationSec(songId, durationSec)
@@ -58,6 +67,16 @@ class SongRepository(private val dao: SongDao) {
 
     suspend fun savePosition(songId: Long, positionMs: Long) {
         dao.savePosition(songId, positionMs)
+    }
+
+    /** Records one actual play of a local track (v2.58 stats). */
+    suspend fun recordPlay(songId: Long, at: Long = System.currentTimeMillis()) {
+        dao.recordPlay(songId, at)
+    }
+
+    /** Applies merged backup listening stats; never lowers a count. */
+    suspend fun setPlayStats(songId: Long, playCount: Int, lastPlayedAt: Long?) {
+        dao.setPlayStats(songId, playCount.coerceAtLeast(0), lastPlayedAt)
     }
 
     /** True when the song's audio file is really on the phone. */

@@ -1,0 +1,140 @@
+package com.offerpk.musicdownloader.data
+
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * Scheduled auto-backup planning (v2.59) — pure logic, unit-tested.
+ *
+ * The worker writes the SAME backup document the manual Export button
+ * writes ([BackupManager.exportJson]: playlists, favourites,
+ * categories, lyrics, restorable settings — no audio files, no file
+ * paths, no device/session state, and no secrets or tokens of any
+ * kind) into a folder the user picks with the system folder picker
+ * (SAF). Restore is unchanged: Import Backup reads any of these
+ * files exactly like a manual export.
+ *
+ * Retention safety rule: pruning may only ever delete files whose
+ * names match [isOwnBackupFile] — files this feature itself created.
+ * A manual export (`music-downloader-backup.json`), the user's
+ * audio, and anything else in that folder can never match, so they
+ * can never be pruned.
+ */
+enum class AutoBackupFrequency { OFF, DAILY, WEEKLY }
+
+enum class AutoBackupStatus { NEVER, SUCCESS, FAILED, PERMISSION_LOST }
+
+object AutoBackupPlan {
+    const val DAY_MS: Long = 24L * 60L * 60L * 1000L
+    const val WEEK_MS: Long = 7L * DAY_MS
+
+    /** Retention choices offered in Settings; default keeps 5. */
+    val KEEP_CHOICES: List<Int> = listOf(3, 5, 10)
+    const val DEFAULT_KEEP: Int = 5
+
+    fun parseFrequency(raw: String?): AutoBackupFrequency =
+        AutoBackupFrequency.entries.firstOrNull { it.name == raw }
+            ?: AutoBackupFrequency.OFF
+
+    fun parseStatus(raw: String?): AutoBackupStatus =
+        AutoBackupStatus.entries.firstOrNull { it.name == raw }
+            ?: AutoBackupStatus.NEVER
+
+    /** 0 when off — no schedule at all. */
+    fun intervalMs(frequency: AutoBackupFrequency): Long = when (frequency) {
+        AutoBackupFrequency.OFF -> 0L
+        AutoBackupFrequency.DAILY -> DAY_MS
+        AutoBackupFrequency.WEEKLY -> WEEK_MS
+    }
+
+    fun sanitizeKeep(keep: Int): Int = keep.coerceIn(1, 30)
+
+    /**
+     * When the next backup is due, or null when off. Never backed up
+     * (last success 0) is due immediately, so turning the feature on
+     * produces a first backup straight away instead of a silent wait.
+     * A last-success implausibly far in the future (clock moved
+     * backwards / corrupt value) is also due now, so auto-backup can
+     * never be postponed for longer than one interval by a bad clock.
+     */
+    fun nextDueAt(
+        frequency: AutoBackupFrequency,
+        lastSuccessAt: Long,
+        now: Long,
+    ): Long? {
+        val interval = intervalMs(frequency)
+        if (interval == 0L) return null
+        if (lastSuccessAt <= 0L) return now
+        if (lastSuccessAt > now + interval) return now
+        return lastSuccessAt + interval
+    }
+
+    fun isDue(
+        frequency: AutoBackupFrequency,
+        lastSuccessAt: Long,
+        now: Long,
+    ): Boolean {
+        val due = nextDueAt(frequency, lastSuccessAt, now) ?: return false
+        return now >= due
+    }
+
+    /** Delay before the periodic worker's first run; 0 when due now. */
+    fun initialDelayMs(
+        frequency: AutoBackupFrequency,
+        lastSuccessAt: Long,
+        now: Long,
+    ): Long {
+        val due = nextDueAt(frequency, lastSuccessAt, now) ?: return 0L
+        return (due - now).coerceAtLeast(0L)
+    }
+
+    private val nameFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
+
+    /**
+     * `music-downloader-auto-backup-20261217-235959.json` — sortable,
+     * unambiguous, and recognisable as this feature's own file.
+     */
+    fun fileName(now: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        "music-downloader-auto-backup-" +
+            nameFormatter.format(Instant.ofEpochMilli(now).atZone(zone)) +
+            ".json"
+
+    // The optional " (n)" suffix is what some SAF providers append
+    // when a file of the same name already exists in the folder.
+    private val ownFileRegex = Regex(
+        """^music-downloader-auto-backup-\d{8}-\d{6}( \(\d+\))?\.json$""",
+    )
+
+    /** True only for files this feature itself created. See header. */
+    fun isOwnBackupFile(name: String?): Boolean =
+        name != null && ownFileRegex.matches(name)
+
+    /** One file seen in the chosen folder, for retention planning. */
+    data class FolderFile(
+        val name: String,
+        val lastModified: Long,
+        val uri: String,
+    )
+
+    /**
+     * Which files retention may delete: this feature's own backups
+     * beyond the newest [keep]. Everything else in the folder —
+     * manual exports, audio, anything — is invisible to this plan
+     * and is therefore never deleted. Newest first; name breaks
+     * same-millisecond ties so the plan is deterministic.
+     */
+    fun retentionDeletions(
+        files: List<FolderFile>,
+        keep: Int,
+    ): List<FolderFile> =
+        files
+            .filter { isOwnBackupFile(it.name) }
+            .sortedWith(
+                compareByDescending<FolderFile> { it.lastModified }
+                    .thenByDescending { it.name },
+            )
+            .drop(sanitizeKeep(keep))
+}
