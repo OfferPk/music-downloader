@@ -41,6 +41,15 @@ interface SongDao {
     )
     suspend fun setFavourite(id: Long, favourite: Boolean, now: Long)
 
+    @Query("UPDATE songs SET category = :category WHERE id = :id")
+    suspend fun setCategory(id: Long, category: String)
+
+    @Query("UPDATE songs SET durationSec = :durationSec WHERE id = :id")
+    suspend fun setDurationSec(id: Long, durationSec: Long)
+
+    @Query("UPDATE songs SET qualityLabel = :qualityLabel WHERE id = :id")
+    suspend fun setQualityLabel(id: Long, qualityLabel: String)
+
     @Query("UPDATE songs SET lastPositionMs = :positionMs WHERE id = :id")
     suspend fun savePosition(id: Long, positionMs: Long)
 }
