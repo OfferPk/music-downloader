@@ -258,6 +258,58 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_UPDATE_DOWNLOAD_SIZE, -1L)
         set(value) = prefs.edit().putLong(KEY_UPDATE_DOWNLOAD_SIZE, value).apply()
 
+    // ---- Scheduled auto-backup (v2.59) -------------------------------
+    // Device-local schedule state only. None of this is written into
+    // a backup document (BackupManager snapshots an explicit field
+    // list), and none of it is a secret: a folder URI the user picked
+    // plus timestamps/status.
+
+    /** OFF / DAILY / WEEKLY (see AutoBackupFrequency). Default: off. */
+    var autoBackupFrequency: String
+        get() = prefs.getString(KEY_AUTO_BACKUP_FREQUENCY, "OFF") ?: "OFF"
+        set(value) = prefs.edit()
+            .putString(KEY_AUTO_BACKUP_FREQUENCY, value).apply()
+
+    /** SAF tree URI of the user-chosen backup folder; "" = none yet. */
+    var autoBackupFolderUri: String
+        get() = prefs.getString(KEY_AUTO_BACKUP_FOLDER_URI, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_AUTO_BACKUP_FOLDER_URI, value).apply()
+
+    /** Display name of that folder, for Settings. */
+    var autoBackupFolderName: String
+        get() = prefs.getString(KEY_AUTO_BACKUP_FOLDER_NAME, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_AUTO_BACKUP_FOLDER_NAME, value).apply()
+
+    /** How many of the app's own auto-backups to keep (3/5/10). */
+    var autoBackupKeep: Int
+        get() = AutoBackupPlan.sanitizeKeep(
+            prefs.getInt(KEY_AUTO_BACKUP_KEEP, AutoBackupPlan.DEFAULT_KEEP),
+        )
+        set(value) = prefs.edit()
+            .putInt(KEY_AUTO_BACKUP_KEEP, AutoBackupPlan.sanitizeKeep(value))
+            .apply()
+
+    /** Last successful auto-backup (epoch ms); 0 = never. */
+    var autoBackupLastSuccessAt: Long
+        get() = prefs.getLong(KEY_AUTO_BACKUP_LAST_SUCCESS, 0L)
+        set(value) = prefs.edit()
+            .putLong(KEY_AUTO_BACKUP_LAST_SUCCESS, value).apply()
+
+    /** Last auto-backup attempt, success or not (epoch ms). */
+    var autoBackupLastAttemptAt: Long
+        get() = prefs.getLong(KEY_AUTO_BACKUP_LAST_ATTEMPT, 0L)
+        set(value) = prefs.edit()
+            .putLong(KEY_AUTO_BACKUP_LAST_ATTEMPT, value).apply()
+
+    /** NEVER / SUCCESS / FAILED / PERMISSION_LOST (AutoBackupStatus). */
+    var autoBackupLastStatus: String
+        get() = prefs.getString(KEY_AUTO_BACKUP_LAST_STATUS, "NEVER")
+            ?: "NEVER"
+        set(value) = prefs.edit()
+            .putString(KEY_AUTO_BACKUP_LAST_STATUS, value).apply()
+
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
@@ -291,6 +343,13 @@ class SettingsStore(context: Context) {
         const val KEY_UPDATE_DOWNLOAD_URL = "update_download_url"
         const val KEY_UPDATE_DOWNLOAD_SHA256 = "update_download_sha256"
         const val KEY_UPDATE_DOWNLOAD_SIZE = "update_download_size_bytes"
+        const val KEY_AUTO_BACKUP_FREQUENCY = "auto_backup_frequency"
+        const val KEY_AUTO_BACKUP_FOLDER_URI = "auto_backup_folder_uri"
+        const val KEY_AUTO_BACKUP_FOLDER_NAME = "auto_backup_folder_name"
+        const val KEY_AUTO_BACKUP_KEEP = "auto_backup_keep"
+        const val KEY_AUTO_BACKUP_LAST_SUCCESS = "auto_backup_last_success"
+        const val KEY_AUTO_BACKUP_LAST_ATTEMPT = "auto_backup_last_attempt"
+        const val KEY_AUTO_BACKUP_LAST_STATUS = "auto_backup_last_status"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }
