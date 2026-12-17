@@ -19,6 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.offerpk.musicdownloader.R
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadState
@@ -42,15 +44,20 @@ fun DownloadsQueueScreen(
             it.status == DownloadQueue.JobStatus.FAILED ||
             it.status == DownloadQueue.JobStatus.CANCELLED
     }
+    // Section titles are read here (composable scope); the local
+    // section() below runs in LazyListScope, which is not composable.
+    val activeTitle = stringResource(R.string.downloads_active)
+    val queuedTitle = stringResource(R.string.downloads_queued)
+    val finishedTitle = stringResource(R.string.downloads_failed_completed)
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Downloads", style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.downloads_title), style = MaterialTheme.typography.headlineSmall)
         }
         if (snapshots.isEmpty()) {
-            item { Text("No downloads yet. Share or paste a link to start one.") }
+            item { Text(stringResource(R.string.downloads_empty)) }
         }
         fun section(title: String, jobs: List<DownloadQueue.Snapshot>) {
             if (jobs.isEmpty()) return
@@ -95,21 +102,21 @@ fun DownloadsQueueScreen(
                                     } else {
                                         onCancelOwner(job.owner)
                                     }
-                                }) { Text("Pause / Cancel") }
+                                }) { Text(stringResource(R.string.downloads_pause_cancel)) }
                             }
                             if (job.status == DownloadQueue.JobStatus.FAILED ||
                                 job.status == DownloadQueue.JobStatus.CANCELLED
                             ) {
-                                Button(onClick = { onRetry(job) }) { Text("Retry") }
+                                Button(onClick = { onRetry(job) }) { Text(stringResource(R.string.downloads_retry)) }
                             }
                         }
                     }
                 }
             }
         }
-        section("Active", active)
-        section("Queued", queued)
-        section("Failed / Completed", finished)
+        section(activeTitle, active)
+        section(queuedTitle, queued)
+        section(finishedTitle, finished)
         if (finished.isNotEmpty()) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -117,9 +124,9 @@ fun DownloadsQueueScreen(
                         finished.filter {
                             it.status == DownloadQueue.JobStatus.FAILED
                         }.forEach(onRetry)
-                    }) { Text("Retry All Failed") }
+                    }) { Text(stringResource(R.string.downloads_retry_all_failed)) }
                     TextButton(onClick = { DownloadQueue.clearCompleted() }) {
-                        Text("Clear Completed")
+                        Text(stringResource(R.string.downloads_clear_completed))
                     }
                 }
             }

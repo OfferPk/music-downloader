@@ -21,6 +21,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.offerpk.musicdownloader.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.data.BackupManager
@@ -108,37 +112,51 @@ fun NetworkBackupSection(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Network & Backup", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.network_backup_title), style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Download on Wi-Fi Only")
+                Text(stringResource(R.string.network_wifi_only))
                 Text(
-                    "On mobile data you will be asked first",
+                    stringResource(R.string.network_wifi_only_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = wifiOnly, onCheckedChange = {
-                wifiOnly = it
-                settings.wifiOnlyDownloads = it
-            })
+            val wifiOnlyLabel = stringResource(R.string.network_wifi_only)
+            Switch(
+                checked = wifiOnly,
+                onCheckedChange = {
+                    wifiOnly = it
+                    settings.wifiOnlyDownloads = it
+                },
+                modifier = Modifier.semantics {
+                    contentDescription = wifiOnlyLabel
+                },
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Auto-Retry Failed Downloads")
+                Text(stringResource(R.string.network_auto_retry))
                 Text(
-                    "Up to 3 retries with backoff",
+                    stringResource(R.string.network_auto_retry_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = autoRetry, onCheckedChange = {
-                autoRetry = it
-                settings.autoRetryDownloads = it
-                DownloadQueue.autoRetry = it
-            })
+            val autoRetryLabel = stringResource(R.string.network_auto_retry)
+            Switch(
+                checked = autoRetry,
+                onCheckedChange = {
+                    autoRetry = it
+                    settings.autoRetryDownloads = it
+                    DownloadQueue.autoRetry = it
+                },
+                modifier = Modifier.semantics {
+                    contentDescription = autoRetryLabel
+                },
+            )
         }
-        Text("Max Concurrent Downloads")
+        Text(stringResource(R.string.network_max_concurrent))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(1, 2, 3).forEach { value ->
                 FilterChip(
@@ -152,11 +170,9 @@ fun NetworkBackupSection(
                 )
             }
         }
-        Text("Backup & Restore", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.backup_title), style = MaterialTheme.typography.titleMedium)
         Text(
-            "Playlists, favourites, categories, lyrics and settings " +
-                "as one JSON file. Import merges safely — nothing is " +
-                "overwritten or deleted.",
+            stringResource(R.string.backup_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -164,23 +180,23 @@ fun NetworkBackupSection(
             OutlinedButton(
                 enabled = backupManager != null,
                 onClick = { exportLauncher.launch("music-downloader-backup.json") },
-            ) { Text("Export Backup") }
+            ) { Text(stringResource(R.string.backup_export)) }
             OutlinedButton(
                 enabled = backupManager != null,
                 onClick = {
                     importLauncher.launch(arrayOf("application/json", "*/*"))
                 },
-            ) { Text("Import Backup") }
+            ) { Text(stringResource(R.string.backup_import)) }
         }
     }
 
     summary?.let { text ->
         AlertDialog(
             onDismissRequest = { summary = null },
-            title = { Text("Restore summary") },
+            title = { Text(stringResource(R.string.backup_restore_summary)) },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = { summary = null }) { Text("OK") }
+                TextButton(onClick = { summary = null }) { Text(stringResource(R.string.update_ok)) }
             },
         )
     }

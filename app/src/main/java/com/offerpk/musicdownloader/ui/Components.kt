@@ -198,7 +198,7 @@ fun SongRow(
                         },
                     )
                     if (onTrim != null) DropdownMenuItem(
-                        text = { Text("Trim / Set as Ringtone") },
+                        text = { Text(stringResource(R.string.menu_trim_ringtone)) },
                         onClick = { showMenu = false; onTrim(song) },
                     )
                     if (onMoveCategory != null) {
@@ -206,7 +206,7 @@ fun SongRow(
                             .filter { it.name != song.category }
                             .forEach { cat ->
                                 DropdownMenuItem(
-                                    text = { Text("Move to ${cat.label}") },
+                                    text = { Text(stringResource(R.string.menu_move_to_category, cat.label)) },
                                     onClick = {
                                         showMenu = false
                                         onMoveCategory(song, cat)
