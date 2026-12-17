@@ -24,6 +24,7 @@ import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
 import com.offerpk.musicdownloader.search.SearchEngine
+import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,11 @@ class MusicApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // A fresh process has no live playback session yet, so a
+        // Now Playing widget face left over from a previous
+        // process is stale: clear it to the empty state. A
+        // session that starts next publishes its real state.
+        runCatching { NowPlayingWidgetBridge.clearStaleOnProcessStart(this) }
         database = MusicDatabase.getInstance(this)
         repository = SongRepository(database.songDao())
         libraryRepository = LibraryRepository(database.libraryDao())

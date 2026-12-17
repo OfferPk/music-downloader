@@ -1,4 +1,4 @@
-# version: 2.64
+# version: 2.65
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Lyrics timing profiles: save a timing offset per song or set one default for all songs, tap the line being sung to sync instantly, and reset back to the default any time.
-- Lyrics now open from Now Playing, stay in step when playback speed changes, and unsynced lyrics show as plain text safely.
+- Home-screen Now Playing widget: current track, artwork and section (Songs/Naat/Qawwali) with play-pause, next and previous.
+- The widget only controls what is already playing - with nothing playing it shows an empty state and never auto-plays. Tap it to open the app.

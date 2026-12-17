@@ -103,6 +103,23 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Home-screen Now Playing widget (v2.65): current track,
+             artwork, section label and play-pause / next / previous
+             for the existing session only. No session = empty
+             state, and a tap never auto-plays or builds a queue.
+             Event-driven updates only (updatePeriodMillis=0). -->
+        <receiver
+            android:name=".widget.NowPlayingWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/now_playing_widget_info" />
+        </receiver>
+
         <!-- Android Auto: this is a media app — the car shows the library
              and playback controls (see automotive_app_desc.xml). -->
         <meta-data

@@ -737,4 +737,22 @@
     <string name="lyrics_sync_saved">Timing saved for this song %1$s</string>
     <string name="lyrics_line_sync">Sync timing to this line: %1$s</string>
     <string name="lyrics_unsynced_note">These lyrics have no timing, so they cannot follow the song. Paste synced lyrics to use timing.</string>
+    <string name="widget_name">Now Playing</string>
+    <string name="widget_description">Current track with play, pause, next and previous. Controls only what is already playing.</string>
+    <string name="widget_empty_title">Nothing playing</string>
+    <string name="widget_empty_hint">Tap to open the app and pick a track.</string>
+    <string name="widget_unknown_title">Unknown track</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_next">Next track</string>
+    <string name="widget_previous">Previous track</string>
+    <string name="widget_open_app">Open Music Downloader</string>
+    <string name="widget_artwork">Track artwork</string>
+    <string name="widget_category_songs">Songs</string>
+    <string name="widget_category_naat">Naat</string>
+    <string name="widget_category_qawwali">Qawwali</string>
+    <string name="widget_category_podcast">Podcast</string>
+    <string name="widget_category_preview">Preview</string>
+    <string name="widget_category_unknown">Now Playing</string>
+    <string name="widget_summary_a11y">Now playing: %1$s, %2$s, %3$s. Tap to open the app.</string>
 </resources>
