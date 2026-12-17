@@ -27,6 +27,10 @@ interface LyricsDao {
     @Query("SELECT * FROM track_lyrics WHERE songId = :songId")
     suspend fun get(songId: Long): TrackLyrics?
 
+    /** Every cached lyric row, for backup export. */
+    @Query("SELECT * FROM track_lyrics")
+    suspend fun getAll(): List<TrackLyrics>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(lyrics: TrackLyrics)
 }
@@ -72,6 +76,9 @@ object LrcParser {
 class LyricsRepository(private val dao: LyricsDao) {
 
     suspend fun cached(songId: Long): TrackLyrics? = dao.get(songId)
+
+    /** Every cached lyric row, for backup export. */
+    suspend fun all(): List<TrackLyrics> = dao.getAll()
 
     suspend fun save(lyrics: TrackLyrics) = dao.upsert(lyrics)
 

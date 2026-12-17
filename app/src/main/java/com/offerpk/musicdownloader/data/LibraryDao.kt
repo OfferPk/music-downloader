@@ -39,6 +39,10 @@ interface LibraryDao {
     )
     fun getLibrarySongs(libraryId: Long): Flow<List<Song>>
 
+    /** Highest playlist position in use, or null when empty (backup import appends after it). */
+    @Query("SELECT MAX(sortOrder) FROM library_songs WHERE libraryId = :libraryId")
+    suspend fun maxSortOrder(libraryId: Long): Long?
+
     @Query("SELECT libraryId FROM library_songs WHERE songId = :songId")
     suspend fun getLibraryIdsForSong(songId: Long): List<Long>
 

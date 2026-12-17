@@ -676,6 +676,10 @@ private fun MainScreen(
                 onOpenDownloads = { showDownloads = true },
                 backupManager = com.offerpk.musicdownloader.data.BackupManager(
                     app.repository, app.libraryRepository,
+                    com.offerpk.musicdownloader.data.LyricsRepository(
+                        app.database.lyricsDao(),
+                    ),
+                    app.settings,
                 ),
                 onBatchDownload = { urls ->
                     urls.forEach { link ->

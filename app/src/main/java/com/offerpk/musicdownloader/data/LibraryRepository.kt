@@ -37,6 +37,16 @@ class LibraryRepository(private val dao: LibraryDao) {
         dao.addSongToLibrary(LibrarySong(libraryId = libraryId, songId = songId))
     }
 
+    /** Adds at an explicit playlist position (backup import keeps backup order). */
+    suspend fun addSongToLibrary(libraryId: Long, songId: Long, sortOrder: Long) {
+        dao.addSongToLibrary(
+            LibrarySong(libraryId = libraryId, songId = songId, sortOrder = sortOrder),
+        )
+    }
+
+    /** Highest playlist position in use, or null when the library is empty. */
+    suspend fun maxSortOrder(libraryId: Long): Long? = dao.maxSortOrder(libraryId)
+
     suspend fun addSongsToLibrary(libraryId: Long, songIds: List<Long>) {
         songIds.forEach { songId ->
             dao.addSongToLibrary(LibrarySong(libraryId = libraryId, songId = songId))
