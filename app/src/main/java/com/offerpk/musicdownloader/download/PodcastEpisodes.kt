@@ -190,6 +190,30 @@ object PodcastEpisodePlanner {
         )
     }
 
+    /**
+     * Cancel the whole podcast queue (the notification's Cancel
+     * podcast button): the active episode and every queued /
+     * Wi-Fi-waiting one leave the queue. Nothing is deleted — a
+     * kept .part file lets a later retry resume with --continue —
+     * and downloaded / failed episodes are untouched. This only
+     * ever names podcast episodes, so the Songs / Naat / Qawwali
+     * download queue is never affected.
+     */
+    fun cancelAllQueued(
+        episodes: List<PodcastEpisode>,
+    ): List<PodcastEpisode> = episodes.map { episode ->
+        when (episode.status) {
+            PodcastDownloadStatus.QUEUED,
+            PodcastDownloadStatus.WAITING_WIFI,
+            PodcastDownloadStatus.DOWNLOADING,
+            -> episode.copy(
+                status = PodcastDownloadStatus.NOT_DOWNLOADED,
+                progressPercent = -1,
+            )
+            else -> episode
+        }
+    }
+
     /** Remove from the download queue without deleting anything. */
     fun dequeue(
         episodes: List<PodcastEpisode>,
@@ -336,6 +360,81 @@ object PodcastEpisodePlanner {
         change: (PodcastEpisode) -> PodcastEpisode,
     ): List<PodcastEpisode> =
         episodes.map { if (it.id == id) change(it) else it }
+}
+
+/**
+ * What the foreground download notification should say about the
+ * podcast queue (v2.62), derived purely from the episode list so
+ * it can be unit-tested without Android.
+ *
+ * [PodcastForegroundPolicy.from] returns null when no foreground
+ * service is needed for podcasts: nothing downloading, and nothing
+ * queued that may start now. In particular an episode that is only
+ * WAITING_WIFI does not keep a foreground service (and its Android
+ * 15 dataSync budget) alive for hours waiting for Wi-Fi — it starts
+ * when Wi-Fi returns / the tab is opened, and only then does the
+ * service come up. A queued episode blocked by Download-only-on-
+ * Wi-Fi on a metered connection is treated the same way.
+ */
+data class PodcastForegroundStatus(
+    /** Active episode id, or null while the next one is starting. */
+    val activeId: String?,
+    /** Active (or next) episode title; blank until resolved. */
+    val title: String,
+    /** 0..100 while downloading, -1 when unknown / starting. */
+    val progressPercent: Int,
+    /** Episodes still to download after the active one. */
+    val queuedCount: Int,
+    /** Of those, how many are waiting for Wi-Fi. */
+    val waitingWifiCount: Int,
+)
+
+object PodcastForegroundPolicy {
+
+    fun from(
+        episodes: List<PodcastEpisode>,
+        wifiBlocked: Boolean,
+    ): PodcastForegroundStatus? {
+        val active = episodes.firstOrNull {
+            it.status == PodcastDownloadStatus.DOWNLOADING
+        }
+        val queued = episodes.filter {
+            it.status == PodcastDownloadStatus.QUEUED
+        }
+        val waiting = episodes.filter {
+            it.status == PodcastDownloadStatus.WAITING_WIFI
+        }
+        // Startable work: an active download always keeps the
+        // service (the Wi-Fi gate applies before an episode
+        // starts, never mid-episode); queued work keeps it only
+        // when it may actually start now.
+        val startable = if (wifiBlocked) 0 else queued.size + waiting.size
+        if (active == null && startable == 0) return null
+        val next = active ?: queued.firstOrNull() ?: waiting.firstOrNull()
+        val remaining = (queued.size + waiting.size) -
+            if (active == null && next != null) 1 else 0
+        return PodcastForegroundStatus(
+            activeId = active?.id,
+            title = next?.title.orEmpty(),
+            progressPercent = active?.progressPercent
+                ?.coerceIn(-1, 100) ?: -1,
+            queuedCount = remaining.coerceAtLeast(0),
+            waitingWifiCount = waiting.size,
+        )
+    }
+
+    /**
+     * Stable key for "what the user can see changed", so progress
+     * callbacks do not re-post the notification on every tick.
+     */
+    fun notificationKey(status: PodcastForegroundStatus?): String =
+        if (status == null) {
+            "podcast:idle"
+        } else {
+            "podcast:${status.activeId}|${status.title}|" +
+                "${status.progressPercent}|${status.queuedCount}|" +
+                status.waitingWifiCount
+        }
 }
 
 /**

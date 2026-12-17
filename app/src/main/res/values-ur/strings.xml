@@ -475,6 +475,10 @@
     <string name="notif_preparing_download">Download ki tayyari ho rahi hai…</string>
     <string name="notif_downloading">Download ho raha hai…</string>
     <string name="notif_queued_count"> • %1$d queue mein</string>
+    <string name="notif_podcast_downloading">Podcast episode download ho raha hai…</string>
+    <string name="notif_cancel_podcast">Podcast cancel karo</string>
+    <string name="notif_downloads_in_progress">Downloads chal rahe hain</string>
+    <string name="notif_waiting_wifi_count"> • %1$d Wi-Fi ka intezar kar rahe hain</string>
     <string name="diagnostics_title">تشخیص (Diagnostics)</string>
     <string name="diagnostics_open">تشخیص کھولیں</string>
     <string name="diagnostics_note">ایپ کا ورژن، اسٹوریج، ڈاؤن لوڈ قطار اور آخری خرابیاں۔ کاپی ہونے والی رپورٹ میں کوئی لنک، عنوان، فائل کا راستہ، اکاؤنٹ کی تفصیل یا ٹوکن شامل نہیں۔</string>
@@ -653,7 +657,7 @@
     <string name="pc_storage_title">Show ke hisab se podcast storage</string>
     <string name="pc_storage_total">Kul downloaded episodes: %1$s</string>
     <string name="pc_storage_show">%1$s — %2$s</string>
-    <string name="pc_manager_note">Jo episodes add karo woh Songs, Naat aur Qawwali library se alag rehte hain. Download tumhari marzi hai: episodes apni alag queue mein ek ek karke download hote hain, Download-only-on-Wi-Fi ka khayal rakha jata hai, aur har episode apna resume point aur suna/na-suna yaad rakhta hai. Downloaded episode delete karne se pehle hamesha poochha jata hai aur library ka song kabhi nahi chhedta.</string>
+    <string name="pc_manager_note">Jo episodes add karo woh Songs, Naat aur Qawwali library se alag rehte hain. Download tumhari marzi hai: episodes apni alag queue mein ek ek karke background mein download hote hain (progress download notification mein dikhti hai, apne alag Cancel podcast button ke saath), Download-only-on-Wi-Fi ka khayal rakha jata hai, aur har episode apna resume point aur suna/na-suna yaad rakhta hai. Downloaded episode delete karne se pehle hamesha poochha jata hai aur library ka song kabhi nahi chhedta.</string>
     <string name="library_smart">Smart</string>
     <string name="smart_title">Sunne ke stats — %1$s</string>
     <string name="smart_stats_tracks">%1$d tracks • kul %2$s</string>

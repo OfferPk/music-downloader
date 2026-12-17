@@ -82,8 +82,11 @@
         </service>
 
         <!-- Keeps downloads alive in the background (dataSync type:
-             user-started media downloads). Not exported; the
-             notification's Cancel button talks to it directly. -->
+             user-started media downloads) — both the Songs/Naat/
+             Qawwali queue and the podcast episode queue (v2.62),
+             one service, one Download Progress notification with a
+             separate Cancel action per queue. Not exported; the
+             notification's Cancel buttons talk to it directly. -->
         <service
             android:name=".download.DownloadService"
             android:exported="false"
