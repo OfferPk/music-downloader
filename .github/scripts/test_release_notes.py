@@ -24,6 +24,10 @@ class SanitizeTest(unittest.TestCase):
         raw = "versionCode: 999\nversionName: 9.9\n- Real note"
         self.assertEqual("- Real note", rn.sanitize(raw))
 
+    def test_checksum_spoof_lines_dropped(self):
+        raw = ("apkSha256: " + "0" * 64 + "\napkSize: 1\n- Real note")
+        self.assertEqual("- Real note", rn.sanitize(raw))
+
     def test_cap_truncates_at_word_boundary(self):
         notes = rn.sanitize("word " * 200)
         self.assertLessEqual(len(notes), rn.MAX_NOTES_CHARS)
@@ -77,6 +81,21 @@ class ReleaseBodyTest(unittest.TestCase):
         self.assertNotIn("What's new:", body)
         self.assertIn("versionCode: 43 / versionName: 2.40", body)
 
+    def test_checksum_lines_before_notes(self):
+        sha = "a" * 64
+        body = rn.release_body(59, "2.56", "- Safer updates", sha, 12345)
+        self.assertIn("apkSize: 12345", body)
+        self.assertIn("apkSha256: " + sha, body)
+        self.assertLess(body.index("apkSha256:"), body.index("What's new:"))
+
+    def test_bad_checksum_metadata_rejected(self):
+        with self.assertRaises(ValueError):
+            rn.release_body(59, "2.56", "", "not-hex", 12345)
+        with self.assertRaises(ValueError):
+            rn.release_body(59, "2.56", "", "a" * 64, None)
+        with self.assertRaises(ValueError):
+            rn.release_body(59, "2.56", "", "a" * 64, 0)
+
 
 class ApplyVersionJsonTest(unittest.TestCase):
     def setUp(self):
@@ -111,6 +130,38 @@ class ApplyVersionJsonTest(unittest.TestCase):
         rn.apply_version_json(self.path, "https://example.com/a.apk",
                               43, "2.40", "")
         self.assertNotIn("notes", self.read())
+
+    def test_checksum_metadata_written_and_ordered(self):
+        sha = "b" * 64
+        self.write({"apkUrl": "old", "versionCode": 38,
+                    "versionName": "2.35", "futureKey": True})
+        rn.apply_version_json(self.path, "https://example.com/a.apk",
+                              59, "2.56", "- Safer", sha, "12345")
+        data = self.read()
+        self.assertEqual(12345, data["apkSize"])
+        self.assertEqual(sha, data["apkSha256"])
+        self.assertEqual(
+            ["apkUrl", "versionCode", "versionName",
+             "apkSize", "apkSha256", "notes", "futureKey"],
+            list(data),
+        )
+
+    def test_stale_checksum_removed_when_not_supplied(self):
+        self.write({"apkUrl": "old", "versionCode": 38,
+                    "versionName": "2.35", "apkSize": 1,
+                    "apkSha256": "c" * 64})
+        rn.apply_version_json(self.path, "https://example.com/a.apk",
+                              59, "2.56", "")
+        data = self.read()
+        self.assertNotIn("apkSize", data)
+        self.assertNotIn("apkSha256", data)
+
+    def test_bad_checksum_metadata_rejected(self):
+        self.write({"apkUrl": "old", "versionCode": 38,
+                    "versionName": "2.35"})
+        with self.assertRaises(ValueError):
+            rn.apply_version_json(self.path, "https://example.com/a.apk",
+                                  59, "2.56", "", "xyz", 10)
 
     def test_corrupt_existing_file_replaced(self):
         with open(self.path, "w", encoding="utf-8") as f:

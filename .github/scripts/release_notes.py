@@ -15,8 +15,9 @@ Safety rules, so notes can never break a publish or the app:
 * Notes are data, never shell text: the workflow passes them through
   files and ``json.dump`` only, never through shell interpolation.
 * Sanitising strips comment lines, control characters, and any line
-  that looks like ``versionCode:`` / ``versionName:`` (so notes can
-  never spoof the version the fallback parser reads first).
+  that looks like ``versionCode:`` / ``versionName:`` / ``apkSize:`` /
+  ``apkSha256:`` (so notes can never spoof the version or the APK
+  checksum the fallback parser reads first).
 * Shown text is capped at 500 characters, matching the cap the app
   applies when displaying it. ``--check`` (run on every pull request)
   fails above the cap so the author shortens the text instead of the
@@ -26,6 +27,15 @@ Safety rules, so notes can never break a publish or the app:
   ``notes`` key is removed from version.json rather than left stale
   from the previous version, and publishing proceeds. Notes problems
   must never block shipping the APK itself.
+* The publish job also passes the built APK's exact size and SHA-256
+  (computed from the same bytes it uploads). They are written into
+  ``version.json`` (``apkSize`` / ``apkSha256``) and the release body
+  (``apkSize:`` / ``apkSha256:`` lines, before the notes), so the app
+  can verify the downloaded file byte-for-byte before install and
+  refuse anything that does not match. A malformed checksum/size is
+  a hard error here — publishing unverifiable metadata must fail the
+  publish, never silently ship. When no checksum is supplied (old
+  invocation), stale checksum keys are removed, never carried over.
 * A ``# version: X.Y`` marker pins the notes to one release: if it
   names a different version than the one being published, the notes
   are stale (the file was not updated for this bump) and are dropped
@@ -42,7 +52,10 @@ import sys
 
 MAX_NOTES_CHARS = 500
 WHATS_NEW_MARKER = "What's new:"
-_VERSION_LINE = re.compile(r"^\s*version(?:Code|Name)\s*:", re.IGNORECASE)
+_VERSION_LINE = re.compile(
+    r"^\s*(?:version(?:Code|Name)|apk(?:Size|Sha256))\s*:", re.IGNORECASE
+)
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _VERSION_MARKER = re.compile(r"^\s*#\s*version:\s*(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -98,15 +111,44 @@ def load_notes(path, expected_version=None):
     return sanitize(raw)
 
 
-def release_body(version_code, version_name, notes):
-    """GitHub release body. The version lines come first, before any
-    notes, so the app's fallback parser always reads the real version
-    even if the notes mention a version number."""
+def clean_apk_metadata(apk_sha256, apk_size):
+    """Validate the published APK checksum/size pair.
+
+    Returns (sha256_hex, size_int), or (None, None) when neither was
+    supplied. Raises ValueError when exactly one is supplied or
+    either is malformed: half-verifiable metadata must never ship.
+    """
+    sha = (apk_sha256 or "").strip().lower()
+    if sha.startswith("sha256:"):
+        sha = sha[len("sha256:"):].strip()
+    size_text = "" if apk_size is None else str(apk_size).strip()
+    if not sha and not size_text:
+        return None, None
+    if not _SHA256.match(sha):
+        raise ValueError(f"bad apkSha256 {apk_sha256!r}: want 64 hex chars")
+    try:
+        size = int(size_text)
+    except ValueError:
+        raise ValueError(f"bad apkSize {apk_size!r}: want a byte count")
+    if size <= 0:
+        raise ValueError(f"bad apkSize {apk_size!r}: must be positive")
+    return sha, size
+
+
+def release_body(version_code, version_name, notes,
+                 apk_sha256=None, apk_size=None):
+    """GitHub release body. The version and checksum lines come
+    first, before any notes, so the app's fallback parser always
+    reads the real version/checksum even if the notes mention
+    numbers (sanitising also strips spoof lines from notes)."""
+    sha, size = clean_apk_metadata(apk_sha256, apk_size)
     lines = [
         "Debug APK built automatically from the main branch.",
         f"versionCode: {version_code} / versionName: {version_name}",
-        "",
     ]
+    if sha:
+        lines += [f"apkSize: {size}", f"apkSha256: {sha}"]
+    lines.append("")
     if notes:
         lines += [WHATS_NEW_MARKER, notes, ""]
     lines.append(
@@ -117,7 +159,8 @@ def release_body(version_code, version_name, notes):
     return "\n".join(lines) + "\n"
 
 
-def apply_version_json(path, apk_url, version_code, version_name, notes):
+def apply_version_json(path, apk_url, version_code, version_name, notes,
+                       apk_sha256=None, apk_size=None):
     """Write version.json with the generated notes (or no notes key).
 
     Unknown existing keys are preserved for backward compatibility;
@@ -131,16 +174,25 @@ def apply_version_json(path, apk_url, version_code, version_name, notes):
             data = {}
     except (OSError, ValueError):
         data = {}
+    sha, size = clean_apk_metadata(apk_sha256, apk_size)
     data["apkUrl"] = apk_url
     data["versionCode"] = int(version_code)
     data["versionName"] = version_name
+    if sha:
+        data["apkSize"] = size
+        data["apkSha256"] = sha
+    else:
+        # Never let a previous release's checksum ride along.
+        data.pop("apkSize", None)
+        data.pop("apkSha256", None)
     if notes:
         data["notes"] = notes
     else:
         data.pop("notes", None)
     ordered = {
         k: data[k]
-        for k in ("apkUrl", "versionCode", "versionName", "notes")
+        for k in ("apkUrl", "versionCode", "versionName",
+                  "apkSize", "apkSha256", "notes")
         if k in data
     }
     ordered.update({k: v for k, v in data.items() if k not in ordered})
@@ -162,6 +214,8 @@ def main(argv=None):
                         help="write the GitHub release body to OUT")
     parser.add_argument("--version-code")
     parser.add_argument("--version-name")
+    parser.add_argument("--apk-sha256")
+    parser.add_argument("--apk-size")
     parser.add_argument("--apply-version-json", action="store_true",
                         help="update ./version.json from VC/VN/APK_URL/"
                              "NOTES_FILE environment variables")
@@ -215,9 +269,14 @@ def main(argv=None):
             if not args.version_code or not args.version_name:
                 parser.error("--write-release-body needs "
                              "--version-code and --version-name")
+            try:
+                body = release_body(args.version_code, args.version_name,
+                                    notes, args.apk_sha256, args.apk_size)
+            except ValueError as e:
+                print(f"::error::{e}")
+                return 1
             with open(args.write_release_body, "w", encoding="utf-8") as f:
-                f.write(release_body(args.version_code,
-                                     args.version_name, notes))
+                f.write(body)
         return 0
 
     if args.apply_version_json:
@@ -230,13 +289,19 @@ def main(argv=None):
             except (OSError, UnicodeDecodeError) as e:
                 print(f"::warning::Could not read {notes_file} ({e}); "
                       "version.json will carry no notes.")
-        apply_version_json(
-            "version.json",
-            os.environ["APK_URL"],
-            os.environ["VC"],
-            os.environ["VN"],
-            notes,
-        )
+        try:
+            apply_version_json(
+                "version.json",
+                os.environ["APK_URL"],
+                os.environ["VC"],
+                os.environ["VN"],
+                notes,
+                apk_sha256=os.environ.get("APK_SHA256"),
+                apk_size=os.environ.get("APK_SIZE"),
+            )
+        except ValueError as e:
+            print(f"::error::{e}")
+            return 1
         return 0
 
     parser.print_help()

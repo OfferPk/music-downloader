@@ -622,4 +622,7 @@
     <string name="shortcut_qawwali_long">Qawwali library kholo</string>
     <string name="shortcut_download_short">Download</string>
     <string name="shortcut_download_long">Download kholo</string>
+    <string name="err_update_checksum_mismatch">Download hui update apne published checksum se match nahi hui, is liye install nahi hui. Aapki app aur gaane bilkul mehfooz hain. Dobara download ke liye Retry dabayein.</string>
+    <string name="err_update_size_mismatch">Download hui update ka size expected size se match nahi hua, is liye install nahi hui. Aapki app aur gaane bilkul mehfooz hain. Dobara download ke liye Retry dabayein.</string>
+    <string name="err_update_untrusted_source">Yeh update app ke official download page se verified checksum ke saath nahi aayi, is liye download ya install nahi hui. Dobara check karne ke liye Retry dabayein.</string>
 </resources>

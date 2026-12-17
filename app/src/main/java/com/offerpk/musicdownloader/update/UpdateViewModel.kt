@@ -14,6 +14,7 @@ import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.offerpk.musicdownloader.LocalizedMessage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
@@ -72,8 +73,13 @@ sealed interface UpdateState {
  *    (which itself resumes the transfer) instead of starting over;
  *  - an already-downloaded, still-valid APK is reused, not re-fetched;
  *  - before install, the file is verified: same package, strictly
- *    newer, and signed with the same key as the installed app (the
- *    signature is only read/compared — signing setup is never changed);
+ *    newer, signed with the same key as the installed app (the
+ *    signature is only read/compared — signing setup is never
+ *    changed, so updates keep installing over the installed app),
+ *    and (v2.56) exactly the published size and SHA-256 checksum;
+ *  - the APK may only come from the pinned GitHub release URL with
+ *    published checksum metadata — anything else is refused before
+ *    a single byte is downloaded;
  *  - failures say what actually went wrong (offline vs server, no
  *    space, paused waiting for network…) and offer Retry.
  */
@@ -166,11 +172,22 @@ class UpdateViewModel(
         }
     }
 
-    /** Retry after a failure: re-download if a release is known, else re-check. */
+    /** Retry after a failure: re-download if a trusted release is
+     * known, else re-check (an untrusted release is never retried
+     * as-is — the check must produce a verified one first). */
     fun retry() {
         val release = lastRelease
-        if (release != null) downloadUpdate(release) else checkManually()
+        if (release != null && isTrusted(release)) {
+            downloadUpdate(release)
+        } else {
+            checkManually()
+        }
     }
+
+    private fun isTrusted(release: LatestRelease): Boolean =
+        UpdateLogic.isTrustedRelease(
+            release.apkUrl, release.apkSha256, release.apkSizeBytes,
+        )
 
     /** Download the APK in the background, with progress. */
     fun downloadUpdate(release: LatestRelease) {
@@ -181,10 +198,21 @@ class UpdateViewModel(
             val context = getApplication<Application>()
             val file = updateFile(context)
 
+            // Fail closed: only the pinned GitHub release URL with a
+            // published SHA-256 + size may ever be downloaded.
+            if (!isTrusted(release)) {
+                _state.value = UpdateState.Failed(
+                    text(R.string.err_update_untrusted_source),
+                    canRetry = true,
+                )
+                return@launch
+            }
+
             // Already have a valid, newer APK on disk (downloaded
             // earlier, user tapped Later)? Reuse it — no re-download.
+            // It must still match this release's size + checksum.
             if (file.exists()) {
-                val check = validateApk(context, file)
+                val check = validateApk(context, file, release)
                 if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
                     _state.value = UpdateState.ReadyToInstall(
                         file,
@@ -240,6 +268,8 @@ class UpdateViewModel(
             settings.updateDownloadVersionCode = release.versionCode
             settings.updateDownloadVersionName = release.versionName
             settings.updateDownloadUrl = release.apkUrl
+            settings.updateDownloadSha256 = release.apkSha256
+            settings.updateDownloadSizeBytes = release.apkSizeBytes
             _state.value = UpdateState.Downloading(
                 percent = null,
                 versionName = release.versionName,
@@ -260,9 +290,24 @@ class UpdateViewModel(
             versionCode = settings.updateDownloadVersionCode,
             versionName = settings.updateDownloadVersionName,
             apkUrl = settings.updateDownloadUrl,
+            apkSha256 = settings.updateDownloadSha256,
+            apkSizeBytes = settings.updateDownloadSizeBytes,
         )
-        if (release.versionCode <= 0L || release.apkUrl.isEmpty()) {
+        if (release.versionCode <= 0L || !isTrusted(release)) {
+            // No published checksum to verify against (e.g. the
+            // download was started by an older app version): never
+            // install it. Drop the job and the file; the next check
+            // offers a verified download instead.
+            try {
+                val manager = getApplication<Application>()
+                    .getSystemService(Context.DOWNLOAD_SERVICE)
+                        as DownloadManager
+                manager.remove(pendingId)
+            } catch (_: Exception) {
+                // Already gone — dropping it is still complete.
+            }
             clearPendingDownload()
+            updateFile(getApplication()).delete()
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -274,7 +319,7 @@ class UpdateViewModel(
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     clearPendingDownload()
                     lastRelease = release
-                    val check = validateApk(context, file)
+                    val check = validateApk(context, file, release)
                     _state.value = if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
                         UpdateState.ReadyToInstall(
                             file,
@@ -371,7 +416,7 @@ class UpdateViewModel(
                 when (status) {
                     DownloadManager.STATUS_SUCCESSFUL -> {
                         clearPendingDownload()
-                        val check = validateApk(getApplication(), file)
+                        val check = validateApk(getApplication(), file, release)
                         finished = if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
                             UpdateState.ReadyToInstall(
                                 file,
@@ -475,41 +520,53 @@ class UpdateViewModel(
      * — so a grant made in system Settings takes effect immediately.
      */
     fun installUpdate(file: File) {
-        val context = getApplication<Application>()
-        val versionName = when (val s = _state.value) {
-            is UpdateState.ReadyToInstall -> s.versionName
-            is UpdateState.NeedsPermission -> s.versionName
-            else -> lastRelease?.versionName.orEmpty()
-        }
-        if (!file.exists()) {
-            _state.value = UpdateState.Failed(
-                text(R.string.err_update_gone),
-                canRetry = true,
-            )
-            return
-        }
-        val check = validateApk(context, file)
-        if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
-            file.delete()
-            _state.value = UpdateState.Failed(
-                check.verdict.message.resolve(context),
-                canRetry = true,
-            )
-            return
-        }
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            _state.value = UpdateState.NeedsPermission(file, versionName)
-            return
-        }
-        try {
-            launchInstaller(context, file)
-        } catch (_: Exception) {
-            _state.value = UpdateState.Failed(
-                text(R.string.err_update_installer_failed),
-                canRetry = true,
-            )
+        // Verification hashes the whole APK — never on the UI thread.
+        if (!validating.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val context = getApplication<Application>()
+                val versionName = when (val s = _state.value) {
+                    is UpdateState.ReadyToInstall -> s.versionName
+                    is UpdateState.NeedsPermission -> s.versionName
+                    else -> lastRelease?.versionName.orEmpty()
+                }
+                if (!file.exists()) {
+                    _state.value = UpdateState.Failed(
+                        text(R.string.err_update_gone),
+                        canRetry = true,
+                    )
+                    return@launch
+                }
+                val check = validateApk(context, file, lastRelease)
+                if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
+                    file.delete()
+                    _state.value = UpdateState.Failed(
+                        check.verdict.message.resolve(context),
+                        canRetry = true,
+                    )
+                    return@launch
+                }
+                if (!context.packageManager.canRequestPackageInstalls()) {
+                    _state.value =
+                        UpdateState.NeedsPermission(file, versionName)
+                    return@launch
+                }
+                try {
+                    launchInstaller(context, file)
+                } catch (_: Exception) {
+                    _state.value = UpdateState.Failed(
+                        text(R.string.err_update_installer_failed),
+                        canRetry = true,
+                    )
+                }
+            } finally {
+                validating.set(false)
+            }
         }
     }
+
+    /** True while an install-time verification is running (double-tap guard). */
+    private val validating = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Called every time the app comes back to the foreground
@@ -541,30 +598,40 @@ class UpdateViewModel(
         val pending = _state.value as? UpdateState.NeedsPermission ?: return
         val context = getApplication<Application>()
         if (!context.packageManager.canRequestPackageInstalls()) return
-        if (!pending.file.exists()) {
-            _state.value = UpdateState.Failed(
-                text(R.string.err_update_gone),
-                canRetry = true,
-            )
-            return
-        }
-        val check = validateApk(context, pending.file)
-        if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
-            pending.file.delete()
-            _state.value = UpdateState.Failed(
-                check.verdict.message.resolve(context),
-                canRetry = true,
-            )
-            return
-        }
-        _state.value = UpdateState.ReadyToInstall(pending.file, pending.versionName)
-        try {
-            launchInstaller(context, pending.file)
-        } catch (_: Exception) {
-            _state.value = UpdateState.Failed(
-                text(R.string.err_update_installer_failed),
-                canRetry = true,
-            )
+        if (!validating.compareAndSet(false, true)) return
+        // Verification hashes the whole APK — never on the UI thread.
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!pending.file.exists()) {
+                    _state.value = UpdateState.Failed(
+                        text(R.string.err_update_gone),
+                        canRetry = true,
+                    )
+                    return@launch
+                }
+                val check = validateApk(context, pending.file, lastRelease)
+                if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
+                    pending.file.delete()
+                    _state.value = UpdateState.Failed(
+                        check.verdict.message.resolve(context),
+                        canRetry = true,
+                    )
+                    return@launch
+                }
+                _state.value = UpdateState.ReadyToInstall(
+                    pending.file, pending.versionName,
+                )
+                try {
+                    launchInstaller(context, pending.file)
+                } catch (_: Exception) {
+                    _state.value = UpdateState.Failed(
+                        text(R.string.err_update_installer_failed),
+                        canRetry = true,
+                    )
+                }
+            } finally {
+                validating.set(false)
+            }
         }
     }
 
@@ -636,6 +703,8 @@ class UpdateViewModel(
         settings.updateDownloadVersionCode = -1L
         settings.updateDownloadVersionName = ""
         settings.updateDownloadUrl = ""
+        settings.updateDownloadSha256 = ""
+        settings.updateDownloadSizeBytes = -1L
     }
 
     private class ApkCheck(
@@ -645,10 +714,26 @@ class UpdateViewModel(
 
     /**
      * Verify a downloaded file really is a newer build of this app
-     * signed with the same key as the installed one. Read-only: the
-     * signing setup itself is never touched here.
+     * signed with the same key as the installed one, and (v2.56)
+     * exactly the size and SHA-256 the release metadata published.
+     * Read-only: the signing setup itself is never touched here.
+     * A missing/untrusted [release] fails closed — without published
+     * checksum metadata there is nothing safe to install.
+     * Must be called off the UI thread (it hashes the whole file).
      */
-    private fun validateApk(context: Context, file: File): ApkCheck {
+    private fun validateApk(
+        context: Context,
+        file: File,
+        release: LatestRelease?,
+    ): ApkCheck {
+        if (release == null || !isTrusted(release)) {
+            return ApkCheck(
+                UpdateLogic.ApkVerdict.Bad(
+                    LocalizedMessage(R.string.err_update_untrusted_source),
+                ),
+                versionName = "",
+            )
+        }
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             PackageManager.GET_SIGNING_CERTIFICATES
@@ -667,6 +752,10 @@ class UpdateViewModel(
                 expectedPackage = context.packageName,
                 installedVersionCode = UpdateChecker.installedVersionCode(context),
                 signerMatches = null,
+                expectedSizeBytes = release.apkSizeBytes,
+                actualSizeBytes = file.length(),
+                expectedSha256 = release.apkSha256,
+                actualSha256 = sha256Of(file),
             ),
             versionName = "",
         )
@@ -693,9 +782,29 @@ class UpdateViewModel(
                 expectedPackage = context.packageName,
                 installedVersionCode = UpdateChecker.installedVersionCode(context),
                 signerMatches = signerMatches,
+                expectedSizeBytes = release.apkSizeBytes,
+                actualSizeBytes = file.length(),
+                expectedSha256 = release.apkSha256,
+                actualSha256 = sha256Of(file),
             ),
             versionName = archive.versionName.orEmpty(),
         )
+    }
+
+    /** SHA-256 of a file's bytes as lowercase hex, or null if unreadable. */
+    private fun sha256Of(file: File): String? = try {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) {
+        null
     }
 
     /** Hex digests of a package's signing certificates (compare-only). */

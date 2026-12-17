@@ -13,6 +13,15 @@ data class LatestRelease(
     val apkUrl: String,
     /** Optional short "what's new" from version.json; empty when absent. */
     val notes: String = "",
+    /**
+     * Published SHA-256 (lowercase hex) and exact size of the APK
+     * (v2.56). CI writes both into version.json and the release; the
+     * downloaded file must match them before install. Empty/-1 only
+     * for a release reconstructed without metadata — such a release
+     * is untrusted and is never downloaded (see UpdateLogic).
+     */
+    val apkSha256: String = "",
+    val apkSizeBytes: Long = -1L,
 )
 
 /** What the update check found. */
@@ -47,9 +56,12 @@ object UpdateChecker {
     const val RELEASE_API_URL =
         "https://api.github.com/repos/OfferPk/music-downloader/releases/tags/latest"
 
-    /** Last resort if a release carries no usable download link. */
-    const val FALLBACK_APK_URL =
-        "https://github.com/OfferPk/music-downloader/releases/download/latest/music-downloader-debug.apk"
+    /**
+     * The only APK address an update may use (pinned in UpdateLogic).
+     * There is deliberately no unverified fallback link any more: a
+     * release without a matching published checksum is not offered.
+     */
+    const val EXPECTED_APK_URL = UpdateLogic.EXPECTED_APK_URL
 
     private const val TIMEOUT_MS = 10_000
 
@@ -97,9 +109,15 @@ object UpdateChecker {
 
     /**
      * Parses version.json: {"versionCode": 3, "versionName": "2.1",
-     * "apkUrl": "...", "notes": "..."}. The notes field is optional
-     * (older feeds omit it) and only read when it really is a string,
-     * so a malformed notes value can never break the update check.
+     * "apkUrl": "...", "apkSize": 123, "apkSha256": "<hex>",
+     * "notes": "..."}. The notes field is optional (older feeds omit
+     * it) and only read when it really is a string, so a malformed
+     * notes value can never break the update check.
+     *
+     * v2.56: the APK URL must be exactly this project's pinned
+     * rolling-release asset, and a well-formed SHA-256 plus a
+     * positive size must be published with it — otherwise the feed
+     * is rejected and the releases-API fallback is tried instead.
      * Pure function — null when anything essential is missing.
      */
     fun parseVersionJson(json: String): LatestRelease? {
@@ -108,13 +126,24 @@ object UpdateChecker {
             val code = obj.optLong("versionCode", -1)
             val name = obj.optString("versionName", "").trim()
             val url = obj.optString("apkUrl", "").trim()
-            if (code <= 0 || name.isEmpty() || !url.startsWith("https://")) null
-            else LatestRelease(
-                code,
-                name,
-                url,
-                notes = UpdateLogic.cleanNotes(obj.opt("notes") as? String),
+            val sha256 = UpdateLogic.cleanSha256(
+                obj.opt("apkSha256") as? String,
             )
+            val size = obj.optLong("apkSize", -1L)
+            if (code <= 0 || name.isEmpty() || sha256 == null || size <= 0L ||
+                !UpdateLogic.isTrustedRelease(url, sha256, size)
+            ) {
+                null
+            } else {
+                LatestRelease(
+                    code,
+                    name,
+                    url,
+                    notes = UpdateLogic.cleanNotes(obj.opt("notes") as? String),
+                    apkSha256 = sha256,
+                    apkSizeBytes = size,
+                )
+            }
         } catch (_: Exception) {
             null
         }
@@ -123,10 +152,18 @@ object UpdateChecker {
     /**
      * Parses the GitHub releases API response. The rolling release's body
      * carries "versionCode: N" and "versionName: X.Y" lines first, then
-     * an optional "What's new:" section (both written by the CI
-     * workflow from release-notes.txt); the APK link comes from the
-     * first asset. Bodies from before the notes pipeline have no
-     * section and simply yield empty notes.
+     * "apkSize:" / "apkSha256:" lines, then an optional "What's new:"
+     * section (all written by the CI workflow); the APK link, size and
+     * digest come from the asset named exactly
+     * [UpdateLogic.EXPECTED_APK_ASSET_NAME] — never merely the first
+     * asset, so a sidecar checksum file or any other asset can never
+     * be mistaken for the APK.
+     *
+     * v2.56: the asset URL must be the pinned rolling-release URL and
+     * GitHub's own asset digest ("sha256:<hex>") plus size must be
+     * present; when the body also publishes apkSha256/apkSize they
+     * must agree with the asset, or the release is rejected. There is
+     * no unverified fallback link any more.
      * Pure function — null when anything is missing or unusable.
      */
     fun parseReleaseApi(json: String): LatestRelease? {
@@ -137,19 +174,45 @@ object UpdateChecker {
                 ?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return null
             val name = Regex("""versionName:\s*([0-9][0-9A-Za-z.\-]*)""").find(body)
                 ?.groupValues?.getOrNull(1) ?: return null
-            val assets = obj.optJSONArray("assets")
-            val url = if (assets != null && assets.length() > 0) {
-                assets.getJSONObject(0).optString("browser_download_url", "").trim()
-            } else {
-                ""
+            val assets = obj.optJSONArray("assets") ?: return null
+            var url = ""
+            var sha256: String? = null
+            var size = -1L
+            for (i in 0 until assets.length()) {
+                val asset = assets.getJSONObject(i)
+                if (asset.optString("name", "") ==
+                    UpdateLogic.EXPECTED_APK_ASSET_NAME
+                ) {
+                    url = asset.optString("browser_download_url", "").trim()
+                    sha256 = UpdateLogic.cleanSha256(
+                        asset.opt("digest") as? String,
+                    )
+                    size = asset.optLong("size", -1L)
+                    break
+                }
             }
-            if (code <= 0 || name.isEmpty()) null
-            else LatestRelease(
-                code,
-                name,
-                url.ifEmpty { FALLBACK_APK_URL },
-                notes = UpdateLogic.whatsNewFromReleaseBody(body),
+            val bodySha = UpdateLogic.cleanSha256(
+                Regex("(?m)^apkSha256:\\s*(\\S+)\\s*$").find(body)
+                    ?.groupValues?.getOrNull(1),
             )
+            val bodySize = Regex("(?m)^apkSize:\\s*(\\d+)\\s*$").find(body)
+                ?.groupValues?.getOrNull(1)?.toLongOrNull()
+            if (code <= 0 || name.isEmpty() || sha256 == null || size <= 0L ||
+                !UpdateLogic.isTrustedRelease(url, sha256, size) ||
+                (bodySha != null && bodySha != sha256) ||
+                (bodySize != null && bodySize != size)
+            ) {
+                null
+            } else {
+                LatestRelease(
+                    code,
+                    name,
+                    url,
+                    notes = UpdateLogic.whatsNewFromReleaseBody(body),
+                    apkSha256 = sha256,
+                    apkSizeBytes = size,
+                )
+            }
         } catch (_: Exception) {
             null
         }
@@ -157,32 +220,72 @@ object UpdateChecker {
 
     private class HttpOutcome(val text: String?, val offline: Boolean)
 
+    /**
+     * GET a metadata URL, following at most [MAX_REDIRECTS] redirects
+     * manually: every hop (including the first) must stay https on an
+     * allowed metadata host, so a redirect can never move the update
+     * check to another server. The body is capped — version.json and
+     * the releases API answer are both small.
+     */
     private fun httpGet(url: String): HttpOutcome {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = TIMEOUT_MS
-                readTimeout = TIMEOUT_MS
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "MusicDownloader-UpdateCheck")
-            }
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                // The server answered — this is not an offline phone.
+        var current = url
+        for (attempt in 0..MAX_REDIRECTS) {
+            if (!UpdateLogic.isAllowedMetadataUrl(current)) {
                 return HttpOutcome(null, offline = false)
             }
-            HttpOutcome(
-                connection.inputStream.bufferedReader().use { it.readText() },
-                offline = false,
-            )
-        } catch (_: java.io.IOException) {
-            // Unknown host, connect/read timeout, connection reset:
-            // the phone could not reach the server.
-            HttpOutcome(null, offline = true)
-        } catch (_: Exception) {
-            HttpOutcome(null, offline = false)
-        } finally {
-            connection?.disconnect()
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(current).openConnection() as HttpURLConnection)
+                    .apply {
+                        connectTimeout = TIMEOUT_MS
+                        readTimeout = TIMEOUT_MS
+                        requestMethod = "GET"
+                        instanceFollowRedirects = false
+                        setRequestProperty("Accept", "application/json")
+                        setRequestProperty(
+                            "User-Agent", "MusicDownloader-UpdateCheck",
+                        )
+                    }
+                val status = connection.responseCode
+                if (status in REDIRECT_CODES) {
+                    val location = connection.getHeaderField("Location")
+                        ?: return HttpOutcome(null, offline = false)
+                    current = URL(URL(current), location).toString()
+                    continue
+                }
+                if (status != HttpURLConnection.HTTP_OK) {
+                    // The server answered — this is not an offline phone.
+                    return HttpOutcome(null, offline = false)
+                }
+                val bytes = connection.inputStream.use { input ->
+                    val buffer = ByteArray(8192)
+                    val out = java.io.ByteArrayOutputStream()
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        out.write(buffer, 0, read)
+                        if (out.size() > MAX_METADATA_BYTES) {
+                            return HttpOutcome(null, offline = false)
+                        }
+                    }
+                    out.toByteArray()
+                }
+                return HttpOutcome(String(bytes, Charsets.UTF_8), offline = false)
+            } catch (_: java.io.IOException) {
+                // Unknown host, connect/read timeout, connection reset:
+                // the phone could not reach the server.
+                return HttpOutcome(null, offline = true)
+            } catch (_: Exception) {
+                return HttpOutcome(null, offline = false)
+            } finally {
+                connection?.disconnect()
+            }
         }
+        // Too many redirects — the server answered badly.
+        return HttpOutcome(null, offline = false)
     }
+
+    private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+    private const val MAX_REDIRECTS = 3
+    private const val MAX_METADATA_BYTES = 1_000_000
 }

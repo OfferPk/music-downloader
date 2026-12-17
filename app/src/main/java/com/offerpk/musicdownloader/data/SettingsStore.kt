@@ -244,6 +244,20 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_UPDATE_DOWNLOAD_URL, "") ?: ""
         set(value) = prefs.edit().putString(KEY_UPDATE_DOWNLOAD_URL, value).apply()
 
+    /**
+     * Expected SHA-256 + size of the in-flight update APK (v2.56), so a
+     * download resumed after the app was killed is still verified
+     * against the published checksum before install. Empty/-1 = none;
+     * a pending download without them is not trusted and is dropped.
+     */
+    var updateDownloadSha256: String
+        get() = prefs.getString(KEY_UPDATE_DOWNLOAD_SHA256, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPDATE_DOWNLOAD_SHA256, value).apply()
+
+    var updateDownloadSizeBytes: Long
+        get() = prefs.getLong(KEY_UPDATE_DOWNLOAD_SIZE, -1L)
+        set(value) = prefs.edit().putLong(KEY_UPDATE_DOWNLOAD_SIZE, value).apply()
+
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
@@ -275,6 +289,8 @@ class SettingsStore(context: Context) {
         const val KEY_UPDATE_DOWNLOAD_CODE = "update_download_version_code"
         const val KEY_UPDATE_DOWNLOAD_NAME = "update_download_version_name"
         const val KEY_UPDATE_DOWNLOAD_URL = "update_download_url"
+        const val KEY_UPDATE_DOWNLOAD_SHA256 = "update_download_sha256"
+        const val KEY_UPDATE_DOWNLOAD_SIZE = "update_download_size_bytes"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }

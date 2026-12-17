@@ -622,4 +622,7 @@
     <string name="shortcut_qawwali_long">Open Qawwali library</string>
     <string name="shortcut_download_short">Download</string>
     <string name="shortcut_download_long">Open Download</string>
+    <string name="err_update_checksum_mismatch">The downloaded update did not match its published checksum, so it was not installed. Your current app and songs are untouched. Tap Retry to download it again.</string>
+    <string name="err_update_size_mismatch">The downloaded update is not the expected size, so it was not installed. Your current app and songs are untouched. Tap Retry to download it again.</string>
+    <string name="err_update_untrusted_source">This update did not come from the app\'s official download page with a verified checksum, so it was not downloaded or installed. Tap Retry to check again.</string>
 </resources>
