@@ -318,7 +318,7 @@ fun DownloadScreen(
                 onAction = { viewModel.clearState() },
             )
             is DownloadState.Duplicate -> {
-                androidx.compose.material3.AlertDialog(
+                ResponsiveResponsiveAlertDialog(
                     onDismissRequest = { viewModel.clearState() },
                     title = { Text(stringResource(R.string.duplicate_title)) },
                     text = {
@@ -430,7 +430,7 @@ fun DownloadScreen(
         )
 
         (state as? DownloadState.QueuedForWifi)?.let { queued ->
-            androidx.compose.material3.AlertDialog(
+            ResponsiveResponsiveAlertDialog(
                 onDismissRequest = { viewModel.clearState() },
                 title = { Text(stringResource(R.string.queued_wifi_title)) },
                 text = {
@@ -454,7 +454,7 @@ fun DownloadScreen(
             var selected by rememberSaveable(entries) {
                 mutableStateOf(entries.map { it.videoId }.toSet())
             }
-            androidx.compose.material3.AlertDialog(
+            ResponsiveResponsiveAlertDialog(
                 onDismissRequest = { viewModel.clearPlaylistPreview() },
                 title = { Text(stringResource(R.string.playlist_count, entries.size)) },
                 text = {
@@ -788,7 +788,7 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
         Text(it, style = MaterialTheme.typography.bodySmall)
     }
     if (confirmCleanup) {
-        androidx.compose.material3.AlertDialog(
+        ResponsiveResponsiveAlertDialog(
             onDismissRequest = { confirmCleanup = false },
             title = { Text(stringResource(R.string.storage_cleanup_broken)) },
             text = { Text(stringResource(R.string.storage_cleanup_body)) },
@@ -808,7 +808,7 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
     }
     if (confirmOrphanCleanup) {
         val orphans = orphanSummary
-        androidx.compose.material3.AlertDialog(
+        ResponsiveResponsiveAlertDialog(
             onDismissRequest = { confirmOrphanCleanup = false },
             title = {
                 Text(stringResource(R.string.storage_clean_orphan_thumbs))

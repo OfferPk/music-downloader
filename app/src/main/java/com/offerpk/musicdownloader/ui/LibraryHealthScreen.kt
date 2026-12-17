@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -291,7 +290,7 @@ fun LibraryHealthScreen(
     }
 
     when (confirm) {
-        HealthConfirm.MISSING -> AlertDialog(
+        HealthConfirm.MISSING -> ResponsiveAlertDialog(
             onDismissRequest = { confirm = null },
             title = {
                 Text(stringResource(R.string.health_remove_missing_title))
@@ -320,7 +319,7 @@ fun LibraryHealthScreen(
                 }
             },
         )
-        HealthConfirm.DUPLICATES -> AlertDialog(
+        HealthConfirm.DUPLICATES -> ResponsiveAlertDialog(
             onDismissRequest = { confirm = null },
             title = {
                 Text(stringResource(R.string.health_remove_extras_title))

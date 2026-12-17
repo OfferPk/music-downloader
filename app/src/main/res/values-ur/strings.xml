@@ -110,6 +110,9 @@
     <string name="now_playing_up_next">اگلا گانا</string>
     <string name="now_playing_shuffle">شفل</string>
     <string name="now_playing_repeat_all">سب دہرائیں</string>
+    <string name="now_playing_repeat_one">ایک ہی دہرائیں</string>
+    <string name="now_playing_repeat_off">دہرانا بند ہے</string>
+    <string name="mini_player_open">اب چل رہا ہے کھولیں، %1$s</string>
     <string name="now_playing_no_song">ابھی کچھ نہیں چل رہا</string>
     <string name="now_playing_no_song_hint">اپنی لائبریری کھولیں اور کسی گانے کو دبائیں — یا ”سب چلائیں“ دبائیں اور اسے چلنے دیں۔</string>
 

@@ -3,7 +3,6 @@ package com.offerpk.musicdownloader.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +40,7 @@ fun UpdateDialog(
     onDismiss: () -> Unit,
 ) {
     when (val s = state) {
-        is UpdateState.Available -> AlertDialog(
+        is UpdateState.Available -> ResponsiveAlertDialog(
             onDismissRequest = onDismiss,
             title = {
                 Text(stringResource(R.string.update_title, s.release.versionName))
@@ -80,7 +79,7 @@ fun UpdateDialog(
                 }
             },
         )
-        is UpdateState.Downloading -> AlertDialog(
+        is UpdateState.Downloading -> ResponsiveAlertDialog(
             // Back / tap-outside hides the dialog; the download keeps
             // going in the background (never a forced wait).
             onDismissRequest = onDismiss,
@@ -138,7 +137,7 @@ fun UpdateDialog(
                 }
             },
         )
-        is UpdateState.ReadyToInstall -> AlertDialog(
+        is UpdateState.ReadyToInstall -> ResponsiveAlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.update_ready_title)) },
             text = {
@@ -165,7 +164,7 @@ fun UpdateDialog(
                 }
             },
         )
-        is UpdateState.NeedsPermission -> AlertDialog(
+        is UpdateState.NeedsPermission -> ResponsiveAlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.update_permission_title)) },
             text = { Text(stringResource(R.string.update_permission_body)) },
@@ -180,7 +179,7 @@ fun UpdateDialog(
                 }
             },
         )
-        is UpdateState.Failed -> AlertDialog(
+        is UpdateState.Failed -> ResponsiveAlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.update_failed_title)) },
             text = { Text(s.message) },

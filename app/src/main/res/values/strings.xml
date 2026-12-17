@@ -110,6 +110,9 @@
     <string name="now_playing_up_next">Up next</string>
     <string name="now_playing_shuffle">Shuffle</string>
     <string name="now_playing_repeat_all">Repeat all</string>
+    <string name="now_playing_repeat_one">Repeat one</string>
+    <string name="now_playing_repeat_off">Repeat off</string>
+    <string name="mini_player_open">Open Now Playing, %1$s</string>
     <string name="now_playing_no_song">Nothing playing yet</string>
     <string name="now_playing_no_song_hint">Open your Library and tap a song — or press Play all and let it run.</string>
 
