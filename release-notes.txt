@@ -1,4 +1,4 @@
-# version: 2.45
+# version: 2.46
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,6 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- New Diagnostics screen: app version, storage, download queue and last errors in one place.
-- Copy a support report with no links, titles, file paths, account details or tokens.
-- Find it under Diagnostics on the Download screen.
+- Diagnostics now keeps an error history that survives restarting the app: newest 20 download errors with time and repeat count.
+- Links, file paths and tokens are removed before saving, entries expire after 30 days, and Clear Error History wipes them any time.
