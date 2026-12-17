@@ -146,7 +146,7 @@ fun LibraryScreen(
                         IconButton(onClick = { searchQuery = "" }) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear search",
+                                contentDescription = stringResource(R.string.content_clear_search),
                             )
                         }
                     }
@@ -181,7 +181,7 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(onClick = { onRepeatTarget(0) }) {
-                    Text("One by One")
+                    Text(stringResource(R.string.library_one_by_one))
                 }
                 Button(onClick = { showRepeatPicker = true }) {
                     Text(repeatBadge)
@@ -191,12 +191,12 @@ fun LibraryScreen(
         if (showRepeatPicker) {
             AlertDialog(
                 onDismissRequest = { showRepeatPicker = false },
-                title = { Text("Repeat current track") },
+                title = { Text(stringResource(R.string.library_repeat_current)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
-                            "1x (Off)" to 0, "3x" to 3, "5x" to 5,
-                            "10x" to 10, "∞ Unlimited" to -1,
+                            stringResource(R.string.library_repeat_off) to 0, "3x" to 3, "5x" to 5,
+                            "10x" to 10, stringResource(R.string.library_repeat_unlimited) to -1,
                         ).forEach { (label, value) ->
                             TextButton(onClick = {
                                 onRepeatTarget(value)
@@ -207,7 +207,7 @@ fun LibraryScreen(
                 },
                 confirmButton = {
                     TextButton(onClick = { showRepeatPicker = false }) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.library_cancel))
                     }
                 },
             )
@@ -222,9 +222,9 @@ fun LibraryScreen(
         ) {
             Text(
                 if (autoSortRunning) {
-                    "Auto-sorting purani library\u2026"
+                    stringResource(R.string.library_autosort_running)
                 } else {
-                    "Auto-Sort Purani Library"
+                    stringResource(R.string.library_autosort)
                 },
             )
         }
@@ -330,17 +330,17 @@ fun LibraryScreen(
                     FilterChip(
                         selected = sort == LibrarySort.NEWEST,
                         onClick = { sort = LibrarySort.NEWEST },
-                        label = { Text("Newest first") },
+                        label = { Text(stringResource(R.string.library_sort_newest)) },
                     )
                     FilterChip(
                         selected = sort == LibrarySort.TITLE,
                         onClick = { sort = LibrarySort.TITLE },
-                        label = { Text("Title A\u2013Z") },
+                        label = { Text(stringResource(R.string.library_sort_title)) },
                     )
                     FilterChip(
                         selected = sort == LibrarySort.ARTIST,
                         onClick = { sort = LibrarySort.ARTIST },
-                        label = { Text("Artist A\u2013Z") },
+                        label = { Text(stringResource(R.string.library_sort_artist)) },
                     )
                 }
                 Button(
@@ -364,8 +364,8 @@ fun LibraryScreen(
                     // Songs exist, the search just matched none of them.
                     EmptyState(
                         icon = Icons.Filled.Search,
-                        text = "No songs match \"${debouncedQuery.trim()}\".",
-                        actionLabel = "Clear search",
+                        text = stringResource(R.string.library_no_match, debouncedQuery.trim()),
+                        actionLabel = stringResource(R.string.content_clear_search),
                         onAction = { searchQuery = "" },
                     )
                 } else if (shown.isEmpty()) {
@@ -474,44 +474,23 @@ fun LibraryScreen(
         }
         AlertDialog(
             onDismissRequest = { showAutoSortPreview = false },
-            title = { Text("Auto-Sort Purani Library?") },
+            title = { Text(stringResource(R.string.library_autosort_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "Preview only \u2014 abhi kuch move nahi hoga. " +
-                            "Har track title/artist se dobara check " +
-                            "hoga ke woh Songs, Naat ya Qawwali mein " +
-                            "hai.",
-                    )
-                    Text("Total tracks: ${autoSortPreview.total}")
-                    Text(
-                        "Already correct: " +
-                            "${autoSortPreview.unchanged}",
-                    )
+                    Text(stringResource(R.string.library_autosort_preview))
+                    Text(stringResource(R.string.library_autosort_total, autoSortPreview.total))
+                    Text(stringResource(R.string.library_autosort_correct, autoSortPreview.unchanged))
                     ContentCategory.entries.forEach { cat ->
-                        Text(
-                            "Move to ${cat.label}: " +
-                                "${autoSortPreview.countTo(cat)}",
-                        )
+                        Text(stringResource(R.string.library_autosort_move_to, cat.label, autoSortPreview.countTo(cat)))
                     }
                     Text(
-                        "Total to move: ${autoSortPreview.moveCount}",
+                        stringResource(R.string.library_autosort_total_move, autoSortPreview.moveCount),
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     if (autoSortPreview.moveCount == 0) {
-                        Text(
-                            "Sab tracks pehle se sahi category " +
-                                "mein hain.",
-                        )
+                        Text(stringResource(R.string.library_autosort_all_correct))
                     } else {
-                        Text(
-                            "Confirm karne par sirf in tracks ki " +
-                                "category badlegi aur file usi " +
-                                "category folder mein move hogi. " +
-                                "Koi file delete ya overwrite nahi " +
-                                "hogi; naam takraye to naya naam " +
-                                "milega.",
-                        )
+                        Text(stringResource(R.string.library_autosort_confirm_note))
                     }
                 }
             },
@@ -524,10 +503,7 @@ fun LibraryScreen(
                     enabled = autoSortPreview.moveCount > 0 &&
                         !autoSortRunning,
                 ) {
-                    Text(
-                        "Confirm Auto-Sort " +
-                            "(${autoSortPreview.moveCount})",
-                    )
+                    Text(stringResource(R.string.library_autosort_confirm, autoSortPreview.moveCount))
                 }
             },
             dismissButton = {

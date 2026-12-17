@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
@@ -113,7 +115,7 @@ fun DownloadScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.weight(1f),
             )
-            OutlinedButton(onClick = onOpenDownloads) { Text("Downloads") }
+            OutlinedButton(onClick = onOpenDownloads) { Text(stringResource(R.string.downloads_title)) }
         }
 
         OutlinedTextField(
@@ -127,9 +129,7 @@ fun DownloadScreen(
         )
 
         Text(
-            text = "Paste one link, a playlist link, or many links (one per line). " +
-                "A playlist link downloads all its songs one by one — " +
-                "songs already in your library are skipped.",
+            text = stringResource(R.string.download_paste_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -195,7 +195,7 @@ fun DownloadScreen(
                     selected = quality == SettingsStore.QUALITY_M4A_BEST,
                     onClick = { viewModel.setQuality(SettingsStore.QUALITY_M4A_BEST) },
                     shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
-                ) { Text("M4A Best") }
+                ) { Text(stringResource(R.string.download_m4a_best)) }
             }
         }
 
@@ -211,7 +211,7 @@ fun DownloadScreen(
                 // count then shows in the Downloading card's title
                 // ("Playlist 3/20: …") with the same Cancel button.
                 text = if (s.url.contains("list=")) {
-                    "Getting playlist songs…"
+                    stringResource(R.string.download_getting_playlist)
                 } else {
                     stringResource(R.string.download_fetching)
                 },
@@ -311,7 +311,7 @@ fun DownloadScreen(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 },
-                text = "Queued for Wi-Fi",
+                text = stringResource(R.string.queued_wifi_title),
                 actionLabel = stringResource(R.string.library_cancel),
                 onAction = { viewModel.clearState() },
             )
@@ -384,17 +384,14 @@ fun DownloadScreen(
         (state as? DownloadState.QueuedForWifi)?.let { queued ->
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { viewModel.clearState() },
-                title = { Text("Queued for Wi-Fi") },
+                title = { Text(stringResource(R.string.queued_wifi_title)) },
                 text = {
-                    Text(
-                        "Wi-Fi Only is on and this connection uses mobile " +
-                            "data. Download now anyway?",
-                    )
+                    Text(stringResource(R.string.queued_wifi_body))
                 },
                 confirmButton = {
                     androidx.compose.material3.TextButton(
                         onClick = { viewModel.downloadNowAnyway(queued.url, queued.category) },
-                    ) { Text("Download Now Anyway") }
+                    ) { Text(stringResource(R.string.download_now_anyway)) }
                 },
                 dismissButton = {
                     androidx.compose.material3.TextButton(
@@ -411,16 +408,16 @@ fun DownloadScreen(
             }
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { viewModel.clearPlaylistPreview() },
-                title = { Text("Playlist — ${entries.size} songs") },
+                title = { Text(stringResource(R.string.playlist_count, entries.size)) },
                 text = {
                     Column {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             androidx.compose.material3.TextButton(onClick = {
                                 selected = entries.map { it.videoId }.toSet()
-                            }) { Text("Select All") }
+                            }) { Text(stringResource(R.string.select_all)) }
                             androidx.compose.material3.TextButton(onClick = {
                                 selected = emptySet()
-                            }) { Text("Deselect All") }
+                            }) { Text(stringResource(R.string.deselect_all)) }
                         }
                         androidx.compose.foundation.lazy.LazyColumn(
                             modifier = Modifier.fillMaxWidth(),
@@ -467,7 +464,7 @@ fun DownloadScreen(
                                 },
                             )
                         },
-                    ) { Text("Download ${selected.size}") }
+                    ) { Text(stringResource(R.string.download_count, selected.size)) }
                 },
                 dismissButton = {
                     androidx.compose.material3.TextButton(
@@ -547,7 +544,11 @@ private fun SettingRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics { contentDescription = title },
+        )
     }
 }
 
