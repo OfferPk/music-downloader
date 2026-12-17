@@ -655,8 +655,13 @@ private fun MainScreen(
     // Library detail screen state (hoisted: hooks must not sit inside
     // a conditional branch).
     var detailLibrary by remember { mutableStateOf<Library?>(null) }
-    LaunchedEffect(openLibraryId) {
-        detailLibrary = openLibraryId?.let { libraryViewModel.libraryById(it) }
+    LaunchedEffect(openLibraryId, libraries) {
+        // Live libraries flow first, so a cover/rename change is
+        // reflected on the open detail screen immediately.
+        detailLibrary = openLibraryId?.let { id ->
+            libraries.firstOrNull { it.library.id == id }?.library
+                ?: libraryViewModel.libraryById(id)
+        }
     }
     val detailSongs by remember(openLibraryId) {
         openLibraryId?.let { libraryViewModel.librarySongs(it) }
@@ -694,6 +699,12 @@ private fun MainScreen(
                 libraryViewModel.importM3uIntoLibrary(detailLibraryId, it)
             },
             onRename = { libraryViewModel.renameLibrary(libraryForDetail, it) },
+            onApplyLibraryArtwork = { uri ->
+                libraryViewModel.applyLibraryArtwork(libraryForDetail, uri)
+            },
+            onApplySongArtwork = { song, uri ->
+                libraryViewModel.applySongArtwork(song, uri)
+            },
             onDelete = {
                 libraryViewModel.deleteLibrary(libraryForDetail)
                 openLibraryId = null
@@ -885,6 +896,8 @@ private fun MainScreen(
                         app.database.lyricsDao(),
                     ),
                     app.settings,
+                    com.offerpk.musicdownloader.data.CustomArtworkStore
+                        .directory(app),
                 ),
                 onBatchDownload = { intake ->
                     // Only READY links queue: intake already extracted
@@ -1044,6 +1057,9 @@ private fun MainScreen(
                 },
                 onCreateLibraryWithSongs = { name, selected ->
                     libraryViewModel.createLibraryWithSongs(name, selected)
+                },
+                onApplySongArtwork = { song, uri ->
+                    libraryViewModel.applySongArtwork(song, uri)
                 },
                 bulkMessage = bulkMessage,
                 bulkRunning = bulkRunning,

@@ -74,6 +74,11 @@ class SongRepository(private val dao: SongDao) {
         dao.recordPlay(songId, at)
     }
 
+    /** Sets/clears the custom cover pointer only. */
+    suspend fun setCustomArtworkPath(songId: Long, path: String?) {
+        dao.setCustomArtworkPath(songId, path)
+    }
+
     /** Applies merged backup listening stats; never lowers a count. */
     suspend fun setPlayStats(songId: Long, playCount: Int, lastPlayedAt: Long?) {
         dao.setPlayStats(songId, playCount.coerceAtLeast(0), lastPlayedAt)
@@ -125,6 +130,8 @@ class SongRepository(private val dao: SongDao) {
             song.thumbnailPath?.let { path ->
                 File(path).takeIf { it.exists() }?.delete()
             }
+            // Only the managed custom-cover copy, never anything else.
+            CustomArtwork.deleteManaged(song.customArtworkPath)
         }
     }
 }

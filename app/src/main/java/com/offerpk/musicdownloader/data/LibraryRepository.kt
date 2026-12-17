@@ -25,12 +25,19 @@ class LibraryRepository(private val dao: LibraryDao) {
         dao.insertLibrary(Library(name = name.trim()))
 
     suspend fun renameLibrary(library: Library, newName: String) {
-        dao.updateLibrary(library.copy(name = newName.trim()))
+        dao.renameLibrary(library.id, newName.trim(), System.currentTimeMillis())
+    }
+
+    /** Sets/clears the custom playlist cover pointer only. */
+    suspend fun setCustomArtworkPath(libraryId: Long, path: String?) {
+        dao.setCustomArtworkPath(libraryId, path, System.currentTimeMillis())
     }
 
     /** Deletes the library only — its songs and files stay in the gallery. */
     suspend fun deleteLibrary(library: Library) {
         dao.deleteLibrary(library)
+        // Only this playlist's managed custom-cover copy goes.
+        CustomArtwork.deleteManaged(library.customArtworkPath)
     }
 
     /**

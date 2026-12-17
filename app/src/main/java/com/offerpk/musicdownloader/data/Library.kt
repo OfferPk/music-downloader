@@ -17,6 +17,11 @@ data class Library(
     val name: String,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
+    /**
+     * App-private custom playlist cover copy (v2.63), or null to
+     * use the member-song cover collage.
+     */
+    val customArtworkPath: String? = null,
 )
 
 /** Which songs belong to which library. Deleting a song or a library
