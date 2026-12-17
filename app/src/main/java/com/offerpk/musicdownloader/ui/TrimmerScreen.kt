@@ -46,7 +46,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * Trimmer + ringtone maker. The original track is never modified;
- * clips are new WAV files under Music/Ringtones.
+ * clips are new AAC/M4A files under Music/Ringtones (WAV only as a
+ * fallback if the phone's AAC encoder refuses), always under a fresh
+ * name so an earlier clip is never overwritten.
  */
 @Composable
 fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
@@ -84,17 +86,19 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
             context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
             "Ringtones",
         )
-        val out = File(
-            dir,
-            "${MetadataCleaner.safeFileStem(song.title)} (Clip).wav",
-        )
-        val ok = AudioTrimmer.trimToWav(
-            File(song.filePath),
-            range.start.toLong(),
-            range.endInclusive.toLong(),
-            out,
-        )
-        return if (ok) out else null
+        val stem = "${MetadataCleaner.safeFileStem(song.title)} (Clip)"
+        val source = File(song.filePath)
+        val startMs = range.start.toLong()
+        val endMs = range.endInclusive.toLong()
+        // M4A first (much smaller); WAV only if the AAC encoder refuses.
+        val m4a = AudioTrimmer.uniqueClipFile(dir, stem, "m4a")
+        if (AudioTrimmer.trimToM4a(source, startMs, endMs, m4a)) return m4a
+        val wav = AudioTrimmer.uniqueClipFile(dir, stem, "wav")
+        return if (AudioTrimmer.trimToWav(source, startMs, endMs, wav)) {
+            wav
+        } else {
+            null
+        }
     }
 
     fun assignRingtone(type: Int) {
@@ -165,7 +169,7 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
                     Toast.LENGTH_SHORT,
                 ).show()
             }
-        }) { Text("Save Trimmed Clip") }
+        }) { Text("Save Trimmed Clip (M4A)") }
         OutlinedButton(enabled = !busy, onClick = {
             assignRingtone(RingtoneManager.TYPE_RINGTONE)
         }) { Text("Set as Ringtone") }
@@ -176,7 +180,8 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
             assignRingtone(RingtoneManager.TYPE_ALARM)
         }) { Text("Set as Alarm Tone") }
         Text(
-            "Original track stays untouched; the clip is a new file.",
+            "Original track stays untouched; the clip is a new, smaller " +
+                "M4A file (WAV only if this phone's AAC encoder refuses).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -222,7 +227,10 @@ private fun publishToMediaStore(
     val values = ContentValues().apply {
         put(MediaStore.Audio.Media.DISPLAY_NAME, clip.name)
         put(MediaStore.Audio.Media.TITLE, "$title (Clip)")
-        put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+        put(
+            MediaStore.Audio.Media.MIME_TYPE,
+            AudioTrimmer.clipMimeType(clip.name),
+        )
         put(
             MediaStore.Audio.Media.RELATIVE_PATH,
             when (type) {
