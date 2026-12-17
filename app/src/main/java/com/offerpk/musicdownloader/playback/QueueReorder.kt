@@ -57,3 +57,50 @@ fun queueDragStep(
     if (index == firstMovableIndex) offset = offset.coerceAtLeast(-halfRow)
     return QueueDragStep(index, offset, moves)
 }
+
+/**
+ * Edge auto-scroll speed (px per frame) for a queue drag.
+ *
+ * While the centre of the dragged row sits inside the top or bottom
+ * [edgeZonePx] of the list viewport, the list scrolls that way so a
+ * long Up Next queue can be reordered past the visible rows without
+ * letting go. The speed grows with how deep into the edge zone the
+ * row is — gentle at the zone boundary, [maxSpeedPxPerFrame] at (or
+ * past) the viewport edge — and is zero in the middle of the list.
+ *
+ * Sign convention matches LazyListState.scrollBy: positive reveals
+ * later tracks (scroll down), negative reveals earlier ones. The
+ * caller adds the amount actually scrolled to the drag offset and
+ * runs it through [queueDragStep], so auto-scroll swaps go through
+ * exactly the same clamped path as finger movement: the playing
+ * track and played history can never be crossed, and at either end
+ * of the queue the scroll simply runs out.
+ */
+fun queueAutoScrollSpeedPxPerFrame(
+    draggedCentreYPx: Float,
+    viewportStartPx: Int,
+    viewportEndPx: Int,
+    edgeZonePx: Float,
+    maxSpeedPxPerFrame: Float,
+): Float {
+    val viewportHeightPx = viewportEndPx - viewportStartPx
+    if (viewportHeightPx <= 0 || edgeZonePx <= 0f ||
+        maxSpeedPxPerFrame <= 0f
+    ) {
+        return 0f
+    }
+    // On a short viewport the two zones would overlap and even the
+    // middle would scroll; cap each zone at half the viewport.
+    val zonePx = minOf(edgeZonePx, viewportHeightPx / 2f)
+    val topPenetration =
+        (viewportStartPx + zonePx - draggedCentreYPx) / zonePx
+    if (topPenetration > 0f) {
+        return -maxSpeedPxPerFrame * topPenetration.coerceAtMost(1f)
+    }
+    val bottomPenetration =
+        (draggedCentreYPx - (viewportEndPx - zonePx)) / zonePx
+    if (bottomPenetration > 0f) {
+        return maxSpeedPxPerFrame * bottomPenetration.coerceAtMost(1f)
+    }
+    return 0f
+}

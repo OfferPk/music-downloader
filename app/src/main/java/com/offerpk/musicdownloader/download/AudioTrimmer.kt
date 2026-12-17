@@ -5,10 +5,14 @@ import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.roundToInt
 
 /**
  * Trims a segment by decoding to 16-bit PCM, then encoding AAC in an
@@ -18,13 +22,35 @@ import java.nio.ByteOrder
  * read, never modified; clips always go to a fresh file name (see
  * [uniqueClipFile]) and an existing output file is never overwritten,
  * so an earlier clip survives a second trim too.
+ *
+ * Two decoder realities are handled here:
+ *  - Some decoders output float PCM (or 8/24/32-bit), not 16-bit.
+ *    Copying those bytes as if they were 16-bit would produce a
+ *    garbled clip, so every decoded buffer is converted to 16-bit
+ *    based on the decoder's reported PCM encoding.
+ *  - A long selection decoded into RAM can exhaust memory (a
+ *    10-minute stereo clip is over 100 MB of PCM). Decoded PCM is
+ *    therefore streamed to a temporary file next to the output and
+ *    read back in bounded chunks for encoding / WAV writing, so
+ *    memory use stays flat whatever the clip length. The temp file
+ *    is always deleted afterwards; only the finished clip remains.
  */
 object AudioTrimmer {
 
+    // AudioFormat PCM encoding values. Literals (not the AudioFormat
+    // constants) because the 24/32-bit constants only exist from
+    // API 31 while minSdk is 26; the values themselves are stable.
+    internal const val PCM_ENCODING_16BIT = 2
+    internal const val PCM_ENCODING_8BIT = 3
+    internal const val PCM_ENCODING_FLOAT = 4
+    internal const val PCM_ENCODING_24BIT_PACKED = 21
+    internal const val PCM_ENCODING_32BIT = 22
+
+    /** Decoded 16-bit PCM spilled to [tempFile]; caller deletes it. */
     private class DecodedPcm(
         val sampleRate: Int,
         val channels: Int,
-        val chunks: List<ByteArray>,
+        val tempFile: File,
         val totalBytes: Long,
     )
 
@@ -35,27 +61,42 @@ object AudioTrimmer {
      */
     fun trimToM4a(source: File, startMs: Long, endMs: Long, output: File): Boolean {
         if (output.exists()) return false
-        val pcm = decodePcm(source, startMs, endMs) ?: return false
-        return encodeAacM4a(pcm, output)
+        val pcm = decodePcm(source, startMs, endMs, workDirOf(output))
+            ?: return false
+        return try {
+            encodeAacM4a(pcm, output)
+        } finally {
+            runCatching { pcm.tempFile.delete() }
+        }
     }
 
     /** Fallback export: uncompressed 16-bit PCM WAV clip. */
     fun trimToWav(source: File, startMs: Long, endMs: Long, output: File): Boolean {
         if (output.exists()) return false
-        val pcm = decodePcm(source, startMs, endMs) ?: return false
+        val pcm = decodePcm(source, startMs, endMs, workDirOf(output))
+            ?: return false
         return try {
             output.parentFile?.mkdirs()
             FileOutputStream(output).use { out ->
                 out.write(wavHeader(pcm.sampleRate, pcm.channels, pcm.totalBytes))
-                pcm.chunks.forEach { out.write(it) }
+                BufferedInputStream(FileInputStream(pcm.tempFile)).use { input ->
+                    input.copyTo(out, COPY_BUFFER_BYTES)
+                }
             }
-            output.exists() && output.length() > 44
+            val ok = output.exists() && output.length() > 44
+            if (!ok) runCatching { output.delete() }
+            ok
         } catch (_: Exception) {
             // Only the fresh clip file this call created is removed.
             runCatching { output.delete() }
             false
+        } finally {
+            runCatching { pcm.tempFile.delete() }
         }
     }
+
+    private fun workDirOf(output: File): File =
+        output.absoluteFile.parentFile ?: File(".")
 
     /** AAC bit rate by channel count: plenty for a ringtone/clip. */
     fun aacBitRate(channels: Int): Int = when {
@@ -85,10 +126,76 @@ object AudioTrimmer {
         return candidate
     }
 
-    private fun decodePcm(source: File, startMs: Long, endMs: Long): DecodedPcm? {
+    /** Bytes per sample for a PCM [encoding], or null if unknown. */
+    internal fun pcmSampleBytes(encoding: Int): Int? = when (encoding) {
+        PCM_ENCODING_8BIT -> 1
+        PCM_ENCODING_16BIT -> 2
+        PCM_ENCODING_24BIT_PACKED -> 3
+        PCM_ENCODING_FLOAT, PCM_ENCODING_32BIT -> 4
+        else -> null
+    }
+
+    /**
+     * Convert little-endian PCM [input] in [encoding] to 16-bit
+     * little-endian PCM. A trailing partial sample is dropped (the
+     * caller carries it over to the next decoder buffer). Returns
+     * null for an encoding we do not understand, so the trim fails
+     * cleanly instead of saving a garbled clip. Float samples are
+     * clamped to [-1, 1] and NaN becomes silence.
+     */
+    internal fun convertPcmTo16Bit(input: ByteArray, encoding: Int): ByteArray? {
+        val sampleBytes = pcmSampleBytes(encoding) ?: return null
+        val samples = input.size / sampleBytes
+        if (encoding == PCM_ENCODING_16BIT) {
+            return input.copyOf(samples * 2)
+        }
+        val out = ByteArray(samples * 2)
+        for (i in 0 until samples) {
+            val offset = i * sampleBytes
+            val value = when (encoding) {
+                PCM_ENCODING_8BIT ->
+                    // 8-bit PCM is unsigned, centred on 128.
+                    ((input[offset].toInt() and 0xFF) - 128) shl 8
+                PCM_ENCODING_24BIT_PACKED -> {
+                    var v = (input[offset].toInt() and 0xFF) or
+                        ((input[offset + 1].toInt() and 0xFF) shl 8) or
+                        ((input[offset + 2].toInt() and 0xFF) shl 16)
+                    if (v and 0x800000 != 0) v -= 0x1000000
+                    v shr 8
+                }
+                PCM_ENCODING_32BIT -> readIntLe(input, offset) shr 16
+                PCM_ENCODING_FLOAT -> {
+                    val f = Float.fromBits(readIntLe(input, offset))
+                    when {
+                        f.isNaN() -> 0
+                        else -> (f.coerceIn(-1f, 1f) * 32_767f).roundToInt()
+                    }
+                }
+                else -> return null
+            }
+            out[i * 2] = (value and 0xFF).toByte()
+            out[i * 2 + 1] = ((value shr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+
+    private fun readIntLe(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+
+    private fun decodePcm(
+        source: File,
+        startMs: Long,
+        endMs: Long,
+        workDir: File,
+    ): DecodedPcm? {
         if (!source.exists() || endMs <= startMs) return null
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        var tempFile: File? = null
+        var success = false
         try {
             extractor.setDataSource(source.absolutePath)
             var trackIndex = -1
@@ -111,71 +218,155 @@ object AudioTrimmer {
 
             var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            val pcm = mutableListOf<ByteArray>()
+            // Decoders that do not report an encoding output 16-bit.
+            var encoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                format.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                PCM_ENCODING_16BIT
+            }
+            workDir.mkdirs()
+            val spill = File.createTempFile("trim-pcm-", ".tmp", workDir)
+            tempFile = spill
             var pcmBytes = 0L
+            // A decoder buffer could in principle split a sample;
+            // carry the partial bytes into the next buffer.
+            var leftover = ByteArray(0)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            while (!outputDone) {
-                if (!inputDone) {
-                    val inIndex = codec.dequeueInputBuffer(10_000)
-                    if (inIndex >= 0) {
-                        val buffer = codec.getInputBuffer(inIndex)!!
-                        val size = extractor.readSampleData(buffer, 0)
-                        val timeUs = extractor.sampleTime
-                        if (size < 0 || timeUs > endMs * 1000) {
-                            codec.queueInputBuffer(
-                                inIndex, 0, 0, 0,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM,
-                            )
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(inIndex, 0, size, timeUs, 0)
-                            extractor.advance()
+            BufferedOutputStream(FileOutputStream(spill), COPY_BUFFER_BYTES)
+                .use { out ->
+                    while (!outputDone) {
+                        if (!inputDone) {
+                            val inIndex = codec.dequeueInputBuffer(10_000)
+                            if (inIndex >= 0) {
+                                val buffer = codec.getInputBuffer(inIndex)!!
+                                val size = extractor.readSampleData(buffer, 0)
+                                val timeUs = extractor.sampleTime
+                                if (size < 0 || timeUs > endMs * 1000) {
+                                    codec.queueInputBuffer(
+                                        inIndex, 0, 0, 0,
+                                        MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                                    )
+                                    inputDone = true
+                                } else {
+                                    codec.queueInputBuffer(inIndex, 0, size, timeUs, 0)
+                                    extractor.advance()
+                                }
+                            }
+                        }
+                        val outIndex = codec.dequeueOutputBuffer(info, 10_000)
+                        when {
+                            outIndex >= 0 -> {
+                                if (info.size > 0 &&
+                                    info.presentationTimeUs in
+                                    startMs * 1000..endMs * 1000
+                                ) {
+                                    val buffer = codec.getOutputBuffer(outIndex)!!
+                                    val chunk = ByteArray(info.size)
+                                    buffer.position(info.offset)
+                                    buffer.limit(info.offset + info.size)
+                                    buffer.get(chunk)
+                                    val combined = if (leftover.isEmpty()) {
+                                        chunk
+                                    } else {
+                                        leftover + chunk
+                                    }
+                                    val sampleBytes = pcmSampleBytes(encoding)
+                                        ?: throw IllegalStateException(
+                                            "unknown PCM encoding $encoding",
+                                        )
+                                    val usable = combined.size -
+                                        (combined.size % sampleBytes)
+                                    leftover = combined.copyOfRange(
+                                        usable, combined.size,
+                                    )
+                                    if (encoding == PCM_ENCODING_16BIT) {
+                                        out.write(combined, 0, usable)
+                                        pcmBytes += usable
+                                    } else {
+                                        val converted = convertPcmTo16Bit(
+                                            combined.copyOf(usable), encoding,
+                                        ) ?: throw IllegalStateException(
+                                            "unknown PCM encoding $encoding",
+                                        )
+                                        out.write(converted)
+                                        pcmBytes += converted.size
+                                    }
+                                }
+                                codec.releaseOutputBuffer(outIndex, false)
+                                if (info.flags and
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                                ) {
+                                    outputDone = true
+                                }
+                            }
+                            outIndex ==
+                                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                // The decoder's real output rate/channels/
+                                // encoding win over the container's claim
+                                // (e.g. a downmix, or float PCM output).
+                                val outFormat = codec.outputFormat
+                                val newRate = if (
+                                    outFormat.containsKey(
+                                        MediaFormat.KEY_SAMPLE_RATE,
+                                    )
+                                ) {
+                                    outFormat.getInteger(
+                                        MediaFormat.KEY_SAMPLE_RATE,
+                                    )
+                                } else {
+                                    sampleRate
+                                }
+                                val newChannels = if (
+                                    outFormat.containsKey(
+                                        MediaFormat.KEY_CHANNEL_COUNT,
+                                    )
+                                ) {
+                                    outFormat.getInteger(
+                                        MediaFormat.KEY_CHANNEL_COUNT,
+                                    )
+                                } else {
+                                    channels
+                                }
+                                val newEncoding = if (
+                                    outFormat.containsKey(
+                                        MediaFormat.KEY_PCM_ENCODING,
+                                    )
+                                ) {
+                                    outFormat.getInteger(
+                                        MediaFormat.KEY_PCM_ENCODING,
+                                    )
+                                } else {
+                                    encoding
+                                }
+                                if (pcmBytes > 0 &&
+                                    (newRate != sampleRate ||
+                                        newChannels != channels ||
+                                        newEncoding != encoding)
+                                ) {
+                                    // Format changed mid-clip: the PCM
+                                    // already spilled no longer matches,
+                                    // so fail rather than save garbage.
+                                    throw IllegalStateException(
+                                        "decoder format changed mid-clip",
+                                    )
+                                }
+                                sampleRate = newRate
+                                channels = newChannels
+                                encoding = newEncoding
+                                leftover = ByteArray(0)
+                            }
                         }
                     }
                 }
-                val outIndex = codec.dequeueOutputBuffer(info, 10_000)
-                when {
-                    outIndex >= 0 -> {
-                        if (info.size > 0 &&
-                            info.presentationTimeUs in startMs * 1000..endMs * 1000
-                        ) {
-                            val buffer = codec.getOutputBuffer(outIndex)!!
-                            val chunk = ByteArray(info.size)
-                            buffer.position(info.offset)
-                            buffer.limit(info.offset + info.size)
-                            buffer.get(chunk)
-                            pcm.add(chunk)
-                            pcmBytes += chunk.size
-                        }
-                        codec.releaseOutputBuffer(outIndex, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                            outputDone = true
-                        }
-                    }
-                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        // The decoder's real output rate/channels win over
-                        // the container's claim (e.g. a downmix).
-                        val outFormat = codec.outputFormat
-                        if (outFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            sampleRate = outFormat.getInteger(
-                                MediaFormat.KEY_SAMPLE_RATE,
-                            )
-                        }
-                        if (outFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            channels = outFormat.getInteger(
-                                MediaFormat.KEY_CHANNEL_COUNT,
-                            )
-                        }
-                    }
-                }
-            }
             if (pcmBytes == 0L || sampleRate <= 0 || channels <= 0) return null
-            return DecodedPcm(sampleRate, channels, pcm, pcmBytes)
+            success = true
+            return DecodedPcm(sampleRate, channels, spill, pcmBytes)
         } catch (_: Exception) {
             return null
         } finally {
+            if (!success) runCatching { tempFile?.delete() }
             runCatching { codec?.stop(); codec?.release() }
             extractor.release()
         }
@@ -185,7 +376,13 @@ object AudioTrimmer {
         var encoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var muxerStarted = false
+        var pcmInput: BufferedInputStream? = null
+        var success = false
         try {
+            val frameBytes = pcm.channels * 2 // 16-bit PCM
+            // Drop a trailing partial frame; the encoder needs whole ones.
+            val usableBytes = pcm.totalBytes - (pcm.totalBytes % frameBytes)
+            if (usableBytes == 0L) return false
             output.parentFile?.mkdirs()
             val format = MediaFormat.createAudioFormat(
                 MediaFormat.MIMETYPE_AUDIO_AAC, pcm.sampleRate, pcm.channels,
@@ -204,13 +401,14 @@ object AudioTrimmer {
                 output.absolutePath,
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
             )
+            // Stream the spilled PCM in bounded chunks instead of
+            // holding the whole clip in memory.
+            val input = BufferedInputStream(
+                FileInputStream(pcm.tempFile), COPY_BUFFER_BYTES,
+            )
+            pcmInput = input
+            val scratch = ByteArray(COPY_BUFFER_BYTES)
 
-            val frameBytes = pcm.channels * 2 // 16-bit PCM
-            // Drop a trailing partial frame; the encoder needs whole ones.
-            val usableBytes = pcm.totalBytes - (pcm.totalBytes % frameBytes)
-            if (usableBytes == 0L) return false
-            var chunkIndex = 0
-            var chunkOffset = 0
             var bytesFed = 0L
             var trackIndex = -1
             var lastPtsUs = -1L
@@ -223,32 +421,31 @@ object AudioTrimmer {
                     if (inIndex >= 0) {
                         val buffer = encoder.getInputBuffer(inIndex)!!
                         buffer.clear()
+                        var want = minOf(
+                            buffer.capacity(),
+                            scratch.size,
+                            (usableBytes - bytesFed)
+                                .coerceAtMost(Int.MAX_VALUE.toLong())
+                                .toInt(),
+                        )
+                        // Keep every input buffer frame-aligned.
+                        want -= want % frameBytes
                         var written = 0
-                        while (written < buffer.capacity() &&
-                            bytesFed + written < usableBytes &&
-                            chunkIndex < pcm.chunks.size
-                        ) {
-                            val chunk = pcm.chunks[chunkIndex]
-                            val take = minOf(
-                                chunk.size - chunkOffset,
-                                buffer.capacity() - written,
-                                (usableBytes - bytesFed - written).toInt(),
+                        while (written < want) {
+                            val read = input.read(
+                                scratch, written, want - written,
                             )
-                            // Keep every input buffer frame-aligned.
-                            val aligned = take - (take % frameBytes)
-                            if (aligned == 0) break
-                            buffer.put(chunk, chunkOffset, aligned)
-                            chunkOffset += aligned
-                            written += aligned
-                            if (chunkOffset >= chunk.size) {
-                                chunkIndex++
-                                chunkOffset = 0
-                            }
+                            if (read < 0) break
+                            written += read
                         }
+                        if (written > 0) buffer.put(scratch, 0, written)
                         val ptsUs = (bytesFed / frameBytes) * 1_000_000L /
                             pcm.sampleRate
                         bytesFed += written
-                        val last = bytesFed >= usableBytes
+                        // written == 0 means the spill file ended early;
+                        // signal EOS instead of queueing empty buffers
+                        // forever.
+                        val last = bytesFed >= usableBytes || written == 0
                         encoder.queueInputBuffer(
                             inIndex, 0, written, ptsUs,
                             if (last) {
@@ -298,16 +495,19 @@ object AudioTrimmer {
             if (!muxerStarted) return false
             muxer.stop()
             muxerStarted = false
-            return output.exists() && output.length() > 0
+            success = output.exists() && output.length() > 0
+            return success
         } catch (_: Exception) {
             return false
         } finally {
+            runCatching { pcmInput?.close() }
             runCatching { if (muxerStarted) muxer?.stop() }
             runCatching { muxer?.release() }
             runCatching { encoder?.stop(); encoder?.release() }
-            if (!output.exists() || output.length() == 0L) {
-                // Remove only the empty/partial clip this call created;
-                // the caller then falls back to WAV under a fresh name.
+            if (!success) {
+                // Remove only the partial clip this call created (the
+                // caller checked the name was free); the caller then
+                // falls back to WAV under a fresh name.
                 runCatching { output.delete() }
             }
         }
@@ -338,4 +538,6 @@ object AudioTrimmer {
             totalSeconds / 60, totalSeconds % 60, ms % 1000,
         )
     }
+
+    private const val COPY_BUFFER_BYTES = 64 * 1024
 }
