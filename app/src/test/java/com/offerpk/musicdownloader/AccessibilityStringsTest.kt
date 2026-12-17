@@ -46,6 +46,69 @@ class AccessibilityStringsTest {
     }
 
     @Test
+    fun noDuplicateKeysAndArgsArePositional() {
+        for (relative in listOf(
+            "src/main/res/values/strings.xml",
+            "src/main/res/values-ur/strings.xml",
+        )) {
+            val text = stringsFile(relative).readText()
+            val names = Regex("<string name=\"([^\"]+)\"")
+                .findAll(text).map { it.groupValues[1] }.toList()
+            assertEquals(
+                "duplicate keys in $relative",
+                names.size,
+                names.toSet().size,
+            )
+            for ((key, value) in parse(stringsFile(relative))) {
+                // Every format specifier must be positional (%1$s),
+                // never bare (%s), and indices must run 1..n with no
+                // gaps, so EN/UR word order can differ safely.
+                val bare = Regex("%(?![0-9]+\\$|%)[a-zA-Z]")
+                assertTrue(
+                    "bare format arg in $relative:$key",
+                    !bare.containsMatchIn(value),
+                )
+                val indices = Regex("%([0-9]+)\\$[a-zA-Z]")
+                    .findAll(value)
+                    .map { it.groupValues[1].toInt() }
+                    .toSet()
+                if (indices.isNotEmpty()) {
+                    assertEquals(
+                        "format indices have a gap in $relative:$key",
+                        (1..(indices.maxOrNull() ?: 0)).toSet(),
+                        indices,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun noHardcodedToastText() {
+        // Toasts must come from strings.xml (EN/UR), never a literal:
+        // walk up to the module dir, then scan the main sources.
+        val strings = stringsFile("src/main/res/values/strings.xml")
+        val mainDir = File(
+            strings.parentFile.parentFile.parentFile,
+            "java",
+        )
+        assertTrue("main java dir found", mainDir.isDirectory)
+        val literalToast = Regex(
+            "Toast\\.makeText\\(\\s*[^,]+,\\s*\"",
+        )
+        val offenders = mainDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .filter { literalToast.containsMatchIn(it.readText()) }
+            .map { it.name }
+            .toList()
+        assertEquals(
+            "hardcoded Toast text (use R.string)",
+            emptyList<String>(),
+            offenders,
+        )
+    }
+
+    @Test
     fun noEmptyStringsAndFormatArgsMatch() {
         val en = parse(stringsFile("src/main/res/values/strings.xml"))
         val ur = parse(stringsFile("src/main/res/values-ur/strings.xml"))

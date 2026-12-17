@@ -10,6 +10,7 @@ import com.farimarwat.commons.UpdateChannel
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.commons.VideoInfo
 import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.SettingsStore
@@ -478,7 +479,7 @@ class DownloadEngine(
         }
         // The count, before the first song starts.
         _state.value = DownloadState.Downloading(
-            title = "Playlist: ${entries.size} songs",
+            title = context.getString(R.string.playlist_count_title, entries.size),
             percent = -1f,
             downloadedBytes = 0L,
             status = "",
@@ -488,11 +489,19 @@ class DownloadEngine(
         var failed = 0
         entries.forEachIndexed { index, entry ->
             currentCoroutineContext().ensureActive()
-            val prefix = "Playlist ${index + 1}/${entries.size}: "
+            val prefix = context.getString(
+                R.string.playlist_item_prefix,
+                index + 1,
+                entries.size,
+            )
             if (repository.getSongByVideoId(entry.videoId) != null) {
                 skipped++
                 _state.value = DownloadState.Downloading(
-                    title = "$prefix${entry.title} — already in library, skipped",
+                    title = context.getString(
+                        R.string.playlist_item_skipped,
+                        prefix,
+                        entry.title,
+                    ),
                     percent = -1f,
                     downloadedBytes = 0L,
                     status = "",
@@ -522,12 +531,24 @@ class DownloadEngine(
                 failed++
             }
         }
-        val summary = "Playlist (${entries.size} songs): $downloaded downloaded" +
-            (if (skipped > 0) ", $skipped already in library (skipped)" else "") +
-            (if (failed > 0) ", $failed failed" else "")
+        val summary = context.getString(
+            R.string.playlist_summary,
+            entries.size,
+            downloaded,
+        ) + (if (skipped > 0) {
+            context.getString(R.string.playlist_summary_skipped, skipped)
+        } else {
+            ""
+        }) + (if (failed > 0) {
+            context.getString(R.string.playlist_summary_failed, failed)
+        } else {
+            ""
+        })
         if (gen != generation) return
         _state.value = if (downloaded == 0 && skipped == 0) {
-            DownloadState.Error("$summary — check your connection and try again.")
+            DownloadState.Error(
+                context.getString(R.string.playlist_summary_error, summary),
+            )
         } else {
             DownloadState.Done(summary)
         }

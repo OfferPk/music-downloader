@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -115,7 +116,7 @@ fun DownloadScreen(
             Text(
                 text = stringResource(R.string.download_title),
                 style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).semantics { heading() },
             )
             OutlinedButton(onClick = onOpenDownloads) { Text(stringResource(R.string.downloads_title)) }
         }
@@ -429,6 +430,10 @@ fun DownloadScreen(
                                 key = { it.videoId },
                             ) { entry ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val selectLabel = stringResource(
+                                        R.string.a11y_select_item,
+                                        entry.title,
+                                    )
                                     androidx.compose.material3.Checkbox(
                                         checked = entry.videoId in selected,
                                         onCheckedChange = { checked ->
@@ -437,6 +442,9 @@ fun DownloadScreen(
                                             } else {
                                                 selected - entry.videoId
                                             }
+                                        },
+                                        modifier = Modifier.semantics {
+                                            contentDescription = selectLabel
                                         },
                                     )
                                     Text(
