@@ -16,14 +16,31 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the app process alive while [DownloadQueue] has work, so a
+ * Keeps the app process alive while a download queue has work, so a
  * download survives leaving the app or swiping it away from recents
  * (before this, downloads lived only in the process and died with
- * it). The notification mirrors the queue: title, progress, how
- * many are waiting, and a Cancel button that cancels everything.
+ * it). One service watches both queues — [DownloadQueue] for
+ * Songs / Naat / Qawwali and [PodcastDownloadManager] for podcast
+ * episodes (v2.62) — and stops only when both are idle, so neither
+ * queue can pull the foreground protection out from under the
+ * other. The queues stay isolated: the notification carries a
+ * separate Cancel action per queue, and cancelling podcasts never
+ * touches a song download (or the reverse).
+ *
+ * Notification channel: the existing "downloads" (Download
+ * Progress) channel is deliberately reused for podcast episodes
+ * instead of adding a second channel. Audit (v2.62): it is the
+ * same user-visible purpose (download progress, IMPORTANCE_LOW, no
+ * sound), one foreground service can only post one foreground
+ * notification anyway — two channels would still collapse into
+ * this single notification — and it is already separate from the
+ * Media Playback channel, so silencing download progress never
+ * silences playback controls. A user who wants no download
+ * notification turns this one channel off and both queues obey.
  *
  * Type dataSync: this is a user-started download of media files,
  * which is what dataSync is for. Android 14+ requires the matching
@@ -31,7 +48,9 @@ import kotlinx.coroutines.launch
  * manifest; both are declared. The service is only ever started
  * from the foreground (a tap or a share), which Android 12+
  * requires. On Android 15 dataSync services get a 6-hour budget per
- * day — far longer than any download here.
+ * day — far longer than any download here. An episode only waiting
+ * for Wi-Fi does not keep this service running (see
+ * [PodcastForegroundPolicy]).
  *
  * The notification itself does not need POST_NOTIFICATIONS to keep
  * the service foreground; that permission (asked for on first use)
@@ -59,24 +78,40 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_CANCEL) {
-            DownloadQueue.cancelAll()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_CANCEL -> {
+                DownloadQueue.cancelAll()
+                refreshForeground()
+                return START_NOT_STICKY
+            }
+            ACTION_CANCEL_PODCAST -> {
+                PodcastDownloadManager.cancelAllPodcastDownloads()
+                refreshForeground()
+                return START_NOT_STICKY
+            }
         }
         // Must go foreground promptly after every
         // startForegroundService() call, even if already foreground.
-        showNotification(DownloadQueue.status.value, force = true)
+        showNotification(
+            DownloadQueue.status.value,
+            PodcastDownloadManager.status.value,
+            force = true,
+        )
         if (!observing) {
             observing = true
             scope.launch {
-                DownloadQueue.status.collect { status ->
-                    if (status == null) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
-                    } else {
-                        showNotification(status)
+                combine(
+                    DownloadQueue.status,
+                    PodcastDownloadManager.status,
+                ) { songs, podcast -> songs to podcast }
+                    .collect { (songs, podcast) ->
+                        if (songs == null && podcast == null) {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        } else {
+                            showNotification(songs, podcast)
+                        }
                     }
-                }
             }
         }
         return START_NOT_STICKY
@@ -87,11 +122,32 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private fun showNotification(status: DownloadQueue.Status?, force: Boolean = false) {
-        val notification = buildNotification(status)
+    /**
+     * After a Cancel action: stay foreground for whichever queue
+     * still has work, stop only when both are idle. The status
+     * collector would do this too; doing it here keeps the
+     * notification truthful even before the next emission.
+     */
+    private fun refreshForeground() {
+        val songs = DownloadQueue.status.value
+        val podcast = PodcastDownloadManager.status.value
+        if (songs == null && podcast == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        } else {
+            showNotification(songs, podcast, force = true)
+        }
+    }
+
+    private fun showNotification(
+        songs: DownloadQueue.Status?,
+        podcast: PodcastForegroundStatus?,
+        force: Boolean = false,
+    ) {
+        val notification = buildNotification(songs, podcast)
         // Progress callbacks fire often; only re-post when something
         // the user can see actually changed.
-        val key = notificationKey(status)
+        val key = notificationKey(songs, podcast)
         if (!force && key == lastNotificationKey) return
         lastNotificationKey = key
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -105,30 +161,104 @@ class DownloadService : Service() {
         }
     }
 
-    private fun notificationKey(status: DownloadQueue.Status?): String {
-        if (status == null) return "idle"
-        val state = status.state
-        val percent = (state as? DownloadState.Downloading)?.percent?.toInt() ?: -1
-        val title = (state as? DownloadState.Downloading)?.title ?: status.label
-        return "${status.label}|$title|$percent|${status.queuedCount}|${state::class.simpleName}"
+    private fun notificationKey(
+        songs: DownloadQueue.Status?,
+        podcast: PodcastForegroundStatus?,
+    ): String {
+        val songKey = if (songs == null) {
+            "songs:idle"
+        } else {
+            val state = songs.state
+            val percent =
+                (state as? DownloadState.Downloading)?.percent?.toInt() ?: -1
+            val title =
+                (state as? DownloadState.Downloading)?.title ?: songs.label
+            "songs:${songs.label}|$title|$percent|${songs.queuedCount}|" +
+                state::class.simpleName
+        }
+        return songKey + "|" + PodcastForegroundPolicy.notificationKey(podcast)
     }
 
-    private fun buildNotification(status: DownloadQueue.Status?): Notification {
-        val state = status?.state
+    private fun songLine(status: DownloadQueue.Status): String {
+        val state = status.state
         val title = when (state) {
             is DownloadState.Downloading -> state.title
             is DownloadState.FetchingInfo ->
                 getString(R.string.notif_preparing_download)
-            else -> status?.label ?: getString(R.string.notif_downloading)
+            else -> status.label
         }
         val percent = (state as? DownloadState.Downloading)?.percent ?: -1f
-        val queued = status?.queuedCount ?: 0
-        val text = buildString {
+        return buildString {
+            append(title)
+            append(" — ")
             if (percent >= 0) append("${percent.toInt()}%")
             else append(getString(R.string.notif_downloading))
-            if (queued > 0) {
-                append(getString(R.string.notif_queued_count, queued))
+            if (status.queuedCount > 0) {
+                append(getString(R.string.notif_queued_count, status.queuedCount))
             }
+        }
+    }
+
+    private fun podcastLine(status: PodcastForegroundStatus): String =
+        buildString {
+            append(
+                status.title.ifBlank {
+                    getString(R.string.notif_podcast_downloading)
+                },
+            )
+            append(" — ")
+            if (status.progressPercent >= 0) {
+                append("${status.progressPercent}%")
+            } else {
+                append(getString(R.string.notif_podcast_downloading))
+            }
+            if (status.queuedCount > 0) {
+                append(getString(R.string.notif_queued_count, status.queuedCount))
+            }
+            if (status.waitingWifiCount > 0) {
+                append(
+                    getString(
+                        R.string.notif_waiting_wifi_count,
+                        status.waitingWifiCount,
+                    ),
+                )
+            }
+        }
+
+    private fun buildNotification(
+        songs: DownloadQueue.Status?,
+        podcast: PodcastForegroundStatus?,
+    ): Notification {
+        val both = songs != null && podcast != null
+        val title = when {
+            both -> getString(R.string.notif_downloads_in_progress)
+            podcast != null -> podcast.title.ifBlank {
+                getString(R.string.notif_podcast_downloading)
+            }
+            songs != null -> when (val state = songs.state) {
+                is DownloadState.Downloading -> state.title
+                is DownloadState.FetchingInfo ->
+                    getString(R.string.notif_preparing_download)
+                else -> songs.label
+            }
+            else -> getString(R.string.notif_downloading)
+        }
+        val lines = listOfNotNull(
+            songs?.let { songLine(it) },
+            podcast?.let { podcastLine(it) },
+        )
+        val text = lines.joinToString("\n")
+            .ifBlank { getString(R.string.notif_downloading) }
+        // One bar only when it can be truthful: a single queue with
+        // a known percent. Both queues at once get an indeterminate
+        // bar; each line above carries its own percent.
+        val percent = when {
+            both -> -1
+            podcast != null -> podcast.progressPercent
+            songs != null ->
+                (songs.state as? DownloadState.Downloading)
+                    ?.percent?.toInt() ?: -1
+            else -> -1
         }
 
         val openApp = PendingIntent.getActivity(
@@ -137,28 +267,46 @@ class DownloadService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val cancel = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(text)
-            .setProgress(100, percent.toInt().coerceIn(0, 100), percent < 0)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setProgress(100, percent.coerceIn(0, 100), percent < 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setContentIntent(openApp)
-            .addAction(
+        if (songs != null) {
+            builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 getString(R.string.download_cancel),
-                cancel,
+                PendingIntent.getService(
+                    this,
+                    1,
+                    Intent(this, DownloadService::class.java)
+                        .setAction(ACTION_CANCEL),
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        PendingIntent.FLAG_IMMUTABLE,
+                ),
             )
-            .build()
+        }
+        if (podcast != null) {
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.notif_cancel_podcast),
+                PendingIntent.getService(
+                    this,
+                    2,
+                    Intent(this, DownloadService::class.java)
+                        .setAction(ACTION_CANCEL_PODCAST),
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+        }
+        return builder.build()
     }
 
     companion object {
@@ -166,5 +314,7 @@ class DownloadService : Service() {
         private const val NOTIFICATION_ID = 2001
         private const val ACTION_CANCEL =
             "com.offerpk.musicdownloader.action.CANCEL_DOWNLOADS"
+        private const val ACTION_CANCEL_PODCAST =
+            "com.offerpk.musicdownloader.action.CANCEL_PODCAST_DOWNLOADS"
     }
 }

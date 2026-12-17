@@ -475,6 +475,10 @@
     <string name="notif_preparing_download">Preparing download…</string>
     <string name="notif_downloading">Downloading…</string>
     <string name="notif_queued_count"> • %1$d queued</string>
+    <string name="notif_podcast_downloading">Downloading podcast episode…</string>
+    <string name="notif_cancel_podcast">Cancel podcast</string>
+    <string name="notif_downloads_in_progress">Downloads in progress</string>
+    <string name="notif_waiting_wifi_count"> • %1$d waiting for Wi-Fi</string>
     <string name="diagnostics_title">Diagnostics</string>
     <string name="diagnostics_open">Open Diagnostics</string>
     <string name="diagnostics_note">App version, storage, download queue and last errors. The copyable report has no links, titles, file paths, account details or tokens.</string>
@@ -653,7 +657,7 @@
     <string name="pc_storage_title">Podcast storage by show</string>
     <string name="pc_storage_total">Total downloaded episodes: %1$s</string>
     <string name="pc_storage_show">%1$s — %2$s</string>
-    <string name="pc_manager_note">Episodes you add are kept separate from your Songs, Naat and Qawwali library. Downloading is your choice: episodes download one at a time in their own queue, Download-only-on-Wi-Fi is respected, and each episode remembers its own resume point and played state. Deleting a downloaded episode always asks first and never touches a library song.</string>
+    <string name="pc_manager_note">Episodes you add are kept separate from your Songs, Naat and Qawwali library. Downloading is your choice: episodes download one at a time in their own queue in the background (progress shows in the download notification, with its own Cancel podcast button), Download-only-on-Wi-Fi is respected, and each episode remembers its own resume point and played state. Deleting a downloaded episode always asks first and never touches a library song.</string>
     <string name="library_smart">Smart</string>
     <string name="smart_title">Listening stats — %1$s</string>
     <string name="smart_stats_tracks">%1$d tracks • %2$s total</string>

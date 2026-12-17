@@ -1,0 +1,393 @@
+package com.offerpk.musicdownloader.download
+
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.core.content.ContextCompat
+import com.offerpk.musicdownloader.R
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * App-scoped owner of the podcast episode download queue (v2.62).
+ *
+ * Before this, the queue lived in PodcastViewModel: leaving the
+ * app / swiping it away could kill the process and the episode
+ * download with it, with no notification at all. Now the queue
+ * lives here, next to [DownloadQueue], and while an episode is
+ * downloading (or queued and allowed to start) the existing
+ * [DownloadService] foreground service keeps the process alive —
+ * the same protection song downloads already had. The ViewModel is
+ * now only a thin delegate the UI observes, so the queue keeps
+ * progressing in the background and under kill pressure.
+ *
+ * Isolation is unchanged and deliberate:
+ * - episodes are never library Songs, never enter a
+ *   Songs / Naat / Qawwali queue, and are never published to
+ *   MediaStore; files land only in the podcast-only folder;
+ * - Download-only-on-Wi-Fi gates every episode start;
+ * - cancel keeps the partial file, so retry / restart resumes it
+ *   with yt-dlp --continue instead of starting from zero;
+ * - on process restart a DOWNLOADING episode is re-queued
+ *   ([PodcastEpisodePlanner.restoreAfterRestart]) and starts again
+ *   once the engine is ready, without the user opening the tab.
+ *
+ * Persistence is the same SharedPreferences string as v2.61
+ * ([PodcastEpisodeStoreCodec]) — no database, no migration.
+ */
+object PodcastDownloadManager {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var engine: DownloadEngine? = null
+
+    private var initialised = false
+    private var activeDownloadId: String? = null
+    private var lastPositionSavedMs: Long = -1L
+
+    private val _episodes = MutableStateFlow<List<PodcastEpisode>>(emptyList())
+    val episodes: StateFlow<List<PodcastEpisode>> = _episodes.asStateFlow()
+
+    private val _episodeError = MutableStateFlow<String?>(null)
+    val episodeError: StateFlow<String?> = _episodeError.asStateFlow()
+
+    private val _status = MutableStateFlow<PodcastForegroundStatus?>(null)
+
+    /**
+     * Null when the podcast queue needs no foreground service.
+     * [DownloadService] watches this next to [DownloadQueue.status]
+     * and stops only when both are null.
+     */
+    val status: StateFlow<PodcastForegroundStatus?> = _status.asStateFlow()
+
+    /**
+     * Load episodes, re-queue whatever a process death interrupted,
+     * and start the queue once the engine is ready. Idempotent:
+     * MusicApp calls it at process start, the ViewModel again as a
+     * safety net.
+     */
+    @Synchronized
+    fun init(context: Context, downloadEngine: DownloadEngine) {
+        if (initialised) return
+        initialised = true
+        val app = context.applicationContext
+        appContext = app
+        engine = downloadEngine
+        val prefs = app.getSharedPreferences(EPISODE_PREFS, Context.MODE_PRIVATE)
+        val restored = PodcastEpisodePlanner.restoreAfterRestart(
+            PodcastEpisodeStoreCodec.decode(prefs.getString(KEY_EPISODES, null)),
+        )
+        _episodes.value = restored
+        // Persist the restart re-queue at once, so a second kill
+        // before the engine is ready still restores the same queue.
+        saveEpisodes(restored)
+        publishStatus()
+        scope.launch {
+            downloadEngine.engineReady.collect { ready ->
+                if (ready) refreshEpisodeQueue()
+            }
+        }
+        registerNetworkCallback(app)
+    }
+
+    private fun prefs() = appContext?.getSharedPreferences(
+        EPISODE_PREFS, Context.MODE_PRIVATE,
+    )
+
+    private fun saveEpisodes(list: List<PodcastEpisode>) {
+        _episodes.value = list
+        prefs()?.edit()
+            ?.putString(KEY_EPISODES, PodcastEpisodeStoreCodec.encode(list))
+            ?.apply()
+        publishStatus()
+    }
+
+    private fun publishStatus() {
+        val eng = engine
+        _status.value = PodcastForegroundPolicy.from(
+            _episodes.value,
+            wifiBlocked = eng?.wifiOnlyBlocked() ?: false,
+        )
+    }
+
+    /**
+     * Bring the foreground service up while the podcast queue has
+     * startable work. Started from the foreground (a tap) this is
+     * always allowed; from a background network callback Android
+     * 12+ may refuse, in which case the download still runs in the
+     * process, just unprotected until the app is opened again —
+     * the same fallback [DownloadQueue] uses.
+     */
+    private fun ensureForegroundService() {
+        if (_status.value == null) return
+        val context = appContext ?: return
+        try {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, DownloadService::class.java),
+            )
+        } catch (_: Exception) {
+            // Background start refused; see above.
+        }
+    }
+
+    fun clearEpisodeError() {
+        _episodeError.value = null
+    }
+
+    /** Refresh title/show from a resolved stream; never loses state. */
+    fun upsertResolved(episode: PodcastEpisode) {
+        saveEpisodes(PodcastEpisodePlanner.upsert(_episodes.value, episode))
+    }
+
+    /**
+     * Add the pasted link as an episode (title/show fill in when it
+     * streams or downloads). Returns the episode id, or null with
+     * [episodeError] set when the link is not a YouTube podcast link.
+     */
+    fun addEpisode(rawUrl: String): String? {
+        val url = rawUrl.trim()
+        val videoId = extractYouTubeVideoId(url)
+        if (videoId == null) {
+            _episodeError.value = appContext?.getString(
+                R.string.err_not_youtube_podcast_link,
+            )
+            return null
+        }
+        upsertResolved(
+            PodcastEpisode(
+                id = videoId,
+                url = url,
+                title = "",
+                addedAtMs = System.currentTimeMillis(),
+            ),
+        )
+        return videoId
+    }
+
+    /** Add (if needed) and queue this link for episode download. */
+    fun addAndDownloadEpisode(rawUrl: String) {
+        val id = addEpisode(rawUrl) ?: return
+        queueEpisodeDownload(id)
+    }
+
+    /**
+     * Queue an episode download (also the retry path for a FAILED
+     * episode — its kept partial resumes), respecting
+     * Download-only-on-Wi-Fi: on metered data with the setting on
+     * it waits instead of starting.
+     */
+    fun queueEpisodeDownload(id: String) {
+        val eng = engine ?: return
+        saveEpisodes(
+            PodcastEpisodePlanner.enqueue(
+                _episodes.value, id,
+                wifiOnly = eng.wifiOnlyEnabled(),
+                metered = eng.isMetered(),
+            ),
+        )
+        startNextEpisodeDownload()
+    }
+
+    /** Re-check Wi-Fi gating and start the next queued episode. */
+    fun refreshEpisodeQueue() {
+        publishStatus()
+        startNextEpisodeDownload()
+    }
+
+    private fun startNextEpisodeDownload() {
+        val eng = engine ?: return
+        if (activeDownloadId != null) {
+            ensureForegroundService()
+            return
+        }
+        if (!eng.engineReady.value) {
+            // Queued work is still startable work: keep the process
+            // protected while the engine unpacks, and the
+            // engineReady collector above starts it when ready.
+            publishStatus()
+            ensureForegroundService()
+            return
+        }
+        val next = PodcastEpisodePlanner.nextToDownload(
+            _episodes.value,
+            wifiOnly = eng.wifiOnlyEnabled(),
+            metered = eng.isMetered(),
+        )
+        if (next == null) {
+            publishStatus()
+            return
+        }
+        activeDownloadId = next.id
+        saveEpisodes(
+            PodcastEpisodePlanner.markDownloading(_episodes.value, next.id),
+        )
+        ensureForegroundService()
+        eng.downloadPodcastEpisode(
+            url = next.url,
+            onProgress = { percent ->
+                if (activeDownloadId == next.id) {
+                    // Progress is display-only: update state without
+                    // rewriting prefs on every tick.
+                    _episodes.value = PodcastEpisodePlanner.markProgress(
+                        _episodes.value, next.id, percent.toInt(),
+                    )
+                    publishStatus()
+                }
+            },
+            onDone = { result ->
+                if (activeDownloadId == next.id) {
+                    activeDownloadId = null
+                    saveEpisodes(
+                        PodcastEpisodePlanner.markDownloaded(
+                            _episodes.value, next.id,
+                            fileName = result.file.name,
+                            sizeBytes = result.file.length(),
+                            title = result.title,
+                            show = result.show,
+                            durationMs = result.durationMs,
+                        ),
+                    )
+                    startNextEpisodeDownload()
+                }
+            },
+            onError = { message ->
+                if (activeDownloadId == next.id) {
+                    activeDownloadId = null
+                    _episodeError.value = message
+                    saveEpisodes(
+                        PodcastEpisodePlanner.markFailed(
+                            _episodes.value, next.id,
+                        ),
+                    )
+                    startNextEpisodeDownload()
+                }
+            },
+        )
+    }
+
+    /**
+     * Cancel/remove one episode from the podcast download queue.
+     * The partial file is kept, so downloading again resumes it.
+     */
+    fun cancelEpisodeDownload(id: String) {
+        if (activeDownloadId == id) {
+            activeDownloadId = null
+            engine?.cancelPodcastDownload()
+        }
+        saveEpisodes(PodcastEpisodePlanner.dequeue(_episodes.value, id))
+        startNextEpisodeDownload()
+    }
+
+    /**
+     * Cancel the whole podcast queue — the notification's Cancel
+     * podcast button. Only podcast episodes leave the queue; the
+     * Songs / Naat / Qawwali download queue is untouched, nothing
+     * is deleted, and partials stay for a later resume. The
+     * foreground service stops itself if the song queue is idle.
+     */
+    fun cancelAllPodcastDownloads() {
+        if (activeDownloadId != null) {
+            activeDownloadId = null
+            engine?.cancelPodcastDownload()
+        }
+        saveEpisodes(PodcastEpisodePlanner.cancelAllQueued(_episodes.value))
+    }
+
+    /**
+     * Delete a downloaded episode file. Only with explicit
+     * confirmation from the UI, and only the podcast-folder file
+     * the planner names — a library song can never be deleted here.
+     * The episode entry, resume point and played state stay.
+     */
+    fun deleteDownloadedEpisode(id: String, confirmed: Boolean) {
+        val eng = engine ?: return
+        val episode = _episodes.value.firstOrNull { it.id == id } ?: return
+        val fileName = PodcastEpisodePlanner.deletableFileName(
+            episode, confirmed,
+        ) ?: return
+        val file = File(eng.podcastDir, fileName)
+        // Belt and braces: the file must sit directly inside the
+        // podcast folder, whatever the stored name says.
+        if (file.parentFile?.canonicalPath != eng.podcastDir.canonicalPath) {
+            return
+        }
+        if (file.exists() && !file.delete()) {
+            _episodeError.value = appContext?.getString(
+                R.string.pc_episode_delete_failed,
+            )
+            return
+        }
+        saveEpisodes(
+            PodcastEpisodePlanner.markDownloadDeleted(_episodes.value, id),
+        )
+    }
+
+    fun setEpisodePlayed(id: String, played: Boolean) {
+        saveEpisodes(
+            PodcastEpisodePlanner.setPlayed(_episodes.value, id, played),
+        )
+    }
+
+    /**
+     * Save the per-episode resume point while listening (throttled:
+     * prefs are rewritten at most every few seconds of movement,
+     * plus immediately when the episode finishes).
+     */
+    fun updateEpisodePosition(id: String, positionMs: Long, durationMs: Long) {
+        val episode = _episodes.value.firstOrNull { it.id == id } ?: return
+        val finished = durationMs > 0 &&
+            positionMs >= durationMs - PodcastEpisodePlanner.FINISHED_MARGIN_MS
+        if (!finished &&
+            kotlin.math.abs(positionMs - lastPositionSavedMs) < 5_000L &&
+            episode.positionMs != 0L
+        ) {
+            return
+        }
+        lastPositionSavedMs = positionMs
+        saveEpisodes(
+            PodcastEpisodePlanner.updatePosition(
+                _episodes.value, id, positionMs, durationMs,
+            ),
+        )
+    }
+
+    /**
+     * Wi-Fi arriving (or any network change) re-checks the gate, so
+     * a WAITING_WIFI episode starts without the user reopening the
+     * tab. Registered once; the callback only ever refreshes the
+     * podcast queue.
+     */
+    private fun registerNetworkCallback(context: Context) {
+        runCatching {
+            val connectivity = context.getSystemService(
+                ConnectivityManager::class.java,
+            ) ?: return
+            connectivity.registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        scope.launch { refreshEpisodeQueue() }
+                    }
+
+                    override fun onLost(network: Network) {
+                        scope.launch { publishStatus() }
+                    }
+                },
+            )
+        }
+    }
+
+    private const val EPISODE_PREFS = "podcast-episodes"
+    private const val KEY_EPISODES = "episodes"
+}
