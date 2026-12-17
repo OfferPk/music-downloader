@@ -68,7 +68,7 @@ private val VOICE_FILLER = setOf(
     "chalao", "chala", "chalado", "sunao", "suna", "lagao", "laga",
     "gaana", "gana", "geet",
     "چلاؤ", "چلا", "سناؤ", "سنا", "لگاؤ", "لگا", "گانا", "براہ", "مہربانی",
-)
+).map(::normalizeCarText).toSet() // compare in normalised form (ؤ -> و)
 
 /** Spoken section names (English, Roman Urdu, Urdu script). */
 private val SECTION_HINTS: Map<String, ContentCategory> = mapOf(
@@ -82,7 +82,7 @@ private val SECTION_HINTS: Map<String, ContentCategory> = mapOf(
     "qawali" to ContentCategory.QAWWALI,
     "qawaali" to ContentCategory.QAWWALI,
     "قوالی" to ContentCategory.QAWWALI,
-)
+).mapKeys { normalizeCarText(it.key) }
 
 /**
  * Normalise for matching: lowercase, strip Latin diacritics and
