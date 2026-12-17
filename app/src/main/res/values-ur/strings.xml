@@ -186,7 +186,7 @@
     <string name="queue_share_file">File share karo</string>
     <string name="queue_remove">Nikalo</string>
     <string name="queue_clear">Queue saaf karo</string>
-    <string name="queue_hint">Chalane ke liye tap karein · handle drag ya teer se order badlein</string>
+    <string name="queue_hint">Chalane ke liye tap karein · handle drag karein (kinare par rokein, list khud chalegi) ya teer se order badlein</string>
     <string name="queue_drag_handle">%1$s ko drag karke order badlein</string>
     <string name="queue_move_up">%1$s ko upar karein</string>
     <string name="queue_move_down">%1$s ko neeche karein</string>

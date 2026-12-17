@@ -27,6 +27,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,9 +44,12 @@ import kotlinx.coroutines.launch
  * navigation prompts).
  *
  * Android Auto: this is a MediaLibraryService, so the car shows the
- * library itself (All songs / Favourites / one node per custom library)
- * and plays from it. The browse tree serves the same local songs the
- * phone UI plays — playback stays fully offline, nothing is streamed.
+ * library itself — one node per section (Songs / Naat / Qawwali,
+ * each with All + Favourites) and one node per custom library —
+ * and plays from it. Section queues are strictly one category;
+ * only a custom library the user assembled may mix. The browse
+ * tree serves the same local songs the phone UI plays — playback
+ * stays fully offline, nothing is streamed.
  * No car or emulator is available here, so this is verified by a
  * successful build + code review; the real-car check is the user's.
  */
@@ -243,24 +248,35 @@ class PlaybackService : MediaLibraryService() {
             .setIconResId(R.drawable.ic_stop)
             .build()
 
-    private suspend fun buildDefaultQueue() =
-        buildLazyQueue(app.repository.getAllSongsOnce())
+    /**
+     * Default queue (Bluetooth autoplay, car Play on an empty
+     * queue, playback resumption): strictly one section — the
+     * saved track's section, else Songs — favourites first, saved
+     * track first when it still exists. The old code queued the
+     * whole mixed library here, so car Next could cross from
+     * Songs into Naat/Qawwali (or the reverse).
+     */
+    private suspend fun buildDefaultQueue(): List<Song> =
+        buildDefaultSectionQueue(
+            app.repository.getAllSongsOnce(),
+            app.settings.lastSongId,
+        )
 
-    /** Car connected: start the lazy queue by itself (favourites first). */
+    /** Car connected: start the section queue by itself. */
     private suspend fun autoplayOnBluetooth() {
         if (!app.settings.bluetoothAutoplay) return
         if (player.isPlaying) return
         val queue = buildDefaultQueue()
         if (queue.isEmpty()) return
-        val lastId = app.settings.lastSongId
-        val foundIndex = queue.indexOfFirst { it.id == lastId }
-        // Saved song deleted since: start index 0 from the beginning.
-        // (Checking the fallback index would always pass — it is 0,
-        // never negative — and would seek the wrong song.)
-        val startIndex = if (foundIndex >= 0) foundIndex else 0
-        val startPosition =
-            if (foundIndex >= 0) app.settings.lastPositionMs else 0L
-        player.setMediaItems(queue.map { it.toMediaItem() }, startIndex, startPosition)
+        // Saved track first when it exists; its position applies
+        // only then (a deleted track's position must not seek
+        // whatever now sits at index 0).
+        val startPosition = if (queue.first().id == app.settings.lastSongId) {
+            app.settings.lastPositionMs
+        } else {
+            0L
+        }
+        player.setMediaItems(queue.map { it.toMediaItem() }, 0, startPosition)
         player.prepare()
         player.play()
     }
@@ -376,7 +392,8 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- Android Auto browse tree ----
     //
-    // Root -> All songs / Favourites / one node per custom library.
+    // Root -> Songs / Naat / Qawwali (each: All + Favourites) /
+    // one node per custom library.
     // Song items are the same local MediaItems as the phone UI (their
     // media id is the numeric song id, so the resume logic keeps working).
 
@@ -395,48 +412,173 @@ class PlaybackService : MediaLibraryService() {
         browsableNode(ROOT_ID, getString(R.string.app_name))
 
     private suspend fun rootChildren(): List<MediaItem> {
-        val nodes = mutableListOf(
-            browsableNode(NODE_ALL, getString(R.string.library_all)),
-            browsableNode(NODE_FAVOURITES, getString(R.string.library_favourites)),
-        )
+        // Sections first, strictly separated; then the user's own
+        // custom libraries (intentional lists — the only car
+        // queues that may mix categories, because the user
+        // assembled them). There is deliberately no mixed
+        // "All songs" / mixed "Favourites" node any more.
+        val nodes = ContentCategory.entries.map { category ->
+            browsableNode(sectionNodeId(category), category.label)
+        }.toMutableList()
         app.libraryRepository.getLibrariesOnce().forEach { library ->
             nodes += browsableNode(libraryNodeId(library.id), library.name)
         }
         return nodes
     }
 
+    private fun sectionChildren(category: ContentCategory): List<MediaItem> =
+        listOf(
+            browsableNode(
+                sectionAllNodeId(category),
+                "All ${category.label}",
+            ),
+            browsableNode(
+                sectionFavouritesNodeId(category),
+                "${category.label} Favourites",
+            ),
+        )
+
+    /** Songs for a playable browse node, tagged with that node. */
+    private suspend fun songsOf(parentId: String): List<Song> = when {
+        parentId == NODE_ALL ->
+            // Legacy cached node: Songs only, never the mixed list.
+            sectionSongs(
+                app.repository.getAllSongsOnce(),
+                ContentCategory.SONGS.name,
+            )
+        parentId == NODE_FAVOURITES ->
+            sectionSongs(
+                app.repository.getAllSongsOnce(),
+                ContentCategory.SONGS.name,
+            ).filter { it.isFavourite }
+        parentId.startsWith(SECTION_ALL_PREFIX) -> {
+            val category = categoryOf(parentId, SECTION_ALL_PREFIX)
+            if (category == null) emptyList()
+            else sectionSongs(app.repository.getAllSongsOnce(), category.name)
+        }
+        parentId.startsWith(SECTION_FAVOURITES_PREFIX) -> {
+            val category = categoryOf(parentId, SECTION_FAVOURITES_PREFIX)
+            if (category == null) emptyList()
+            else sectionSongs(
+                app.repository.getAllSongsOnce(), category.name,
+            ).filter { it.isFavourite }
+        }
+        parentId.startsWith(LIBRARY_PREFIX) -> {
+            val id = parentId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
+            if (id == null) emptyList()
+            else app.libraryRepository.getLibrarySongsOnce(id)
+        }
+        else -> emptyList()
+    }
+
     private suspend fun childrenOf(parentId: String): List<MediaItem> =
         when {
             parentId == ROOT_ID -> rootChildren()
-            parentId == NODE_ALL ->
-                app.repository.getAllSongsOnce().map { it.toMediaItem() }
-            parentId == NODE_FAVOURITES ->
-                app.repository.getAllSongsOnce()
-                    .filter { it.isFavourite }.map { it.toMediaItem() }
-            parentId.startsWith(LIBRARY_PREFIX) -> {
-                val id = parentId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
-                if (id == null) emptyList()
-                else app.libraryRepository.getLibrarySongsOnce(id).map { it.toMediaItem() }
+            parentId.startsWith(SECTION_PREFIX) -> {
+                val category = categoryOf(parentId, SECTION_PREFIX)
+                if (category == null) emptyList()
+                else sectionChildren(category)
             }
-            else -> emptyList()
+            else -> songsOf(parentId).map { it.toMediaItem(parentId) }
         }
 
-    private suspend fun itemById(mediaId: String): MediaItem? =
-        when {
-            mediaId == ROOT_ID -> rootItem()
-            mediaId == NODE_ALL ->
-                browsableNode(NODE_ALL, getString(R.string.library_all))
-            mediaId == NODE_FAVOURITES ->
-                browsableNode(NODE_FAVOURITES, getString(R.string.library_favourites))
-            mediaId.startsWith(LIBRARY_PREFIX) -> {
-                val id = mediaId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
-                    ?: return null
-                app.libraryRepository.getLibraryById(id)
-                    ?.let { browsableNode(mediaId, it.name) }
+    private suspend fun itemById(mediaId: String): MediaItem? = when {
+        mediaId == ROOT_ID -> rootItem()
+        mediaId == NODE_ALL -> browsableNode(
+            sectionAllNodeId(ContentCategory.SONGS),
+            "All ${ContentCategory.SONGS.label}",
+        )
+        mediaId == NODE_FAVOURITES -> browsableNode(
+            sectionFavouritesNodeId(ContentCategory.SONGS),
+            "${ContentCategory.SONGS.label} Favourites",
+        )
+        mediaId.startsWith(SECTION_ALL_PREFIX) ->
+            categoryOf(mediaId, SECTION_ALL_PREFIX)?.let { category ->
+                browsableNode(mediaId, "All ${category.label}")
             }
-            else -> mediaId.toLongOrNull()
-                ?.let { app.repository.getSongById(it)?.toMediaItem() }
+        mediaId.startsWith(SECTION_FAVOURITES_PREFIX) ->
+            categoryOf(mediaId, SECTION_FAVOURITES_PREFIX)?.let { category ->
+                browsableNode(mediaId, "${category.label} Favourites")
+            }
+        mediaId.startsWith(SECTION_PREFIX) ->
+            categoryOf(mediaId, SECTION_PREFIX)?.let { category ->
+                browsableNode(mediaId, category.label)
+            }
+        mediaId.startsWith(LIBRARY_PREFIX) -> {
+            val id = mediaId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
+                ?: return null
+            app.libraryRepository.getLibraryById(id)
+                ?.let { browsableNode(mediaId, it.name) }
         }
+        else -> mediaId.toLongOrNull()
+            ?.let { app.repository.getSongById(it)?.toMediaItem() }
+    }
+
+    /** Local search for the car: title/artist match, tagged "search". */
+    private suspend fun searchSongs(query: String): List<Song> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        return app.repository.getAllSongsOnce().filter { song ->
+            song.title.contains(needle, ignoreCase = true) ||
+                song.uploader.contains(needle, ignoreCase = true)
+        }
+    }
+
+    /**
+     * Resolve a queue an external controller (Android Auto, a
+     * headset app, voice search) asked for. Our own controller is
+     * trusted as-is — the app already scopes its queues, and its
+     * intentional playlists must survive. For anyone else:
+     * - a single browsable node expands to that node's songs;
+     * - a single song expands to its source list when tagged
+     *   (section / section favourites / custom library), else to
+     *   its own section's lazy queue — car Next then stays inside
+     *   that section instead of repeating one track;
+     * - a multi-track list is scoped to the start track's section
+     *   unless tagged as a custom library, so a mixed list (old
+     *   cached All node, search results) can never cross sections
+     *   on Next/Previous. If the car strips the source tag, the
+     *   strict section scope is the fallback.
+     * Returns the queue and its start index.
+     */
+    private suspend fun resolveExternalQueue(
+        mediaItems: List<MediaItem>,
+        startIndex: Int,
+    ): Pair<List<Song>, Int> {
+        val all = app.repository.getAllSongsOnce()
+        val byId = all.associateBy { it.id }
+        val resolved = mediaItems.mapNotNull { item ->
+            item.mediaId.toLongOrNull()?.let { byId[it] }
+        }
+        val source = mediaItems.firstNotNullOfOrNull { item ->
+            item.mediaMetadata.extras?.getString(EXTRA_QUEUE_SOURCE)
+        }
+        val intentional = source?.startsWith(LIBRARY_PREFIX) == true
+        if (resolved.size == 1 && mediaItems.size == 1) {
+            val song = resolved.first()
+            val sourceSongs = source?.let { songsOf(it) }.orEmpty()
+            val queue = when {
+                sourceSongs.any { it.id == song.id } ->
+                    buildIntentionalListQueue(
+                        sourceSongs, startSong = song, shuffle = false,
+                    )
+                else -> buildLazyQueue(all, startSong = song)
+            }
+            return queue to 0
+        }
+        if (resolved.isEmpty()) {
+            // A browsable node sent as a single item, or nothing
+            // resolvable: expand the node, else stay empty.
+            val nodeSongs = mediaItems.firstOrNull()
+                ?.let { songsOf(it.mediaId) }.orEmpty()
+            return nodeSongs to 0
+        }
+        val scoped = scopeExternalQueue(resolved, startIndex, intentional)
+        val startSong = resolved.getOrNull(startIndex)
+        val newStart = scoped.indexOfFirst { it.id == startSong?.id }
+            .takeIf { it >= 0 } ?: 0
+        return scoped to newStart
+    }
 
     @OptIn(UnstableApi::class)
     private inner class LibrarySessionCallback : MediaLibrarySession.Callback {
@@ -504,9 +646,9 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             playerCommand: Int,
         ): Int {
-            // A car head unit or headset pressing "play" with an empty queue:
-            // build the lazy queue (favourites first, shuffled) instead of
-            // doing nothing.
+            // A car head unit or headset pressing "play" with an empty
+            // queue: build the default section queue (saved track's
+            // section, favourites first) instead of doing nothing.
             if (playerCommand == Player.COMMAND_PLAY_PAUSE && player.mediaItemCount == 0) {
                 serviceScope.launch {
                     val queue = buildDefaultQueue()
@@ -529,19 +671,135 @@ class PlaybackService : MediaLibraryService() {
             val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             serviceScope.launch {
                 val queue = buildDefaultQueue()
-                val lastId = app.settings.lastSongId
-                val foundIndex = queue.indexOfFirst { it.id == lastId }
-                // Saved song deleted since: resume at index 0 from the
-                // beginning, not at the deleted song's old position.
-                val index = if (foundIndex >= 0) foundIndex else 0
+                // Saved track first when it exists; a deleted
+                // track's position must not seek index 0.
                 val position =
-                    if (foundIndex >= 0) app.settings.lastPositionMs else 0L
+                    if (queue.firstOrNull()?.id == app.settings.lastSongId) {
+                        app.settings.lastPositionMs
+                    } else {
+                        0L
+                    }
                 future.set(
                     MediaSession.MediaItemsWithStartPosition(
                         queue.map { it.toMediaItem() },
-                        index,
+                        0,
                         position,
                     ),
+                )
+            }
+            return future
+        }
+
+        /**
+         * External add-to-queue: never insert another section into
+         * a one-section playing queue. Our own controller already
+         * guards this and is passed through untouched.
+         */
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>,
+        ): ListenableFuture<List<MediaItem>> {
+            if (controller.packageName == packageName) {
+                return Futures.immediateFuture(mediaItems)
+            }
+            val future = SettableFuture.create<List<MediaItem>>()
+            serviceScope.launch {
+                val all = app.repository.getAllSongsOnce()
+                val byId = all.associateBy { it.id }
+                val currentCategories = (0 until player.mediaItemCount)
+                    .mapNotNull { index ->
+                        player.getMediaItemAt(index).mediaId
+                            .toLongOrNull()?.let { byId[it]?.category }
+                    }
+                    .toSet()
+                val kept = mediaItems.filter { item ->
+                    val song = item.mediaId.toLongOrNull()
+                        ?.let { byId[it] } ?: return@filter false
+                    currentCategories.isEmpty() ||
+                        currentCategories.size > 1 ||
+                        song.category in currentCategories
+                }.mapNotNull { item ->
+                    item.mediaId.toLongOrNull()?.let { byId[it] }
+                        ?.toMediaItem()
+                }
+                future.set(kept)
+            }
+            return future
+        }
+
+        /**
+         * External set-queue (Android Auto tap, voice search):
+         * expand/scope through [resolveExternalQueue] so Next and
+         * Previous stay inside one section, custom libraries
+         * excepted. Our own controller passes through untouched.
+         */
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            if (controller.packageName == packageName) {
+                return Futures.immediateFuture(
+                    MediaSession.MediaItemsWithStartPosition(
+                        mediaItems, startIndex, startPositionMs,
+                    ),
+                )
+            }
+            val future =
+                SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            serviceScope.launch {
+                val (queue, newStart) =
+                    resolveExternalQueue(mediaItems, startIndex)
+                future.set(
+                    MediaSession.MediaItemsWithStartPosition(
+                        queue.map { it.toMediaItem() },
+                        newStart,
+                        startPositionMs,
+                    ),
+                )
+            }
+            return future
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: MediaLibraryService.LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> {
+            val future = SettableFuture.create<LibraryResult<Void>>()
+            serviceScope.launch {
+                val count = searchSongs(query).size
+                session.notifySearchResultChanged(browser, query, count, params)
+                future.set(LibraryResult.ofVoid(params))
+            }
+            return future
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: MediaLibraryService.LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val future =
+                SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            serviceScope.launch {
+                // Results may span sections (the user asked by
+                // name); picking one queues only its section via
+                // onSetMediaItems, so playback never mixes.
+                val all = searchSongs(query)
+                    .map { it.toMediaItem(SEARCH_SOURCE) }
+                val from = (page.toLong() * pageSize.toLong())
+                    .coerceAtMost(all.size.toLong()).toInt()
+                val to = (from + pageSize).coerceAtMost(all.size)
+                future.set(
+                    LibraryResult.ofItemList(all.subList(from, to), params),
                 )
             }
             return future
@@ -624,9 +882,27 @@ class PlaybackService : MediaLibraryService() {
 
         /** Browse-tree ids. Song items keep their numeric song id. */
         private const val ROOT_ID = "root"
+
+        /** Legacy mixed nodes, now mapped to the Songs section. */
         private const val NODE_ALL = "all"
         private const val NODE_FAVOURITES = "favourites"
+        private const val SECTION_PREFIX = "section:"
+        private const val SECTION_ALL_PREFIX = "section-all:"
+        private const val SECTION_FAVOURITES_PREFIX = "section-fav:"
         private const val LIBRARY_PREFIX = "library:"
+        private const val SEARCH_SOURCE = "search"
         private fun libraryNodeId(libraryId: Long) = "$LIBRARY_PREFIX$libraryId"
+        private fun sectionNodeId(category: ContentCategory) =
+            "$SECTION_PREFIX${category.name}"
+        private fun sectionAllNodeId(category: ContentCategory) =
+            "$SECTION_ALL_PREFIX${category.name}"
+        private fun sectionFavouritesNodeId(category: ContentCategory) =
+            "$SECTION_FAVOURITES_PREFIX${category.name}"
+        private fun categoryOf(
+            nodeId: String,
+            prefix: String,
+        ): ContentCategory? = ContentCategory.entries.firstOrNull {
+            it.name == nodeId.removePrefix(prefix)
+        }
     }
 }

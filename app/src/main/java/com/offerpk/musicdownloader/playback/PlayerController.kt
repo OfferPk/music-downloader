@@ -328,25 +328,36 @@ class PlayerController(
         controller?.stop()
     }
 
-    /** Insert [song] right after the current track (Play Next). */
-    fun playNext(song: Song) {
-        val c = controller ?: return
+    /**
+     * Insert [song] right after the current track (Play Next).
+     * Refused (false) when the playing queue is one section and
+     * [song] is another — Play Next must not smuggle a Naat into
+     * a Songs queue or the reverse. An intentionally mixed
+     * playlist queue accepts any track. With nothing queued the
+     * song simply starts as its own one-track queue.
+     */
+    fun playNext(song: Song): Boolean {
+        val c = controller ?: return false
         if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
-            playQueue(listOf(song)); return
+            playQueue(listOf(song)); return true
         }
+        if (!canInsertIntoQueue(_queue.value, song)) return false
         val at = (_currentIndex.value + 1).coerceAtMost(_queue.value.size)
         c.addMediaItem(at, song.toMediaItem())
         _queue.value = _queue.value.toMutableList().apply { add(at, song) }
+        return true
     }
 
-    /** Append [song] to the end of the queue (Add to Queue). */
-    fun addToQueue(song: Song) {
-        val c = controller ?: return
+    /** Append [song] to the end of the queue. Same guard as [playNext]. */
+    fun addToQueue(song: Song): Boolean {
+        val c = controller ?: return false
         if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
-            playQueue(listOf(song)); return
+            playQueue(listOf(song)); return true
         }
+        if (!canInsertIntoQueue(_queue.value, song)) return false
         c.addMediaItem(song.toMediaItem())
         _queue.value = _queue.value + song
+        return true
     }
 
     /**
