@@ -11,6 +11,8 @@ data class LatestRelease(
     val versionCode: Long,
     val versionName: String,
     val apkUrl: String,
+    /** Optional short "what's new" from version.json; empty when absent. */
+    val notes: String = "",
 )
 
 /** What the update check found. */
@@ -19,8 +21,14 @@ sealed interface CheckResult {
     data class Newer(val release: LatestRelease) : CheckResult
     /** Checked fine, this is already the newest. */
     data object UpToDate : CheckResult
-    /** No internet, bad response, anything else — stay silent. */
-    data object Unreachable : CheckResult
+    /**
+     * The check itself failed. [offline] is true when the phone could
+     * not reach the server at all (no internet / DNS / timeout), false
+     * when the server answered badly — so a manual check can say which
+     * one it was instead of always blaming the internet. A background
+     * check stays silent either way.
+     */
+    data class Unreachable(val offline: Boolean) : CheckResult
 }
 
 /**
@@ -52,7 +60,9 @@ object UpdateChecker {
      */
     fun checkForUpdate(context: Context): CheckResult {
         val installed = installedVersionCode(context)
-        val latest = fetchFromVersionJson() ?: fetchFromReleaseApi() ?: return CheckResult.Unreachable
+        val first = fetchFromVersionJson()
+        val latest = first.release ?: fetchFromReleaseApi().release
+            ?: return CheckResult.Unreachable(offline = first.offline)
         return if (latest.versionCode > installed) {
             CheckResult.Newer(latest)
         } else {
@@ -70,22 +80,19 @@ object UpdateChecker {
         return info.versionName ?: ""
     }
 
-    private fun fetchFromVersionJson(): LatestRelease? {
-        return try {
-            val body = httpGet(VERSION_JSON_URL) ?: return null
-            parseVersionJson(body)
-        } catch (_: Exception) {
-            null
-        }
+    /** One fetch attempt: a release, or why there is none. */
+    private class FetchOutcome(val release: LatestRelease?, val offline: Boolean)
+
+    private fun fetchFromVersionJson(): FetchOutcome {
+        val body = httpGet(VERSION_JSON_URL)
+        val release = body.text?.let { parseVersionJson(it) }
+        return FetchOutcome(release, offline = body.offline)
     }
 
-    private fun fetchFromReleaseApi(): LatestRelease? {
-        return try {
-            val body = httpGet(RELEASE_API_URL) ?: return null
-            parseReleaseApi(body)
-        } catch (_: Exception) {
-            null
-        }
+    private fun fetchFromReleaseApi(): FetchOutcome {
+        val body = httpGet(RELEASE_API_URL)
+        val release = body.text?.let { parseReleaseApi(it) }
+        return FetchOutcome(release, offline = body.offline)
     }
 
     /**
@@ -99,7 +106,12 @@ object UpdateChecker {
             val name = obj.optString("versionName", "").trim()
             val url = obj.optString("apkUrl", "").trim()
             if (code <= 0 || name.isEmpty() || !url.startsWith("https://")) null
-            else LatestRelease(code, name, url)
+            else LatestRelease(
+                code,
+                name,
+                url,
+                notes = UpdateLogic.cleanNotes(obj.optString("notes", "")),
+            )
         } catch (_: Exception) {
             null
         }
@@ -132,7 +144,9 @@ object UpdateChecker {
         }
     }
 
-    private fun httpGet(url: String): String? {
+    private class HttpOutcome(val text: String?, val offline: Boolean)
+
+    private fun httpGet(url: String): HttpOutcome {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -142,10 +156,20 @@ object UpdateChecker {
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "MusicDownloader-UpdateCheck")
             }
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
-            connection.inputStream.bufferedReader().use { it.readText() }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                // The server answered — this is not an offline phone.
+                return HttpOutcome(null, offline = false)
+            }
+            HttpOutcome(
+                connection.inputStream.bufferedReader().use { it.readText() },
+                offline = false,
+            )
+        } catch (_: java.io.IOException) {
+            // Unknown host, connect/read timeout, connection reset:
+            // the phone could not reach the server.
+            HttpOutcome(null, offline = true)
         } catch (_: Exception) {
-            null
+            HttpOutcome(null, offline = false)
         } finally {
             connection?.disconnect()
         }

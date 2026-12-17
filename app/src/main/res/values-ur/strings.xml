@@ -65,24 +65,31 @@
     <string name="settings_updates_uptodate">آپ کا ورژن تازہ ترین ہے — ورژن %1$s</string>
     <string name="settings_updates_available">نیا ورژن %1$s دستیاب ہے</string>
     <string name="settings_updates_downloading">تازہ کاری ڈاؤن لوڈ ہو رہی ہے… %1$d%%</string>
+    <string name="settings_updates_downloading_unknown">تازہ کاری ڈاؤن لوڈ ہو رہی ہے…</string>
     <string name="settings_updates_ready">تازہ کاری ڈاؤن لوڈ ہو گئی — انسٹال کرنے کے لیے تیار ہے</string>
     <string name="settings_updates_permission">تازہ کاری مکمل کرنے کے لیے اس ایپ سے انسٹال کرنے کی اجازت دیں</string>
     <string name="settings_updates_note">نئے ورژن ایپ کے اندر ہی آتے ہیں — نہ براؤزر، نہ لنک۔ جب کوئی تیار ہو تو ”ڈاؤن لوڈ اور انسٹال کریں“ دبائیں؛ اینڈرائیڈ آپ سے ایک بار انسٹال کی تصدیق مانگے گا۔</string>
 
     <string name="update_title">نیا ورژن %1$s دستیاب ہے</string>
-    <string name="update_body">آپ اس وقت %1$s پر ہیں۔ کیا %2$s ڈاؤن لوڈ اور انسٹال کریں؟ آپ کے گانے، لائبریریاں اور پسندیدہ بالکل ویسے ہی رہیں گے۔\n\nاینڈرائیڈ آپ سے ایک بار انسٹال کی تصدیق مانگے گا — ”انسٹال کریں“ دبائیں۔</string>
+    <string name="update_body">آپ اس وقت %1$s پر ہیں۔ کیا %2$s ڈاؤن لوڈ اور انسٹال کریں؟ آپ کے گانے، لائبریریاں اور پسندیدہ بالکل ویسے ہی رہیں گے۔\n\nاینڈرائیڈ آپ سے ایک بار انسٹال کی تصدیق مانگے گا — ”انسٹال کریں“ دبائیں۔ آپ ”بعد میں“ بھی دبا سکتے ہیں؛ کوئی زبردستی نہیں اور یہ ورژن چلتا رہے گا۔</string>
+    <string name="update_notes_title">نیا کیا ہے</string>
     <string name="update_download_install">ڈاؤن لوڈ اور انسٹال کریں</string>
     <string name="update_later">بعد میں</string>
     <string name="update_downloading_title">تازہ کاری ڈاؤن لوڈ ہو رہی ہے…</string>
+    <string name="update_downloading_title_version">ورژن %1$s ڈاؤن لوڈ ہو رہا ہے…</string>
+    <string name="update_downloading_hide_note">آپ اسے چھپا سکتے ہیں — ڈاؤن لوڈ پس منظر میں جاری رہے گا اور پیش رفت ترتیبات میں نظر آتی رہے گی۔</string>
+    <string name="update_hide">چھپائیں</string>
     <string name="update_ready_title">انسٹال کرنے کے لیے تیار ہے</string>
     <string name="update_ready_body">نیا ورژن ڈاؤن لوڈ ہو گیا ہے۔ ”انسٹال کریں“ دبائیں — اینڈرائیڈ آپ سے ایک بار تصدیق مانگے گا۔</string>
+    <string name="update_ready_body_version">ورژن %1$s ڈاؤن لوڈ اور جانچ لیا گیا ہے — یہ %2$s کے اوپر انسٹال ہوگا اور آپ کے گانے، لائبریریاں اور پسندیدہ محفوظ رہیں گے۔ ”انسٹال کریں“ دبائیں؛ اینڈرائیڈ ایک بار تصدیق مانگے گا۔ یا ”بعد میں“ دبا کر جب چاہیں انسٹال کریں۔</string>
     <string name="update_install">انسٹال کریں</string>
     <string name="update_permission_title">اس ایپ سے انسٹال کرنے کی اجازت دیں</string>
-    <string name="update_permission_body">اینڈرائیڈ کو چاہیے کہ آپ اس ایپ کو تازہ کاریاں انسٹال کرنے کی اجازت دیں۔ ”ترتیبات کھولیں“ دبائیں، ”اس ذریعے سے اجازت دیں“ آن کریں، پھر واپس آئیں — انسٹالر خود بخود کھل جائے گا۔</string>
+    <string name="update_permission_body">اینڈرائیڈ کو آپ کی اجازت چاہیے تاکہ یہ ایپ اپنی تازہ کاری انسٹال کر سکے:\n\n1۔ ”ترتیبات کھولیں“ دبائیں۔\n2۔ ”اس ذریعے سے اجازت دیں“ آن کریں۔\n3۔ یہاں واپس آئیں — انسٹالر خود بخود کھل جائے گا، دوبارہ ڈاؤن لوڈ کرنے کی ضرورت نہیں۔\n\nآپ ”بعد میں“ بھی دبا سکتے ہیں؛ کوئی زبردستی نہیں اور آپ کا موجودہ ورژن چلتا رہے گا۔</string>
     <string name="update_open_settings">ترتیبات کھولیں</string>
     <string name="update_cancel">منسوخ کریں</string>
     <string name="update_failed_title">تازہ کاری ناکام ہو گئی</string>
     <string name="update_ok">ٹھیک ہے</string>
+    <string name="update_retry">دوبارہ کوشش کریں</string>
 
     <string name="library_title">آپ کی موسیقی</string>
     <string name="library_play_all">سب چلائیں (شفل)</string>

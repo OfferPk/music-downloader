@@ -15,6 +15,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.update.LatestRelease
+import com.offerpk.musicdownloader.update.UpdateLogic
 import com.offerpk.musicdownloader.update.UpdateState
 import java.io.File
 
@@ -22,6 +23,11 @@ import java.io.File
  * The update prompt, shown over whatever tab is open. Only the states
  * that need the user's attention appear here; Idle / Checking /
  * UpToDate are silent (or a one-line status in Settings).
+ *
+ * Nothing is ever forced: every state can be left with Later/Hide.
+ * Hiding the download dialog does not stop the download — progress
+ * stays visible in Settings and this dialog returns when the update
+ * is ready to install or has failed.
  */
 @Composable
 fun UpdateDialog(
@@ -31,6 +37,7 @@ fun UpdateDialog(
     onInstall: (File) -> Unit,
     onOpenUnknownSources: () -> Unit,
     onCancelDownload: () -> Unit,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     when (val s = state) {
@@ -40,13 +47,27 @@ fun UpdateDialog(
                 Text(stringResource(R.string.update_title, s.release.versionName))
             },
             text = {
-                Text(
-                    stringResource(
-                        R.string.update_body,
-                        installedVersionName,
-                        s.release.versionName,
-                    ),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.update_body,
+                            installedVersionName,
+                            s.release.versionName,
+                        ),
+                    )
+                    if (s.release.notes.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(R.string.update_notes_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = s.release.notes,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(onClick = { onDownload(s.release) }) {
@@ -60,21 +81,57 @@ fun UpdateDialog(
             },
         )
         is UpdateState.Downloading -> AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(R.string.update_downloading_title)) },
+            // Back / tap-outside hides the dialog; the download keeps
+            // going in the background (never a forced wait).
+            onDismissRequest = onDismiss,
+            title = {
+                Text(
+                    if (s.versionName.isNotBlank()) {
+                        stringResource(
+                            R.string.update_downloading_title_version,
+                            s.versionName,
+                        )
+                    } else {
+                        stringResource(R.string.update_downloading_title)
+                    },
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LinearProgressIndicator(
-                        progress = { s.percent / 100f },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (s.percent != null) {
+                        LinearProgressIndicator(
+                            progress = { s.percent / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = "${s.percent}% — " +
+                                UpdateLogic.progressLabel(s.doneBytes, s.totalBytes),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = UpdateLogic.progressLabel(s.doneBytes, s.totalBytes),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (s.pausedMessage != null) {
+                        Text(
+                            text = s.pausedMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     Text(
-                        text = "${s.percent}%",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = stringResource(R.string.update_downloading_hide_note),
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                Button(onClick = onDismiss) {
+                    Text(stringResource(R.string.update_hide))
+                }
+            },
             dismissButton = {
                 TextButton(onClick = onCancelDownload) {
                     Text(stringResource(R.string.update_cancel))
@@ -84,7 +141,19 @@ fun UpdateDialog(
         is UpdateState.ReadyToInstall -> AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.update_ready_title)) },
-            text = { Text(stringResource(R.string.update_ready_body)) },
+            text = {
+                Text(
+                    if (s.versionName.isNotBlank()) {
+                        stringResource(
+                            R.string.update_ready_body_version,
+                            s.versionName,
+                            installedVersionName,
+                        )
+                    } else {
+                        stringResource(R.string.update_ready_body)
+                    },
+                )
+            },
             confirmButton = {
                 Button(onClick = { onInstall(s.file) }) {
                     Text(stringResource(R.string.update_install))
@@ -116,9 +185,24 @@ fun UpdateDialog(
             title = { Text(stringResource(R.string.update_failed_title)) },
             text = { Text(s.message) },
             confirmButton = {
-                Button(onClick = onDismiss) {
-                    Text(stringResource(R.string.update_ok))
+                if (s.canRetry) {
+                    Button(onClick = onRetry) {
+                        Text(stringResource(R.string.update_retry))
+                    }
+                } else {
+                    Button(onClick = onDismiss) {
+                        Text(stringResource(R.string.update_ok))
+                    }
                 }
+            },
+            dismissButton = if (s.canRetry) {
+                {
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.update_later))
+                    }
+                }
+            } else {
+                null
             },
         )
         else -> {
@@ -144,10 +228,14 @@ fun updateStatusText(state: UpdateState, installedVersionName: String): String {
             R.string.settings_updates_available,
             state.release.versionName,
         )
-        is UpdateState.Downloading -> stringResource(
-            R.string.settings_updates_downloading,
-            state.percent,
-        )
+        is UpdateState.Downloading -> if (state.percent != null) {
+            stringResource(
+                R.string.settings_updates_downloading,
+                state.percent,
+            )
+        } else {
+            stringResource(R.string.settings_updates_downloading_unknown)
+        }
         is UpdateState.ReadyToInstall -> stringResource(R.string.settings_updates_ready)
         is UpdateState.NeedsPermission -> stringResource(R.string.settings_updates_permission)
         is UpdateState.Failed -> state.message

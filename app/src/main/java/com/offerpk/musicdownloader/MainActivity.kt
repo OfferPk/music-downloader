@@ -66,6 +66,7 @@ import com.offerpk.musicdownloader.ui.PreviewScreen
 import com.offerpk.musicdownloader.ui.SearchScreen
 import com.offerpk.musicdownloader.ui.Tab
 import com.offerpk.musicdownloader.ui.UpdateDialog
+import com.offerpk.musicdownloader.update.UpdateState
 import com.offerpk.musicdownloader.update.UpdateViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -268,6 +269,8 @@ private fun MainScreen(
     // external-stop sync must all keep working with the app
     // backgrounded, so pausing them would change behaviour.
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    val updateDownloadHidden by
+        updateViewModel.downloadDialogHidden.collectAsStateWithLifecycle()
 
     val songs by libraryViewModel.songs.collectAsStateWithLifecycle()
     val favourites by libraryViewModel.favourites.collectAsStateWithLifecycle()
@@ -413,12 +416,21 @@ private fun MainScreen(
     }
 
     UpdateDialog(
-        state = updateState,
+        // A hidden download keeps running without the dialog; it
+        // reappears by itself only when ready or failed.
+        state = if (updateDownloadHidden &&
+            updateState is UpdateState.Downloading
+        ) {
+            UpdateState.Idle
+        } else {
+            updateState
+        },
         installedVersionName = updateViewModel.installedVersionName,
         onDownload = { updateViewModel.downloadUpdate(it) },
         onInstall = { updateViewModel.installUpdate(it) },
         onOpenUnknownSources = { updateViewModel.openUnknownSourcesSettings(app) },
         onCancelDownload = { updateViewModel.cancelDownload() },
+        onRetry = { updateViewModel.retry() },
         onDismiss = { updateViewModel.dismiss() },
     )
 
