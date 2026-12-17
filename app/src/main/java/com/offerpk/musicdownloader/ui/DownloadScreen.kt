@@ -294,7 +294,7 @@ fun DownloadScreen(
                     dismissButton = {
                         Row {
                             androidx.compose.material3.TextButton(
-                                onClick = { viewModel.downloadAnyway(s.url) },
+                                onClick = { viewModel.downloadAnyway(s.url, s.category) },
                             ) { Text(stringResource(R.string.duplicate_anyway)) }
                             androidx.compose.material3.TextButton(
                                 onClick = { viewModel.clearState() },
@@ -393,7 +393,7 @@ fun DownloadScreen(
                 },
                 confirmButton = {
                     androidx.compose.material3.TextButton(
-                        onClick = { viewModel.downloadNowAnyway(queued.url) },
+                        onClick = { viewModel.downloadNowAnyway(queued.url, queued.category) },
                     ) { Text("Download Now Anyway") }
                 },
                 dismissButton = {
