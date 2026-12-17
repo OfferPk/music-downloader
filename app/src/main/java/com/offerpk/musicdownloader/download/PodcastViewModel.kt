@@ -1,8 +1,10 @@
 package com.offerpk.musicdownloader.download
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.StreamKind
 import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
@@ -89,6 +91,7 @@ data class SavedPodcast(
  * by the screen), purely so the tab can offer to resume.
  */
 class PodcastViewModel(
+    private val context: Context,
     private val searchEngine: SearchEngine,
     private val downloadEngine: DownloadEngine,
 ) : ViewModel() {
@@ -119,14 +122,13 @@ class PodcastViewModel(
         val videoId = extractYouTubeVideoId(url)
         if (videoId == null) {
             _state.value = PodcastState.Error(
-                "That does not look like a YouTube link. Paste a full " +
-                    "YouTube video link — watch, youtu.be, shorts or live.",
+context.getString(R.string.err_not_youtube_podcast_link),
             )
             return
         }
         if (!downloadEngine.engineReady.value) {
             _state.value = PodcastState.Error(
-                "Downloader is still starting — try again in a few seconds.",
+                context.getString(R.string.err_downloader_starting),
             )
             return
         }
@@ -184,7 +186,7 @@ class PodcastViewModel(
             _state.value = PodcastState.Error(
                 StreamRecoveryPolicy.errorMessage(
                     error.errorCode, StreamKind.PODCAST,
-                ),
+                ).resolve(context),
             )
             return
         }
@@ -247,33 +249,30 @@ class PodcastViewModel(
     private fun friendlyError(error: Throwable): String {
         val raw = error.message ?: ""
         val lower = raw.lowercase()
-        return when {
-            "age" in lower && ("confirm" in lower || "sign in" in lower) ->
-                "This video is age-restricted and needs a YouTube sign-in, so it cannot be played. Try another link."
-            "private video" in lower ->
-                "This video is private."
-            "video unavailable" in lower ->
-                "Video unavailable — check the link and try again."
-            "no audio stream found" in lower ->
-                "No audio stream found for this video."
-            "403" in raw || "410" in raw ->
-                "The stream link expired. Press Play to try again."
-            "timed out" in lower || "timeout" in lower ->
-                "The connection timed out. Check your connection and try again."
-            "unknownhost" in lower || "unable to resolve host" in lower ||
-                "network is unreachable" in lower ->
-                "No internet connection. Check your connection and try again."
-            "429" in raw ->
-                "YouTube is rate-limiting right now. Wait a few minutes and try again."
-            "unable to download" in lower ->
-                "Could not play this video. Check your connection and try again."
-            raw.isBlank() ->
-                "Could not play this video. Check your connection and try again."
-            // Generic failure: one short line in the user's own words.
-            // The raw yt-dlp log rides in Error.details, behind a
-            // "Details" toggle — never as the main message.
-            else -> "Play nahi ho saka — dobara try karein"
-        }
+        return context.getString(
+            when {
+                "age" in lower && ("confirm" in lower || "sign in" in lower) ->
+                    R.string.err_age_restricted_play
+                "private video" in lower -> R.string.err_video_private
+                "video unavailable" in lower -> R.string.err_video_unavailable
+                SearchEngine.NO_AUDIO_STREAM in lower ||
+                    "no audio stream found" in lower ->
+                    R.string.err_no_audio_stream_video
+                "403" in raw || "410" in raw -> R.string.err_stream_link_expired
+                "timed out" in lower || "timeout" in lower ->
+                    R.string.err_timed_out_try_again
+                "unknownhost" in lower || "unable to resolve host" in lower ||
+                    "network is unreachable" in lower ->
+                    R.string.err_no_internet_try_again
+                "429" in raw -> R.string.err_yt_rate_limit
+                "unable to download" in lower -> R.string.err_could_not_play_video
+                raw.isBlank() -> R.string.err_could_not_play_video
+                // Generic failure: one short line in the user's own
+                // words. The raw yt-dlp log rides in Error.details,
+                // behind a "Details" toggle — never as the message.
+                else -> R.string.err_play_generic
+            },
+        )
     }
 
     companion object {

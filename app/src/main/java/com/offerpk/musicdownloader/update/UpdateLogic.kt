@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.update
 
+import com.offerpk.musicdownloader.LocalizedMessage
+import com.offerpk.musicdownloader.R
 import java.util.Locale
 
 /**
@@ -41,43 +43,41 @@ object UpdateLogic {
         }
 
     /**
-     * Plain-language reason for a failed update download.
+     * Plain-language reason for a failed update download, as a
+     * string resource (EN/UR) the ViewModel resolves.
      * [reason] is DownloadManager.COLUMN_REASON: its ERROR_* codes
      * (1000..1008) or the raw HTTP status when the server refused.
      */
-    fun downloadErrorMessage(reason: Int): String = when {
-        reason == 1005 ->
-            "Not enough free space to download the update. " +
-                "Free some space, then try again."
+    fun downloadErrorMessage(reason: Int): LocalizedMessage = when {
+        reason == 1005 -> LocalizedMessage(R.string.err_update_no_space)
         reason == 1006 ->
-            "The download storage isn't available right now. Try again."
+            LocalizedMessage(R.string.err_update_storage_unavailable)
         reason == 1007 ->
-            "The download couldn't be resumed. Tap Retry to start it again."
+            LocalizedMessage(R.string.err_update_could_not_resume)
         reason == 1001 || reason == 1008 ->
-            "Couldn't save the update file. Tap Retry to download it again."
-        reason in 400..599 ->
-            "The update server refused the download (error $reason). " +
-                "Try again in a little while."
-        else ->
-            "The update download failed — check your internet and try again."
+            LocalizedMessage(R.string.err_update_could_not_save)
+        reason in 400..599 -> LocalizedMessage(
+            R.string.err_update_server_refused, listOf(reason),
+        )
+        else -> LocalizedMessage(R.string.err_update_download_failed)
     }
 
     /**
-     * Why a download is paused (DownloadManager PAUSED_* codes), or null
-     * when it is simply running/queued and needs no explanation.
+     * Why a download is paused (DownloadManager PAUSED_* codes), or
+     * null when it is simply running/queued and needs no explanation.
      */
-    fun pausedMessage(reason: Int): String? = when (reason) {
-        1 -> "Paused — waiting to retry automatically…"
-        2 -> "Paused — waiting for internet…"
-        3 -> "Paused — waiting for Wi-Fi…"
-        4 -> "Paused — it will continue by itself…"
+    fun pausedMessage(reason: Int): LocalizedMessage? = when (reason) {
+        1 -> LocalizedMessage(R.string.err_update_paused_retry)
+        2 -> LocalizedMessage(R.string.err_update_paused_internet)
+        3 -> LocalizedMessage(R.string.err_update_paused_wifi)
+        4 -> LocalizedMessage(R.string.err_update_paused_continue)
         else -> null
     }
 
     /** Verdict on a downloaded APK before the installer ever sees it. */
     sealed interface ApkVerdict {
         data object Ok : ApkVerdict
-        data class Bad(val message: String) : ApkVerdict
+        data class Bad(val message: LocalizedMessage) : ApkVerdict
     }
 
     /**
@@ -101,22 +101,14 @@ object UpdateLogic {
         installedVersionCode: Long,
         signerMatches: Boolean?,
     ): ApkVerdict = when {
-        archivePackage == null || archiveVersionCode == null -> ApkVerdict.Bad(
-            "The downloaded update file is damaged or incomplete. " +
-                "Tap Retry to download it again.",
-        )
-        archivePackage != expectedPackage -> ApkVerdict.Bad(
-            "The downloaded file isn't an update for this app, " +
-                "so it wasn't installed. Tap Retry to download it again.",
-        )
-        archiveVersionCode <= installedVersionCode -> ApkVerdict.Bad(
-            "The downloaded file is not newer than the version you " +
-                "already have, so there's nothing to install.",
-        )
+        archivePackage == null || archiveVersionCode == null ->
+            ApkVerdict.Bad(LocalizedMessage(R.string.err_update_file_damaged))
+        archivePackage != expectedPackage ->
+            ApkVerdict.Bad(LocalizedMessage(R.string.err_update_wrong_app))
+        archiveVersionCode <= installedVersionCode ->
+            ApkVerdict.Bad(LocalizedMessage(R.string.err_update_not_newer))
         signerMatches != true -> ApkVerdict.Bad(
-            "The downloaded update is signed differently from the app " +
-                "on your phone, so Android won't install it over this " +
-                "version. Your current app and songs are untouched.",
+            LocalizedMessage(R.string.err_update_signed_differently),
         )
         else -> ApkVerdict.Ok
     }

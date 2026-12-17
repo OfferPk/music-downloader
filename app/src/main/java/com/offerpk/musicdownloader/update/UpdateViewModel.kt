@@ -14,6 +14,7 @@ import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -96,6 +97,10 @@ class UpdateViewModel(
     val installedVersionName: String =
         UpdateChecker.installedVersionName(application)
 
+    /** Localized user wording (EN/UR strings.xml) for this ViewModel. */
+    private fun text(resId: Int): String =
+        getApplication<Application>().getString(resId)
+
     private var downloadId: Long = -1L
     private var lastRelease: LatestRelease? = null
 
@@ -145,14 +150,13 @@ class UpdateViewModel(
                     if (manual) UpdateState.UpToDate else UpdateState.Idle
                 is CheckResult.Unreachable -> if (manual) {
                     UpdateState.Failed(
-                        message = if (result.offline) {
-                            "Couldn't check for updates — no internet. " +
-                                "Connect and tap Retry."
-                        } else {
-                            "Couldn't check for updates — the update " +
-                                "server didn't answer properly. " +
-                                "Try again in a little while."
-                        },
+                        message = text(
+                            if (result.offline) {
+                                R.string.err_update_check_offline
+                            } else {
+                                R.string.err_update_check_server
+                            },
+                        ),
                         canRetry = true,
                     )
                 } else {
@@ -213,7 +217,7 @@ class UpdateViewModel(
 
             val request = DownloadManager.Request(Uri.parse(release.apkUrl))
                 .setTitle("Music Downloader ${release.versionName}")
-                .setDescription("Downloading update…")
+                .setDescription(text(R.string.update_downloading_desc))
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 .setDestinationInExternalFilesDir(
                     context,
@@ -226,7 +230,7 @@ class UpdateViewModel(
                 manager.enqueue(request)
             } catch (_: Exception) {
                 _state.value = UpdateState.Failed(
-                    "Couldn't start the update download. Tap Retry.",
+                    text(R.string.err_update_could_not_start_download),
                     canRetry = true,
                 )
                 return@launch
@@ -353,7 +357,7 @@ class UpdateViewModel(
                     downloadId = -1L
                     _downloadDialogHidden.value = false
                     _state.value = UpdateState.Failed(
-                        "The update download was interrupted. Tap Retry.",
+                        text(R.string.err_update_download_interrupted),
                         canRetry = true,
                     )
                 }
@@ -376,7 +380,8 @@ class UpdateViewModel(
                         } else {
                             file.delete()
                             UpdateState.Failed(
-                                (check.verdict as UpdateLogic.ApkVerdict.Bad).message,
+                                (check.verdict as UpdateLogic.ApkVerdict.Bad).message
+                                    .resolve(getApplication()),
                                 canRetry = true,
                             )
                         }
@@ -387,7 +392,8 @@ class UpdateViewModel(
                         )
                         clearPendingDownload()
                         finished = UpdateState.Failed(
-                            UpdateLogic.downloadErrorMessage(reason),
+                            UpdateLogic.downloadErrorMessage(reason)
+                                .resolve(getApplication()),
                             canRetry = true,
                         )
                     }
@@ -411,7 +417,7 @@ class UpdateViewModel(
                                         DownloadManager.COLUMN_REASON,
                                     ),
                                 ),
-                            )
+                            )?.resolve(getApplication())
                         } else {
                             null
                         }
@@ -477,7 +483,7 @@ class UpdateViewModel(
         }
         if (!file.exists()) {
             _state.value = UpdateState.Failed(
-                "The downloaded update is gone — tap Retry to download it again.",
+                text(R.string.err_update_gone),
                 canRetry = true,
             )
             return
@@ -485,7 +491,10 @@ class UpdateViewModel(
         val check = validateApk(context, file)
         if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
             file.delete()
-            _state.value = UpdateState.Failed(check.verdict.message, canRetry = true)
+            _state.value = UpdateState.Failed(
+                check.verdict.message.resolve(context),
+                canRetry = true,
+            )
             return
         }
         if (!context.packageManager.canRequestPackageInstalls()) {
@@ -496,7 +505,7 @@ class UpdateViewModel(
             launchInstaller(context, file)
         } catch (_: Exception) {
             _state.value = UpdateState.Failed(
-                "Couldn't open the installer — tap Retry.",
+                text(R.string.err_update_installer_failed),
                 canRetry = true,
             )
         }
@@ -534,7 +543,7 @@ class UpdateViewModel(
         if (!context.packageManager.canRequestPackageInstalls()) return
         if (!pending.file.exists()) {
             _state.value = UpdateState.Failed(
-                "The downloaded update is gone — tap Retry to download it again.",
+                text(R.string.err_update_gone),
                 canRetry = true,
             )
             return
@@ -542,7 +551,10 @@ class UpdateViewModel(
         val check = validateApk(context, pending.file)
         if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
             pending.file.delete()
-            _state.value = UpdateState.Failed(check.verdict.message, canRetry = true)
+            _state.value = UpdateState.Failed(
+                check.verdict.message.resolve(context),
+                canRetry = true,
+            )
             return
         }
         _state.value = UpdateState.ReadyToInstall(pending.file, pending.versionName)
@@ -550,7 +562,7 @@ class UpdateViewModel(
             launchInstaller(context, pending.file)
         } catch (_: Exception) {
             _state.value = UpdateState.Failed(
-                "Couldn't open the installer — tap Retry.",
+                text(R.string.err_update_installer_failed),
                 canRetry = true,
             )
         }
