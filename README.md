@@ -31,6 +31,16 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.21
+
+- **Queue drag-to-reorder** — in Now Playing's Up Next list, drag
+  the handle on the right of a row to move it; neighbours slide
+  into place with a haptic tick per swap. The up/down arrows stay
+  (now with proper "Move <title> up/down" labels), and the drag
+  handle offers the same Move up/down actions for TalkBack. Only
+  upcoming tracks move — the playing track and played history
+  never shift.
+
 ## What's new in v2.20
 
 - **Songs / Naat / Qawwali sections** — downloads are auto-sorted

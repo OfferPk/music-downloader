@@ -319,12 +319,18 @@ class PlayerController(
         _queue.value = _queue.value + song
     }
 
-    /** Move a queued track (queue sheet reorder). Current track stays. */
+    /**
+     * Move a queued track (Up Next reorder: drag handle or arrows).
+     * Only tracks after the playing one may move, and only within
+     * that range — the current track and the played history never
+     * shift, so section isolation and car/Bluetooth Next/Previous
+     * behaviour are untouched.
+     */
     fun moveQueueItem(from: Int, to: Int) {
         val c = controller ?: return
         val queue = _queue.value
         if (from !in queue.indices || to !in queue.indices || from == to) return
-        if (from == _currentIndex.value) return
+        if (from <= _currentIndex.value || to <= _currentIndex.value) return
         c.moveMediaItem(from, to)
         _queue.value = queue.toMutableList().apply { add(to, removeAt(from)) }
         _currentIndex.value = c.currentMediaItemIndex
