@@ -1,0 +1,248 @@
+package com.offerpk.musicdownloader.data
+
+/**
+ * Playlist M3U export / import (pure, unit-testable).
+ *
+ * Export writes a standard extended M3U: the playlist name, then
+ * per track an #EXTINF line (duration, artist - title) and the
+ * audio file path, so other players on this phone can open it and
+ * this app can re-import it on another phone by title/artist.
+ *
+ * Import never creates songs and never touches audio files: an
+ * entry only links to a track that already exists in the library,
+ * matched safely (exact path, then unique file name whose title
+ * agrees, then exact title+artist, then unique title when the
+ * entry has no artist). Anything ambiguous or unknown is reported
+ * as unmatched instead of guessing. Categories are never changed
+ * by import — a matched track keeps its Songs / Naat / Qawwali
+ * category, so section playback isolation is exactly as before;
+ * the imported playlist itself is the user's intentional list,
+ * like any hand-made playlist.
+ */
+object PlaylistM3u {
+
+    /** Entries kept from one file; extra entries count as unmatched. */
+    const val MAX_ENTRIES = 5_000
+
+    /** Unmatched names kept for the import report. */
+    const val MAX_REPORTED_UNMATCHED = 5
+
+    data class Entry(
+        val title: String,
+        val artist: String,
+        val durationSec: Long,
+        val path: String,
+    )
+
+    data class Parsed(
+        val playlistName: String?,
+        val entries: List<Entry>,
+        /** Entries dropped past [MAX_ENTRIES] (reported, not silent). */
+        val overflowCount: Int,
+    )
+
+    data class MatchResult(
+        /** New library tracks to add, in M3U order, de-duplicated. */
+        val matched: List<Song>,
+        /** Entries matching a track already in the playlist, or repeated in the file. */
+        val duplicateCount: Int,
+        /** Entries with no safe library match. */
+        val unmatchedCount: Int,
+        /** Display names of unmatched entries (capped), for the report. */
+        val unmatchedTitles: List<String>,
+    )
+
+    fun format(playlistName: String, songs: List<Song>): String = buildString {
+        appendLine("#EXTM3U")
+        val name = clean(playlistName)
+        if (name.isNotEmpty()) appendLine("#PLAYLIST:$name")
+        songs.forEach { song ->
+            val title = clean(song.title).ifBlank { "Unknown title" }
+            val artist = clean(song.uploader)
+            val label = if (artist.isEmpty()) title else "$artist - $title"
+            appendLine("#EXTINF:${song.durationSec.coerceAtLeast(0L)},$label")
+            appendLine(clean(song.filePath))
+        }
+    }
+
+    /** Safe "<name>.m3u" file name for export / share. */
+    fun exportFileName(playlistName: String): String {
+        val base = clean(playlistName)
+            .replace(Regex("[\\\\/:*?\"<>|]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(80)
+            .trim()
+        return base.ifBlank { "playlist" } + ".m3u"
+    }
+
+    fun parse(text: String): Parsed {
+        var playlistName: String? = null
+        val entries = mutableListOf<Entry>()
+        var overflow = 0
+        var pending: Entry? = null // #EXTINF waiting for its path line
+
+        fun add(entry: Entry) {
+            if (entries.size < MAX_ENTRIES) entries += entry else overflow++
+        }
+        fun flushPending() {
+            pending?.let { add(it) }
+            pending = null
+        }
+
+        text.removePrefix("\uFEFF").lineSequence().forEach { raw ->
+            val line = raw.trim()
+            when {
+                line.isEmpty() -> Unit
+                line.startsWith("#PLAYLIST:", ignoreCase = true) ->
+                    playlistName = line.substringAfter(':').trim().ifBlank { null }
+                line.startsWith("#EXTINF:", ignoreCase = true) -> {
+                    flushPending()
+                    pending = parseExtInf(line)
+                }
+                line.startsWith("#") -> Unit
+                else -> {
+                    val base = pending
+                    pending = null
+                    add(
+                        if (base != null) {
+                            base.copy(path = line)
+                        } else {
+                            Entry(
+                                title = titleFromPath(line),
+                                artist = "",
+                                durationSec = 0L,
+                                path = line,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        flushPending()
+        return Parsed(playlistName, entries, overflow)
+    }
+
+    private fun parseExtInf(line: String): Entry {
+        val body = line.substringAfter(':')
+        val duration = body.substringBefore(',').trim()
+            .toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        val label = body.substringAfter(',', "").trim()
+        val split = label.indexOf(" - ")
+        return if (split > 0) {
+            Entry(
+                title = label.substring(split + 3).trim(),
+                artist = label.substring(0, split).trim(),
+                durationSec = duration,
+                path = "",
+            )
+        } else {
+            Entry(title = label, artist = "", durationSec = duration, path = "")
+        }
+    }
+
+    /**
+     * Matches [entries] against the existing [library] only.
+     * [existingIds] are tracks already in the target playlist:
+     * matching one counts as a duplicate skip, never a re-add.
+     */
+    fun match(
+        entries: List<Entry>,
+        library: List<Song>,
+        existingIds: Set<Long> = emptySet(),
+    ): MatchResult {
+        val byPath = library.groupBy { normalizePath(it.filePath) }
+        val byFileName = library.groupBy { fileName(it.filePath) }
+        val byTitleArtist = library.groupBy {
+            normalize(it.title) to normalize(it.uploader)
+        }
+        val byTitle = library.groupBy { normalize(it.title) }
+
+        val seen = existingIds.toMutableSet()
+        val matched = mutableListOf<Song>()
+        var duplicates = 0
+        var unmatched = 0
+        val unmatchedTitles = mutableListOf<String>()
+
+        entries.forEach { entry ->
+            val song = findMatch(entry, byPath, byFileName, byTitleArtist, byTitle)
+            when {
+                song == null -> {
+                    unmatched++
+                    if (unmatchedTitles.size < MAX_REPORTED_UNMATCHED) {
+                        unmatchedTitles += displayName(entry)
+                    }
+                }
+                !seen.add(song.id) -> duplicates++
+                else -> matched += song
+            }
+        }
+        return MatchResult(matched, duplicates, unmatched, unmatchedTitles)
+    }
+
+    private fun findMatch(
+        entry: Entry,
+        byPath: Map<String, List<Song>>,
+        byFileName: Map<String, List<Song>>,
+        byTitleArtist: Map<Pair<String, String>, List<Song>>,
+        byTitle: Map<String, List<Song>>,
+    ): Song? {
+        if (entry.path.isNotBlank()) {
+            // Same phone, same file: the strongest identity there is.
+            unique(byPath[normalizePath(entry.path)])?.let { return it }
+            // A unique file name only counts when the entry title
+            // does not contradict it — "01.mp3" alone proves nothing.
+            unique(byFileName[fileName(entry.path)])?.let { candidate ->
+                if (entry.title.isBlank() ||
+                    normalize(entry.title) == normalize(candidate.title)
+                ) {
+                    return candidate
+                }
+            }
+        }
+        val title = normalize(entry.title)
+        if (title.isEmpty()) return null
+        val artist = normalize(entry.artist)
+        if (artist.isNotEmpty()) {
+            // Artist given: never fall back to a same-title track by
+            // someone else.
+            return unique(byTitleArtist[title to artist])
+        }
+        return unique(byTitle[title])
+    }
+
+    /** The single candidate, or null when there are none or several. */
+    private fun unique(candidates: List<Song>?): Song? =
+        candidates?.singleOrNull()
+
+    private fun displayName(entry: Entry): String {
+        val title = entry.title.trim()
+            .ifBlank { titleFromPath(entry.path) }
+            .ifBlank { "Unknown" }
+        val artist = entry.artist.trim()
+        return if (artist.isEmpty()) title else "$artist - $title"
+    }
+
+    private fun titleFromPath(path: String): String =
+        path.replace('\\', '/').substringAfterLast('/')
+            .substringBeforeLast('.')
+            .replace('_', ' ')
+            .trim()
+
+    private fun fileName(path: String): String =
+        path.replace('\\', '/').substringAfterLast('/').trim().lowercase()
+
+    private fun normalizePath(path: String): String =
+        path.trim().replace('\\', '/').trimEnd('/')
+
+    /** Case/punctuation-insensitive key for title and artist. */
+    private fun normalize(value: String): String =
+        value.lowercase()
+            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /** One line, always: a title can never break the file format. */
+    private fun clean(value: String): String =
+        value.replace('\r', ' ').replace('\n', ' ').trim()
+}
