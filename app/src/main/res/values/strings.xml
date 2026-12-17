@@ -168,6 +168,14 @@
     <string name="discover_trending_empty_hindi_urdu">No Hindi / Urdu songs over 1M views found. Turn the filter off to see all trending songs.</string>
     <string name="discover_trending_empty">No trending songs over 1M views right now — try again.</string>
     <string name="discover_show_all">Show all songs</string>
+    <string name="discover_offline">You are offline. Suggestions will load when the connection is back.</string>
+    <string name="discover_offline_saved">You are offline — showing saved suggestions.</string>
+    <string name="discover_section_failed">Could not load this section. Check your connection and try again.</string>
+    <string name="discover_fresh_just_now">Just updated</string>
+    <string name="discover_fresh_minutes">Updated %1$d min ago</string>
+    <string name="discover_fresh_hours">Updated %1$d h ago</string>
+    <string name="discover_fresh_saved_hours">Saved suggestions • %1$d h old</string>
+    <string name="discover_badge_downloaded">Downloaded</string>
     <string name="settings_auto_start_share">Auto-start share downloads</string>
     <string name="settings_auto_start_share_desc">When you share a link to this app, the download starts at once — no confirmation sheet.</string>
     <string name="share_title">Download from %1$s</string>

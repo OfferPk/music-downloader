@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -384,6 +385,10 @@ fun SearchResultRow(
     /** Discover's trending rows show the view count ("350M views");
      *  the Search tab keeps the default false — visually untouched. */
     showViews: Boolean = false,
+    /** Small pill labels under the subtitle (Discover passes
+     *  Downloaded / category badges); empty = no badge row, so
+     *  other callers are visually untouched. */
+    badges: List<String> = emptyList(),
 ) {
     // Same hairline divider as SongRow — one list look everywhere.
     Column(modifier = modifier.fillMaxWidth()) {
@@ -429,6 +434,27 @@ fun SearchResultRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (badges.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    badges.forEach { badge ->
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier
+                                .background(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(50),
+                                )
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
         if (isDownloaded) {
             Icon(
