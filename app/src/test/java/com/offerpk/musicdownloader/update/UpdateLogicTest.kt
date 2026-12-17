@@ -119,6 +119,61 @@ class UpdateLogicTest {
     }
 
     @Test
+    fun cleanNotes_normalisesLineEndingsControlsAndBlankRuns() {
+        assertEquals(
+            "- One\n- Two three\n\n- Four",
+            UpdateLogic.cleanNotes("- One\u0000\r\n- Two\tthree\r\n\r\n\r\n- Four  "),
+        )
+        assertEquals("", UpdateLogic.cleanNotes("  \n\n  "))
+    }
+
+    @Test
+    fun parseVersionJson_nonStringNotesIgnoredNotFatal() {
+        val release = UpdateChecker.parseVersionJson(
+            """{"versionCode":43,"versionName":"2.40","apkUrl":"https://example.com/a.apk","notes":{"bad":true}}""",
+        )
+        assertEquals(43L, release!!.versionCode)
+        assertEquals("", release.notes)
+    }
+
+    @Test
+    fun parseReleaseApi_readsWhatsNewSection() {
+        val body = "Debug APK built automatically from the main branch.\n" +
+            "versionCode: 43 / versionName: 2.40\n\n" +
+            "What's new:\n- Faster updates\n- Clearer notes\n\n" +
+            "Download the APK below, allow 'Install unknown apps'."
+        val release = UpdateChecker.parseReleaseApi(
+            """{"body":${org.json.JSONObject.quote(body)},"assets":[{"browser_download_url":"https://example.com/a.apk"}]}""",
+        )
+        assertEquals(43L, release!!.versionCode)
+        assertEquals("2.40", release.versionName)
+        assertEquals("- Faster updates\n- Clearer notes", release.notes)
+    }
+
+    @Test
+    fun parseReleaseApi_oldBodyWithoutNotesStillWorks() {
+        val body = "Debug APK built automatically from the main branch. " +
+            "versionCode: 38 / versionName: 2.35 / Download the APK below."
+        val release = UpdateChecker.parseReleaseApi(
+            """{"body":${org.json.JSONObject.quote(body)},"assets":[]}""",
+        )
+        assertEquals(38L, release!!.versionCode)
+        assertEquals("", release.notes)
+    }
+
+    @Test
+    fun parseReleaseApi_notesCannotSpoofVersion() {
+        val body = "versionCode: 43 / versionName: 2.40\n\n" +
+            "What's new:\nversionCode: 999 is not real\n\n" +
+            "Download the APK below."
+        val release = UpdateChecker.parseReleaseApi(
+            """{"body":${org.json.JSONObject.quote(body)},"assets":[]}""",
+        )
+        assertEquals(43L, release!!.versionCode)
+        assertEquals("2.40", release.versionName)
+    }
+
+    @Test
     fun parseVersionJson_rejectsNonHttpsAndMissingFields() {
         assertNull(
             UpdateChecker.parseVersionJson(

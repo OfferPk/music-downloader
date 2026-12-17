@@ -31,6 +31,16 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.40
+
+- **What's-new in the update prompt** — when a new version is ready,
+  the update dialog now lists what changed before you download it.
+  The notes come from `release-notes.txt`, are checked in CI (500
+  characters at most), and are copied by the publish job into
+  `version.json` and the GitHub release only after the new APK is
+  uploaded. Older versions ignore the notes and keep updating
+  exactly as before; a release with no notes simply shows no list.
+
 ## What's new in v2.21
 
 - **Queue drag-to-reorder** — in Now Playing's Up Next list, drag
@@ -359,13 +369,29 @@ download fetched the old 2.2 APK, and the prompt came back again after
 each install.
 
 The rule, learned from that loop: **never let version.json advertise a
-version whose APK is not yet in the release.** Ship in two steps —
-(1) push the code with the new `versionCode` / `versionName` in the
-build config, wait for CI green, publish the new APK to the rolling
-`latest` release and confirm the asset (new size + notes reading the
-new version); (2) only then commit the `version.json` update and
-confirm it is live. Until the pipeline publishes `version.json` itself
-after the APK upload, the two-step is the process.
+version whose APK is not yet in the release.** The pipeline now
+enforces it: the publish job uploads the APK to the rolling `latest`
+release first, and only then commits the `version.json` update itself
+— nobody pushes it by hand, and a build that main has already
+superseded publishes nothing.
+
+### What's-new notes — one source file, generated everywhere
+
+To tell users what changed, edit **`release-notes.txt`** in the same
+pull request as the version bump. Lines starting with `#` are
+comments; the rest is the shown text, at most **500 characters**
+(CI fails the pull request above that, so shorten instead of being
+truncated). On publish, `.github/scripts/release_notes.py` sanitises
+the text (comments and control characters stripped, blank lines
+collapsed) and writes it into `version.json` as the optional `notes`
+field and into the GitHub release body under "What's new:" — always
+after the APK upload, and passed through files/`json.dump`, never
+shell text. The in-app update prompt shows the notes; older app
+versions ignore the extra field. A missing or comments-only
+`release-notes.txt` means no notes section for that release (any
+stale `notes` value is removed, never carried over), and a notes
+problem can never block publishing the APK itself. Never hand-edit
+the `notes` field in `version.json` — it is generated.
 
 ### One honest exception: the first update needs a fresh install
 

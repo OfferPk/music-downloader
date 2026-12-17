@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Release-notes ("what's new") pipeline for the rolling release.
+
+Source of truth: ``release-notes.txt`` in the repo root, edited in the
+same pull request as the version bump. Lines starting with ``#`` are
+comments. The publish job runs this script to turn that file into
+
+* the ``notes`` field of ``version.json`` (read by the in-app update
+  prompt; older app versions simply ignore the extra field), and
+* the "What's new:" section of the GitHub release body (the app's
+  fallback update check reads it when version.json is unreachable).
+
+Safety rules, so notes can never break a publish or the app:
+
+* Notes are data, never shell text: the workflow passes them through
+  files and ``json.dump`` only, never through shell interpolation.
+* Sanitising strips comment lines, control characters, and any line
+  that looks like ``versionCode:`` / ``versionName:`` (so notes can
+  never spoof the version the fallback parser reads first).
+* Shown text is capped at 500 characters, matching the cap the app
+  applies when displaying it. ``--check`` (run on every pull request)
+  fails above the cap so the author shortens the text instead of the
+  publish job silently truncating it; generation still caps
+  defensively in case a change lands without the check.
+* A missing or comments-only file means "no notes section": the
+  ``notes`` key is removed from version.json rather than left stale
+  from the previous version, and publishing proceeds. Notes problems
+  must never block shipping the APK itself.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+
+MAX_NOTES_CHARS = 500
+WHATS_NEW_MARKER = "What's new:"
+_VERSION_LINE = re.compile(r"^\s*version(?:Code|Name)\s*:", re.IGNORECASE)
+
+
+def sanitize(raw, cap=True):
+    """Clean raw release-notes text for display in the update prompt."""
+    if not raw:
+        return ""
+    text = raw.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    kept = []
+    for line in text.split("\n"):
+        if line.lstrip().startswith("#"):
+            continue
+        if _VERSION_LINE.match(line):
+            continue
+        line = "".join(
+            " " if ch == "\t" else ch
+            for ch in line
+            if ch == "\t" or (ord(ch) >= 32 and ord(ch) != 127)
+        ).rstrip()
+        kept.append(line)
+    # Collapse runs of blank lines to one, then trim the ends.
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+    if cap and len(text) > MAX_NOTES_CHARS:
+        cut = text[: MAX_NOTES_CHARS - 1]
+        if " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        text = cut.rstrip() + "\u2026"
+    return text
+
+
+def load_notes(path):
+    """Sanitised notes from ``path``; empty when missing/unreadable."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return sanitize(f.read())
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"::warning::No usable release notes at {path} ({e}); "
+              "publishing without a what's-new section.")
+        return ""
+
+
+def release_body(version_code, version_name, notes):
+    """GitHub release body. The version lines come first, before any
+    notes, so the app's fallback parser always reads the real version
+    even if the notes mention a version number."""
+    lines = [
+        "Debug APK built automatically from the main branch.",
+        f"versionCode: {version_code} / versionName: {version_name}",
+        "",
+    ]
+    if notes:
+        lines += [WHATS_NEW_MARKER, notes, ""]
+    lines.append(
+        "Download the APK below, allow 'Install unknown apps' for your "
+        "browser when asked, then open the APK to install. No account, "
+        "no ads, no server \u2014 your music stays on your phone."
+    )
+    return "\n".join(lines) + "\n"
+
+
+def apply_version_json(path, apk_url, version_code, version_name, notes):
+    """Write version.json with the generated notes (or no notes key).
+
+    Unknown existing keys are preserved for backward compatibility;
+    a stale ``notes`` value from the previous version never survives
+    a release that has no notes of its own.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data["apkUrl"] = apk_url
+    data["versionCode"] = int(version_code)
+    data["versionName"] = version_name
+    if notes:
+        data["notes"] = notes
+    else:
+        data.pop("notes", None)
+    ordered = {
+        k: data[k]
+        for k in ("apkUrl", "versionCode", "versionName", "notes")
+        if k in data
+    }
+    ordered.update({k: v for k, v in data.items() if k not in ordered})
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(ordered, f, separators=(",", ":"), ensure_ascii=False)
+        f.write("\n")
+    return ordered
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", default="release-notes.txt",
+                        help="notes source file (default: %(default)s)")
+    parser.add_argument("--check", action="store_true",
+                        help="validate the source file and exit")
+    parser.add_argument("--write-notes", metavar="OUT",
+                        help="write sanitised notes to OUT")
+    parser.add_argument("--write-release-body", metavar="OUT",
+                        help="write the GitHub release body to OUT")
+    parser.add_argument("--version-code")
+    parser.add_argument("--version-name")
+    parser.add_argument("--apply-version-json", action="store_true",
+                        help="update ./version.json from VC/VN/APK_URL/"
+                             "NOTES_FILE environment variables")
+    args = parser.parse_args(argv)
+
+    if args.check:
+        try:
+            with open(args.source, encoding="utf-8") as f:
+                raw = f.read()
+        except FileNotFoundError:
+            print(f"{args.source} not found: this release will have "
+                  "no what's-new section (allowed).")
+            return 0
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"::error::{args.source} is not readable UTF-8: {e}")
+            return 1
+        notes = sanitize(raw, cap=False)
+        if len(notes) > MAX_NOTES_CHARS:
+            print(f"::error::{args.source} shows {len(notes)} characters; "
+                  f"the update prompt cap is {MAX_NOTES_CHARS}. "
+                  "Shorten it (comment lines starting with # do not count).")
+            return 1
+        print(f"{args.source}: {len(notes)} characters of what's-new "
+              f"text (cap {MAX_NOTES_CHARS}).")
+        return 0
+
+    if args.write_notes or args.write_release_body:
+        notes = load_notes(args.source)
+        if args.write_notes:
+            with open(args.write_notes, "w", encoding="utf-8") as f:
+                f.write(notes)
+        if args.write_release_body:
+            if not args.version_code or not args.version_name:
+                parser.error("--write-release-body needs "
+                             "--version-code and --version-name")
+            with open(args.write_release_body, "w", encoding="utf-8") as f:
+                f.write(release_body(args.version_code,
+                                     args.version_name, notes))
+        return 0
+
+    if args.apply_version_json:
+        notes = ""
+        notes_file = os.environ.get("NOTES_FILE", "")
+        if notes_file:
+            try:
+                with open(notes_file, encoding="utf-8") as f:
+                    notes = sanitize(f.read())
+            except (OSError, UnicodeDecodeError) as e:
+                print(f"::warning::Could not read {notes_file} ({e}); "
+                      "version.json will carry no notes.")
+        apply_version_json(
+            "version.json",
+            os.environ["APK_URL"],
+            os.environ["VC"],
+            os.environ["VN"],
+            notes,
+        )
+        return 0
+
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

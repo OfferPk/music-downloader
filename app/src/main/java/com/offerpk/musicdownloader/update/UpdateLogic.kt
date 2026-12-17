@@ -121,9 +121,44 @@ object UpdateLogic {
         else -> ApkVerdict.Ok
     }
 
-    /** Cap release notes so a bad feed can never flood the dialog. */
-    fun cleanNotes(raw: String?): String =
-        raw?.trim()?.take(MAX_NOTES_CHARS)?.trim().orEmpty()
+    /**
+     * Clean release notes for the update dialog: normalise line
+     * endings, drop control characters, collapse blank-line runs and
+     * cap the length, so a bad or oversized feed can never flood or
+     * garble the dialog. The publish pipeline applies the same rules
+     * when generating the notes; this is the on-device belt to its
+     * braces, and old feeds without notes simply yield "".
+     */
+    fun cleanNotes(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val lines = raw.replace("\r\n", "\n").replace('\r', '\n')
+            .map { if (it == '\t') ' ' else it }
+            .filter { it == '\n' || !it.isISOControl() }
+            .joinToString("")
+            .lines().map { it.trimEnd() }
+        val collapsed = mutableListOf<String>()
+        for (line in lines) {
+            if (line.isBlank() && (collapsed.isEmpty() || collapsed.last().isBlank())) {
+                continue
+            }
+            collapsed += line
+        }
+        return collapsed.joinToString("\n").trim()
+            .take(MAX_NOTES_CHARS).trim()
+    }
 
+    /**
+     * The what's-new section of a GitHub release body (the fallback
+     * update feed), or "" when the body has none — every release
+     * published before the notes pipeline. The version lines always
+     * precede this section, so notes can never spoof the version.
+     */
+    fun whatsNewFromReleaseBody(body: String): String {
+        val section = body.substringAfter("\n$WHATS_NEW_MARKER\n", "")
+        if (section.isEmpty()) return ""
+        return cleanNotes(section.substringBefore("\n\nDownload the APK below"))
+    }
+
+    private const val WHATS_NEW_MARKER = "What's new:"
     private const val MAX_NOTES_CHARS = 500
 }

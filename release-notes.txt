@@ -1,0 +1,9 @@
+# What's new for the next release. Edit this file in the same pull
+# request as the version bump. Lines starting with # are comments and
+# are not shown. Keep the shown text to 500 characters or less: CI
+# checks it, the publish job copies it into version.json and the
+# GitHub release, and the in-app update prompt shows it. Leave only
+# comments (or delete the file) for an update with no notes section.
+- Update prompts now show what's new in the new version before you download it.
+- Release notes are prepared safely with each update, so the message stays short and clear.
+- Older versions keep updating exactly as before.

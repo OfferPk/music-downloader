@@ -96,8 +96,11 @@ object UpdateChecker {
     }
 
     /**
-     * Parses version.json: {"versionCode": 3, "versionName": "2.1", "apkUrl": "..."}.
-     * Pure function — null when anything is missing or unusable.
+     * Parses version.json: {"versionCode": 3, "versionName": "2.1",
+     * "apkUrl": "...", "notes": "..."}. The notes field is optional
+     * (older feeds omit it) and only read when it really is a string,
+     * so a malformed notes value can never break the update check.
+     * Pure function — null when anything essential is missing.
      */
     fun parseVersionJson(json: String): LatestRelease? {
         return try {
@@ -110,7 +113,7 @@ object UpdateChecker {
                 code,
                 name,
                 url,
-                notes = UpdateLogic.cleanNotes(obj.optString("notes", "")),
+                notes = UpdateLogic.cleanNotes(obj.opt("notes") as? String),
             )
         } catch (_: Exception) {
             null
@@ -118,9 +121,12 @@ object UpdateChecker {
     }
 
     /**
-     * Parses the GitHub releases API response. The rolling release's notes
-     * carry "versionCode: N" and "versionName: X.Y" lines (written by the
-     * CI workflow); the APK link comes from the first asset.
+     * Parses the GitHub releases API response. The rolling release's body
+     * carries "versionCode: N" and "versionName: X.Y" lines first, then
+     * an optional "What's new:" section (both written by the CI
+     * workflow from release-notes.txt); the APK link comes from the
+     * first asset. Bodies from before the notes pipeline have no
+     * section and simply yield empty notes.
      * Pure function — null when anything is missing or unusable.
      */
     fun parseReleaseApi(json: String): LatestRelease? {
@@ -138,7 +144,12 @@ object UpdateChecker {
                 ""
             }
             if (code <= 0 || name.isEmpty()) null
-            else LatestRelease(code, name, url.ifEmpty { FALLBACK_APK_URL })
+            else LatestRelease(
+                code,
+                name,
+                url.ifEmpty { FALLBACK_APK_URL },
+                notes = UpdateLogic.whatsNewFromReleaseBody(body),
+            )
         } catch (_: Exception) {
             null
         }
