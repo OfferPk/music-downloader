@@ -135,7 +135,9 @@ class FacebookVideoEngine(
             currentJob?.cancel()
             currentJob = null
             _state.value = DownloadState.Idle
-            DownloadQueue.cleanStalePartFiles(videoDirs())
+            // Explicit cancel: partials go at once (a failure would
+            // keep them for resume — see DownloadQueue).
+            DownloadQueue.cleanStalePartFiles(videoDirs(), maxAgeMs = 0L)
         }
     }
 
@@ -230,6 +232,9 @@ class FacebookVideoEngine(
         val title = info.fulltitle ?: info.title ?: "Facebook video"
         val request = YoutubeDLRequest(url)
             .addOption("--no-playlist")
+            // Resume a kept .part from a failed/crashed attempt
+            // instead of restarting from zero (see DownloadQueue).
+            .addOption("--continue")
             .addOption("-f", if (merged) MERGED_FORMAT else PROGRESSIVE_FORMAT)
             .apply {
                 if (merged) addOption("--merge-output-format", "mp4")
@@ -248,18 +253,65 @@ class FacebookVideoEngine(
             onEndProcess = { response ->
                 if (gen != generation) return@download
                 if (response.exitCode == 0) {
-                    // Publish a copy to public Movies/MusicDownloader so
-                    // other players see the video and uninstalling does
-                    // not delete it. The private file stays: this tab's
-                    // tap-to-play opens it through the FileProvider,
-                    // whose configured roots cover only the app folder
-                    // (res/xml/file_paths.xml) — moving the file would
-                    // crash that tap. Publish failure changes nothing:
-                    // the private video is listed and plays as before.
                     scope.launch {
-                        publishDownloaded(info.id, title, category)
-                        refreshVideos()
-                        _state.value = DownloadState.Done(title)
+                        // Integrity gate before publish/Done: exit
+                        // code 0 does not prove the mp4 is whole (a
+                        // bad merge can leave an unreadable file).
+                        // Missing or corrupt is an Error (retry
+                        // downloads fresh; the corrupt file is
+                        // quarantined, never deleted), never a Done
+                        // over a broken video in the list.
+                        val file = findDownloaded(info.id)
+                        val integrity = file?.let {
+                            DownloadIntegrity.verify(
+                                it,
+                                expectedDurationSec = info.duration.toLong(),
+                                isVideo = true,
+                            )
+                        }
+                        when {
+                            file == null || integrity == null -> {
+                                refreshVideos()
+                                if (gen == generation) {
+                                    _state.value = DownloadState.Error(
+                                        message = "Download finished but the " +
+                                            "video file was not found. Tap " +
+                                            "retry to download it again.",
+                                        details = "integrity=MISSING",
+                                    )
+                                }
+                            }
+                            !integrity.ok -> {
+                                DownloadIntegrity.quarantine(file)
+                                refreshVideos()
+                                if (gen == generation) {
+                                    _state.value = DownloadState.Error(
+                                        message = integrity.userMessage("video"),
+                                        details = integrity.details(),
+                                    )
+                                }
+                            }
+                            else -> {
+                                // Publish a copy to public
+                                // Movies/MusicDownloader so other
+                                // players see the video and
+                                // uninstalling does not delete it. The
+                                // private file stays: this tab's
+                                // tap-to-play opens it through the
+                                // FileProvider, whose configured roots
+                                // cover only the app folder
+                                // (res/xml/file_paths.xml) — moving
+                                // the file would crash that tap.
+                                // Publish failure changes nothing: the
+                                // private video is listed and plays
+                                // as before.
+                                publishDownloaded(file, title, category)
+                                refreshVideos()
+                                if (gen == generation) {
+                                    _state.value = DownloadState.Done(title)
+                                }
+                            }
+                        }
                     }
                 } else {
                     val raw = response.err ?: ""
@@ -295,18 +347,25 @@ class FacebookVideoEngine(
      * the public video library. Best-effort only: any failure leaves
      * the private file as the one this tab lists and plays.
      */
+    /** The just-downloaded mp4, named <title>-<videoId>.mp4. */
+    private fun findDownloaded(videoId: String?): File? {
+        if (videoId.isNullOrBlank()) return null
+        return videoDirs()
+            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
+            .filter {
+                it.isFile && it.extension.lowercase() == "mp4" &&
+                    it.nameWithoutExtension.endsWith("-$videoId")
+            }
+            // Newest wins: a re-download in another category folder
+            // must not hand back the older copy.
+            .maxByOrNull { it.lastModified() }
+    }
+
     private fun publishDownloaded(
-        videoId: String?,
+        file: File,
         title: String,
         category: ContentCategory?,
     ) {
-        if (videoId.isNullOrBlank()) return
-        val file = videoDirs()
-            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
-            .firstOrNull {
-                it.isFile && it.extension.lowercase() == "mp4" &&
-                    it.nameWithoutExtension.endsWith("-$videoId")
-            } ?: return
         MediaStorePublisher.publish(
             context, file, isVideo = true, title = title,
             subfolder = category?.folder,

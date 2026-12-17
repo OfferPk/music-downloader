@@ -182,7 +182,9 @@ class TikTokAudioEngine(
             currentJob?.cancel()
             currentJob = null
             _state.value = DownloadState.Idle
-            DownloadQueue.cleanStalePartFiles(songDirs())
+            // Explicit cancel: partials go at once (a failure would
+            // keep them for resume — see DownloadQueue).
+            DownloadQueue.cleanStalePartFiles(songDirs(), maxAgeMs = 0L)
         }
     }
 
@@ -280,6 +282,9 @@ class TikTokAudioEngine(
             // extracts the audio and converts it to mp3 at 128K.
             .addOption("-f", "bestaudio/best")
             .addOption("-x")
+            // Resume a kept .part from a failed/crashed attempt
+            // instead of restarting from zero (see DownloadQueue).
+            .addOption("--continue")
             .addOption("--audio-format", "mp3")
             .addOption("--audio-quality", "128K")
             // Naam/artist aur tasveer mp3 ke ANDAR embed karo, taake
@@ -308,18 +313,63 @@ class TikTokAudioEngine(
             onEndProcess = { response ->
                 if (gen != generation) return@download
                 if (response.exitCode == 0) {
-                    // Publish a copy to public Music/MusicDownloader so
-                    // other players see the song and uninstalling does
-                    // not delete it. The private file stays: this tab's
-                    // tap-to-play opens it through the FileProvider,
-                    // whose configured roots cover only the app folder
-                    // (res/xml/file_paths.xml) — moving the file would
-                    // crash that tap. Publish failure changes nothing:
-                    // the private song is listed and plays as before.
                     scope.launch {
-                        publishDownloaded(info.id, title, category)
-                        refreshSongs()
-                        _state.value = DownloadState.Done(title)
+                        // Integrity gate before publish/Done: exit
+                        // code 0 does not prove the mp3 is whole.
+                        // Missing or corrupt is an Error (retry
+                        // downloads fresh; the corrupt file is
+                        // quarantined, never deleted), never a Done
+                        // over a broken song in the list.
+                        val file = findDownloaded(info.id)
+                        val integrity = file?.let {
+                            DownloadIntegrity.verify(
+                                it,
+                                expectedDurationSec = info.duration.toLong(),
+                                isVideo = false,
+                            )
+                        }
+                        when {
+                            file == null || integrity == null -> {
+                                refreshSongs()
+                                if (gen == generation) {
+                                    _state.value = DownloadState.Error(
+                                        message = "Download finished but the " +
+                                            "song file was not found. Tap " +
+                                            "retry to download it again.",
+                                        details = "integrity=MISSING",
+                                    )
+                                }
+                            }
+                            !integrity.ok -> {
+                                DownloadIntegrity.quarantine(file)
+                                refreshSongs()
+                                if (gen == generation) {
+                                    _state.value = DownloadState.Error(
+                                        message = integrity.userMessage("song"),
+                                        details = integrity.details(),
+                                    )
+                                }
+                            }
+                            else -> {
+                                // Publish a copy to public
+                                // Music/MusicDownloader so other
+                                // players see the song and uninstalling
+                                // does not delete it. The private file
+                                // stays: this tab's tap-to-play opens
+                                // it through the FileProvider, whose
+                                // configured roots cover only the app
+                                // folder (res/xml/file_paths.xml) —
+                                // moving the file would crash that
+                                // tap. Publish failure changes nothing:
+                                // the private song is listed and plays
+                                // as before.
+                                publishDownloaded(file, title, category)
+                                refreshSongs()
+                                if (gen == generation) {
+                                    _state.value = DownloadState.Done(title)
+                                }
+                            }
+                        }
                     }
                 } else {
                     val raw = response.err ?: ""
@@ -345,18 +395,25 @@ class TikTokAudioEngine(
      * the public music library. Best-effort only: any failure leaves
      * the private file as the one this tab lists and plays.
      */
+    /** The just-downloaded mp3, named <title>-<videoId>.mp3. */
+    private fun findDownloaded(videoId: String?): File? {
+        if (videoId.isNullOrBlank()) return null
+        return songDirs()
+            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
+            .filter {
+                it.isFile && it.extension.lowercase() == "mp3" &&
+                    it.nameWithoutExtension.endsWith("-$videoId")
+            }
+            // Newest wins: a re-download in another category folder
+            // must not hand back the older copy.
+            .maxByOrNull { it.lastModified() }
+    }
+
     private fun publishDownloaded(
-        videoId: String?,
+        file: File,
         title: String,
         category: ContentCategory?,
     ) {
-        if (videoId.isNullOrBlank()) return
-        val file = songDirs()
-            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
-            .firstOrNull {
-                it.isFile && it.extension.lowercase() == "mp3" &&
-                    it.nameWithoutExtension.endsWith("-$videoId")
-            } ?: return
         MediaStorePublisher.publish(
             context, file, isVideo = false, title = title,
             subfolder = category?.folder,

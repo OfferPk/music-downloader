@@ -1,0 +1,316 @@
+package com.offerpk.musicdownloader.download
+
+import android.media.MediaMetadataRetriever
+import java.io.File
+
+/**
+ * Download integrity + recovery rules, shared by all three engines
+ * (YouTube/shared, TikTok, Facebook).
+ *
+ * A yt-dlp exit code of 0 is not proof the file on disk is whole:
+ * a dropped connection, a killed process or a bad merge can leave a
+ * truncated or unreadable file behind, and before this check that
+ * file went straight into the library / public folder and only
+ * failed later, at play time, with no explanation.
+ *
+ * Contract:
+ * - [verify] runs BEFORE a finished download is published or added
+ *   to the library. It checks the file exists, is not empty/tiny,
+ *   can be probed for a real duration (playability), carries the
+ *   expected kind of track, and is not drastically shorter than the
+ *   duration the source reported (truncation). Embedded title/artist
+ *   metadata is read where feasible but its absence never fails a
+ *   download — tagging is best-effort in the engines.
+ * - A file that fails is NEVER deleted. [quarantine] renames it to
+ *   "<name>.corrupt-<timestamp>" so the bytes survive, the broken
+ *   file leaves the song/video lists, and a retry can download
+ *   fresh instead of yt-dlp reporting "already downloaded" for the
+ *   corrupt copy. Quarantined files are swept only after
+ *   [QUARANTINE_MAX_AGE_MS].
+ * - Partial files (.part/.ytdl/merge temps) are kept after a
+ *   failure so a retry or a process-death restore can resume them
+ *   (engines pass --continue). They are swept at once only on an
+ *   explicit cancel, and at app start only once they are older
+ *   than [STALE_PART_MAX_AGE_MS]. A real song/video file name never
+ *   matches the partial patterns, so the sweep cannot delete user
+ *   audio.
+ */
+object DownloadIntegrity {
+
+    enum class Reason {
+        OK, MISSING, EMPTY, TOO_SMALL, UNREADABLE,
+        NO_AUDIO, NO_VIDEO, TRUNCATED,
+    }
+
+    /** What the platform probe could read from the file. */
+    data class Probe(
+        val readable: Boolean,
+        val durationMs: Long?,
+        val hasAudio: Boolean?,
+        val hasVideo: Boolean?,
+        val title: String?,
+        val artist: String?,
+        val bitrateBps: Long?,
+    )
+
+    data class Result(
+        val ok: Boolean,
+        val reason: Reason,
+        val sizeBytes: Long,
+        val probe: Probe?,
+        val expectedDurationSec: Long,
+    ) {
+        /** Real duration from the file itself; 0 when unknown. */
+        val durationSec: Long
+            get() = (probe?.durationMs ?: 0L) / 1000L
+
+        /** One plain line for the user; [kind] is "song" or "video". */
+        fun userMessage(kind: String): String = when (reason) {
+            Reason.OK -> ""
+            Reason.MISSING ->
+                "Download finished but the $kind file was not found. " +
+                    "Tap retry to download it again."
+            else ->
+                "The downloaded $kind was incomplete or could not be " +
+                    "played, so it was not added. Tap retry — the " +
+                    "download will start again and replace it."
+        }
+
+        /** Raw detail for the Error "Details" view. */
+        fun details(): String =
+            "integrity=${reason.name} sizeBytes=$sizeBytes " +
+                "durationMs=${probe?.durationMs} " +
+                "expectedSec=$expectedDurationSec " +
+                "hasAudio=${probe?.hasAudio} hasVideo=${probe?.hasVideo} " +
+                "bitrate=${probe?.bitrateBps}"
+    }
+
+    /** Below this an "audio" file cannot hold a playable song. */
+    const val MIN_AUDIO_BYTES = 8L * 1024L
+
+    /** Below this a "video" file cannot hold a playable clip. */
+    const val MIN_VIDEO_BYTES = 32L * 1024L
+
+    /** Partials older than this are swept at app start. */
+    const val STALE_PART_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+
+    /** Quarantined corrupt files are kept this long, then swept. */
+    const val QUARANTINE_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+
+    /**
+     * Containers MediaMetadataRetriever often cannot probe even
+     * though the player can play them. For these an unreadable
+     * probe is not proof of corruption, so size-versus-duration
+     * plausibility decides instead. mp3/m4a/mp4 (what the engines
+     * actually produce) stay strict.
+     */
+    private val LENIENT_EXTENSIONS =
+        setOf("opus", "ogg", "aac", "flac", "webm", "mkv")
+
+    /** Verify a finished download on disk. Never throws. */
+    fun verify(
+        file: File,
+        expectedDurationSec: Long,
+        isVideo: Boolean,
+    ): Result {
+        val exists = file.exists()
+        val isFile = exists && file.isFile
+        val size = if (isFile) file.length() else 0L
+        val probe = if (isFile && size > 0L) probe(file) else null
+        return evaluate(
+            exists = exists,
+            isFile = isFile,
+            sizeBytes = size,
+            extension = file.extension.lowercase(),
+            probe = probe,
+            expectedDurationSec = expectedDurationSec,
+            isVideo = isVideo,
+        )
+    }
+
+    /**
+     * The pure verdict, split from disk/Android so it is unit
+     * testable. Conservative on purpose: it must never reject a
+     * playable file (short clips, silent videos, missing tags,
+     * containers the probe cannot read).
+     */
+    fun evaluate(
+        exists: Boolean,
+        isFile: Boolean,
+        sizeBytes: Long,
+        extension: String,
+        probe: Probe?,
+        expectedDurationSec: Long,
+        isVideo: Boolean,
+    ): Result {
+        fun result(reason: Reason) = Result(
+            ok = reason == Reason.OK,
+            reason = reason,
+            sizeBytes = sizeBytes,
+            probe = probe,
+            expectedDurationSec = expectedDurationSec,
+        )
+        if (!exists || !isFile) return result(Reason.MISSING)
+        if (sizeBytes == 0L) return result(Reason.EMPTY)
+        val minBytes = if (isVideo) MIN_VIDEO_BYTES else MIN_AUDIO_BYTES
+        if (sizeBytes < minBytes) return result(Reason.TOO_SMALL)
+
+        val durationMs = probe?.durationMs
+        if (probe == null || !probe.readable ||
+            durationMs == null || durationMs <= 0L
+        ) {
+            // Unprobeable. Strict for the containers the engines
+            // produce; size-plausibility for the rest.
+            if (extension.lowercase() !in LENIENT_EXTENSIONS) {
+                return result(Reason.UNREADABLE)
+            }
+            val plausible = if (expectedDurationSec > 0L) {
+                // >= ~48 kbps average for the reported duration.
+                sizeBytes >= expectedDurationSec * 6_000L
+            } else {
+                sizeBytes >= if (isVideo) 256L * 1024L else 64L * 1024L
+            }
+            return result(if (plausible) Reason.OK else Reason.UNREADABLE)
+        }
+
+        // Track kind: an audio download with no audio track is
+        // broken; a video download needs a video track but may
+        // legitimately be silent, so audio is not required there.
+        if (!isVideo && probe.hasAudio == false) {
+            return result(Reason.NO_AUDIO)
+        }
+        if (isVideo && probe.hasVideo == false) {
+            return result(Reason.NO_VIDEO)
+        }
+
+        // Truncation: drastically shorter than the source said.
+        // Both conditions together (under 40% AND over 15s missing,
+        // only for sources of 20s+) keep wrong source metadata and
+        // short clips from false-rejecting a good file.
+        if (expectedDurationSec >= 20L &&
+            durationMs < expectedDurationSec * 400L &&
+            expectedDurationSec * 1000L - durationMs > 15_000L
+        ) {
+            return result(Reason.TRUNCATED)
+        }
+        return result(Reason.OK)
+    }
+
+    /** Probe duration/tracks/metadata. Never throws. */
+    fun probe(file: File): Probe {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            fun meta(key: Int): String? =
+                retriever.extractMetadata(key)?.takeIf { it.isNotBlank() }
+            Probe(
+                readable = true,
+                durationMs = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull(),
+                hasAudio = meta(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
+                    ?.let { it == "yes" },
+                hasVideo = meta(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+                    ?.let { it == "yes" },
+                title = meta(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                artist = meta(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                bitrateBps = meta(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                    ?.toLongOrNull(),
+            )
+        } catch (_: Exception) {
+            Probe(
+                readable = false, durationMs = null, hasAudio = null,
+                hasVideo = null, title = null, artist = null,
+                bitrateBps = null,
+            )
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+                // Nothing to release cleanly; the probe result stands.
+            }
+        }
+    }
+
+    /**
+     * Rename a corrupt finished file out of the way — never delete
+     * it. Returns the quarantined file, or null when the rename
+     * failed (the original is then left exactly as it was).
+     */
+    fun quarantine(
+        file: File,
+        nowMs: Long = System.currentTimeMillis(),
+    ): File? {
+        if (!file.isFile) return null
+        val parent = file.parentFile ?: return null
+        var target = File(parent, "${file.name}.corrupt-$nowMs")
+        var counter = 1
+        while (target.exists()) {
+            target = File(parent, "${file.name}.corrupt-$nowMs-${counter++}")
+        }
+        return if (file.renameTo(target)) target else null
+    }
+
+    /**
+     * yt-dlp/ffmpeg partials only: "<name>.mp3.part",
+     * "<name>.part-Frag0", "<name>.ytdl", merge temps
+     * "<name>.temp.mp4", aria2 control files. Deliberately strict —
+     * a finished song whose title merely contains ".part" (e.g.
+     * "my.part.song.mp3") must never match.
+     */
+    fun isPartFile(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.endsWith(".part") ||
+            lower.endsWith(".ytdl") ||
+            lower.endsWith(".aria2") ||
+            PART_FRAGMENT.matches(lower) ||
+            MERGE_TEMP.matches(lower)
+    }
+
+    private val PART_FRAGMENT = Regex(""".*\.part-frag\d+$""")
+    private val MERGE_TEMP =
+        Regex(""".*\.temp\.(mp4|m4a|mp3|webm|mkv)$""")
+
+    /** A file [quarantine] renamed aside. */
+    fun isQuarantineFile(name: String): Boolean =
+        ".corrupt-" in name.lowercase()
+
+    /**
+     * Should the sweep remove this file? Partials only at/before
+     * [partCutoffMs] (cancel passes "now", app start passes
+     * now-minus-[STALE_PART_MAX_AGE_MS] so a restored download can
+     * still resume); quarantined files only once older than
+     * [QUARANTINE_MAX_AGE_MS]. Everything else — every real
+     * song/video — never.
+     */
+    fun shouldSweep(
+        name: String,
+        lastModifiedMs: Long,
+        nowMs: Long,
+        partCutoffMs: Long,
+    ): Boolean = when {
+        isPartFile(name) -> lastModifiedMs <= partCutoffMs
+        isQuarantineFile(name) ->
+            nowMs - lastModifiedMs > QUARANTINE_MAX_AGE_MS
+        else -> false
+    }
+
+    /**
+     * Is auto-retrying this failure sensible? Permanent failures
+     * (private/login/unsupported/removed) would only loop; network,
+     * rate-limit and integrity failures can succeed on a retry,
+     * resuming the kept partial where one exists.
+     */
+    fun isRetryableError(message: String?, details: String?): Boolean {
+        val combined = "${message.orEmpty()} ${details.orEmpty()}"
+            .lowercase()
+        val permanent = listOf(
+            "private", "login", "log in", "sign in", "cookies",
+            "unsupported url", "not a tiktok video",
+            "not a facebook video", "not a youtube link",
+            "age-restricted", "age restricted", "copyright",
+            "not available in your country", "geo-restricted",
+            "geo restricted", "account terminated",
+        )
+        return permanent.none { it in combined }
+    }
+}
