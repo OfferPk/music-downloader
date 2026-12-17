@@ -10,6 +10,8 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.download.DownloadEngine
 import com.offerpk.musicdownloader.download.DownloadQueue
+import com.offerpk.musicdownloader.download.DownloadQueueUx
+import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.ThumbnailCache
 import coil.ImageLoader
@@ -24,6 +26,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -149,7 +152,7 @@ class MusicApp : Application(), ImageLoaderFactory {
      * receive this broadcast on modern Android.
      */
     /**
-     * Queue persistence: active/queued jobs are mirrored to prefs;
+     * Queue persistence: active/queued and Wi-Fi-waiting jobs are mirrored to prefs;
      * after process death they are re-enqueued on next launch once
      * the engine is ready (foreground-service rules prevent silent
      * background resume, so this runs when the app opens).
@@ -159,46 +162,55 @@ class MusicApp : Application(), ImageLoaderFactory {
         val saved = settings.pendingDownloads
         scope.launch {
             downloadEngine.engineReady.first { it }
-            saved.lineSequence().mapNotNull { line ->
-                // New format owner|CATEGORY|url (category may be
-                // empty); old owner|url lines still restore.
-                val parts = line.split("|", limit = 3)
-                when {
-                    parts.size == 3 &&
-                        (parts[1].isEmpty() ||
-                            ContentCategory.entries.any {
-                                it.name == parts[1]
-                            }) &&
-                        parts[2].isNotBlank() ->
-                        Triple(
-                            parts[0], parts[2],
-                            ContentCategory.entries
-                                .firstOrNull { it.name == parts[1] },
-                        )
-                    parts.size >= 2 && parts[1].isNotBlank() ->
-                        Triple(
-                            parts[0],
-                            line.substringAfter("|"),
-                            null as ContentCategory?,
-                        )
-                    else -> null
-                }
-            }.forEach { (owner, url, category) ->
-                when (owner) {
-                    "facebook" -> facebookVideoEngine.download(url, category)
-                    "tiktok" -> tiktokAudioEngine.download(url, category)
-                    else -> downloadEngine.download(url, category = category)
+            // Format lives in DownloadQueueUx (unit-tested): new
+            // owner|CATEGORY|url lines and legacy owner|url lines
+            // both restore, so an upgrade loses no queued job. A
+            // Wi-Fi-waiting job restores through download(), which
+            // re-applies the Wi-Fi gate or starts it on Wi-Fi.
+            DownloadQueueUx.decodePending(saved).forEach { pending ->
+                when (pending.owner) {
+                    "facebook" -> facebookVideoEngine.download(
+                        pending.url, pending.category,
+                    )
+                    "tiktok" -> tiktokAudioEngine.download(
+                        pending.url, pending.category,
+                    )
+                    else -> downloadEngine.download(
+                        pending.url, category = pending.category,
+                    )
                 }
             }
-            DownloadQueue.snapshots.collect { snapshots ->
-                settings.pendingDownloads = snapshots
+            // Mirror active/queued jobs AND a Wi-Fi-waiting job to
+            // prefs. Combining both flows matters: a snapshots-only
+            // collector would erase the waiting job's line on its
+            // next emission, and clearing failed/completed history
+            // (v2.49) must never touch these pending lines.
+            combine(
+                DownloadQueue.snapshots,
+                downloadEngine.state,
+            ) { snapshots, engineState ->
+                val pending = snapshots
                     .filter {
                         it.status == DownloadQueue.JobStatus.ACTIVE ||
                             it.status == DownloadQueue.JobStatus.QUEUED
                     }
-                    .joinToString("\n") {
-                        "${it.owner}|${it.category?.name.orEmpty()}|${it.url}"
+                    .map {
+                        DownloadQueueUx.PendingJob(
+                            it.owner, it.url, it.category,
+                        )
                     }
+                val wifiWaiting = engineState as?
+                    DownloadState.QueuedForWifi
+                if (wifiWaiting == null) {
+                    pending
+                } else {
+                    pending + DownloadQueueUx.PendingJob(
+                        "youtube", wifiWaiting.url, wifiWaiting.category,
+                    )
+                }
+            }.collect { pending ->
+                settings.pendingDownloads =
+                    DownloadQueueUx.encodePending(pending)
             }
         }
     }

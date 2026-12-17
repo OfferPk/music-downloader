@@ -254,8 +254,8 @@
     <string name="downloads_failed_completed">Failed / Completed</string>
     <string name="downloads_pause_cancel">Pause / Cancel</string>
     <string name="downloads_retry">Retry</string>
-    <string name="downloads_retry_all_failed">Retry All Failed</string>
-    <string name="downloads_clear_completed">Clear Completed</string>
+    <string name="downloads_retry_all_failed">Retry All Failed (%1$d)</string>
+    <string name="downloads_clear_completed">Clear Completed (%1$d)</string>
     <string name="download_paste_hint">Paste one link, a playlist link, or many links (one per line). A playlist link downloads all its songs one by one — songs already in your library are skipped.</string>
     <string name="download_getting_playlist">Getting playlist songs…</string>
     <string name="download_m4a_best">M4A Best</string>
@@ -492,4 +492,24 @@
     <string name="diagnostics_copy">Copy Report</string>
     <string name="diagnostics_copied">Report copied ✓</string>
     <string name="diagnostics_refresh">Refresh</string>
+    <!-- Download queue UX (v2.49) -->
+    <string name="downloads_failed">Failed</string>
+    <string name="downloads_finished">Completed / Cancelled</string>
+    <string name="downloads_done">Done</string>
+    <string name="downloads_cancelled">Cancelled</string>
+    <string name="downloads_owner_youtube">YouTube</string>
+    <string name="downloads_owner_facebook">Facebook</string>
+    <string name="downloads_owner_tiktok">TikTok</string>
+    <string name="downloads_summary_counts">%1$d active · %2$d queued</string>
+    <string name="downloads_estimated_total">Estimated total: ~%1$s (%2$s downloaded, ~%3$s left)</string>
+    <string name="downloads_estimated_unknown">%1$d job(s) size unknown yet (queued or just starting)</string>
+    <string name="downloads_size_unknown">Size unknown yet</string>
+    <string name="downloads_downloaded_of">Downloaded %1$s of ~%2$s</string>
+    <string name="downloads_downloaded_so_far">Downloaded %1$s so far</string>
+    <string name="downloads_failed_group">%1$s · %2$d failed</string>
+    <string name="downloads_retry_group">Retry %1$s (%2$d)</string>
+    <string name="downloads_clear_group">Clear</string>
+    <string name="downloads_clear_failed">Clear Failed (%1$d)</string>
+    <string name="downloads_wifi_waiting_body">Wi-Fi Only is on and this connection uses mobile data, so this download has not started and no mobile data is being used. It starts by itself when an unmetered (Wi-Fi) connection is available, and it stays saved if the app closes. Or start it now on mobile data:</string>
+    <string name="downloads_wifi_cancel">Cancel Waiting</string>
 </resources>
