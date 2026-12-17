@@ -284,6 +284,15 @@
     <string name="eq_bass_boost">Bass Boost</string>
     <string name="eq_reset">Reset</string>
     <string name="eq_playback_speed">Chalne ki speed</string>
+    <string name="eq_preset_normal">Normal: seedhi awaz, koi band upar neechay nahi.</string>
+    <string name="eq_preset_bass_boost">Bass Boost: gehri bass sab se zyada, awaz aur treble waisi ki waisi.</string>
+    <string name="eq_preset_club">Club / Desi Beat: zor daar bass aur chamakti treble, party wali awaz.</string>
+    <string name="eq_preset_pop">Pop: awaz aur dhun walay band upar, halki bass.</string>
+    <string name="eq_preset_rock">Rock: mazboot bass aur treble, darmiyan neechay.</string>
+    <string name="eq_preset_vocal">Vocal: awaz walay band upar taake alfaaz saaf sunain.</string>
+    <string name="eq_preset_custom">Custom: aap ke apnay slider levels, is phone par save.</string>
+    <string name="eq_custom_kept_note">Preset chunna ya Reset karna Custom ko kabhi nahi mitata — Custom dabain to apnay slider wapas milenge. Koi slider hilain to Custom ho jayega.</string>
+    <string name="eq_speed_category_note">Speed Songs, Naat aur Qawwali ke liye alag alag yaad rehti hai, aur jab woh section chale to lagti hai. Sections kabhi mix nahi hotay.</string>
     <string name="eq_no_hardware_note">Agar is phone mein hardware equalizer nahi hai to ye controls kuch nahi karenge — gaana normal chalega.</string>
     <string name="lyrics_title">Lyrics</string>
     <string name="lyrics_size_small">Chhota</string>

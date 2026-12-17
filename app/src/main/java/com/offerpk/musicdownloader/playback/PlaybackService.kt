@@ -60,7 +60,18 @@ class PlaybackService : MediaLibraryService() {
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
-    private var eqSessionId: Int = 0
+
+    // Equalizer and bass bind independently: a phone whose bass
+    // effect fails must still get its equalizer (and the reverse),
+    // and a failed bind must be retryable instead of stuck. The
+    // old single eqSessionId was never reset on failure, so one
+    // exception left both effects dead for the whole session.
+    private var eqBoundSessionId: Int = 0
+    private var eqFailedSessionId: Int = 0
+    private var eqFailedAttempts: Int = 0
+    private var bassBoundSessionId: Int = 0
+    private var bassFailedSessionId: Int = 0
+    private var bassFailedAttempts: Int = 0
 
     /** Guards against an endless skip loop if every file in the queue is bad. */
     private var consecutiveErrors = 0
@@ -131,44 +142,154 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Bind Android's Equalizer/BassBoost to the player's audio
-     * session. Rebinds when the session changes; hardware without
-     * effects simply leaves them off (never a crash).
+     * session and apply the saved settings. Each effect binds,
+     * fails and retries on its own (see [AudioFxPolicy.bindAction]):
+     * hardware without one effect leaves the other working, a
+     * transient failure is retried on the next track / ready /
+     * explicit settings change, and a session that goes away
+     * releases both so no effect stays bound to a dead session.
+     * Playback itself never crashes over effects.
+     *
+     * [explicitRetry] is true when the user just changed a setting
+     * (the apply command), which always retries a failed bind.
      */
-    private fun applyEqualizer() {
-        try {
-            val sessionId = player.audioSessionId
-            if (sessionId == 0) return
-            if (sessionId != eqSessionId) {
-                equalizer?.release(); bassBoost?.release()
-                equalizer = Equalizer(0, sessionId)
-                bassBoost = BassBoost(0, sessionId)
-                eqSessionId = sessionId
+    private fun applyEqualizer(explicitRetry: Boolean = false) {
+        if (!::player.isInitialized) return
+        val sessionId = player.audioSessionId
+        applyEqualizerEffect(sessionId, explicitRetry)
+        applyBassEffect(sessionId, explicitRetry)
+    }
+
+    private fun applyEqualizerEffect(sessionId: Int, explicitRetry: Boolean) {
+        val action = AudioFxPolicy.bindAction(
+            boundSessionId = eqBoundSessionId,
+            failedSessionId = eqFailedSessionId,
+            failedAttempts = eqFailedAttempts,
+            sessionId = sessionId,
+            explicitRetry = explicitRetry,
+        )
+        if (action == AudioFxPolicy.BindAction.RELEASE ||
+            action == AudioFxPolicy.BindAction.SKIP_FAILED
+        ) {
+            if (action == AudioFxPolicy.BindAction.RELEASE) {
+                releaseEqualizer()
+                eqFailedSessionId = 0
+                eqFailedAttempts = 0
             }
-            val settings = app.settings
+            return
+        }
+        try {
+            if (action == AudioFxPolicy.BindAction.BIND) {
+                releaseEqualizer()
+                equalizer = Equalizer(0, sessionId)
+                eqBoundSessionId = sessionId
+                eqFailedSessionId = 0
+                eqFailedAttempts = 0
+            }
             val eq = equalizer ?: return
+            val settings = app.settings
             eq.enabled = settings.eqEnabled
             if (settings.eqEnabled) {
                 val levels = EqualizerPresets.levelsFor(
                     settings.eqPreset, settings.eqCustomBands,
                 )
                 val range = eq.bandLevelRange
-                for (band in 0 until minOf(eq.numberOfBands.toInt(), levels.size)) {
-                    eq.setBandLevel(
-                        band.toShort(),
-                        levels[band].coerceIn(range[0].toInt(), range[1].toInt())
-                            .toShort(),
-                    )
-                }
-            }
-            bassBoost?.let { bass ->
-                bass.enabled = settings.eqEnabled && settings.bassBoost > 0
-                if (bass.enabled && bass.strengthSupported) {
-                    bass.setStrength(settings.bassBoost.toShort())
+                val deviceLevels = AudioFxPolicy.mapLevelsToDeviceBands(
+                    levels,
+                    deviceBandCount = eq.numberOfBands.toInt(),
+                    rangeMin = range[0].toInt(),
+                    rangeMax = range[1].toInt(),
+                )
+                deviceLevels.forEachIndexed { band, level ->
+                    eq.setBandLevel(band.toShort(), level.toShort())
                 }
             }
         } catch (_: Exception) {
-            // No hardware effects on this phone: playback continues plain.
-            equalizer = null; bassBoost = null
+            // No (working) hardware equalizer on this phone for this
+            // session: drop it, remember the failure so automatic
+            // retries stay bounded, and let bass keep working.
+            releaseEqualizer()
+            eqFailedAttempts =
+                if (eqFailedSessionId == sessionId) eqFailedAttempts + 1 else 1
+            eqFailedSessionId = sessionId
+        }
+    }
+
+    private fun applyBassEffect(sessionId: Int, explicitRetry: Boolean) {
+        val action = AudioFxPolicy.bindAction(
+            boundSessionId = bassBoundSessionId,
+            failedSessionId = bassFailedSessionId,
+            failedAttempts = bassFailedAttempts,
+            sessionId = sessionId,
+            explicitRetry = explicitRetry,
+        )
+        if (action == AudioFxPolicy.BindAction.RELEASE ||
+            action == AudioFxPolicy.BindAction.SKIP_FAILED
+        ) {
+            if (action == AudioFxPolicy.BindAction.RELEASE) {
+                releaseBassBoost()
+                bassFailedSessionId = 0
+                bassFailedAttempts = 0
+            }
+            return
+        }
+        try {
+            if (action == AudioFxPolicy.BindAction.BIND) {
+                releaseBassBoost()
+                bassBoost = BassBoost(0, sessionId)
+                bassBoundSessionId = sessionId
+                bassFailedSessionId = 0
+                bassFailedAttempts = 0
+            }
+            val bass = bassBoost ?: return
+            val settings = app.settings
+            bass.enabled = settings.eqEnabled && settings.bassBoost > 0
+            if (bass.enabled && bass.strengthSupported) {
+                bass.setStrength(settings.bassBoost.toShort())
+            }
+        } catch (_: Exception) {
+            releaseBassBoost()
+            bassFailedAttempts =
+                if (bassFailedSessionId == sessionId) {
+                    bassFailedAttempts + 1
+                } else {
+                    1
+                }
+            bassFailedSessionId = sessionId
+        }
+    }
+
+    private fun releaseEqualizer() {
+        runCatching { equalizer?.release() }
+        equalizer = null
+        eqBoundSessionId = 0
+    }
+
+    private fun releaseBassBoost() {
+        runCatching { bassBoost?.release() }
+        bassBoost = null
+        bassBoundSessionId = 0
+    }
+
+    /**
+     * Apply the saved speed for [songId]'s category. Owned here in
+     * the service so every entry point gets it — phone UI, car,
+     * Bluetooth autoplay, resumption — and so a podcast/preview
+     * speed can never leak into a library queue (or a Songs speed
+     * into Naat/Qawwali). Only the speed follows the track; queues
+     * themselves stay strictly one section as before.
+     */
+    private fun applyCategorySpeed(songId: Long) {
+        serviceScope.launch {
+            val song = app.repository.getSongById(songId) ?: return@launch
+            // Playback may have moved on while the lookup ran.
+            if (currentSongId() != songId) return@launch
+            val speed = app.settings.speedForCategory(
+                ContentCategory.fromName(song.category),
+            )
+            if (player.playbackParameters.speed != speed) {
+                player.setPlaybackSpeed(speed)
+            }
         }
     }
 
@@ -227,7 +348,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
-        runCatching { equalizer?.release(); bassBoost?.release() }
+        releaseEqualizer()
+        releaseBassBoost()
         runCatching { unregisterReceiver(noisyReceiver) }
         saveResumePoint()
         mediaLibrarySession?.run {
@@ -362,11 +484,22 @@ class PlaybackService : MediaLibraryService() {
             mediaItem?.mediaId?.toLongOrNull()?.let { songId ->
                 app.settings.lastSongId = songId
                 app.settings.lastPositionMs = 0L
+                applyCategorySpeed(songId)
             }
+            // A new track is a natural, bounded moment to retry an
+            // effect that failed to bind earlier in this session.
+            if (equalizer == null || bassBoost == null) applyEqualizer()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY) consecutiveErrors = 0
+            if (playbackState == Player.STATE_READY) {
+                consecutiveErrors = 0
+                // The audio session only becomes real once playback
+                // is ready on some phones; bind/retry effects then.
+                if (equalizer == null || bassBoost == null) {
+                    applyEqualizer()
+                }
+            }
             if (playbackState == Player.STATE_ENDED) {
                 // Final counted play at the end of the queue with the
                 // fallback off: it completes without an AUTO advance.
@@ -589,7 +722,9 @@ class PlaybackService : MediaLibraryService() {
             args: Bundle,
         ): ListenableFuture<SessionResult> {
             if (customCommand.customAction == COMMAND_APPLY_EQ) {
-                applyEqualizer()
+                // The user just changed a setting: always retry a
+                // previously failed bind.
+                applyEqualizer(explicitRetry = true)
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == COMMAND_SET_REPEAT_TARGET) {

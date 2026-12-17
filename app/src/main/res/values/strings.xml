@@ -284,6 +284,15 @@
     <string name="eq_bass_boost">Bass Boost</string>
     <string name="eq_reset">Reset</string>
     <string name="eq_playback_speed">Playback speed</string>
+    <string name="eq_preset_normal">Normal: flat sound, no band raised or lowered.</string>
+    <string name="eq_preset_bass_boost">Bass Boost: deep bass raised most, voice and treble left alone.</string>
+    <string name="eq_preset_club">Club / Desi Beat: heavy bass and bright treble for a party sound.</string>
+    <string name="eq_preset_pop">Pop: voice and melody bands raised, gentle bass.</string>
+    <string name="eq_preset_rock">Rock: strong bass and treble, middle lowered.</string>
+    <string name="eq_preset_vocal">Vocal: voice bands raised so words stay clear.</string>
+    <string name="eq_preset_custom">Custom: your own slider levels, saved on this phone.</string>
+    <string name="eq_custom_kept_note">Choosing a preset or Reset never erases Custom — tap Custom to get your own sliders back. Moving any slider switches to Custom.</string>
+    <string name="eq_speed_category_note">Speed is remembered separately for Songs, Naat and Qawwali, and applies when that section plays. It never mixes the sections.</string>
     <string name="eq_no_hardware_note">If this phone has no hardware equalizer, these controls simply do nothing — playback stays normal.</string>
     <string name="lyrics_title">Lyrics</string>
     <string name="lyrics_size_small">Small</string>

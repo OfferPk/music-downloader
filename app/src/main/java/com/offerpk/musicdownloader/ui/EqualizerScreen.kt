@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -22,46 +24,67 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.offerpk.musicdownloader.R
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.playback.AudioFxPolicy
 import com.offerpk.musicdownloader.playback.EqualizerPresets
 
 /**
- * 5-band equalizer + bass boost + playback speed. Every change is
- * persisted and pushed to the playback service at once.
+ * 5-band equalizer + bass boost + per-category playback speed.
+ * Every change is persisted (one atomic snapshot) and pushed to
+ * the playback service at once.
+ *
+ * Preset clarity rules:
+ *  - choosing a named preset never overwrites the saved Custom
+ *    curve — tapping Custom brings the user's own sliders back;
+ *  - moving a band slider switches to Custom and updates that
+ *    saved curve;
+ *  - Reset returns to Normal with no bass, and still keeps Custom.
  */
 @Composable
 fun EqualizerScreen(
     settings: SettingsStore,
-    speed: Float,
-    onSpeedChange: (Float) -> Unit,
+    speeds: Map<ContentCategory, Float>,
+    onSpeedChange: (ContentCategory, Float) -> Unit,
     onApply: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var enabled by remember { mutableStateOf(settings.eqEnabled) }
     var preset by remember { mutableStateOf(settings.eqPreset) }
+    // The user's own curve, kept apart from the displayed bands so
+    // a preset tap cannot destroy it.
+    var customBands by remember {
+        mutableStateOf(AudioFxPolicy.parseCustomBands(settings.eqCustomBands))
+    }
     var bands by remember {
         mutableStateOf(
             EqualizerPresets.levelsFor(settings.eqPreset, settings.eqCustomBands),
         )
     }
     var bass by remember { mutableStateOf(settings.bassBoost.toFloat()) }
+    var speedCategory by remember { mutableStateOf(ContentCategory.SONGS) }
 
     fun save() {
-        settings.eqEnabled = enabled
-        settings.eqPreset = preset
-        settings.eqCustomBands = bands.joinToString(",")
-        settings.bassBoost = bass.toInt()
+        settings.saveEqualizer(
+            enabled = enabled,
+            preset = preset,
+            customBands = customBands,
+            bassStrength = bass.toInt(),
+        )
         onApply()
     }
 
     Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(stringResource(R.string.eq_title), style = MaterialTheme.typography.headlineSmall)
@@ -88,8 +111,10 @@ fun EqualizerScreen(
                         selected = preset == name,
                         onClick = {
                             preset = name
-                            if (name != "Custom") {
-                                bands = EqualizerPresets.PRESETS.getValue(name)
+                            bands = if (name == "Custom") {
+                                customBands
+                            } else {
+                                EqualizerPresets.PRESETS.getValue(name)
                             }
                             save()
                         },
@@ -98,6 +123,12 @@ fun EqualizerScreen(
                 }
             }
         }
+        // What the selected preset means, in plain words.
+        Text(
+            stringResource(presetDescriptionRes(preset)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         // Vertical band sliders.
         Row(
             modifier = Modifier.fillMaxWidth().height(220.dp),
@@ -118,6 +149,9 @@ fun EqualizerScreen(
                                 bands = bands.toMutableList().apply {
                                     this[index] = value.toInt()
                                 }
+                                // A hand-moved slider is the Custom
+                                // curve from now on.
+                                customBands = bands
                                 preset = "Custom"
                             },
                             onValueChangeFinished = { save() },
@@ -154,15 +188,35 @@ fun EqualizerScreen(
             preset = "Normal"
             bands = EqualizerPresets.PRESETS.getValue("Normal")
             bass = 0f
+            // Custom is deliberately kept — see the note below.
             save()
         }) { Text(stringResource(R.string.eq_reset)) }
+        Text(
+            stringResource(R.string.eq_custom_kept_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Text(stringResource(R.string.eq_playback_speed), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.eq_speed_category_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
+            ContentCategory.entries.forEach { category ->
                 FilterChip(
-                    selected = speed == value,
-                    onClick = { onSpeedChange(value) },
+                    selected = speedCategory == category,
+                    onClick = { speedCategory = category },
+                    label = { Text(category.label) },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AudioFxPolicy.MUSIC_SPEEDS.forEach { value ->
+                FilterChip(
+                    selected = speeds[speedCategory] == value,
+                    onClick = { onSpeedChange(speedCategory, value) },
                     label = { Text("${value}x") },
                 )
             }
@@ -173,4 +227,15 @@ fun EqualizerScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+/** Plain-words description of each preset, shown under the chips. */
+private fun presetDescriptionRes(preset: String): Int = when (preset) {
+    "Bass Boost" -> R.string.eq_preset_bass_boost
+    "Club / Desi Beat" -> R.string.eq_preset_club
+    "Pop" -> R.string.eq_preset_pop
+    "Rock" -> R.string.eq_preset_rock
+    "Vocal" -> R.string.eq_preset_vocal
+    "Custom" -> R.string.eq_preset_custom
+    else -> R.string.eq_preset_normal
 }

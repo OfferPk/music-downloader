@@ -63,6 +63,8 @@ class BackupFormatTest {
                 eqCustomBands = "1,2,3,4,5",
                 bassBoost = 500,
                 musicSpeed = 1.25f,
+                naatSpeed = 0.75f,
+                qawwaliSpeed = 1.5f,
             ),
         )
         val parsed = BackupFormat.parse(BackupFormat.toJson(data))

@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.offerpk.musicdownloader.playback.AudioFxPolicy
 
 /** Small settings store (SharedPreferences — no account, no cloud, on-device only). */
 class SettingsStore(context: Context) {
@@ -90,22 +91,104 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_EQ_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_EQ_ENABLED, value).apply()
 
+    /** Always a preset the UI knows; an unknown saved name is Normal. */
     var eqPreset: String
-        get() = prefs.getString(KEY_EQ_PRESET, "Normal") ?: "Normal"
-        set(value) = prefs.edit().putString(KEY_EQ_PRESET, value).apply()
+        get() = AudioFxPolicy.normalizePreset(
+            prefs.getString(KEY_EQ_PRESET, "Normal"),
+        )
+        set(value) = prefs.edit()
+            .putString(KEY_EQ_PRESET, AudioFxPolicy.normalizePreset(value))
+            .apply()
 
+    /** The user's own Custom curve, always five clamped bands. */
     var eqCustomBands: String
-        get() = prefs.getString(KEY_EQ_BANDS, "0,0,0,0,0") ?: "0,0,0,0,0"
-        set(value) = prefs.edit().putString(KEY_EQ_BANDS, value).apply()
+        get() = AudioFxPolicy.encodeBands(
+            AudioFxPolicy.parseCustomBands(
+                prefs.getString(KEY_EQ_BANDS, null),
+            ),
+        )
+        set(value) = prefs.edit()
+            .putString(
+                KEY_EQ_BANDS,
+                AudioFxPolicy.encodeBands(
+                    AudioFxPolicy.parseCustomBands(value),
+                ),
+            )
+            .apply()
 
     /** Bass boost strength 0..1000. */
     var bassBoost: Int
-        get() = prefs.getInt(KEY_BASS, 0)
-        set(value) = prefs.edit().putInt(KEY_BASS, value.coerceIn(0, 1000)).apply()
+        get() = AudioFxPolicy.sanitizeBassStrength(prefs.getInt(KEY_BASS, 0))
+        set(value) = prefs.edit()
+            .putInt(KEY_BASS, AudioFxPolicy.sanitizeBassStrength(value))
+            .apply()
 
+    /**
+     * Save the whole equalizer state in one synchronous edit. The
+     * screen used to write four separate apply() calls and then
+     * tell the service to re-read them; if the process died before
+     * the async flush, the last change was lost and the saved
+     * values could be a mix of old and new. commit() on this one
+     * small user action is cheap and makes the snapshot atomic.
+     * [customBands] is the user's Custom curve and is stored as
+     * given — choosing a named preset must never overwrite it.
+     */
+    fun saveEqualizer(
+        enabled: Boolean,
+        preset: String,
+        customBands: List<Int>,
+        bassStrength: Int,
+    ) {
+        prefs.edit()
+            .putBoolean(KEY_EQ_ENABLED, enabled)
+            .putString(KEY_EQ_PRESET, AudioFxPolicy.normalizePreset(preset))
+            .putString(KEY_EQ_BANDS, AudioFxPolicy.encodeBands(customBands))
+            .putInt(KEY_BASS, AudioFxPolicy.sanitizeBassStrength(bassStrength))
+            .commit()
+    }
+
+    /**
+     * Legacy single music speed. Kept in step with the Songs speed
+     * so older backups / downgrades still see it; new code should
+     * use [speedForCategory].
+     */
     var musicSpeed: Float
-        get() = prefs.getFloat(KEY_MUSIC_SPEED, 1f)
-        set(value) = prefs.edit().putFloat(KEY_MUSIC_SPEED, value).apply()
+        get() = speedForCategory(ContentCategory.SONGS)
+        set(value) = setSpeedForCategory(ContentCategory.SONGS, value)
+
+    /**
+     * Playback speed remembered per content category. The legacy
+     * single speed seeds Songs only — Naat/Qawwali stay at 1x
+     * until set, so one section's speed never leaks into another.
+     */
+    fun speedForCategory(category: ContentCategory): Float {
+        val key = speedKey(category)
+        return AudioFxPolicy.storedSpeedFor(
+            category,
+            perCategorySpeed = if (prefs.contains(key)) {
+                prefs.getFloat(key, 1f)
+            } else {
+                null
+            },
+            legacyMusicSpeed = if (prefs.contains(KEY_MUSIC_SPEED)) {
+                prefs.getFloat(KEY_MUSIC_SPEED, 1f)
+            } else {
+                null
+            },
+        )
+    }
+
+    fun setSpeedForCategory(category: ContentCategory, speed: Float) {
+        val sanitized = AudioFxPolicy.sanitizeMusicSpeed(speed)
+        val editor = prefs.edit().putFloat(speedKey(category), sanitized)
+        if (category == ContentCategory.SONGS) {
+            editor.putFloat(KEY_MUSIC_SPEED, sanitized)
+        }
+        editor.apply()
+    }
+
+    private fun speedKey(category: ContentCategory): String =
+        KEY_SPEED_PREFIX + category.name.lowercase()
 
     /** Pending download jobs "owner|url" lines, restored on launch. */
     var pendingDownloads: String
@@ -173,6 +256,7 @@ class SettingsStore(context: Context) {
         const val KEY_EQ_BANDS = "eq_bands"
         const val KEY_BASS = "bass_boost"
         const val KEY_MUSIC_SPEED = "music_speed"
+        const val KEY_SPEED_PREFIX = "music_speed_"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"

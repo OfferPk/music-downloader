@@ -14,11 +14,15 @@ object EqualizerPresets {
         "Custom" to listOf(0, 0, 0, 0, 0),
     )
 
-    fun levelsFor(preset: String, customCsv: String): List<Int> {
-        if (preset == "Custom") {
-            val parsed = customCsv.split(",").mapNotNull { it.trim().toIntOrNull() }
-            if (parsed.size == 5) return parsed.map { it.coerceIn(-1500, 1500) }
+    /**
+     * Levels to apply for [preset]. Custom always means the user's
+     * own saved curve (repaired by [AudioFxPolicy.parseCustomBands]
+     * if damaged); an unknown preset name falls back to Normal
+     * instead of leaving the UI with no chip selected.
+     */
+    fun levelsFor(preset: String, customCsv: String): List<Int> =
+        when (val normalized = AudioFxPolicy.normalizePreset(preset)) {
+            "Custom" -> AudioFxPolicy.parseCustomBands(customCsv)
+            else -> PRESETS.getValue(normalized)
         }
-        return PRESETS[preset] ?: PRESETS.getValue("Normal")
-    }
 }
