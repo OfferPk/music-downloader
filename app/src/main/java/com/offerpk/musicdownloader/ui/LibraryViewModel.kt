@@ -226,12 +226,17 @@ class LibraryViewModel(
         MoveOutcome.MOVED
     }
 
-    /** Remove only dead references whose files are gone (confirmed UI). */
+    /**
+     * Remove only dead references whose files are gone (confirmed
+     * UI). Row-only: this never deletes an audio file, even if one
+     * reappeared after the missing-check.
+     */
     fun cleanupBrokenEntries() {
         viewModelScope.launch {
             val all = repository.getAllSongsOnce()
             val missing = repository.findMissingFileSongIds(all)
-            all.filter { it.id in missing }.forEach { repository.deleteSong(it) }
+            all.filter { it.id in missing }
+                .forEach { repository.deleteMissingEntry(it) }
         }
     }
 
