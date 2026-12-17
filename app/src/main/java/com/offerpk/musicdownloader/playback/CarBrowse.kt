@@ -96,7 +96,10 @@ fun normalizeCarText(text: String): String {
     for (ch in decomposed) {
         when {
             ch.code in 0x0300..0x036F -> Unit // Latin combining marks
-            ch.code in 0x064B..0x0652 -> Unit // Arabic vowel marks
+            // Arabic vowel marks + hamza/maddah above, so a
+            // decomposed ؤ (و + U+0654) rejoins as plain و and
+            // Urdu filler like چلاؤ still matches.
+            ch.code in 0x064B..0x065F || ch.code == 0x0670 -> Unit
             ch.code == 0x0640 -> Unit // tatweel
             ch == 'ي' -> folded.append('ی')
             ch == 'ك' -> folded.append('ک')
