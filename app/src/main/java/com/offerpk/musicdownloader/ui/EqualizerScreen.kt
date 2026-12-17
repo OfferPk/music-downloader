@@ -22,6 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.offerpk.musicdownloader.R
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.data.SettingsStore
@@ -60,14 +64,21 @@ fun EqualizerScreen(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Equalizer", style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.eq_title), style = MaterialTheme.typography.headlineSmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Equalizer on",
+                stringResource(R.string.eq_on),
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyLarge,
             )
-            Switch(checked = enabled, onCheckedChange = { enabled = it; save() })
+            val eqOnLabel = stringResource(R.string.eq_on)
+            Switch(
+                checked = enabled,
+                onCheckedChange = { enabled = it; save() },
+                modifier = Modifier.semantics {
+                    contentDescription = eqOnLabel
+                },
+            )
         }
         // Preset chips, two rows.
         EqualizerPresets.PRESETS.keys.chunked(4).forEach { row ->
@@ -94,6 +105,9 @@ fun EqualizerScreen(
         ) {
             bands.forEachIndexed { index, level ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val bandLabel = stringResource(
+                        R.string.eq_band, EqualizerPresets.BAND_LABELS[index],
+                    )
                     Box(
                         modifier = Modifier.height(170.dp).width(48.dp),
                         contentAlignment = Alignment.Center,
@@ -111,7 +125,10 @@ fun EqualizerScreen(
                             enabled = enabled,
                             modifier = Modifier
                                 .width(160.dp)
-                                .graphicsLayer { rotationZ = -90f },
+                                .graphicsLayer { rotationZ = -90f }
+                                .semantics {
+                                    contentDescription = bandLabel
+                                },
                         )
                     }
                     Text(
@@ -121,22 +138,26 @@ fun EqualizerScreen(
                 }
             }
         }
-        Text("Bass Boost", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.eq_bass_boost), style = MaterialTheme.typography.titleMedium)
+        val bassLabel = stringResource(R.string.eq_bass_boost)
         Slider(
             value = bass,
             onValueChange = { bass = it },
             onValueChangeFinished = { save() },
             valueRange = 0f..1000f,
             enabled = enabled,
+            modifier = Modifier.semantics {
+                contentDescription = bassLabel
+            },
         )
         OutlinedButton(onClick = {
             preset = "Normal"
             bands = EqualizerPresets.PRESETS.getValue("Normal")
             bass = 0f
             save()
-        }) { Text("Reset") }
+        }) { Text(stringResource(R.string.eq_reset)) }
 
-        Text("Playback speed", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.eq_playback_speed), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
                 FilterChip(
@@ -147,8 +168,7 @@ fun EqualizerScreen(
             }
         }
         Text(
-            "If this phone has no hardware equalizer, these controls " +
-                "simply do nothing — playback stays normal.",
+            stringResource(R.string.eq_no_hardware_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

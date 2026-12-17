@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -34,7 +35,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,12 +54,9 @@ import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
 import com.offerpk.musicdownloader.data.LibraryWithCount
 import com.offerpk.musicdownloader.data.Song
+import kotlinx.coroutines.delay
 
 private enum class LibraryFilter { ALL, FAVOURITES, LIBRARIES }
-
-/** How the song list is ordered. Applied in the UI — the database
- *  keeps returning newest first and never changes for a sort choice. */
-private enum class LibrarySort { NEWEST, TITLE, ARTIST }
 
 @Composable
 fun LibraryScreen(
@@ -100,12 +101,27 @@ fun LibraryScreen(
     var songToAdd by remember { mutableStateOf<Song?>(null) }
     var showNewLibrary by remember { mutableStateOf(false) }
     var showAutoSortPreview by remember { mutableStateOf(false) }
-    // Read-only plan for the preview dialog; recomputed whenever the
-    // library changes. Nothing moves until the user confirms.
-    val autoSortPreview = remember(songs) {
-        LibraryAutoSortPlanner.preview(songs)
-    }
     var newLibraryName by remember { mutableStateOf("") }
+    // Search text is instant in the field, but re-filtering a large
+    // library waits for a short typing pause. Clearing applies at
+    // once so the full list comes back without a laggy beat.
+    var debouncedQuery by remember { mutableStateOf(searchQuery) }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            delay(LibraryListLogic.SEARCH_DEBOUNCE_MS)
+            debouncedQuery = searchQuery
+        }
+    }
+    // One pass per library change, not one scan per chip per
+    // recomposition.
+    val categoryCounts = remember(songs) {
+        LibraryListLogic.countsByCategory(songs)
+    }
+    val favouriteCounts = remember(favourites) {
+        LibraryListLogic.countsByCategory(favourites)
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Text(
@@ -130,7 +146,7 @@ fun LibraryScreen(
                         IconButton(onClick = { searchQuery = "" }) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear search",
+                                contentDescription = stringResource(R.string.content_clear_search),
                             )
                         }
                     }
@@ -154,7 +170,7 @@ fun LibraryScreen(
                     selected = section == cat,
                     onClick = { section = cat },
                     label = {
-                        Text("${cat.label} (${songs.count { it.category == cat.name }})")
+                        Text("${cat.label} (${categoryCounts[cat.name] ?: 0})")
                     },
                 )
             }
@@ -165,7 +181,7 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(onClick = { onRepeatTarget(0) }) {
-                    Text("One by One")
+                    Text(stringResource(R.string.library_one_by_one))
                 }
                 Button(onClick = { showRepeatPicker = true }) {
                     Text(repeatBadge)
@@ -175,12 +191,12 @@ fun LibraryScreen(
         if (showRepeatPicker) {
             AlertDialog(
                 onDismissRequest = { showRepeatPicker = false },
-                title = { Text("Repeat current track") },
+                title = { Text(stringResource(R.string.library_repeat_current)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
-                            "1x (Off)" to 0, "3x" to 3, "5x" to 5,
-                            "10x" to 10, "∞ Unlimited" to -1,
+                            stringResource(R.string.library_repeat_off) to 0, "3x" to 3, "5x" to 5,
+                            "10x" to 10, stringResource(R.string.library_repeat_unlimited) to -1,
                         ).forEach { (label, value) ->
                             TextButton(onClick = {
                                 onRepeatTarget(value)
@@ -191,7 +207,7 @@ fun LibraryScreen(
                 },
                 confirmButton = {
                     TextButton(onClick = { showRepeatPicker = false }) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.library_cancel))
                     }
                 },
             )
@@ -206,9 +222,9 @@ fun LibraryScreen(
         ) {
             Text(
                 if (autoSortRunning) {
-                    "Auto-sorting purani library\u2026"
+                    stringResource(R.string.library_autosort_running)
                 } else {
-                    "Auto-Sort Purani Library"
+                    stringResource(R.string.library_autosort)
                 },
             )
         }
@@ -235,7 +251,7 @@ fun LibraryScreen(
                 label = {
                     Text(
                         "${stringResource(R.string.library_all)} (" +
-                            "${songs.count { it.category == section.name }})",
+                            "${categoryCounts[section.name] ?: 0})",
                     )
                 },
             )
@@ -245,7 +261,7 @@ fun LibraryScreen(
                 label = {
                     Text(
                         "${stringResource(R.string.library_favourites)} (" +
-                            "${favourites.count { it.category == section.name }})",
+                            "${favouriteCounts[section.name] ?: 0})",
                     )
                 },
             )
@@ -258,30 +274,47 @@ fun LibraryScreen(
 
         when (filter) {
             LibraryFilter.ALL, LibraryFilter.FAVOURITES -> {
-                val base = (if (filter == LibraryFilter.FAVOURITES) favourites else songs)
-                    .filter { it.category == section.name }
+                val source =
+                    if (filter == LibraryFilter.FAVOURITES) favourites else songs
+                // Memoised: a fresh filtered list on every
+                // recomposition also defeated the shown-list memo
+                // below (new list identity/equality scan each time).
+                val base = remember(source, section) {
+                    LibraryListLogic.inCategory(source, section.name)
+                }
                 // Case-insensitive title/artist match, then the chosen
-                // order. All in memory: no database query, no migration.
-                val shown = remember(base, searchQuery, sort) {
-                    val query = searchQuery.trim()
-                    val matched = if (query.isEmpty()) {
-                        base
-                    } else {
-                        base.filter { song ->
-                            song.title.contains(query, ignoreCase = true) ||
-                                song.uploader.contains(query, ignoreCase = true)
-                        }
+                // order, on the debounced query. All in memory: no
+                // database query per keystroke.
+                val shown = remember(base, debouncedQuery, sort) {
+                    LibraryListLogic.searchAndSort(base, debouncedQuery, sort)
+                }
+                // Paging window over the shown list: the lazy list
+                // only ever holds a page of rows, growing as the
+                // user nears the end. Play All / song tap still
+                // receive the full shown list, so the queue is
+                // exactly as before. Any scope change restarts at
+                // the first page.
+                var visibleCount by remember(filter, section, debouncedQuery, sort) {
+                    mutableIntStateOf(LibraryListLogic.PAGE_SIZE)
+                }
+                val visibleSongs = remember(shown, visibleCount) {
+                    LibraryListLogic.visiblePage(shown, visibleCount)
+                }
+                val listState = rememberLazyListState()
+                val nearEnd by remember(listState, visibleSongs.size, shown.size) {
+                    derivedStateOf {
+                        val lastVisible =
+                            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                                ?: 0
+                        visibleCount < shown.size &&
+                            lastVisible >= visibleSongs.size - 8
                     }
-                    when (sort) {
-                        LibrarySort.NEWEST ->
-                            matched.sortedByDescending { it.dateAdded }
-                        LibrarySort.TITLE -> matched.sortedWith(
-                            compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
-                                .thenByDescending { it.dateAdded },
-                        )
-                        LibrarySort.ARTIST -> matched.sortedWith(
-                            compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.uploader }
-                                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+                }
+                LaunchedEffect(nearEnd) {
+                    if (nearEnd) {
+                        visibleCount = LibraryListLogic.nextVisibleCount(
+                            visibleCount,
+                            shown.size,
                         )
                     }
                 }
@@ -297,17 +330,17 @@ fun LibraryScreen(
                     FilterChip(
                         selected = sort == LibrarySort.NEWEST,
                         onClick = { sort = LibrarySort.NEWEST },
-                        label = { Text("Newest first") },
+                        label = { Text(stringResource(R.string.library_sort_newest)) },
                     )
                     FilterChip(
                         selected = sort == LibrarySort.TITLE,
                         onClick = { sort = LibrarySort.TITLE },
-                        label = { Text("Title A\u2013Z") },
+                        label = { Text(stringResource(R.string.library_sort_title)) },
                     )
                     FilterChip(
                         selected = sort == LibrarySort.ARTIST,
                         onClick = { sort = LibrarySort.ARTIST },
-                        label = { Text("Artist A\u2013Z") },
+                        label = { Text(stringResource(R.string.library_sort_artist)) },
                     )
                 }
                 Button(
@@ -331,8 +364,8 @@ fun LibraryScreen(
                     // Songs exist, the search just matched none of them.
                     EmptyState(
                         icon = Icons.Filled.Search,
-                        text = "No songs match \"${searchQuery.trim()}\".",
-                        actionLabel = "Clear search",
+                        text = stringResource(R.string.library_no_match, debouncedQuery.trim()),
+                        actionLabel = stringResource(R.string.content_clear_search),
                         onAction = { searchQuery = "" },
                     )
                 } else if (shown.isEmpty()) {
@@ -348,8 +381,15 @@ fun LibraryScreen(
                         ),
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(shown, key = { it.id }) { song ->
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(
+                            visibleSongs,
+                            key = { it.id },
+                            contentType = { "song" },
+                        ) { song ->
                             SongRow(
                                 song = song,
                                 isCurrent = song.id == currentSongId,
@@ -368,6 +408,26 @@ fun LibraryScreen(
                                 onTrim = onTrim,
                                 onMoveCategory = onMoveCategory,
                             )
+                        }
+                        if (visibleCount < shown.size) {
+                            item(key = "show-more", contentType = "footer") {
+                                TextButton(
+                                    onClick = {
+                                        visibleCount =
+                                            LibraryListLogic.nextVisibleCount(
+                                                visibleCount,
+                                                shown.size,
+                                            )
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "Show more " +
+                                            "(${visibleSongs.size} of " +
+                                            "${shown.size} shown)",
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -392,7 +452,7 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(libraries, key = { it.library.id }) { item ->
+                        items(libraries, key = { it.library.id }, contentType = { "library" }) { item ->
                             LibraryCard(
                                 item = item,
                                 onTap = { onLibraryTap(item.library) },
@@ -406,46 +466,31 @@ fun LibraryScreen(
     }
 
     if (showAutoSortPreview) {
+        // Read-only plan, computed only while the preview is open —
+        // not on every library emission (position saves included).
+        // Nothing moves until the user confirms.
+        val autoSortPreview = remember(songs) {
+            LibraryAutoSortPlanner.preview(songs)
+        }
         AlertDialog(
             onDismissRequest = { showAutoSortPreview = false },
-            title = { Text("Auto-Sort Purani Library?") },
+            title = { Text(stringResource(R.string.library_autosort_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "Preview only \u2014 abhi kuch move nahi hoga. " +
-                            "Har track title/artist se dobara check " +
-                            "hoga ke woh Songs, Naat ya Qawwali mein " +
-                            "hai.",
-                    )
-                    Text("Total tracks: ${autoSortPreview.total}")
-                    Text(
-                        "Already correct: " +
-                            "${autoSortPreview.unchanged}",
-                    )
+                    Text(stringResource(R.string.library_autosort_preview))
+                    Text(stringResource(R.string.library_autosort_total, autoSortPreview.total))
+                    Text(stringResource(R.string.library_autosort_correct, autoSortPreview.unchanged))
                     ContentCategory.entries.forEach { cat ->
-                        Text(
-                            "Move to ${cat.label}: " +
-                                "${autoSortPreview.countTo(cat)}",
-                        )
+                        Text(stringResource(R.string.library_autosort_move_to, cat.label, autoSortPreview.countTo(cat)))
                     }
                     Text(
-                        "Total to move: ${autoSortPreview.moveCount}",
+                        stringResource(R.string.library_autosort_total_move, autoSortPreview.moveCount),
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     if (autoSortPreview.moveCount == 0) {
-                        Text(
-                            "Sab tracks pehle se sahi category " +
-                                "mein hain.",
-                        )
+                        Text(stringResource(R.string.library_autosort_all_correct))
                     } else {
-                        Text(
-                            "Confirm karne par sirf in tracks ki " +
-                                "category badlegi aur file usi " +
-                                "category folder mein move hogi. " +
-                                "Koi file delete ya overwrite nahi " +
-                                "hogi; naam takraye to naya naam " +
-                                "milega.",
-                        )
+                        Text(stringResource(R.string.library_autosort_confirm_note))
                     }
                 }
             },
@@ -458,10 +503,7 @@ fun LibraryScreen(
                     enabled = autoSortPreview.moveCount > 0 &&
                         !autoSortRunning,
                 ) {
-                    Text(
-                        "Confirm Auto-Sort " +
-                            "(${autoSortPreview.moveCount})",
-                    )
+                    Text(stringResource(R.string.library_autosort_confirm, autoSortPreview.moveCount))
                 }
             },
             dismissButton = {

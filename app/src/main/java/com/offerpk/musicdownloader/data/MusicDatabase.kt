@@ -106,9 +106,32 @@ val MIGRATION_6_7: Migration = object : Migration(6, 7) {
     }
 }
 
+/**
+ * v8: library-performance indexes on songs (dateAdded,
+ * isFavourite+dateAdded, videoId). Indexes only — no table or
+ * column change, existing rows untouched.
+ */
+val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_songs_dateAdded` " +
+                "ON `songs` (`dateAdded`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS " +
+                "`index_songs_isFavourite_dateAdded` " +
+                "ON `songs` (`isFavourite`, `dateAdded`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_songs_videoId` " +
+                "ON `songs` (`videoId`)",
+        )
+    }
+}
+
 @Database(
     entities = [Song::class, Library::class, LibrarySong::class, TrackLyrics::class],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -126,7 +149,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

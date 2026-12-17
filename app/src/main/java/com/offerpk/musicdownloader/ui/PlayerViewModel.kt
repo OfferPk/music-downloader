@@ -161,7 +161,8 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     }
 
     /** Stream one song as a preview (listen before download). */
-    fun playPreview(track: PreviewTrack) = controller.playPreview(track)
+    fun playPreview(track: PreviewTrack, startPositionMs: Long = 0L) =
+        controller.playPreview(track, startPositionMs)
 
     /** Stop a preview — nothing is left behind. */
     fun stopPreview() = controller.stopPreview()

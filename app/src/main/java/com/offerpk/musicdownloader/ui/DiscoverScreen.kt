@@ -1,5 +1,9 @@
 package com.offerpk.musicdownloader.ui
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,19 +26,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.search.DiscoverFreshness
+import com.offerpk.musicdownloader.search.DiscoverSection
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchViewModel
+import com.offerpk.musicdownloader.search.discoverAgeHours
+import com.offerpk.musicdownloader.search.discoverAgeMinutes
+import com.offerpk.musicdownloader.search.discoverFreshness
 
 /**
  * Recommendations built from the user's own library + YouTube search.
@@ -58,10 +75,42 @@ fun DiscoverScreen(
 
     LaunchedEffect(Unit) { viewModel.loadIfNeeded() }
 
+    // Real offline state from the system connectivity service, kept
+    // live with a network callback while this screen is shown.
+    // ACCESS_NETWORK_STATE is already in the manifest.
+    val context = LocalContext.current
+    var isOffline by remember { mutableStateOf(!hasInternet(context)) }
+    DisposableEffect(context) {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                isOffline = !hasInternet(context)
+            }
+
+            override fun onLost(network: Network) {
+                isOffline = !hasInternet(context)
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                capabilities: NetworkCapabilities,
+            ) {
+                isOffline = !capabilities.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_INTERNET,
+                )
+            }
+        }
+        manager?.registerDefaultNetworkCallback(callback)
+        isOffline = !hasInternet(context)
+        onDispose { manager?.unregisterNetworkCallback(callback) }
+    }
+
     // Trending keeps its header even when the filter leaves it empty,
     // so its own empty state can explain why and offer the fix. The
     // screen is empty only when every section came back with nothing.
-    val visibleSections = sections.filter { it.loading || it.items.isNotEmpty() || it.isTrending }
+    val visibleSections = sections.filter {
+        it.loading || it.items.isNotEmpty() || it.isTrending || it.failed
+    }
     val allEmpty = sections.isNotEmpty() && sections.none { it.loading || it.items.isNotEmpty() }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -100,6 +149,26 @@ fun DiscoverScreen(
             )
         }
 
+        if (isOffline) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (sections.any { it.items.isNotEmpty() }) {
+                            R.string.discover_offline_saved
+                        } else {
+                            R.string.discover_offline
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+
         // Hindi/Urdu filter: on by default, applies to "New & trending"
         // only — the artist/liked sections come from the user's own
         // library and are never filtered.
@@ -120,9 +189,13 @@ fun DiscoverScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val hindiUrduLabel = stringResource(R.string.discover_hindi_urdu_only)
             Switch(
                 checked = hindiUrduOnly,
                 onCheckedChange = { viewModel.setHindiUrduOnly(it) },
+                modifier = Modifier.semantics {
+                    contentDescription = hindiUrduLabel
+                },
             )
         }
 
@@ -160,6 +233,13 @@ fun DiscoverScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        freshnessLabel(section)?.let { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 if (section.loading) {
@@ -173,10 +253,12 @@ fun DiscoverScreen(
                             CircularProgressIndicator()
                         }
                     }
-                } else if (section.items.isEmpty() && section.isTrending) {
-                    // The filter left trending empty: say why, and
-                    // offer the one-tap fix (filter on) or a retry
-                    // (filter off). The whole-screen empty state above
+                } else if (section.items.isEmpty() && (section.isTrending || section.failed)) {
+                    // Empty section, two different reasons: the
+                    // search failed (after retries — offer Retry,
+                    // never the filter fix), or the Hindi/Urdu
+                    // filter left trending empty (offer the one-tap
+                    // filter fix). The whole-screen empty state above
                     // only shows when every section is empty.
                     item(key = "empty-${section.title}") {
                         Column(
@@ -187,10 +269,11 @@ fun DiscoverScreen(
                         ) {
                             Text(
                                 text = stringResource(
-                                    if (hindiUrduOnly) {
-                                        R.string.discover_trending_empty_hindi_urdu
-                                    } else {
-                                        R.string.discover_trending_empty
+                                    when {
+                                        section.failed -> R.string.discover_section_failed
+                                        hindiUrduOnly ->
+                                            R.string.discover_trending_empty_hindi_urdu
+                                        else -> R.string.discover_trending_empty
                                     },
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -198,7 +281,7 @@ fun DiscoverScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            if (hindiUrduOnly) {
+                            if (!section.failed && hindiUrduOnly) {
                                 Button(onClick = { viewModel.setHindiUrduOnly(false) }) {
                                     Text(stringResource(R.string.discover_show_all))
                                 }
@@ -226,6 +309,22 @@ fun DiscoverScreen(
                                 onPreview = { searchViewModel.preview(result) },
                                 onDownload = { downloadViewModel.download(result.watchUrl) },
                                 showViews = section.isTrending,
+                                // Downloaded badge appears the moment a
+                                // suggestion is downloaded (owned songs
+                                // are filtered at load, so this covers
+                                // in-session downloads); the category
+                                // badge shows which isolated library
+                                // (Songs / Naat / Qawwali) it belongs to.
+                                badges = buildList {
+                                    if (downloaded) {
+                                        add(stringResource(R.string.discover_badge_downloaded))
+                                    }
+                                    add(
+                                        ContentCategoryClassifier
+                                            .classify(result.title, result.artist)
+                                            .label,
+                                    )
+                                },
                             )
                         }
                     }
@@ -233,5 +332,44 @@ fun DiscoverScreen(
             }
             }
         }
+    }
+}
+
+/** True when the active network claims internet capability. */
+private fun hasInternet(context: Context): Boolean {
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+        ?: return false
+    val network = manager.activeNetwork ?: return false
+    val capabilities = manager.getNetworkCapabilities(network) ?: return false
+    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
+/**
+ * Cache-freshness label for a section header: "Just updated",
+ * "Updated 5m ago", or "Saved suggestions • 2h ago" when the
+ * results came from cache and are an hour or more old. Null while
+ * loading or after a failure — no fake freshness.
+ */
+@Composable
+private fun freshnessLabel(section: DiscoverSection): String? {
+    if (section.loading || section.failed) return null
+    val fetchedAt = section.fetchedAtMs ?: return null
+    val now = System.currentTimeMillis()
+    return when (discoverFreshness(fetchedAt, now)) {
+        DiscoverFreshness.JUST_UPDATED ->
+            stringResource(R.string.discover_fresh_just_now)
+        DiscoverFreshness.MINUTES_OLD -> stringResource(
+            R.string.discover_fresh_minutes,
+            discoverAgeMinutes(fetchedAt, now),
+        )
+        DiscoverFreshness.HOURS_OLD -> stringResource(
+            if (section.fromCache) {
+                R.string.discover_fresh_saved_hours
+            } else {
+                R.string.discover_fresh_hours
+            },
+            discoverAgeHours(fetchedAt, now),
+        )
+        DiscoverFreshness.UNKNOWN -> null
     }
 }

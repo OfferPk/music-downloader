@@ -53,6 +53,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,6 +65,7 @@ import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.SavedPodcast
 import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
 import kotlin.math.abs
 
 /**
@@ -242,7 +245,19 @@ fun PodcastScreen(
                 )
             }
             Button(
-                onClick = { viewModel.play(url) },
+                onClick = {
+                    // Speed persists across podcasts: a fresh link
+                    // starts at the last chosen speed, not silently
+                    // back at 1x because a preview/song reset it.
+                    savedPodcast?.let {
+                        transport?.setPlaybackSpeed(
+                            StreamRecoveryPolicy.sanitizeSpeed(
+                                it.speed, SavedPodcast.SPEEDS,
+                            ),
+                        )
+                    }
+                    viewModel.play(url)
+                },
                 enabled = url.isNotBlank() && ready && !resolving,
                 modifier = Modifier.weight(1f),
             ) {
@@ -259,7 +274,7 @@ fun PodcastScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Resume podcast",
+                        text = stringResource(R.string.pc_resume_title),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     if (saved.title.isNotBlank()) {
@@ -271,12 +286,11 @@ fun PodcastScreen(
                         )
                     }
                     Text(
-                        text = "Left at ${formatDurationMillis(saved.positionMs)}" +
-                            if (saved.durationMs > 0) {
-                                " of ${formatDurationMillis(saved.durationMs)}"
-                            } else {
-                                ""
-                            },
+                        text = if (saved.durationMs > 0) {
+                            stringResource(R.string.pc_left_at_of, formatDurationMillis(saved.positionMs), formatDurationMillis(saved.durationMs))
+                        } else {
+                            stringResource(R.string.pc_left_at, formatDurationMillis(saved.positionMs))
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -293,7 +307,7 @@ fun PodcastScreen(
                             enabled = ready && !resolving,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("Resume")
+                            Text(stringResource(R.string.pc_resume))
                         }
                         OutlinedButton(
                             onClick = {
@@ -302,7 +316,7 @@ fun PodcastScreen(
                             },
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("Start over")
+                            Text(stringResource(R.string.pc_start_over))
                         }
                     }
                 }
@@ -335,7 +349,33 @@ fun PodcastScreen(
                     durationMs = durationMs,
                     speed = speed,
                     onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                    onSeek = { playerViewModel.seekTo(it) },
+                    onSeek = { target ->
+                        playerViewModel.seekTo(target)
+                        // Persist the seek at once: leaving the tab
+                        // or the app dying right after a jump must
+                        // resume from the jumped-to point, not the
+                        // last periodic save.
+                        val clamped = StreamRecoveryPolicy.clampSeek(
+                            target, durationMs,
+                        )
+                        if (clamped >= SAVE_MIN_POSITION_MS &&
+                            !(durationMs > 0 &&
+                                clamped >=
+                                durationMs -
+                                SavedPodcast.RESUME_END_MARGIN_MS)
+                        ) {
+                            val toSave = SavedPodcast(
+                                url = track.watchUrl,
+                                title = track.title,
+                                positionMs = clamped,
+                                durationMs = durationMs,
+                                speed = speed,
+                            )
+                            writeSavedPodcast(prefs, toSave)
+                            savedPodcast = toSave
+                            lastSavedPositionMs = clamped
+                        }
+                    },
                     onJump = { deltaMs ->
                         if (transport != null) {
                             transport.seekBy(deltaMs)
@@ -352,7 +392,12 @@ fun PodcastScreen(
                         transport?.setPlaybackSpeed(selected)
                         // Keep the saved speed in step, so a later
                         // resume comes back at this speed.
-                        prefs.edit().putFloat(KEY_SPEED, selected).apply()
+                        prefs.edit().putFloat(
+                            KEY_SPEED,
+                            StreamRecoveryPolicy.sanitizeSpeed(
+                                selected, SavedPodcast.SPEEDS,
+                            ),
+                        ).apply()
                         savedPodcast = savedPodcast?.copy(speed = selected)
                     },
                     onStop = {
@@ -493,6 +538,7 @@ private fun PodcastNowPlayingCard(
             var sliderPosition by remember { mutableStateOf<Float?>(null) }
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
+            val seekLabel = stringResource(R.string.content_seek)
             Slider(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
@@ -502,7 +548,9 @@ private fun PodcastNowPlayingCard(
                 },
                 valueRange = sliderRange,
                 enabled = durationMs > 0,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = seekLabel
+                },
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -553,7 +601,7 @@ private fun PodcastNowPlayingCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Speed",
+                    text = stringResource(R.string.pc_speed),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -644,7 +692,10 @@ private fun readSavedPodcast(prefs: SharedPreferences): SavedPodcast? {
         title = prefs.getString(KEY_TITLE, "") ?: "",
         positionMs = prefs.getLong(KEY_POSITION_MS, 0L),
         durationMs = prefs.getLong(KEY_DURATION_MS, 0L),
-        speed = prefs.getFloat(KEY_SPEED, 1f),
+        // A corrupt/old saved speed snaps to an offered chip value.
+        speed = StreamRecoveryPolicy.sanitizeSpeed(
+            prefs.getFloat(KEY_SPEED, 1f), SavedPodcast.SPEEDS,
+        ),
     )
 }
 

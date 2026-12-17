@@ -8,6 +8,7 @@ import com.offerpk.musicdownloader.data.SongRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +29,16 @@ data class DiscoverSection(
      *  empty state) even when the filter leaves it with no items,
      *  and its rows show view counts. */
     val isTrending: Boolean = false,
+    /** When these results were fetched (epoch ms), for the
+     *  freshness indicator; null while loading or after a failure. */
+    val fetchedAtMs: Long? = null,
+    /** True when [items] came from the in-memory cache rather than
+     *  a fresh search — the header says "Saved" instead of hiding it. */
+    val fromCache: Boolean = false,
+    /** True when the search failed (after retries). A failed empty
+     *  section stays visible with its own Retry instead of silently
+     *  disappearing or looking like a filter-empty result. */
+    val failed: Boolean = false,
 )
 
 /**
@@ -92,8 +103,14 @@ class DiscoverViewModel(
         }
     }
 
-    /** Save the Hindi/Urdu filter and reload everything with it. */
+    /**
+     * Save the Hindi/Urdu filter and reload everything with it.
+     * The value is persisted in settings and read back on start, so
+     * the filter survives restarts and refreshes; re-setting the
+     * same value is a no-op instead of a pointless full reload.
+     */
     fun setHindiUrduOnly(value: Boolean) {
+        if (value == _hindiUrduOnly.value) return
         settings.hindiUrduOnly = value
         _hindiUrduOnly.value = value
         refresh()
@@ -145,7 +162,7 @@ class DiscoverViewModel(
                 // Fill every section in parallel; each one lands when ready.
                 shells.indices.map { index ->
                     async {
-                        val items = if (index == shells.size - 1) {
+                        val outcome = if (index == shells.size - 1) {
                             loadTrending(ownedVideoIds)
                         } else {
                             val query = when {
@@ -155,19 +172,38 @@ class DiscoverViewModel(
                                     "${song.title} ${song.uploader}"
                                 }
                             }
-                            val limit = SECTION_LIMIT
-                            searchCached(query, limit)
-                                .filter { item -> item.videoId !in ownedVideoIds }
+                            val raw = searchCached(query, SECTION_LIMIT)
+                            raw.copy(
+                                items = raw.items
+                                    .filter { item -> item.videoId !in ownedVideoIds }
+                                    .distinctBy { it.videoId },
+                            )
                         }
                         // Superseded by a newer refresh while searching:
                         // drop these results instead of overwriting its
                         // sections.
                         if (!isActive) return@async
                         _sections.value = _sections.value.mapIndexed { i, section ->
-                            if (i == index) section.copy(loading = false, items = items) else section
+                            if (i == index) {
+                                section.copy(
+                                    loading = false,
+                                    items = outcome.items,
+                                    fetchedAtMs = outcome.fetchedAtMs,
+                                    fromCache = outcome.fromCache,
+                                    failed = outcome.failed,
+                                )
+                            } else {
+                                section
+                            }
                         }
                     }
                 }.awaitAll()
+                // The same song can be suggested by two sections
+                // (artist + liked, or either + trending): keep only
+                // the first offer so Discover never repeats itself.
+                if (isActive) {
+                    _sections.value = dedupeDiscoverSections(_sections.value)
+                }
             } catch (e: CancellationException) {
                 // Superseded by a newer refresh (or the ViewModel is
                 // going away) — not an error.
@@ -183,36 +219,75 @@ class DiscoverViewModel(
         }
     }
 
+    /** One search's result plus the reliability facts the UI shows:
+     *  when it was fetched, whether it came from cache, and whether
+     *  it failed after retries. */
+    private data class SearchOutcome(
+        val items: List<SearchResult>,
+        val fetchedAtMs: Long?,
+        val fromCache: Boolean,
+        val failed: Boolean,
+    )
+
     /**
-     * Search through the cache and the concurrency cap. A fresh
+     * Search through the cache and the concurrency cap, retrying
+     * transient network failures with backoff (see
+     * [discoverBackoffMs] / [isRetryableDiscoverError]). A fresh
      * cached result returns at once without touching the semaphore;
      * otherwise the search waits for a free slot, re-checks the cache
      * (a twin query may have filled it while waiting), and caches
      * only on success — failures stay uncached so the next refresh
-     * retries just the sections that failed.
+     * retries just the sections that failed. The backoff delay runs
+     * outside the semaphore so a retrying section never blocks the
+     * sections behind it.
      */
-    private suspend fun searchCached(query: String, limit: Int): List<SearchResult> {
+    private suspend fun searchCached(query: String, limit: Int): SearchOutcome {
         val key = query to limit
         freshCached(key)?.let { return it }
-        return searchSemaphore.withPermit {
-            freshCached(key)?.let { return@withPermit it }
-            val result = engine.search(query, limit)
-            result.getOrNull()?.let { items ->
-                synchronized(cacheLock) {
-                    searchCache[key] = CachedSearch(System.currentTimeMillis(), items)
+        var attempt = 0
+        while (true) {
+            attempt++
+            val outcome = searchSemaphore.withPermit {
+                freshCached(key)?.let { return@withPermit it }
+                val result = engine.search(query, limit)
+                val items = result.getOrNull()
+                if (items != null) {
+                    val now = System.currentTimeMillis()
+                    synchronized(cacheLock) {
+                        searchCache[key] = CachedSearch(now, items)
+                    }
+                    SearchOutcome(items, fetchedAtMs = now, fromCache = false, failed = false)
+                } else {
+                    val error = result.exceptionOrNull()
+                    val retryable = attempt < DISCOVER_MAX_ATTEMPTS &&
+                        isRetryableDiscoverError(error?.message)
+                    // Signal "retry" via failed+null timestamp; the
+                    // loop below turns it into a backoff + new try.
+                    SearchOutcome(
+                        items = emptyList(),
+                        fetchedAtMs = null,
+                        fromCache = false,
+                        failed = !retryable,
+                    )
                 }
             }
-            result.getOrNull().orEmpty()
+            if (outcome.fetchedAtMs != null || outcome.failed) return outcome
+            delay(discoverBackoffMs(attempt))
         }
     }
 
-    /** Cached items for [key] if still inside the TTL, else null
+    /** Cached outcome for [key] if still inside the TTL, else null
      *  (dropping the stale entry so it cannot be served later). */
-    private fun freshCached(key: Pair<String, Int>): List<SearchResult>? =
+    private fun freshCached(key: Pair<String, Int>): SearchOutcome? =
         synchronized(cacheLock) {
             val cached = searchCache[key] ?: return null
             if (System.currentTimeMillis() - cached.fetchedAtMs < CACHE_TTL_MS) {
-                cached.items
+                SearchOutcome(
+                    items = cached.items,
+                    fetchedAtMs = cached.fetchedAtMs,
+                    fromCache = true,
+                    failed = false,
+                )
             } else {
                 searchCache.remove(key)
                 null
@@ -227,9 +302,9 @@ class DiscoverViewModel(
      * sections are never filtered — they come from the user's own
      * library.
      */
-    private suspend fun loadTrending(ownedVideoIds: Set<String>): List<SearchResult> {
+    private suspend fun loadTrending(ownedVideoIds: Set<String>): SearchOutcome {
         val hindiUrduOnly = _hindiUrduOnly.value
-        val candidates = if (hindiUrduOnly) {
+        val outcome = if (hindiUrduOnly) {
             coroutineScope {
                 val hindi = async {
                     searchCached(TRENDING_HINDI_QUERY, TRENDING_FETCH)
@@ -237,14 +312,26 @@ class DiscoverViewModel(
                 val pakistani = async {
                     searchCached(TRENDING_PAKISTANI_QUERY, TRENDING_FETCH)
                 }
-                (hindi.await() + pakistani.await()).distinctBy { it.videoId }
+                val h = hindi.await()
+                val p = pakistani.await()
+                SearchOutcome(
+                    items = (h.items + p.items).distinctBy { it.videoId },
+                    // Oldest fetch wins: the freshness label must
+                    // never claim the merged list is newer than
+                    // its stalest half.
+                    fetchedAtMs = listOfNotNull(h.fetchedAtMs, p.fetchedAtMs).minOrNull(),
+                    fromCache = h.fromCache && p.fromCache,
+                    // One half succeeding still gives real trending
+                    // songs; only both failing is a failed section.
+                    failed = h.failed && p.failed,
+                )
             }
         } else {
             searchCached(TRENDING_QUERY, TRENDING_FETCH)
         }
         // Never suggest a song the user already has.
-        val notOwned = candidates.filter { item -> item.videoId !in ownedVideoIds }
-        return filterTrendingResults(notOwned, hindiUrduOnly)
+        val notOwned = outcome.items.filter { item -> item.videoId !in ownedVideoIds }
+        return outcome.copy(items = filterTrendingResults(notOwned, hindiUrduOnly))
     }
 
     companion object {

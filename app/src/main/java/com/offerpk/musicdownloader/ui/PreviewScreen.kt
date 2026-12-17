@@ -39,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +79,12 @@ fun PreviewScreen(
     onPrevious: (() -> Unit)? = null,
     /** Skip to the next search result. Null hides the button. */
     onNext: (() -> Unit)? = null,
+    /** Plain stream error to show, or null. Never a raw log. */
+    errorMessage: String? = null,
+    /** True while an expired stream link is being re-resolved. */
+    isRecovering: Boolean = false,
+    /** Retry after [errorMessage]. Null hides the button. */
+    onRetry: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -157,6 +165,7 @@ fun PreviewScreen(
             var sliderPosition by remember { mutableStateOf<Float?>(null) }
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
+            val seekLabel = stringResource(R.string.content_seek)
             Slider(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
@@ -166,7 +175,9 @@ fun PreviewScreen(
                 },
                 valueRange = sliderRange,
                 enabled = durationMs > 0,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = seekLabel
+                },
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -247,6 +258,39 @@ fun PreviewScreen(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            // Stream trouble, in plain words, where the user is
+            // looking — a dead preview must never just sit paused
+            // with no explanation.
+            if (isRecovering) {
+                Text(
+                    text = "Stream link expired — reconnecting…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            } else if (errorMessage != null) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                )
+                if (onRetry != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(onClick = onRetry) {
+                        Text("Try again")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
 
         // Pinned at the bottom: always fully visible, never under the

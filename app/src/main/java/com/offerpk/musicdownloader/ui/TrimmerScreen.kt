@@ -33,6 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.offerpk.musicdownloader.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.data.Song
@@ -129,21 +133,20 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Trim / Ringtone", style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.trim_title), style = MaterialTheme.typography.headlineSmall)
         Text(song.title, style = MaterialTheme.typography.bodyLarge)
         Text(
-            "Start ${AudioTrimmer.formatTimestamp(range.start.toLong())} · " +
-                "End ${AudioTrimmer.formatTimestamp(range.endInclusive.toLong())} · " +
-                "Selected ${AudioTrimmer.formatTimestamp(
-                    (range.endInclusive - range.start).toLong(),
-                )}",
+            stringResource(R.string.trim_range, AudioTrimmer.formatTimestamp(range.start.toLong()), AudioTrimmer.formatTimestamp(range.endInclusive.toLong()), AudioTrimmer.formatTimestamp((range.endInclusive - range.start).toLong())),
         )
         if (durationMs > 0) {
+            val trimRangeLabel = stringResource(R.string.trim_range_slider)
             RangeSlider(
                 value = range,
                 onValueChange = { range = it },
                 valueRange = 0f..durationMs.toFloat(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = trimRangeLabel
+                },
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -156,7 +159,7 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
                     player.start()
                     playing = true
                 }
-            }) { Text(if (playing) "Pause" else "▶ Loop preview") }
+            }) { Text(if (playing) stringResource(R.string.content_pause) else stringResource(R.string.trim_loop_preview)) }
         }
         OutlinedButton(enabled = !busy, onClick = {
             busy = true
@@ -169,19 +172,18 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
                     Toast.LENGTH_SHORT,
                 ).show()
             }
-        }) { Text("Save Trimmed Clip (M4A)") }
+        }) { Text(stringResource(R.string.trim_save_clip)) }
         OutlinedButton(enabled = !busy, onClick = {
             assignRingtone(RingtoneManager.TYPE_RINGTONE)
-        }) { Text("Set as Ringtone") }
+        }) { Text(stringResource(R.string.trim_set_ringtone)) }
         OutlinedButton(enabled = !busy, onClick = {
             assignRingtone(RingtoneManager.TYPE_NOTIFICATION)
-        }) { Text("Set as Notification Sound") }
+        }) { Text(stringResource(R.string.trim_set_notification)) }
         OutlinedButton(enabled = !busy, onClick = {
             assignRingtone(RingtoneManager.TYPE_ALARM)
-        }) { Text("Set as Alarm Tone") }
+        }) { Text(stringResource(R.string.trim_set_alarm)) }
         Text(
-            "Original track stays untouched; the clip is a new, smaller " +
-                "M4A file (WAV only if this phone's AAC encoder refuses).",
+            stringResource(R.string.trim_original_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -190,13 +192,9 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
     if (askWriteSettings) {
         AlertDialog(
             onDismissRequest = { askWriteSettings = false },
-            title = { Text("Permission needed") },
+            title = { Text(stringResource(R.string.trim_permission_title)) },
             text = {
-                Text(
-                    "Android needs \"Modify system settings\" permission " +
-                        "to set a ringtone. Allow it, come back, and tap " +
-                        "Set as Ringtone again.",
-                )
+                Text(stringResource(R.string.trim_permission_body))
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -207,10 +205,10 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
                             Uri.parse("package:${context.packageName}"),
                         ),
                     )
-                }) { Text("Open Settings") }
+                }) { Text(stringResource(R.string.update_open_settings)) }
             },
             dismissButton = {
-                TextButton(onClick = { askWriteSettings = false }) { Text("Cancel") }
+                TextButton(onClick = { askWriteSettings = false }) { Text(stringResource(R.string.library_cancel)) }
             },
         )
     }
