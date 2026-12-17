@@ -2,7 +2,9 @@ package com.offerpk.musicdownloader.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Library
+import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
 import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.LibraryWithCount
 import com.offerpk.musicdownloader.data.Song
@@ -13,8 +15,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class LibraryViewModel(
     private val repository: SongRepository,
@@ -57,52 +61,169 @@ class LibraryViewModel(
         viewModelScope.launch { repository.toggleFavourite(song) }
     }
 
+    /** True while a confirmed auto-sort is applying its moves. */
+    private val _autoSortRunning = MutableStateFlow(false)
+    val autoSortRunning: StateFlow<Boolean> = _autoSortRunning.asStateFlow()
+
+    /** Outcome of the last confirmed auto-sort, for the Library UI. */
+    private val _autoSortResult = MutableStateFlow<String?>(null)
+    val autoSortResult: StateFlow<String?> = _autoSortResult.asStateFlow()
+
+    private enum class MoveOutcome { MOVED, CATEGORY_ONLY, FAILED }
+
     /** Move a track to another section + its folder, safely. */
-    fun moveCategory(
-        song: Song,
-        category: com.offerpk.musicdownloader.data.ContentCategory,
-    ) {
+    fun moveCategory(song: Song, category: ContentCategory) {
+        viewModelScope.launch { moveCategorySafely(song, category) }
+    }
+
+    /**
+     * Applies an auto-sort of the existing library. Call this only
+     * after the user has seen the preview counts and confirmed:
+     * the plan is rebuilt from the database here, then applied one
+     * track at a time (never in parallel, so two moves can never
+     * race for the same target name).
+     */
+    fun autoSortExisting() {
+        if (_autoSortRunning.value) return
         viewModelScope.launch {
-            val file = java.io.File(song.filePath)
-            var newPath = song.filePath
-            if (file.exists()) {
-                val musicRoot = file.parentFile?.let { parent ->
-                    if (parent.name in listOf("Songs", "Naat", "Qawwali")) {
-                        parent.parentFile
-                    } else {
-                        parent
+            _autoSortRunning.value = true
+            _autoSortResult.value = null
+            try {
+                val preview = LibraryAutoSortPlanner.preview(
+                    repository.getAllSongsOnce(),
+                )
+                var moved = 0
+                var categoryOnly = 0
+                var failed = 0
+                for (move in preview.moves) {
+                    when (moveCategorySafely(move.song, move.to)) {
+                        MoveOutcome.MOVED -> moved++
+                        MoveOutcome.CATEGORY_ONLY -> categoryOnly++
+                        MoveOutcome.FAILED -> failed++
                     }
                 }
-                val dir = java.io.File(musicRoot, category.folder)
-                    .apply { mkdirs() }
-                val target = java.io.File(dir, file.name)
-                if (target.absolutePath != file.absolutePath &&
-                    runCatching {
-                        file.copyTo(target, overwrite = true)
-                        file.delete()
-                    }.isSuccess
-                ) {
-                    newPath = target.absolutePath
+                _autoSortResult.value = if (preview.moveCount == 0) {
+                    "Auto-sort: all ${preview.total} tracks are already " +
+                        "in the right category."
+                } else {
+                    buildString {
+                        append("Auto-sort done: $moved file(s) moved")
+                        if (categoryOnly > 0) {
+                            append(
+                                ", $categoryOnly category-only " +
+                                    "(file missing)",
+                            )
+                        }
+                        if (failed > 0) {
+                            append(", $failed could not be moved")
+                        }
+                        append(
+                            ". ${preview.unchanged} already correct.",
+                        )
+                    }
                 }
+            } catch (_: Exception) {
+                _autoSortResult.value =
+                    "Auto-sort stopped early. Some tracks may already " +
+                        "have moved; open the preview again to see " +
+                        "what is left."
+            } finally {
+                _autoSortRunning.value = false
             }
-            repository.updateSong(
-                song.copy(category = category.name, filePath = newPath),
-            )
         }
     }
 
-    /** Auto-sort preview counts + apply for existing library. */
-    fun autoSortExisting() {
-        viewModelScope.launch {
-            repository.getAllSongsOnce().forEach { song ->
-                val detected =
-                    com.offerpk.musicdownloader.data.ContentCategoryClassifier
-                        .classify(song.title, song.uploader)
-                if (detected.name != song.category) {
-                    moveCategory(song, detected)
+    /**
+     * Moves one track's file into [category]'s folder and updates
+     * its stored category, without ever deleting or overwriting
+     * user audio:
+     * - a missing file updates the category only (nothing to move);
+     * - an existing target name is never overwritten — the moved
+     *   file gets a " (1)", " (2)", ... suffix instead;
+     * - the copy lands in a temp file first and is size-checked
+     *   before it is renamed into place, so a failed copy leaves
+     *   the original exactly where it was;
+     * - the database row is updated before the original is removed,
+     *   and rolled back (file moved back) if that update fails.
+     *   If removing the original then fails, a harmless duplicate
+     *   remains rather than any audio being lost.
+     */
+    private suspend fun moveCategorySafely(
+        song: Song,
+        category: ContentCategory,
+    ): MoveOutcome = withContext(Dispatchers.IO) {
+        val file = java.io.File(song.filePath)
+        if (!file.isFile) {
+            repository.updateSong(song.copy(category = category.name))
+            return@withContext MoveOutcome.CATEGORY_ONLY
+        }
+        val parent = file.parentFile
+            ?: return@withContext MoveOutcome.FAILED
+        val categoryFolders =
+            ContentCategory.entries.map { it.folder }
+        val musicRoot = if (parent.name in categoryFolders) {
+            parent.parentFile ?: return@withContext MoveOutcome.FAILED
+        } else {
+            parent
+        }
+        val dir = java.io.File(musicRoot, category.folder)
+        if (!dir.isDirectory && !dir.mkdirs()) {
+            return@withContext MoveOutcome.FAILED
+        }
+        if (parent.canonicalPath == dir.canonicalPath) {
+            // Already in the right folder; only the label changes.
+            repository.updateSong(song.copy(category = category.name))
+            return@withContext MoveOutcome.CATEGORY_ONLY
+        }
+        // First free target name — never overwrite another track.
+        val base = file.nameWithoutExtension
+        val ext = file.extension
+        var target = java.io.File(dir, file.name)
+        var suffix = 1
+        while (target.exists() && suffix <= 1000) {
+            val name = if (ext.isEmpty()) {
+                "$base ($suffix)"
+            } else {
+                "$base ($suffix).$ext"
+            }
+            target = java.io.File(dir, name)
+            suffix++
+        }
+        if (target.exists()) return@withContext MoveOutcome.FAILED
+
+        val temp = try {
+            java.io.File.createTempFile(".autosort-", ".tmp", dir)
+        } catch (_: Exception) {
+            return@withContext MoveOutcome.FAILED
+        }
+        val copied = runCatching {
+            file.inputStream().use { input ->
+                temp.outputStream().use { output ->
+                    input.copyTo(output)
                 }
             }
+            temp.length() == file.length()
+        }.getOrDefault(false)
+        if (!copied || !temp.renameTo(target)) {
+            temp.delete()
+            return@withContext MoveOutcome.FAILED
         }
+        try {
+            repository.updateSong(
+                song.copy(
+                    category = category.name,
+                    filePath = target.absolutePath,
+                ),
+            )
+        } catch (_: Exception) {
+            // Row still points at the original: put the file back.
+            if (!file.exists()) target.renameTo(file)
+            return@withContext MoveOutcome.FAILED
+        }
+        // Row now points at the moved copy; removing the original
+        // is best-effort (a leftover duplicate loses nothing).
+        file.delete()
+        MoveOutcome.MOVED
     }
 
     /** Remove only dead references whose files are gone (confirmed UI). */

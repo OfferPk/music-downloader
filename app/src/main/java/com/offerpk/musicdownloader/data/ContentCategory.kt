@@ -65,6 +65,58 @@ object ContentCategoryClassifier {
     }
 }
 
+/** One track whose detected category differs from its stored one. */
+data class AutoSortMove(
+    val song: Song,
+    val from: ContentCategory,
+    val to: ContentCategory,
+)
+
+/**
+ * Read-only preview of auto-sorting the existing library. Building
+ * this changes nothing: no category is updated and no file is moved
+ * until the user confirms and the ViewModel applies [moves].
+ */
+data class AutoSortPreview(
+    val total: Int,
+    val unchanged: Int,
+    val moves: List<AutoSortMove>,
+) {
+    val moveCount: Int get() = moves.size
+    fun countTo(category: ContentCategory): Int =
+        moves.count { it.to == category }
+}
+
+/**
+ * Plans an auto-sort of tracks already in the library, using the
+ * same classifier that categorises new downloads. Pure and
+ * side-effect free so the UI can show exact preview counts first.
+ */
+object LibraryAutoSortPlanner {
+    fun preview(songs: List<Song>): AutoSortPreview {
+        val moves = songs.mapNotNull { song ->
+            val detected = ContentCategoryClassifier.classify(
+                song.title,
+                song.uploader,
+            )
+            if (detected.name == song.category) {
+                null
+            } else {
+                AutoSortMove(
+                    song = song,
+                    from = ContentCategory.fromName(song.category),
+                    to = detected,
+                )
+            }
+        }
+        return AutoSortPreview(
+            total = songs.size,
+            unchanged = songs.size - moves.size,
+            moves = moves,
+        )
+    }
+}
+
 /**
  * Pure N-times repeat state machine.
  * target 0 = off, -1 = infinite, N = play exactly N times total.

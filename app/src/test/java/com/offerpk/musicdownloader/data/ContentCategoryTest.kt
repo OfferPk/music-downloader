@@ -32,6 +32,47 @@ class ContentCategoryTest {
         assertEquals(ContentCategory.SONGS,
             ContentCategoryClassifier.classify("Party Anthem Remix 2024"))
     }
+    private fun song(id: Long, title: String, category: String) = Song(
+        id = id,
+        videoId = "video$id",
+        title = title,
+        uploader = "",
+        durationSec = 0L,
+        filePath = "/music/$id.mp3",
+        thumbnailPath = null,
+        category = category,
+    )
+
+    @Test fun autoSortPreviewCountsOnlyMismatches() {
+        val preview = LibraryAutoSortPlanner.preview(
+            listOf(
+                song(1L, "Naat Sharif", "SONGS"),
+                song(2L, "Nusrat Fateh Ali Qawwali", "SONGS"),
+                song(3L, "Tum Hi Ho", "NAAT"),
+                song(4L, "Party Anthem", "SONGS"),
+                song(5L, "Beautiful Hamd", "NAAT"),
+            ),
+        )
+        assertEquals(5, preview.total)
+        assertEquals(2, preview.unchanged)
+        assertEquals(3, preview.moveCount)
+        assertEquals(1, preview.countTo(ContentCategory.SONGS))
+        assertEquals(1, preview.countTo(ContentCategory.NAAT))
+        assertEquals(1, preview.countTo(ContentCategory.QAWWALI))
+        // Preview is read-only: stored categories are untouched.
+        assertEquals(
+            listOf(1L, 2L, 3L),
+            preview.moves.map { it.song.id },
+        )
+    }
+
+    @Test fun autoSortPreviewEmptyLibrary() {
+        val preview = LibraryAutoSortPlanner.preview(emptyList())
+        assertEquals(0, preview.total)
+        assertEquals(0, preview.unchanged)
+        assertEquals(0, preview.moveCount)
+    }
+
     @Test fun repeatCounterExact() {
         val counter = RepeatCounter()
         counter.setTarget(3, 42L)
