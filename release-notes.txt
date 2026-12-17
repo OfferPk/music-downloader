@@ -1,4 +1,4 @@
-# version: 2.50
+# version: 2.51
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,6 +8,6 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- New Library Health screen (Library tab): missing files, duplicate titles, section counts and lyrics coverage in one place.
-- Safe cleanup with confirmation: missing entries removed without deleting audio; extra duplicate copies deleted only after you confirm.
-- Copy a counts-only health summary with no titles or file paths.
+- Sleep timer now fades out gently: volume eases down over the last 30 seconds instead of stopping suddenly.
+- Cancelling or extending the timer restores your volume instantly, and the next play starts at normal volume.
+- End-of-track sleep fades the same way, proportionally if the track is nearly over.
