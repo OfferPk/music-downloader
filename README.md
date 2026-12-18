@@ -31,6 +31,25 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.77
+
+- **Smart playlist rules** — in the Library Smart tab, make a
+  playlist from rules instead of picking tracks one by one:
+  artist / album / genre contains, year range, section
+  (Songs / Naat / Qawwali), favourite state and play-count range,
+  combined as match-all or match-any. The editor shows a live
+  preview (count, total time, first matches) before saving, and
+  only the rule is stored, so the playlist updates itself
+  whenever the library changes — a new matching download,
+  favourite toggle, metadata edit, play count or section move is
+  reflected at once. A smart playlist belongs to exactly one
+  section and can never pull tracks from another, even with
+  match-any; Play All and track taps queue only that playlist.
+  Manual playlists are a separate store and are never changed,
+  and deleting a smart playlist deletes only its rule — songs
+  and audio files are never touched. Rules live on the phone
+  only (no account, no server).
+
 ## What's new in v2.78
 
 - **Discover offline packs** — the last successful Discover
