@@ -1054,6 +1054,9 @@ private fun MainScreen(
                 autoSortResult = autoSortResult,
                 playlistMessage = playlistMessage,
                 onOpenLibraryHealth = { showLibraryHealth = true },
+                onAddImportedSong = { song ->
+                    libraryViewModel.addImportedSong(song)
+                },
                 onBulkSetFavourite = { selected, favourite ->
                     libraryViewModel.bulkSetFavourite(selected, favourite)
                 },

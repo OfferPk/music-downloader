@@ -100,9 +100,17 @@ class SongRepository(private val dao: SongDao) {
         dao.setPlayStats(songId, playCount.coerceAtLeast(0), lastPlayedAt)
     }
 
-    /** True when the song's audio file is really on the phone. */
+    /**
+     * True when the song's audio file is really on the phone.
+     * Imported-by-reference tracks (v2.76) store a SAF content://
+     * uri: this layer has no Context to probe it, and marking it
+     * missing would invite deleting a healthy entry, so a
+     * reference counts as present and playback surfaces any real
+     * loss of access.
+     */
     fun audioFileExists(song: Song): Boolean =
-        File(song.filePath).let { it.isFile && it.length() > 0L }
+        LibraryImportPlanner.isReferencePath(song.filePath) ||
+            File(song.filePath).let { it.isFile && it.length() > 0L }
 
     /**
      * Ids of songs whose audio file is gone (deleted outside the app,
@@ -142,7 +150,12 @@ class SongRepository(private val dao: SongDao) {
         _deletedSongIds.tryEmit(song.id)
         dao.delete(song)
         withContext(Dispatchers.IO) {
-            File(song.filePath).takeIf { it.exists() }?.delete()
+            // A reference-imported track's path is the user's own
+            // original file (v2.76): deleting the library entry
+            // must never delete that original.
+            if (!LibraryImportPlanner.isReferencePath(song.filePath)) {
+                File(song.filePath).takeIf { it.exists() }?.delete()
+            }
             song.thumbnailPath?.let { path ->
                 File(path).takeIf { it.exists() }?.delete()
             }
