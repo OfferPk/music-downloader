@@ -266,8 +266,8 @@ class DiscoverOfflineCacheTest {
         assertEquals("1 KB", formatDiscoverCacheSize(1_024L))
         assertEquals("12 KB", formatDiscoverCacheSize(12 * 1_024L + 500L))
         assertEquals(
-            "1.2 MB",
-            formatDiscoverCacheSize(12L * 1_024L * 1_024L / 10L),
+            "1.5 MB",
+            formatDiscoverCacheSize(3L * 1_024L * 1_024L / 2L),
         )
     }
 
