@@ -105,6 +105,7 @@ fun smartShuffle(
         val key = artistKey(it, -1)
         if (key.startsWith("\u0000")) null else key
     }
+    var lastCategory = previous?.category
 
     fun categoryDeficit(entry: SmartEntry): Double {
         val fairShare = (totalByCategory[entry.song.category] ?: 0)
@@ -121,6 +122,9 @@ fun smartShuffle(
             compareBy<SmartEntry>(
                 { artistWaiting[it.artist] ?: 0 },
                 { categoryDeficit(it) },
+                // Deficit tie (e.g. equal categories): do not repeat
+                // the category that just played.
+                { if (it.song.category == lastCategory) 0 else 1 },
                 { it.tieBreak },
             ),
         ) ?: break
@@ -130,6 +134,7 @@ fun smartShuffle(
             (placedByCategory[next.song.category] ?: 0) + 1
         placedTotal++
         lastArtist = next.artist
+        lastCategory = next.song.category
     }
     return result
 }
