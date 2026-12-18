@@ -488,6 +488,18 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_SAVED_SEARCHES, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SAVED_SEARCHES, value).apply()
 
+    /**
+     * Smart playlist rules (v2.77), one per line (see
+     * [SmartPlaylistRules] for the encoding). Only the rules are
+     * stored — never song rows — so a smart playlist always
+     * reflects the live library. Manual playlists live in the
+     * database and are never touched by this. On-device only.
+     */
+    var smartPlaylists: String
+        get() = prefs.getString(KEY_SMART_PLAYLISTS, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_SMART_PLAYLISTS, value).apply()
+
     // ---- Download scheduler (v2.74) --------------------------------
     // Time window + quiet hours + Wi-Fi/charging conditions. Rules
     // live in DownloadScheduler (pure, unit-tested); this store
@@ -771,6 +783,7 @@ class SettingsStore(context: Context) {
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"
+        const val KEY_SMART_PLAYLISTS = "smart_playlists"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_SHUFFLE_ENABLED = "playback_shuffle_enabled"
