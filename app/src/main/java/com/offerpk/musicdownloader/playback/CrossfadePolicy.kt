@@ -1,0 +1,289 @@
+package com.offerpk.musicdownloader.playback
+
+import com.offerpk.musicdownloader.data.ContentCategory
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+
+/** How one track hands over to the next (v2.70). */
+enum class TransitionMode {
+    /** Normal hand-over: no overlap, no fade. The default. */
+    OFF,
+
+    /**
+     * Seamless hand-over with no overlap and no volume dip: the
+     * player's own playlist transition (the next item is already
+     * buffered by Media3) plays straight through.
+     */
+    GAPLESS,
+
+    /** The next track fades in while this one fades out. */
+    CROSSFADE,
+    ;
+
+    companion object {
+        /** Unknown / missing saved value reads as [OFF], never a surprise. */
+        fun fromName(name: String?): TransitionMode =
+            entries.firstOrNull { it.name == name } ?: OFF
+    }
+}
+
+/** What the planner decided for one hand-over. */
+enum class TransitionAction { NONE, GAPLESS, CROSSFADE }
+
+/** Why the planner decided that — shown in tests and logs, not UI. */
+enum class TransitionReason {
+    MODE_OFF,
+    GAPLESS_OK,
+    CROSSFADE_OK,
+    NO_NEXT_TRACK,
+    SAME_TRACK,
+    REPEAT_ONE,
+    SLEEP_TIMER_ARMED,
+    NOT_PLAYING,
+    SEEKING,
+    CATEGORY_CHANGE,
+    UNKNOWN_CATEGORY,
+    NAAT_QAWWALI_NOT_ALLOWED,
+    UNKNOWN_DURATION,
+    TRACK_TOO_SHORT,
+}
+
+/**
+ * One planned hand-over. [durationMs] is media time (the fade
+ * starts when that much of the current track remains); it is 0
+ * unless [action] is [TransitionAction.CROSSFADE].
+ */
+data class TransitionPlan(
+    val action: TransitionAction,
+    val reason: TransitionReason,
+    val durationMs: Long = 0L,
+) {
+    val isCrossfade: Boolean get() = action == TransitionAction.CROSSFADE
+}
+
+/** Everything the planner needs; plain values, no player. */
+data class TransitionInput(
+    val mode: TransitionMode,
+    val crossfadeSeconds: Int,
+    val currentCategory: ContentCategory?,
+    val nextCategory: ContentCategory?,
+    /** User explicitly allowed crossfade inside Naat/Qawwali. */
+    val allowNaatQawwaliCrossfade: Boolean,
+    val hasNextTrack: Boolean,
+    /** Next item is this same track (single-item repeat-all). */
+    val sameTrack: Boolean,
+    /**
+     * Repeat-one is in force, including a counted repeat: the
+     * crossfade completion seek would look like a manual Next to
+     * the repeat counter and transfer its target, so any active
+     * count blocks crossfade, even on its final play.
+     */
+    val repeatOne: Boolean,
+    /**
+     * A sleep timer is armed (duration or end-of-track). It owns
+     * the player volume for its fade and, for end-of-track, must
+     * pause at this track's end — a crossfade would fight both.
+     */
+    val sleepTimerArmed: Boolean,
+    val isPlaying: Boolean,
+    val isSeeking: Boolean = false,
+    val currentDurationMs: Long = 0L,
+    val nextDurationMs: Long = 0L,
+    val playbackSpeed: Float = 1f,
+)
+
+/** Outgoing / incoming player volumes for one fade step. */
+data class CrossfadeGains(val outgoing: Float, val incoming: Float)
+
+/**
+ * Pure transition planning for crossfade + gapless (v2.70).
+ *
+ * The service owns the players; this object only decides whether
+ * a hand-over may overlap and what the two volumes are at each
+ * step, so every safety rule is unit-testable without a device:
+ *
+ *  - Off is the default and always means a normal hand-over.
+ *  - Crossfade never crosses a category boundary (a custom
+ *    library may queue Songs next to Naat; they still never
+ *    overlap), and inside Naat/Qawwali it stays off unless the
+ *    user explicitly allows it — respectful by default.
+ *  - Repeat-one (including a counted repeat) and an armed sleep
+ *    timer block crossfade; pause/seek cancel it (the service
+ *    also cancels a fade already running on either).
+ *  - The fade is capped by both track lengths, so a short track
+ *    is never swallowed by a 12-second fade.
+ *  - Gains are equal-power (cos/sin) and only ever scale the
+ *    listening volume: volume normalisation, when it supplies a
+ *    gain, is attenuate-only here, so normalisation + crossfade
+ *    can never push a player above the listening volume or clip.
+ */
+object CrossfadePolicy {
+
+    const val MIN_CROSSFADE_SECONDS: Int = 2
+    const val MAX_CROSSFADE_SECONDS: Int = 12
+    const val DEFAULT_CROSSFADE_SECONDS: Int = 5
+
+    /** A fade shorter than this is not worth starting. */
+    const val MIN_FADE_MS: Long = 1_000L
+
+    fun sanitizeSeconds(seconds: Int): Int =
+        seconds.coerceIn(MIN_CROSSFADE_SECONDS, MAX_CROSSFADE_SECONDS)
+
+    fun plan(input: TransitionInput): TransitionPlan {
+        if (input.mode == TransitionMode.OFF) {
+            return TransitionPlan(TransitionAction.NONE, TransitionReason.MODE_OFF)
+        }
+        if (!input.hasNextTrack) {
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.NO_NEXT_TRACK,
+            )
+        }
+        if (input.sleepTimerArmed) {
+            // Sleep wins over both modes: its fade owns the volume
+            // and end-of-track sleep must stop at this track.
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.SLEEP_TIMER_ARMED,
+            )
+        }
+        if (!input.isPlaying) {
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.NOT_PLAYING,
+            )
+        }
+        if (input.isSeeking) {
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.SEEKING,
+            )
+        }
+        val current = input.currentCategory
+        val next = input.nextCategory
+        if (current == null || next == null) {
+            // Preview/podcast stream or unlabelled item: never
+            // overlap a stream, and never guess its category.
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.UNKNOWN_CATEGORY,
+            )
+        }
+        if (current != next) {
+            // Sections never mix — not even for a few faded seconds,
+            // and gapless must not erase the pause between sections.
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.CATEGORY_CHANGE,
+            )
+        }
+        if (input.mode == TransitionMode.GAPLESS) {
+            // No overlap and no dip, so repeat-one looping and
+            // Naat/Qawwali are fine exactly as the user chose them.
+            return TransitionPlan(
+                TransitionAction.GAPLESS, TransitionReason.GAPLESS_OK,
+            )
+        }
+        // Crossfade from here.
+        if (input.repeatOne) {
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.REPEAT_ONE,
+            )
+        }
+        if (input.sameTrack) {
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.SAME_TRACK,
+            )
+        }
+        if (current != ContentCategory.SONGS &&
+            !input.allowNaatQawwaliCrossfade
+        ) {
+            return TransitionPlan(
+                TransitionAction.NONE,
+                TransitionReason.NAAT_QAWWALI_NOT_ALLOWED,
+            )
+        }
+        if (input.currentDurationMs <= 0L || input.nextDurationMs <= 0L) {
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.UNKNOWN_DURATION,
+            )
+        }
+        // Requested seconds are wall-clock listening time; at 2x
+        // speed twice as much media passes in that time.
+        val speed = sanitizeSpeed(input.playbackSpeed)
+        val requestedMs =
+            (sanitizeSeconds(input.crossfadeSeconds) * 1_000L * speed).toLong()
+        // Never fade over more than half of either track: the
+        // outgoing track keeps its first half at full volume and
+        // the incoming track is not mostly fade-in.
+        val durationMs = minOf(
+            requestedMs,
+            input.currentDurationMs / 2,
+            input.nextDurationMs / 2,
+        )
+        if (durationMs < MIN_FADE_MS) {
+            return TransitionPlan(
+                TransitionAction.NONE, TransitionReason.TRACK_TOO_SHORT,
+            )
+        }
+        return TransitionPlan(
+            TransitionAction.CROSSFADE,
+            TransitionReason.CROSSFADE_OK,
+            durationMs,
+        )
+    }
+
+    /**
+     * Volumes at [progress] (0 = fade start, 1 = hand-over).
+     * Equal-power curve: outgoing^2 + incoming^2 stays constant,
+     * so the overlap neither dips nor booms in the middle.
+     * [baseVolume] is the listening volume captured before the
+     * fade; [currentNormalizationGain] / [nextNormalizationGain]
+     * and [sleepFactor] only ever scale it down (see
+     * [normalizationGain]), so the result is always within
+     * 0..baseVolume and restoring is applying baseVolume again.
+     */
+    fun gains(
+        progress: Float,
+        baseVolume: Float,
+        currentNormalizationGain: Float = 1f,
+        nextNormalizationGain: Float = 1f,
+        sleepFactor: Float = 1f,
+    ): CrossfadeGains {
+        val p = sanitizeUnit(progress)
+        val base = sanitizeUnit(baseVolume)
+        val sleep = sanitizeUnit(sleepFactor)
+        val angle = p * (Math.PI / 2.0)
+        val outgoing = base * sleep *
+            sanitizeAttenuation(currentNormalizationGain) *
+            cos(angle).toFloat()
+        val incoming = base * sleep *
+            sanitizeAttenuation(nextNormalizationGain) *
+            sin(angle).toFloat()
+        return CrossfadeGains(
+            outgoing = outgoing.coerceIn(0f, 1f),
+            incoming = incoming.coerceIn(0f, 1f),
+        )
+    }
+
+    /**
+     * A volume-normalisation gain from a loudness adjustment in
+     * dB. Attenuate-only by design: a quiet track is never
+     * boosted (that would clip and fight the crossfade curve),
+     * a loud track is pulled down at most to [MIN_GAIN]. When
+     * normalisation is off, or no loudness is known (0 dB), the
+     * gain is exactly 1 and playback is untouched.
+     */
+    fun normalizationGain(enabled: Boolean, gainDb: Float): Float {
+        if (!enabled || gainDb.isNaN() || gainDb >= 0f) return 1f
+        val linear = 10.0.pow(gainDb / 20.0).toFloat()
+        return linear.coerceIn(MIN_NORMALIZATION_GAIN, 1f)
+    }
+
+    const val MIN_NORMALIZATION_GAIN: Float = 0.25f
+
+    private fun sanitizeSpeed(speed: Float): Float =
+        if (speed.isNaN() || speed <= 0f) 1f else speed.coerceIn(0.5f, 2f)
+
+    private fun sanitizeUnit(value: Float): Float =
+        if (value.isNaN()) 0f else value.coerceIn(0f, 1f)
+
+    /** Normalisation may only attenuate: anything above 1 is 1. */
+    private fun sanitizeAttenuation(gain: Float): Float =
+        if (gain.isNaN()) 1f else gain.coerceIn(0f, 1f)
+}

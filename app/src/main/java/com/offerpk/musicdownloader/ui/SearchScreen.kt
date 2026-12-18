@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,9 +17,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
@@ -48,11 +56,16 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.search.SavedSearch
+import com.offerpk.musicdownloader.search.SavedSearchKind
+import com.offerpk.musicdownloader.search.SavedSearchPlanner
 import com.offerpk.musicdownloader.search.SearchFilters
 import com.offerpk.musicdownloader.search.SearchResult
 import com.offerpk.musicdownloader.search.SearchResultsPolicy
 import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
+import java.text.DateFormat
+import java.util.Date
 
 /**
  * The second download route — separate from the Download tab, which
@@ -75,6 +88,7 @@ fun SearchScreen(
     val previewError by viewModel.previewError.collectAsState()
     val downloadState by downloadViewModel.state.collectAsState()
     val recentSearches by viewModel.recentSearches.collectAsState()
+    val savedSearches by viewModel.savedSearches.collectAsState()
 
     var query by rememberSaveable { mutableStateOf("") }
     // Result filters, kept across rotation; "Clear filters" (and
@@ -108,6 +122,14 @@ fun SearchScreen(
     fun runSearch() {
         if (query.isNotBlank()) viewModel.search(query)
     }
+
+    // Saved-search dialogs (save / rename / delete). Delete asks
+    // first and says plainly that only the saved entry goes.
+    var showSaveDialog by rememberSaveable { mutableStateOf(false) }
+    var renameTargetId by rememberSaveable { mutableStateOf("") }
+    var deleteTargetId by rememberSaveable { mutableStateOf("") }
+    val renameTarget = savedSearches.firstOrNull { it.id == renameTargetId }
+    val deleteTarget = savedSearches.firstOrNull { it.id == deleteTargetId }
 
     Column(modifier = modifier.fillMaxSize()) {
         Text(
@@ -171,6 +193,77 @@ fun SearchScreen(
         }
 
 
+        // Save this search (words + category) on this phone only.
+        if (query.isNotBlank() && state !is SearchUiState.Loading) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = { showSaveDialog = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.Bookmark,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.saved_search_save),
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            }
+        }
+        if (showSaveDialog) {
+            SaveSearchDialog(
+                initialName = query,
+                initialCategory = filters.category,
+                onDismiss = { showSaveDialog = false },
+                onSave = { name, category ->
+                    viewModel.saveSearch(query, category, name)
+                    showSaveDialog = false
+                },
+            )
+        }
+        renameTarget?.let { target ->
+            RenameSavedSearchDialog(
+                saved = target,
+                onDismiss = { renameTargetId = "" },
+                onRename = { newName ->
+                    viewModel.renameSavedSearch(target.id, newName)
+                    renameTargetId = ""
+                },
+            )
+        }
+        deleteTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { deleteTargetId = "" },
+                title = {
+                    Text(stringResource(R.string.saved_search_delete_title))
+                },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.saved_search_delete_body, target.name,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        viewModel.deleteSavedSearch(target.id)
+                        deleteTargetId = ""
+                    }) {
+                        Text(stringResource(R.string.library_delete_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteTargetId = "" }) {
+                        Text(stringResource(R.string.library_cancel))
+                    }
+                },
+            )
+        }
+
         // Recent searches: one tap re-runs, Clear forgets them all.
         // Shown before a search (idle) so they never cover results.
         if (state is SearchUiState.Idle && recentSearches.isNotEmpty()) {
@@ -205,6 +298,24 @@ fun SearchScreen(
                     )
                 }
             }
+        }
+
+        // Saved searches + favourite artists: one tap re-runs with
+        // the saved category restored; rename/delete touch only
+        // the saved entry. Shown while idle, like recents.
+        if (state is SearchUiState.Idle && savedSearches.isNotEmpty()) {
+            SavedSearchesSection(
+                savedSearches = savedSearches,
+                onRerun = { saved ->
+                    val plan = SavedSearchPlanner.rerunPlan(saved)
+                    query = plan.query
+                    filterCategoryName = plan.filters.category?.name ?: ""
+                    filterDownloadedOnly = false
+                    viewModel.search(plan.query, plan.savedId)
+                },
+                onRename = { renameTargetId = it.id },
+                onDelete = { deleteTargetId = it.id },
+            )
         }
 
         // Result filters: All / Downloaded / Songs / Naat / Qawwali.
@@ -362,6 +473,10 @@ fun SearchScreen(
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(shown, key = { it.videoId }) { result ->
                             val downloaded = result.videoId in downloadedVideoIds
+                            val resultCategory =
+                                downloadedCategoryByVideoId[result.videoId]
+                                    ?: SearchResultsPolicy.categoryOf(result)
+                            Column {
                             SearchResultRow(
                                 result = result,
                                 isDownloaded = downloaded,
@@ -393,20 +508,73 @@ fun SearchScreen(
                                             ),
                                         )
                                     }
-                                    add(
-                                        (
-                                            downloadedCategoryByVideoId[result.videoId]
-                                                ?: SearchResultsPolicy
-                                                    .categoryOf(result)
-                                            ).label,
-                                    )
+                                    add(resultCategory.label)
                                 },
                             )
+                            // Favourite this channel/artist under
+                            // the result's own category, so Songs,
+                            // Naat and Qawwali favourites stay apart.
+                            val isFavourite = SavedSearchPlanner
+                                .isFavouriteArtist(
+                                    savedSearches, result.artist,
+                                    resultCategory,
+                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 72.dp, end = 8.dp),
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        viewModel.saveFavouriteArtist(
+                                            result.artist, resultCategory,
+                                        )
+                                    },
+                                    enabled = !isFavourite &&
+                                        result.artist.isNotBlank(),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFavourite) {
+                                            Icons.Filled.Favorite
+                                        } else {
+                                            Icons.Filled.FavoriteBorder
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (isFavourite) {
+                                                R.string
+                                                    .saved_search_favourite_saved
+                                            } else {
+                                                R.string
+                                                    .saved_search_favourite_artist
+                                            },
+                                            result.artist,
+                                        ),
+                                        modifier = Modifier.padding(start = 6.dp),
+                                    )
+                                }
+                            }
+                            }
                         }
                     }
                 }
             }
             is SearchUiState.Error -> {
+                // Offline / failed: show this saved search's
+                // cached results, labelled with when they were
+                // fetched, or say plainly there is no cache.
+                val cachedSaved = SavedSearchPlanner.cachedFor(
+                    savedSearches, query, filters.category,
+                )
+                val cachedResults = cachedSaved?.let {
+                    SavedSearchPlanner.offlineResults(
+                        it, filters.category,
+                        downloadedCategoryByVideoId,
+                    )
+                } ?: emptyList()
                 if (offlineMatches.isNotEmpty()) {
                     // Online search failed (often: no internet),
                     // but downloaded matches still play offline.
@@ -433,10 +601,94 @@ fun SearchScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                } else if (cachedSaved != null &&
+                    cachedResults.isNotEmpty()
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Text(
+                            text = s.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 4.dp,
+                            ),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.saved_search_offline_cached,
+                                    savedTimestamp(
+                                        cachedSaved.cachedAtMs ?: 0L,
+                                    ),
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { runSearch() }) {
+                                Text(stringResource(R.string.search_retry))
+                            }
+                        }
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(cachedResults, key = { it.videoId }) { result ->
+                                val downloaded =
+                                    result.videoId in downloadedVideoIds
+                                SearchResultRow(
+                                    result = result,
+                                    isDownloaded = downloaded,
+                                    isDownloading =
+                                        downloadState is
+                                            DownloadState.Downloading ||
+                                            downloadState is
+                                                DownloadState.FetchingInfo,
+                                    isPreviewLoading =
+                                        previewLoadingId == result.videoId,
+                                    onTap = {
+                                        if (downloaded) {
+                                            onPlayDownloaded(result.videoId)
+                                        } else {
+                                            viewModel.preview(result)
+                                        }
+                                    },
+                                    onPreview = { viewModel.preview(result) },
+                                    onDownload = {
+                                        downloadViewModel
+                                            .download(result.watchUrl)
+                                    },
+                                    badges = buildList {
+                                        if (downloaded) {
+                                            add(
+                                                stringResource(
+                                                    R.string
+                                                        .discover_badge_downloaded,
+                                                ),
+                                            )
+                                        }
+                                        add(
+                                            (
+                                                downloadedCategoryByVideoId[
+                                                    result.videoId,
+                                                ] ?: SearchResultsPolicy
+                                                    .categoryOf(result)
+                                                ).label,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
                 } else {
                     EmptyState(
                         icon = Icons.Filled.ErrorOutline,
-                        text = s.message,
+                        text = s.message + "\n" + stringResource(
+                            R.string.saved_search_offline_none,
+                        ),
                         actionLabel = stringResource(R.string.search_retry),
                         onAction = { runSearch() },
                     )
@@ -490,4 +742,254 @@ private fun OfflineDownloadedList(
             )
         }
     }
+}
+
+/** Local date/time label for a saved-results cache timestamp. */
+private fun savedTimestamp(epochMs: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        .format(Date(epochMs))
+
+/**
+ * Saved searches + favourite artists, local only. One tap on a
+ * row re-runs it with its category; the edit/delete buttons carry
+ * the saved name in their TalkBack labels and touch only the
+ * saved entry — never downloaded songs or files.
+ */
+@Composable
+private fun SavedSearchesSection(
+    savedSearches: List<SavedSearch>,
+    onRerun: (SavedSearch) -> Unit,
+    onRename: (SavedSearch) -> Unit,
+    onDelete: (SavedSearch) -> Unit,
+) {
+    Text(
+        text = stringResource(R.string.saved_searches_title),
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+            .semantics { heading() },
+    )
+    Text(
+        text = stringResource(R.string.saved_searches_local_only),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp),
+    )
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 240.dp),
+    ) {
+        items(savedSearches, key = { it.id }) { saved ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val rerunLabel = stringResource(
+                    R.string.saved_search_rerun, saved.name,
+                )
+                TextButton(
+                    onClick = { onRerun(saved) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = rerunLabel },
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = saved.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        val kindLabel = stringResource(
+                            if (saved.kind == SavedSearchKind.ARTIST) {
+                                R.string.saved_search_kind_artist
+                            } else {
+                                R.string.saved_search_kind_search
+                            },
+                        )
+                        val categoryLabel = saved.category?.label
+                            ?: stringResource(
+                                R.string.saved_search_all_categories,
+                            )
+                        Text(
+                            text = "$kindLabel • $categoryLabel • " +
+                                saved.query,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (saved.cachedAtMs != null &&
+                                saved.cachedResults.isNotEmpty()
+                            ) {
+                                stringResource(
+                                    R.string.saved_search_last_results,
+                                    savedTimestamp(saved.cachedAtMs),
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.saved_search_no_cached,
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { onRename(saved) },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = stringResource(
+                            R.string.saved_search_rename, saved.name,
+                        ),
+                    )
+                }
+                IconButton(
+                    onClick = { onDelete(saved) },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = stringResource(
+                            R.string.saved_search_delete, saved.name,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Name + category picker for saving the current search. */
+@Composable
+private fun SaveSearchDialog(
+    initialName: String,
+    initialCategory: ContentCategory?,
+    onDismiss: () -> Unit,
+    onSave: (String, ContentCategory?) -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var categoryName by remember(initialCategory) {
+        mutableStateOf(initialCategory?.name ?: "")
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.saved_search_save_title)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = {
+                        Text(stringResource(R.string.saved_search_name))
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.saved_search_category),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item {
+                        FilterChip(
+                            selected = categoryName.isEmpty(),
+                            onClick = { categoryName = "" },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .saved_search_all_categories,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    items(
+                        ContentCategory.entries.toList(),
+                        key = { it.name },
+                    ) { category ->
+                        FilterChip(
+                            selected = categoryName == category.name,
+                            onClick = { categoryName = category.name },
+                            label = { Text(category.label) },
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(
+                        R.string.saved_searches_local_only,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        name,
+                        ContentCategory.entries
+                            .firstOrNull { it.name == categoryName },
+                    )
+                },
+                enabled = name.isNotBlank(),
+            ) {
+                Text(stringResource(R.string.lyrics_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
+}
+
+/** Rename one saved search; the query/category never change. */
+@Composable
+private fun RenameSavedSearchDialog(
+    saved: SavedSearch,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+) {
+    var name by remember(saved.id) { mutableStateOf(saved.name) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(stringResource(R.string.saved_search_rename_title))
+        },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(stringResource(R.string.saved_search_name)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onRename(name) },
+                enabled = name.isNotBlank(),
+            ) {
+                Text(stringResource(R.string.lyrics_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.library_cancel))
+            }
+        },
+    )
 }

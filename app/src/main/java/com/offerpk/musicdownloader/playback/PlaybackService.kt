@@ -149,6 +149,38 @@ class PlaybackService : MediaLibraryService() {
     private var cancelRepeatOnNextTransition = false
 
     /**
+     * Crossfade / gapless hand-over (v2.70). Gapless needs no
+     * engine: Media3's playlist transition already buffers the
+     * next item and plays straight through with no dip. Crossfade
+     * overlaps the next track on a second, quiet player while
+     * this one fades out, then seeks the main player to where
+     * the second player reached — the session, queue, repeat
+     * counter, play counting and category settings all stay with
+     * the main player, and [CrossfadePolicy] decides whether an
+     * overlap may start at all (never across sections, never in
+     * Naat/Qawwali unless allowed, never under repeat-one or an
+     * armed sleep timer). Pause, seek, queue change, a settings
+     * change or arming the sleep timer cancels a running fade
+     * and restores the listening volume exactly.
+     */
+    private var sleepTimerArmed = false
+    private var crossfadeMonitorJob: Job? = null
+    private var crossfadeJob: Job? = null
+    private var crossfadePlayer: ExoPlayer? = null
+    private var crossfadeState: CrossfadeState? = null
+
+    /** Track whose fade failed/was cancelled: do not retry it. */
+    private var crossfadeBlockedForId: String? = null
+
+    private data class CrossfadeState(
+        val fromIndex: Int,
+        val toIndex: Int,
+        val fromId: String,
+        val baseVolume: Float,
+        val durationMs: Long,
+    )
+
+    /**
      * Listening-stats play counting (v2.58), owned here so plays
      * count the same from the app, lock screen, car and Bluetooth.
      * See [PlayCountTracker] for the one-count-per-instance rule.
@@ -234,6 +266,7 @@ class PlaybackService : MediaLibraryService() {
         }
         publishRepeatState()
         startSessionSaver()
+        startCrossfadeMonitor()
         currentRoute = detectRoute()
         applyEqualizer()
         runCatching {
@@ -505,6 +538,233 @@ class PlaybackService : MediaLibraryService() {
         bassBoundSessionId = 0
     }
 
+    // ---- crossfade / gapless hand-over (v2.70) ----
+
+    private fun categoryOfItem(item: MediaItem?): ContentCategory? =
+        ContentCategory.entries.firstOrNull {
+            it.name == item?.mediaMetadata?.extras
+                ?.getString(EXTRA_CATEGORY)
+        }
+
+    /**
+     * Watch for the fade window while crossfade is chosen and
+     * playing. Adaptive delay: 200 ms only then, 1 s otherwise,
+     * so an idle/paused/off service costs almost nothing.
+     */
+    private fun startCrossfadeMonitor() {
+        if (crossfadeMonitorJob?.isActive == true) return
+        crossfadeMonitorJob = serviceScope.launch {
+            while (true) {
+                val eligible = ::player.isInitialized &&
+                    player.isPlaying &&
+                    crossfadeState == null &&
+                    app.settings.transitionMode ==
+                    TransitionMode.CROSSFADE
+                if (eligible) maybeStartCrossfade()
+                delay(if (eligible) 200L else 1_000L)
+            }
+        }
+    }
+
+    /** Start the overlap if the planner allows it and it is time. */
+    private fun maybeStartCrossfade() {
+        if (sleepTimerArmed) return
+        val duration = player.duration
+        if (duration <= 0L) return
+        val remaining = duration - player.currentPosition
+        if (remaining < CrossfadePolicy.MIN_FADE_MS) return
+        val nextIndex = player.nextMediaItemIndex
+        if (nextIndex == C.INDEX_UNSET) return
+        val currentItem = player.currentMediaItem ?: return
+        if (crossfadeBlockedForId == currentItem.mediaId) return
+        val nextItem = player.getMediaItemAt(nextIndex)
+        val plan = CrossfadePolicy.plan(
+            TransitionInput(
+                mode = app.settings.transitionMode,
+                crossfadeSeconds = app.settings.crossfadeSeconds,
+                currentCategory = categoryOfItem(currentItem),
+                nextCategory = categoryOfItem(nextItem),
+                allowNaatQawwaliCrossfade =
+                    app.settings.crossfadeAllowNaatQawwali,
+                hasNextTrack = true,
+                sameTrack = nextIndex == player.currentMediaItemIndex,
+                // Any counted repeat blocks too: the completion
+                // seek would look like a manual Next to the
+                // counter and transfer its target to the new track.
+                repeatOne = player.repeatMode ==
+                    Player.REPEAT_MODE_ONE || repeatCounter.isActive,
+                sleepTimerArmed = sleepTimerArmed,
+                isPlaying = player.isPlaying,
+                currentDurationMs = duration,
+                nextDurationMs =
+                    nextItem.mediaMetadata.durationMs ?: 0L,
+                playbackSpeed = player.playbackParameters.speed,
+            ),
+        )
+        if (!plan.isCrossfade || remaining > plan.durationMs) return
+        startCrossfade(
+            fromIndex = player.currentMediaItemIndex,
+            toIndex = nextIndex,
+            fromId = currentItem.mediaId,
+            nextItem = nextItem,
+            // Fade over what is actually left (a seek into the
+            // window starts a shorter fade, never a longer one).
+            durationMs = remaining,
+        )
+    }
+
+    private fun startCrossfade(
+        fromIndex: Int,
+        toIndex: Int,
+        fromId: String,
+        nextItem: MediaItem,
+        durationMs: Long,
+    ) {
+        val baseVolume = player.volume.coerceIn(0f, 1f)
+        val secondary = ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                // The main player owns audio focus; the overlap
+                // must never duck or pause it.
+                false,
+            )
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        val state = CrossfadeState(
+            fromIndex = fromIndex,
+            toIndex = toIndex,
+            fromId = fromId,
+            baseVolume = baseVolume,
+            durationMs = durationMs,
+        )
+        crossfadeState = state
+        crossfadePlayer = secondary
+        secondary.volume = 0f
+        secondary.repeatMode = Player.REPEAT_MODE_OFF
+        // Same section (the planner guarantees it), so the
+        // current speed is the next track's speed too.
+        secondary.setPlaybackSpeed(player.playbackParameters.speed)
+        secondary.addListener(object : Player.Listener {
+            override fun onPlayerError(
+                error: androidx.media3.common.PlaybackException,
+            ) {
+                // Next file unreadable on the overlap player:
+                // abandon the fade, restore volume, and let the
+                // main player's own error-skip handle it at the
+                // natural hand-over. Never retry this track.
+                if (crossfadeState === state) {
+                    cancelCrossfade(blockRetry = true)
+                }
+            }
+        })
+        secondary.setMediaItem(nextItem)
+        secondary.prepare()
+        secondary.play()
+        crossfadeJob = serviceScope.launch {
+            while (true) {
+                delay(50L)
+                if (crossfadeState !== state) return@launch
+                val stillSafe = player.isPlaying &&
+                    !sleepTimerArmed &&
+                    app.settings.transitionMode ==
+                    TransitionMode.CROSSFADE &&
+                    player.repeatMode != Player.REPEAT_MODE_ONE &&
+                    !repeatCounter.isActive &&
+                    player.currentMediaItemIndex == state.fromIndex &&
+                    player.currentMediaItem?.mediaId == state.fromId &&
+                    secondary.playbackState != Player.STATE_ENDED &&
+                    secondary.currentPosition <=
+                    state.durationMs + 2_000L
+                if (!stillSafe) {
+                    cancelCrossfade(blockRetry = true)
+                    return@launch
+                }
+                val remaining =
+                    player.duration - player.currentPosition
+                val progress = (
+                    1f - remaining.toFloat() /
+                        state.durationMs.toFloat()
+                    ).coerceIn(0f, 1f)
+                // No per-track loudness metadata exists yet, so
+                // normalisation gain is 1; the planner's gain
+                // maths is attenuate-only when it is supplied.
+                val gains = CrossfadePolicy.gains(
+                    progress = progress,
+                    baseVolume = state.baseVolume,
+                )
+                player.volume = gains.outgoing
+                secondary.volume = gains.incoming
+                if (remaining <= 150L || progress >= 1f) {
+                    if (secondary.playbackState ==
+                        Player.STATE_READY
+                    ) {
+                        completeCrossfade(state, secondary)
+                    } else {
+                        // Overlap never became ready: do not skip
+                        // the tail early; restore and hand over
+                        // naturally.
+                        cancelCrossfade(blockRetry = true)
+                    }
+                    return@launch
+                }
+            }
+        }
+    }
+
+    /**
+     * Hand over: seek the main player to the next item at the
+     * position the overlap reached and restore the listening
+     * volume. The transition listener then does its usual work
+     * (category speed/EQ, play counting, session save) exactly
+     * as for any other advance; the repeat counter cannot be
+     * active here because the planner blocked that case.
+     */
+    private fun completeCrossfade(
+        state: CrossfadeState,
+        secondary: ExoPlayer,
+    ) {
+        val targetPosition = secondary.currentPosition.coerceAtLeast(0L)
+        crossfadeState = null
+        crossfadePlayer = null
+        crossfadeJob = null
+        crossfadeBlockedForId = null
+        runCatching {
+            secondary.pause()
+            secondary.release()
+        }
+        player.seekTo(state.toIndex, targetPosition)
+        player.volume = state.baseVolume
+    }
+
+    /**
+     * Abandon a running fade: stop the overlap and put the
+     * listening volume back exactly. Safe to call when no fade
+     * is running (every cancel hook does).
+     */
+    private fun cancelCrossfade(
+        restoreVolume: Boolean = true,
+        blockRetry: Boolean = false,
+    ) {
+        val state = crossfadeState ?: return
+        crossfadeState = null
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        crossfadePlayer?.let { secondary ->
+            runCatching {
+                secondary.pause()
+                secondary.release()
+            }
+        }
+        crossfadePlayer = null
+        if (blockRetry) crossfadeBlockedForId = state.fromId
+        if (restoreVolume && ::player.isInitialized) {
+            player.volume = state.baseVolume
+        }
+    }
+
     /**
      * Apply the saved speed and EQ category for [songId]'s category.
      * Owned here in the service so every entry point gets it — phone
@@ -579,6 +839,7 @@ class PlaybackService : MediaLibraryService() {
      * local track adopts it.
      */
     private fun setRepeatTarget(target: Int, fallbackRepeatMode: Int) {
+        if (target != 0) cancelCrossfade(blockRetry = true)
         val item = player.currentMediaItem
         if (target != 0 && item != null && currentSongId() == null) {
             publishRepeatState()
@@ -685,6 +946,9 @@ class PlaybackService : MediaLibraryService() {
         widgetArtworkJob = null
         sessionSaveJob?.cancel()
         sessionSaveJob = null
+        crossfadeMonitorJob?.cancel()
+        crossfadeMonitorJob = null
+        cancelCrossfade(restoreVolume = false)
         eqRampJob?.cancel()
         bassRampJob?.cancel()
         releaseEqualizer()
@@ -925,6 +1189,9 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // Pause/stop cancels a running crossfade at once:
+            // the overlap must never keep playing on its own.
+            if (!isPlaying) cancelCrossfade()
             // Save the resume point and the session snapshot
             // whenever playback pauses or stops, committed to disk:
             // the process may be killed next.
@@ -952,6 +1219,10 @@ class PlaybackService : MediaLibraryService() {
             if (reason ==
                 Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED
             ) {
+                // Queue set/cleared/reordered: any fade was aimed
+                // at the old queue.
+                cancelCrossfade()
+                crossfadeBlockedForId = null
                 savePlaybackSession()
                 // Queue set/cleared/reordered: next/previous
                 // availability (or the empty face) may change.
@@ -967,6 +1238,10 @@ class PlaybackService : MediaLibraryService() {
             if (reason == Player.DISCONTINUITY_REASON_SEEK ||
                 reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
             ) {
+                // A seek (in-track or Next/Previous) cancels the
+                // fade; our own completion seek already cleared
+                // the state, so this is a no-op for it.
+                cancelCrossfade()
                 savePlaybackSession()
             }
         }
@@ -978,6 +1253,9 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
+            if (repeatMode == Player.REPEAT_MODE_ONE) {
+                cancelCrossfade(blockRetry = true)
+            }
             // While counting, the service owns the repeat mode: an
             // outside change (e.g. the UI re-applying its modes as a
             // new queue starts, or a car controller) must not break
@@ -1008,6 +1286,11 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Any advance that was not our completion (natural
+            // end, manual Next, new queue) abandons the overlap
+            // and restores volume for the track now playing.
+            cancelCrossfade()
+            crossfadeBlockedForId = null
             // Count plays from real transitions, here in the service:
             // REPEAT = a counted play wrapped, AUTO = the final play
             // ended into the queue, SEEK = manual Next/Previous
@@ -1098,6 +1381,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            cancelCrossfade()
             // A file went missing or is unreadable: skip to the next song
             // instead of stopping the music mid-drive. Cap the skips so a
             // queue of bad files cannot loop forever.
@@ -1429,8 +1713,12 @@ class PlaybackService : MediaLibraryService() {
             args: Bundle,
         ): ListenableFuture<SessionResult> {
             if (customCommand.customAction == COMMAND_APPLY_EQ) {
-                // The user just changed a setting: always retry a
-                // previously failed bind.
+                // The user just changed a setting (EQ or track
+                // transition): cancel any running fade without
+                // retrying this track, so the new choice applies
+                // cleanly from the next hand-over, and always
+                // retry a previously failed EQ bind.
+                cancelCrossfade(blockRetry = true)
                 applyEqualizer(explicitRetry = true, smooth = true)
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
@@ -1474,7 +1762,22 @@ class PlaybackService : MediaLibraryService() {
                     ),
                 )
             }
+            if (customCommand.customAction ==
+                COMMAND_SLEEP_TIMER_ARMED
+            ) {
+                sleepTimerArmed =
+                    args.getBoolean(ARG_SLEEP_TIMER_ARMED, false)
+                // Sleep wins: stop any overlap and restore the
+                // listening volume before its fade captures it.
+                if (sleepTimerArmed) {
+                    cancelCrossfade(blockRetry = true)
+                }
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_SUCCESS),
+                )
+            }
             if (customCommand.customAction == COMMAND_STOP_PODCAST) {
+                cancelCrossfade()
                 // Stop from the notification (or the car): halt the
                 // podcast and drop the item, so the UI's podcast state
                 // clears too and the Stop button disappears.
@@ -1715,6 +2018,11 @@ class PlaybackService : MediaLibraryService() {
         /** Custom command the notification's Stop button sends. */
         const val COMMAND_STOP_PODCAST = "com.offerpk.musicdownloader.STOP_PODCAST"
         const val COMMAND_APPLY_EQ = "com.offerpk.musicdownloader.APPLY_EQ"
+
+        /** Sleep-timer armed state from the UI (v2.70). */
+        const val COMMAND_SLEEP_TIMER_ARMED =
+            "com.offerpk.musicdownloader.SLEEP_TIMER_ARMED"
+        const val ARG_SLEEP_TIMER_ARMED = "sleep_timer_armed"
 
         /** Delay between EQ ramp steps on a route/category change. */
         private const val EQ_RAMP_STEP_MS = 40L

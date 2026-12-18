@@ -104,6 +104,19 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     private var sleepBaseVolume: Float? = null
 
     /**
+     * Last sleep-armed state told to the service (v2.70), so the
+     * crossfade engine there never fights the sleep fade or
+     * advances past an end-of-track stop. Null = not told yet.
+     */
+    private var sleepArmedNotified: Boolean? = null
+
+    private fun notifySleepArmed(armed: Boolean) {
+        if (sleepArmedNotified == armed) return
+        sleepArmedNotified = armed
+        controller.setSleepTimerArmed(armed)
+    }
+
+    /**
      * Service-side repeat counter state, observed from the
      * controller. The service counts from player transitions, so
      * this stays correct screen-locked / backgrounded / in the car;
@@ -127,6 +140,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         // Never leave the service faded if this screen goes away
         // mid-fade: put the listening volume back first.
         resetSleepFade()
+        notifySleepArmed(false)
         controller.disconnect()
         super.onCleared()
     }
@@ -414,6 +428,10 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * counter are untouched.
      */
     fun setSleepTimer(minutes: Int?) {
+        // Tell the service first: arming cancels any crossfade
+        // and restores the listening volume before the sleep
+        // fade captures its base, so the two never fight.
+        notifySleepArmed(minutes?.takeIf { it > 0 } != null)
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _sleepEndOfTrack.value = false
@@ -437,6 +455,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             controller.setVolume(0f)
             controller.pause()
             resetSleepFade()
+            notifySleepArmed(false)
             _sleepTimerMinutes.value = null
             _sleepRemainingMs.value = null
         }
@@ -444,6 +463,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
 
     /** Pause (with the same gentle fade) when the current track ends. */
     fun setSleepEndOfTrack() {
+        notifySleepArmed(true)
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _sleepTimerMinutes.value = null
@@ -473,6 +493,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             }
             controller.pause()
             resetSleepFade()
+            notifySleepArmed(false)
             _sleepEndOfTrack.value = false
             _sleepRemainingMs.value = null
         }

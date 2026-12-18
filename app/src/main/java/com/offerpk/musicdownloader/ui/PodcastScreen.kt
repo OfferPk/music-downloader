@@ -870,6 +870,8 @@ private fun PodcastEpisodeCard(
                     stringResource(R.string.pc_status_queued)
                 PodcastDownloadStatus.WAITING_WIFI ->
                     stringResource(R.string.pc_status_waiting_wifi)
+                PodcastDownloadStatus.WAITING_BUDGET ->
+                    stringResource(R.string.pc_status_waiting_budget)
                 PodcastDownloadStatus.DOWNLOADING ->
                     if (episode.progressPercent >= 0) {
                         stringResource(
@@ -919,6 +921,7 @@ private fun PodcastEpisodeCard(
                 when (episode.status) {
                     PodcastDownloadStatus.QUEUED,
                     PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.WAITING_BUDGET,
                     PodcastDownloadStatus.DOWNLOADING,
                     -> OutlinedButton(onClick = onCancelDownload) {
                         Text(

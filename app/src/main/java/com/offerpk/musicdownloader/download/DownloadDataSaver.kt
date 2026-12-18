@@ -1,0 +1,285 @@
+package com.offerpk.musicdownloader.download
+
+/** What happens when a mobile-data budget is used up (v2.67). */
+enum class BudgetAction {
+    /** Warn at 80% and again at 100%, but downloads still start. */
+    WARN_ONLY,
+
+    /** Warn at 80%; at 100% new downloads wait (Download Anyway overrides). */
+    PAUSE_AT_LIMIT,
+}
+
+enum class BudgetDecision { ALLOW, WARN, PAUSE }
+
+enum class BudgetScope { NONE, DAILY, MONTHLY, BOTH }
+
+/**
+ * Result of checking the daily/monthly mobile-data budgets.
+ * [dailyBudgetBytes]/[monthlyBudgetBytes] are 0 when that budget is
+ * off (unlimited). Fractions are null when the budget is off.
+ */
+data class BudgetStatus(
+    val decision: BudgetDecision,
+    val scope: BudgetScope,
+    val dailyUsedBytes: Long,
+    val monthlyUsedBytes: Long,
+    val dailyBudgetBytes: Long,
+    val monthlyBudgetBytes: Long,
+) {
+    val dailyFraction: Double?
+        get() = if (dailyBudgetBytes > 0L) {
+            dailyUsedBytes.toDouble() / dailyBudgetBytes.toDouble()
+        } else {
+            null
+        }
+
+    val monthlyFraction: Double?
+        get() = if (monthlyBudgetBytes > 0L) {
+            monthlyUsedBytes.toDouble() / monthlyBudgetBytes.toDouble()
+        } else {
+            null
+        }
+}
+
+/**
+ * Measured download usage for the current day/month. Keys are local
+ * calendar keys ("2026-12-18" / "2026-12"); a stale key means the
+ * period rolled over and that counter starts again from zero.
+ */
+data class UsageLedger(
+    val dayKey: String = "",
+    val dayBytes: Long = 0L,
+    val monthKey: String = "",
+    val monthBytes: Long = 0L,
+)
+
+/**
+ * Pure download data-saver policy (v2.67): speed caps, mobile-data
+ * budgets and the measured-usage ledger. No Android types here, so
+ * every rule is unit-tested; the engines only feed it the metered
+ * flag, the saved settings and yt-dlp progress bytes.
+ *
+ * Honest limits, by construction:
+ * - The speed cap is yt-dlp's own `--limit-rate`, applied to each
+ *   download process. Every engine in this app (YouTube, TikTok,
+ *   Facebook, podcast, shared links) downloads through yt-dlp, so
+ *   all of them support it; the small info/thumbnail fetches before
+ *   a download are not rate-limited.
+ * - The global cap is split across the downloads active when a
+ *   download starts. A download that starts later gets a smaller
+ *   share, but one already running keeps its share, so the total
+ *   can pass the global cap for a while after a new download joins.
+ * - Usage is MEASURED from yt-dlp progress bytes (the bytes the
+ *   downloader reports receiving), never simulated. It is still
+ *   approximate: info/thumbnail traffic is not counted, and a
+ *   resumed download can count its resumed part again. The queue
+ *   screen's total-size figure stays a separate ESTIMATE from
+ *   percent-complete; the two are labelled differently in the UI.
+ * - A budget pause applies before a download starts. A download
+ *   already running when the budget fills up is not killed; the
+ *   next one waits.
+ */
+object DownloadDataSaver {
+
+    /** Speed choices in KB/s; 0 = unlimited. */
+    val SPEED_CHOICES_KB_PER_SEC = listOf(0, 128, 256, 512, 1024, 2048)
+
+    /** Daily mobile-data budget choices in MB; 0 = unlimited. */
+    val DAILY_BUDGET_MB_CHOICES = listOf(0, 100, 250, 500, 1024, 2048)
+
+    /** Monthly mobile-data budget choices in MB; 0 = unlimited. */
+    val MONTHLY_BUDGET_MB_CHOICES =
+        listOf(0, 1024, 2048, 5120, 10240, 20480)
+
+    /** Warn once this fraction of a budget is used. */
+    const val WARN_FRACTION = 0.8
+
+    private const val MIN_SPEED_KB_PER_SEC = 16
+    private const val MAX_SPEED_KB_PER_SEC = 10240
+    private const val MAX_BUDGET_MB = 102400
+    private const val BYTES_PER_MB = 1024L * 1024L
+
+    /** 0 (or negative) stays unlimited; anything else is clamped. */
+    fun sanitizeSpeedKbPerSec(value: Int): Int =
+        if (value <= 0) {
+            0
+        } else {
+            value.coerceIn(MIN_SPEED_KB_PER_SEC, MAX_SPEED_KB_PER_SEC)
+        }
+
+    /** 0 (or negative) stays unlimited; anything else is clamped. */
+    fun sanitizeBudgetMb(value: Int): Int =
+        if (value <= 0) 0 else value.coerceAtMost(MAX_BUDGET_MB)
+
+    fun parseBudgetAction(name: String?): BudgetAction =
+        BudgetAction.entries.firstOrNull { it.name == name }
+            ?: BudgetAction.PAUSE_AT_LIMIT
+
+    /**
+     * The cap one download process gets, in KB/s (0 = unlimited):
+     * the smaller of the per-download cap and this download's share
+     * of the global cap. On an unmetered connection with
+     * [wifiUnlimited] on, there is no cap at all.
+     */
+    fun effectivePerDownloadKbPerSec(
+        globalKbPerSec: Int,
+        perDownloadKbPerSec: Int,
+        activeDownloads: Int,
+        metered: Boolean,
+        wifiUnlimited: Boolean,
+    ): Int {
+        if (!metered && wifiUnlimited) return 0
+        val global = sanitizeSpeedKbPerSec(globalKbPerSec)
+        val perDownload = sanitizeSpeedKbPerSec(perDownloadKbPerSec)
+        val globalShare = if (global > 0) {
+            (global / activeDownloads.coerceAtLeast(1))
+                .coerceAtLeast(MIN_SPEED_KB_PER_SEC)
+        } else {
+            0
+        }
+        return when {
+            globalShare > 0 && perDownload > 0 ->
+                minOf(globalShare, perDownload)
+            globalShare > 0 -> globalShare
+            else -> perDownload
+        }
+    }
+
+    /** yt-dlp `--limit-rate` value ("512K"), or null for unlimited. */
+    fun ytDlpLimitRateArg(kbPerSec: Int): String? {
+        val sanitized = sanitizeSpeedKbPerSec(kbPerSec)
+        return if (sanitized > 0) "${sanitized}K" else null
+    }
+
+    fun budgetBytes(budgetMb: Int): Long =
+        sanitizeBudgetMb(budgetMb).toLong() * BYTES_PER_MB
+
+    /**
+     * Decide whether a new download may start. On an unmetered
+     * connection with [wifiUnlimited] on the budget never blocks.
+     * [estimatedAdditionalBytes] lets a caller that knows a size
+     * estimate warn/pause before the download would cross a budget;
+     * callers without an estimate pass 0 and the check is on usage
+     * already measured.
+     */
+    fun evaluateBudget(
+        metered: Boolean,
+        wifiUnlimited: Boolean,
+        dailyUsedBytes: Long,
+        monthlyUsedBytes: Long,
+        dailyBudgetMb: Int,
+        monthlyBudgetMb: Int,
+        action: BudgetAction,
+        estimatedAdditionalBytes: Long = 0L,
+    ): BudgetStatus {
+        val dailyBudget = budgetBytes(dailyBudgetMb)
+        val monthlyBudget = budgetBytes(monthlyBudgetMb)
+        val dailyUsed = dailyUsedBytes.coerceAtLeast(0L)
+        val monthlyUsed = monthlyUsedBytes.coerceAtLeast(0L)
+        if (!metered && wifiUnlimited) {
+            return BudgetStatus(
+                BudgetDecision.ALLOW, BudgetScope.NONE,
+                dailyUsed, monthlyUsed, dailyBudget, monthlyBudget,
+            )
+        }
+        val extra = estimatedAdditionalBytes.coerceAtLeast(0L)
+        val dailyFull = dailyBudget > 0L &&
+            dailyUsed + extra >= dailyBudget
+        val monthlyFull = monthlyBudget > 0L &&
+            monthlyUsed + extra >= monthlyBudget
+        val dailyWarn = dailyBudget > 0L &&
+            (dailyUsed + extra).toDouble() >=
+            dailyBudget.toDouble() * WARN_FRACTION
+        val monthlyWarn = monthlyBudget > 0L &&
+            (monthlyUsed + extra).toDouble() >=
+            monthlyBudget.toDouble() * WARN_FRACTION
+        val scope = when {
+            (dailyFull || dailyWarn) && (monthlyFull || monthlyWarn) ->
+                BudgetScope.BOTH
+            dailyFull || dailyWarn -> BudgetScope.DAILY
+            monthlyFull || monthlyWarn -> BudgetScope.MONTHLY
+            else -> BudgetScope.NONE
+        }
+        val decision = when {
+            (dailyFull || monthlyFull) &&
+                action == BudgetAction.PAUSE_AT_LIMIT ->
+                BudgetDecision.PAUSE
+            dailyWarn || monthlyWarn -> BudgetDecision.WARN
+            else -> BudgetDecision.ALLOW
+        }
+        return BudgetStatus(
+            decision, scope,
+            dailyUsed, monthlyUsed, dailyBudget, monthlyBudget,
+        )
+    }
+
+    /**
+     * Whether progress bytes on this connection count toward the
+     * budget: metered bytes always count; unmetered bytes count
+     * only when the user turned Wi-Fi-unlimited off, so the budget
+     * then covers every download.
+     */
+    fun shouldRecordUsage(metered: Boolean, wifiUnlimited: Boolean): Boolean =
+        metered || !wifiUnlimited
+
+    /**
+     * New measured bytes since the last progress tick of one
+     * download. yt-dlp reports cumulative bytes per file, so a
+     * drop means a new file/stream started (next playlist song,
+     * merged audio track) and its bytes count from its own start.
+     * A first tick counts in full, which is exact for a fresh
+     * download and can recount the resumed part of a resumed one —
+     * the safe side for a data budget, and labelled approximate.
+     */
+    fun progressDelta(lastBytes: Long?, currentBytes: Long): Long {
+        if (currentBytes <= 0L) return 0L
+        if (lastBytes == null || currentBytes < lastBytes) {
+            return currentBytes
+        }
+        return currentBytes - lastBytes
+    }
+
+    fun dayKey(year: Int, month: Int, day: Int): String =
+        "%04d-%02d-%02d".format(year, month, day)
+
+    fun monthKey(year: Int, month: Int): String =
+        "%04d-%02d".format(year, month)
+
+    /** Zero the counters whose period has rolled over. */
+    fun rollover(
+        ledger: UsageLedger,
+        todayKey: String,
+        thisMonthKey: String,
+    ): UsageLedger = UsageLedger(
+        dayKey = todayKey,
+        dayBytes = if (ledger.dayKey == todayKey) {
+            ledger.dayBytes.coerceAtLeast(0L)
+        } else {
+            0L
+        },
+        monthKey = thisMonthKey,
+        monthBytes = if (ledger.monthKey == thisMonthKey) {
+            ledger.monthBytes.coerceAtLeast(0L)
+        } else {
+            0L
+        },
+    )
+
+    /** Add measured bytes, rolling the periods over first. */
+    fun addUsage(
+        ledger: UsageLedger,
+        bytes: Long,
+        todayKey: String,
+        thisMonthKey: String,
+    ): UsageLedger {
+        val rolled = rollover(ledger, todayKey, thisMonthKey)
+        val add = bytes.coerceAtLeast(0L)
+        return rolled.copy(
+            dayBytes = saturatingAdd(rolled.dayBytes, add),
+            monthBytes = saturatingAdd(rolled.monthBytes, add),
+        )
+    }
+
+    private fun saturatingAdd(a: Long, b: Long): Long =
+        if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
+}

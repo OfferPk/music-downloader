@@ -118,6 +118,8 @@ object PodcastDownloadManager {
         _status.value = PodcastForegroundPolicy.from(
             _episodes.value,
             wifiBlocked = eng?.wifiOnlyBlocked() ?: false,
+            budgetPaused = eng?.budgetStatus()?.decision ==
+                BudgetDecision.PAUSE,
         )
     }
 
@@ -190,11 +192,16 @@ object PodcastDownloadManager {
      */
     fun queueEpisodeDownload(id: String) {
         val eng = engine ?: return
+        // Data saver: WARN toasts and starts; PAUSE waits as
+        // WAITING_BUDGET until unmetered Wi-Fi releases it.
+        val budgetPaused = eng.budgetDecisionOrWarn() ==
+            BudgetDecision.PAUSE
         saveEpisodes(
             PodcastEpisodePlanner.enqueue(
                 _episodes.value, id,
                 wifiOnly = eng.wifiOnlyEnabled(),
                 metered = eng.isMetered(),
+                budgetPaused = budgetPaused,
             ),
         )
         startNextEpisodeDownload()
@@ -224,6 +231,8 @@ object PodcastDownloadManager {
             _episodes.value,
             wifiOnly = eng.wifiOnlyEnabled(),
             metered = eng.isMetered(),
+            budgetPaused = eng.budgetStatus().decision ==
+                BudgetDecision.PAUSE,
         )
         if (next == null) {
             publishStatus()
