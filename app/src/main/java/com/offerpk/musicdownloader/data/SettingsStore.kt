@@ -604,6 +604,39 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_SHUFFLE_ENABLED, value).apply()
 
     /**
+     * Smart Shuffle (v2.82): shuffled queues spread artists (no
+     * back-to-back repeat while another artist remains) and balance
+     * categories in mixed playlists. On by default; off restores
+     * the plain shuffle. Ordering only — library and audio files
+     * are never touched, and section isolation is unchanged.
+     */
+    var smartShuffleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMART_SHUFFLE_ENABLED, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_SMART_SHUFFLE_ENABLED, value).apply()
+
+    /**
+     * Fixed-seed option (v2.82): when on, every shuffled queue is
+     * built with [smartShuffleSeed], so the same library and start
+     * track always produce the same order. Off (default) shuffles
+     * freshly each time.
+     */
+    var smartShuffleFixedSeedEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMART_SHUFFLE_FIXED_SEED, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_SMART_SHUFFLE_FIXED_SEED, value).apply()
+
+    /** The fixed seed; matches DEFAULT_SMART_SHUFFLE_SEED initially. */
+    var smartShuffleSeed: Long
+        get() = prefs.getLong(KEY_SMART_SHUFFLE_SEED, 20261218L)
+        set(value) = prefs.edit()
+            .putLong(KEY_SMART_SHUFFLE_SEED, value).apply()
+
+    /** The seed to build queues with right now, or null for fresh. */
+    val smartShuffleSeedOrNull: Long?
+        get() = if (smartShuffleFixedSeedEnabled) smartShuffleSeed else null
+
+    /**
      * Repeat mode (off / one / all as Player.REPEAT_MODE_* ints),
      * remembered across process death (v2.57). An unknown saved
      * value reads as repeat-all, the player's default.
@@ -839,6 +872,9 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_SHUFFLE_ENABLED = "playback_shuffle_enabled"
+        const val KEY_SMART_SHUFFLE_ENABLED = "playback_smart_shuffle_enabled"
+        const val KEY_SMART_SHUFFLE_FIXED_SEED = "playback_smart_shuffle_fixed_seed"
+        const val KEY_SMART_SHUFFLE_SEED = "playback_smart_shuffle_seed"
         const val KEY_PLAYBACK_REPEAT_MODE = "playback_repeat_mode"
         const val KEY_PLAYBACK_SESSION = "playback_session"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
