@@ -178,7 +178,23 @@ class PlaybackService : MediaLibraryService() {
         val fromId: String,
         val baseVolume: Float,
         val durationMs: Long,
+        /** Next track's measured loudness gain (1 = unknown/off). */
+        val nextLoudnessGain: Float = 1f,
     )
+
+    /**
+     * Loudness normalisation (v2.72): the main player's PCM gain
+     * stage. It only scales samples by the current track's
+     * measured gain; player volume stays owned by the sleep fade
+     * and crossfade, so nothing is applied twice. The cache is
+     * the library's loudness columns, kept current by the songs
+     * collector, so a transition or crossfade can resolve a gain
+     * synchronously; a cache miss falls back to a database read
+     * and an unknown track always plays at gain 1.
+     */
+    private val loudnessProcessor = LoudnessGainAudioProcessor()
+    @Volatile
+    private var loudnessBySongId: Map<Long, Song> = emptyMap()
 
     /**
      * Listening-stats play counting (v2.58), owned here so plays
@@ -223,7 +239,10 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
-        player = ExoPlayer.Builder(this)
+        player = ExoPlayer.Builder(
+            this,
+            LoudnessRenderersFactory(this, loudnessProcessor),
+        )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -248,6 +267,11 @@ class PlaybackService : MediaLibraryService() {
         publishWidgetState()
         widgetArtworkJob = serviceScope.launch {
             app.repository.getAllSongs().collect { songs ->
+                // Keep the loudness cache current; if the playing
+                // track was just measured (or its file/category
+                // changed), its gain follows at once.
+                loudnessBySongId = songs.associateBy { it.id }
+                applyLoudnessGainForCurrent()
                 val songId = currentSongId() ?: return@collect
                 val song = songs.firstOrNull { it.id == songId }
                     ?: return@collect
@@ -267,6 +291,7 @@ class PlaybackService : MediaLibraryService() {
         publishRepeatState()
         startSessionSaver()
         startCrossfadeMonitor()
+        app.loudnessAnalysis.requestScan()
         currentRoute = detectRoute()
         applyEqualizer()
         runCatching {
@@ -621,7 +646,18 @@ class PlaybackService : MediaLibraryService() {
         durationMs: Long,
     ) {
         val baseVolume = player.volume.coerceIn(0f, 1f)
-        val secondary = ExoPlayer.Builder(this)
+        // The overlap player carries the next track's own
+        // measured gain from its first sample; the volume fade
+        // below only shapes the hand-over, it never re-applies
+        // normalisation.
+        val nextLoudnessGain = loudnessGainForItem(nextItem)
+        val secondaryProcessor = LoudnessGainAudioProcessor().apply {
+            setTargetGain(nextLoudnessGain, immediate = true)
+        }
+        val secondary = ExoPlayer.Builder(
+            this,
+            LoudnessRenderersFactory(this, secondaryProcessor),
+        )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -639,6 +675,7 @@ class PlaybackService : MediaLibraryService() {
             fromId = fromId,
             baseVolume = baseVolume,
             durationMs = durationMs,
+            nextLoudnessGain = nextLoudnessGain,
         )
         crossfadeState = state
         crossfadePlayer = secondary
@@ -688,9 +725,11 @@ class PlaybackService : MediaLibraryService() {
                     1f - remaining.toFloat() /
                         state.durationMs.toFloat()
                     ).coerceIn(0f, 1f)
-                // No per-track loudness metadata exists yet, so
-                // normalisation gain is 1; the planner's gain
-                // maths is attenuate-only when it is supplied.
+                // Normalisation lives in each player's PCM gain
+                // stage (current track on the main player, next
+                // track on the overlap), so the fade maths here
+                // deliberately carries no normalisation factor:
+                // applying it again in volume would double it.
                 val gains = CrossfadePolicy.gains(
                     progress = progress,
                     baseVolume = state.baseVolume,
@@ -735,6 +774,10 @@ class PlaybackService : MediaLibraryService() {
             secondary.pause()
             secondary.release()
         }
+        // The main player now plays the next track: its gain
+        // stage takes that track's measured gain (the transition
+        // listener re-resolves it from the cache as well).
+        loudnessProcessor.setTargetGain(state.nextLoudnessGain)
         player.seekTo(state.toIndex, targetPosition)
         player.volume = state.baseVolume
     }
@@ -793,6 +836,108 @@ class PlaybackService : MediaLibraryService() {
                 publishWidgetState()
             }
         }
+    }
+
+    // ---- loudness normalisation (v2.72) ----
+
+    /**
+     * Measured gain for [song] under the current settings, or
+     * exactly 1 when normalisation is off for its section, the
+     * track is unmeasured, or the file no longer matches the
+     * measurement. EQ/bass boost downstream reserves extra
+     * headroom so a boosted quiet track still cannot clip.
+     */
+    private fun loudnessGainForSong(song: Song): Float {
+        val category = ContentCategory.fromName(song.category)
+        val enabled = LoudnessPolicy.isEnabled(
+            globalEnabled = app.settings.loudnessNormalizationEnabled,
+            category = category,
+            categoryEnabled = {
+                app.settings.loudnessEnabledForCategory(it)
+            },
+        )
+        if (!enabled) return 1f
+        val lufs = song.loudnessLufs ?: return 1f
+        val peak = song.loudnessPeakDbfs ?: return 1f
+        val file = java.io.File(song.filePath)
+        if (!file.isFile ||
+            !LoudnessPolicy.isMeasurementCurrent(
+                song.loudnessFileSize,
+                song.loudnessFileModifiedAt,
+                file.length(),
+                file.lastModified(),
+            )
+        ) {
+            return 1f
+        }
+        val eqHeadroomDb = if (app.settings.eqEnabled ||
+            app.settings.eqAutoOutput || app.settings.bassBoost > 0
+        ) {
+            EQ_HEADROOM_DB
+        } else {
+            0.0
+        }
+        return LoudnessPolicy.gainLinear(
+            enabled = true,
+            measurement = LoudnessMeasurement(lufs, peak),
+            extraHeadroomDb = eqHeadroomDb,
+        )
+    }
+
+    /** Gain for a queue item; streams/unknown items stay at 1. */
+    private fun loudnessGainForItem(item: MediaItem?): Float {
+        val songId = item?.mediaId?.toLongOrNull() ?: return 1f
+        val song = loudnessBySongId[songId] ?: return 1f
+        return loudnessGainForSong(song)
+    }
+
+    /**
+     * Point the main player's gain stage at the current track.
+     * Synchronous from the cache when possible; a cache miss
+     * (service just started) resolves from the database and
+     * applies only if that track is still current. A
+     * podcast/preview or empty player resets to exactly 1, so a
+     * library track's gain can never leak into a stream.
+     */
+    private fun applyLoudnessGainForCurrent() {
+        if (!::player.isInitialized) return
+        val songId = currentSongId()
+        if (songId == null) {
+            loudnessProcessor.setTargetGain(1f)
+            return
+        }
+        val cached = loudnessBySongId[songId]
+        if (cached != null) {
+            loudnessProcessor.setTargetGain(
+                loudnessGainForSong(cached),
+            )
+            return
+        }
+        serviceScope.launch {
+            val song = app.repository.getSongById(songId)
+                ?: return@launch
+            if (currentSongId() == songId) {
+                loudnessProcessor.setTargetGain(
+                    loudnessGainForSong(song),
+                )
+            }
+        }
+    }
+
+    /** Wake background measurement, playing/next track first. */
+    private fun requestLoudnessScan() {
+        if (!::player.isInitialized) {
+            app.loudnessAnalysis.requestScan()
+            return
+        }
+        val ids = mutableListOf<Long>()
+        currentSongId()?.let { ids.add(it) }
+        val nextIndex = player.nextMediaItemIndex
+        if (nextIndex != C.INDEX_UNSET) {
+            player.getMediaItemAt(nextIndex).mediaId
+                .toLongOrNull()?.let { ids.add(it) }
+        }
+        app.loudnessAnalysis.requestScan(ids)
     }
 
     // ---- service-side repeat counter ----
@@ -1351,6 +1496,10 @@ class PlaybackService : MediaLibraryService() {
             // A new track is a natural, bounded moment to retry an
             // effect that failed to bind earlier in this session.
             if (equalizer == null || bassBoost == null) applyEqualizer()
+            // New track, new measured gain (1 for a stream or an
+            // unmeasured track); measure current/next first.
+            applyLoudnessGainForCurrent()
+            requestLoudnessScan()
             // Seamless advance: already playing, no isPlaying edge.
             maybeRecordPlay()
             publishWidgetState()
@@ -1720,6 +1869,10 @@ class PlaybackService : MediaLibraryService() {
                 // retry a previously failed EQ bind.
                 cancelCrossfade(blockRetry = true)
                 applyEqualizer(explicitRetry = true, smooth = true)
+                // A loudness toggle applies to the playing track
+                // at once, and switching it on wakes measurement.
+                applyLoudnessGainForCurrent()
+                requestLoudnessScan()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             if (customCommand.customAction == COMMAND_SET_REPEAT_TARGET) {
@@ -2023,6 +2176,13 @@ class PlaybackService : MediaLibraryService() {
         const val COMMAND_SLEEP_TIMER_ARMED =
             "com.offerpk.musicdownloader.SLEEP_TIMER_ARMED"
         const val ARG_SLEEP_TIMER_ARMED = "sleep_timer_armed"
+
+        /**
+         * Headroom reserved for EQ/bass boost after the loudness
+         * gain stage, so boosting a quiet track plus boosting a
+         * band still cannot push the peak into clipping.
+         */
+        private const val EQ_HEADROOM_DB: Double = 3.0
 
         /** Delay between EQ ramp steps on a route/category change. */
         private const val EQ_RAMP_STEP_MS = 40L
