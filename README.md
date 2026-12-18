@@ -51,6 +51,24 @@ always holds the newest build.
   Songs/Naat/Qawwali category routing are unchanged, and nothing
   is deleted.
 
+## What's new in v2.68
+
+- **Saved searches + favourite channels/artists** — on the Search
+  tab, save a query together with its category (Songs / Naat /
+  Qawwali stay separate: the same words saved for two categories
+  are two saved searches). One tap re-runs it with that category
+  restored; rename it, or delete only the saved entry —
+  downloaded songs and files are never touched. Any result row on
+  Search or Discover can save its channel/artist as a favourite
+  under that result's own category.
+- **Recent results, honestly labelled offline** — a saved search
+  keeps its most recent results on the phone with the time they
+  were fetched. When a re-run fails (for example offline), those
+  saved results show with their timestamp instead of pretending
+  to be fresh, and when there is no cache the screen says so
+  plainly. Everything is local: no account, no server, no
+  notifications, and nothing runs by itself.
+
 ## What's new in v2.40
 
 - **What's-new in the update prompt** — when a new version is ready,

@@ -781,4 +781,25 @@
     <string name="now_playing_repeat_one">ایک ہی دہرائیں</string>
     <string name="now_playing_repeat_off">دہرانا بند ہے</string>
     <string name="mini_player_open">اب چل رہا ہے کھولیں، %1$s</string>
+    <string name="saved_searches_title">Save ki hui searches</string>
+    <string name="saved_searches_local_only">Sirf is phone par save hain — koi account nahi, koi notification nahi. Dobara chalane ke liye tap karein.</string>
+    <string name="saved_search_save">Search save karein</string>
+    <string name="saved_search_save_title">Ye search save karein</string>
+    <string name="saved_search_name">Naam</string>
+    <string name="saved_search_category">Category</string>
+    <string name="saved_search_all_categories">Sab</string>
+    <string name="saved_search_rename">Save ki hui search %1$s ka naam badlein</string>
+    <string name="saved_search_rename_title">Save ki hui search ka naam badlein</string>
+    <string name="saved_search_delete">Save ki hui search %1$s delete karein</string>
+    <string name="saved_search_delete_title">Ye save ki hui search delete karein?</string>
+    <string name="saved_search_delete_body">Sirf save ki hui search “%1$s” delete hogi. Downloaded gaane Library mein rahenge aur koi file nahi chhehdi jayegi.</string>
+    <string name="saved_search_rerun">Save ki hui search %1$s dobara chalayein</string>
+    <string name="saved_search_kind_search">Save ki hui search</string>
+    <string name="saved_search_kind_artist">Pasandeeda artist</string>
+    <string name="saved_search_last_results">Aakhri results: %1$s</string>
+    <string name="saved_search_no_cached">Abhi save kiye results nahi — chalane ke liye tap karein.</string>
+    <string name="saved_search_offline_cached">%1$s ke save kiye results dikha rahe hain. Ye purane ho sakte hain — online hone par Dobara try karein tap karein.</string>
+    <string name="saved_search_offline_none">Is search ke save kiye results abhi nahi, is liye offline dikhane ko kuch nahi.</string>
+    <string name="saved_search_favourite_artist">%1$s ko pasandeeda artist save karein</string>
+    <string name="saved_search_favourite_saved">%1$s pasandeeda artist hai</string>
 </resources>

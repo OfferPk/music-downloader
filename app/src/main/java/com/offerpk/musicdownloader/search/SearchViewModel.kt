@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadEngine
 import androidx.media3.common.PlaybackException
@@ -90,6 +91,70 @@ class SearchViewModel(
         settings?.recentSearches = RecentSearches.encode(_recentSearches.value)
     }
 
+    /**
+     * Saved searches + favourite channels/artists (v2.68), most
+     * recently saved first, persisted on-device in settings.
+     * Local only: nothing runs or notifies by itself — one tap
+     * re-runs, rename/delete touch only the saved entry.
+     */
+    private val _savedSearches = MutableStateFlow(
+        SavedSearchPlanner.decode(settings?.savedSearches),
+    )
+    val savedSearches: StateFlow<List<SavedSearch>> =
+        _savedSearches.asStateFlow()
+
+    /** Saved entry the in-flight search belongs to, if any. */
+    private var pendingSavedId: String? = null
+
+    private fun persistSavedSearches() {
+        settings?.savedSearches =
+            SavedSearchPlanner.encode(_savedSearches.value)
+    }
+
+    fun saveSearch(
+        query: String,
+        category: ContentCategory?,
+        name: String? = null,
+    ) {
+        // Saving from a results list seeds the offline cache with
+        // those results and their timestamp.
+        val current = (_state.value as? SearchUiState.Results)
+            ?.results ?: emptyList()
+        _savedSearches.value = SavedSearchPlanner.save(
+            existing = _savedSearches.value,
+            query = query,
+            category = category,
+            name = name,
+            nowMs = System.currentTimeMillis(),
+            results = current,
+        )
+        persistSavedSearches()
+    }
+
+    fun saveFavouriteArtist(artist: String, category: ContentCategory?) {
+        _savedSearches.value = SavedSearchPlanner.saveFavouriteArtist(
+            existing = _savedSearches.value,
+            artist = artist,
+            category = category,
+            nowMs = System.currentTimeMillis(),
+        )
+        persistSavedSearches()
+    }
+
+    fun renameSavedSearch(id: String, newName: String) {
+        _savedSearches.value =
+            SavedSearchPlanner.rename(_savedSearches.value, id, newName)
+        persistSavedSearches()
+    }
+
+    /** Deletes only the saved entry — never songs or files. */
+    fun deleteSavedSearch(id: String) {
+        _savedSearches.value =
+            SavedSearchPlanner.delete(_savedSearches.value, id)
+        if (pendingSavedId == id) pendingSavedId = null
+        persistSavedSearches()
+    }
+
     private fun recordRecentSearch(query: String) {
         _recentSearches.value =
             RecentSearches.add(_recentSearches.value, query)
@@ -103,12 +168,13 @@ class SearchViewModel(
      */
     private var previewJob: Job? = null
 
-    fun search(query: String) {
+    fun search(query: String, savedId: String? = null) {
         if (query.isBlank()) return
         // Remember the query even if this attempt then fails
         // (offline, engine still starting): it is still what the
         // user searched for, and one tap retries it.
         recordRecentSearch(query)
+        pendingSavedId = savedId
         if (!downloadEngine.engineReady.value) {
             _state.value = SearchUiState.Error(
                 context.getString(R.string.err_downloader_starting),
@@ -123,6 +189,17 @@ class SearchViewModel(
                     // The same song can come back twice (repeated
                     // id, or re-listed under a new id); show it once.
                     val results = SearchResultsPolicy.dedupe(rawResults)
+                    // A saved-search re-run refreshes its offline
+                    // cache + timestamp with these fresh results.
+                    pendingSavedId?.let { id ->
+                        _savedSearches.value =
+                            SavedSearchPlanner.recordRun(
+                                _savedSearches.value, id,
+                                System.currentTimeMillis(), results,
+                            )
+                        persistSavedSearches()
+                    }
+                    pendingSavedId = null
                     _state.value = if (results.isEmpty()) {
                         SearchUiState.Error(
                             context.getString(
@@ -134,12 +211,17 @@ class SearchViewModel(
                     }
                 }
                 .onFailure { error ->
+                    // Keep the old cache untouched: the screen
+                    // shows it, clearly labelled with its
+                    // timestamp, instead of pretending it is fresh.
+                    pendingSavedId = null
                     _state.value = SearchUiState.Error(engine.friendlyError(error))
                 }
         }
     }
 
     fun clearSearch() {
+        pendingSavedId = null
         searchJob?.cancel()
         previewJob?.cancel()
         _previewLoadingId.value = null

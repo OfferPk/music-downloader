@@ -781,4 +781,25 @@
     <string name="now_playing_repeat_one">Repeat one</string>
     <string name="now_playing_repeat_off">Repeat off</string>
     <string name="mini_player_open">Open Now Playing, %1$s</string>
+    <string name="saved_searches_title">Saved searches</string>
+    <string name="saved_searches_local_only">Saved on this phone only — no account, no notifications. Tap one to run it again.</string>
+    <string name="saved_search_save">Save search</string>
+    <string name="saved_search_save_title">Save this search</string>
+    <string name="saved_search_name">Name</string>
+    <string name="saved_search_category">Category</string>
+    <string name="saved_search_all_categories">All</string>
+    <string name="saved_search_rename">Rename saved search %1$s</string>
+    <string name="saved_search_rename_title">Rename saved search</string>
+    <string name="saved_search_delete">Delete saved search %1$s</string>
+    <string name="saved_search_delete_title">Delete this saved search?</string>
+    <string name="saved_search_delete_body">Only the saved search “%1$s” will be deleted. Downloaded songs stay in your Library and no file is touched.</string>
+    <string name="saved_search_rerun">Run saved search %1$s again</string>
+    <string name="saved_search_kind_search">Saved search</string>
+    <string name="saved_search_kind_artist">Favourite artist</string>
+    <string name="saved_search_last_results">Last results: %1$s</string>
+    <string name="saved_search_no_cached">No saved results yet — tap to run it.</string>
+    <string name="saved_search_offline_cached">Showing saved results from %1$s. They may be old — tap Try again when you are back online.</string>
+    <string name="saved_search_offline_none">No saved results for this search yet, so there is nothing to show offline.</string>
+    <string name="saved_search_favourite_artist">Save %1$s as a favourite artist</string>
+    <string name="saved_search_favourite_saved">%1$s is a favourite artist</string>
 </resources>
