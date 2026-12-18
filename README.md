@@ -128,6 +128,23 @@ always holds the newest build.
   number saved, the same library and start track always shuffle
   into the same order; off, every shuffle is fresh.
 
+## What's new in v2.83
+
+- **Lyrics translation / transliteration** — in the lyrics sheet, add
+  your own translation or Roman transliteration in your language
+  (English or Roman Urdu). It is cached offline in the same lyrics
+  row, shown under each original line (synced and plain), and can be
+  hidden without deleting it. The app never invents a translation:
+  blank text and the original pasted back are refused, and the
+  original lyrics are never changed or hidden. Each alternate is
+  bound to a checksum of the original it was written for — if the
+  original later changes (refresh or paste), the stale alternate is
+  stripped with a note instead of being shown against the wrong
+  words. It travels in the normal backup (fill-only on import, the
+  phone's own alternate wins, stale ones are stripped). Database
+  v16 adds four nullable columns (additive migration only); the
+  library and audio files are never touched.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time

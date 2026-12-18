@@ -125,6 +125,31 @@ class SettingsStore(context: Context) {
             .putLong(KEY_LYRICS_GLOBAL_OFFSET_MS, LyricsOffset.clamp(value))
             .apply()
 
+    /**
+     * Language the user wants lyrics translations/transliterations
+     * in (v2.83): "en" or "ur-Latn" (Roman Urdu). Null until the user
+     * chooses, so the sheet can default from the app language instead
+     * of forcing English on a Roman Urdu user. On-device only.
+     */
+    var lyricsAlternateLanguageTag: String?
+        get() = prefs.getString(KEY_LYRICS_ALTERNATE_LANGUAGE, null)
+            ?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit()
+            .putString(KEY_LYRICS_ALTERNATE_LANGUAGE, value)
+            .apply()
+
+    /**
+     * Show the saved translation/transliteration under the original
+     * lyrics lines. Default on (it only exists where the user pasted
+     * one); turning it off hides the alternate, never deletes it and
+     * never touches the original.
+     */
+    var lyricsAlternateVisible: Boolean
+        get() = prefs.getBoolean(KEY_LYRICS_ALTERNATE_VISIBLE, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_LYRICS_ALTERNATE_VISIBLE, value)
+            .apply()
+
     var wifiOnlyDownloads: Boolean
         get() = prefs.getBoolean(KEY_WIFI_ONLY, false)
         set(value) = prefs.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
@@ -799,6 +824,10 @@ class SettingsStore(context: Context) {
         const val QUALITY_MP3_320 = "mp3_320"
         const val QUALITY_M4A_BEST = "m4a_best"
         const val KEY_LYRICS_GLOBAL_OFFSET_MS = "lyrics_global_offset_ms"
+        const val KEY_LYRICS_ALTERNATE_LANGUAGE =
+            "lyrics_alternate_language"
+        const val KEY_LYRICS_ALTERNATE_VISIBLE =
+            "lyrics_alternate_visible"
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_MAX_CONCURRENT = "max_concurrent"
         const val KEY_AUTO_RETRY = "auto_retry"

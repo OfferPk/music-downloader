@@ -24,6 +24,13 @@ import org.json.JSONObject
  * [hasOffsetProfile] says the user set it for this track on purpose,
  * so an explicit 0 is honoured instead of falling back to the
  * all-songs default offset.
+ *
+ * The alternate* columns (v2.83) hold the user's own translation /
+ * transliteration of these lyrics (see [LyricsTranslation]): pasted
+ * by the user, cached offline in this row, shown under the original
+ * and never replacing it. [alternateOriginalChecksum] binds the
+ * alternate to the original it was written for; when the original
+ * changes, the stale alternate is stripped, not shown.
  */
 @Entity(tableName = "track_lyrics")
 data class TrackLyrics(
@@ -34,7 +41,45 @@ data class TrackLyrics(
     @ColumnInfo(defaultValue = "0") val isCustom: Boolean = false,
     @ColumnInfo(defaultValue = "0") val offsetMs: Long = 0L,
     @ColumnInfo(defaultValue = "0") val hasOffsetProfile: Boolean = false,
-)
+    val alternateLyrics: String? = null,
+    val alternateKind: String? = null,
+    val alternateLanguage: String? = null,
+    val alternateOriginalChecksum: String? = null,
+) {
+    /** The stored alternate, or null when none was saved. */
+    fun alternate(): LyricsAlternate? = LyricsTranslation.fromStored(
+        alternateLyrics, alternateKind, alternateLanguage,
+        alternateOriginalChecksum,
+    )
+
+    /** The alternate only while it still belongs to this original. */
+    fun currentAlternate(): LyricsAlternate? =
+        LyricsTranslation.currentOrNull(
+            alternate(),
+            LyricsTranslation.originalText(syncedLrc, plainLyrics),
+        )
+
+    /** Copy carrying [alternate] (null clears only the alternate). */
+    fun withAlternate(alternate: LyricsAlternate?): TrackLyrics = copy(
+        alternateLyrics = alternate?.text,
+        alternateKind = alternate?.kind?.name,
+        alternateLanguage = alternate?.language?.tag,
+        alternateOriginalChecksum = alternate?.originalChecksum,
+    )
+
+    /**
+     * Copy with a stale alternate stripped: if the alternate no
+     * longer belongs to the original in this row, its columns are
+     * cleared and everything else — original, offset, custom flag —
+     * is preserved exactly.
+     */
+    fun stripStaleAlternate(): TrackLyrics =
+        if (alternate() == null || currentAlternate() != null) {
+            this
+        } else {
+            withAlternate(null)
+        }
+}
 
 @Dao
 interface LyricsDao {
@@ -383,8 +428,27 @@ class LyricsRepository(private val dao: LyricsDao) {
     /** Every cached lyric row, for backup export. */
     suspend fun all(): List<TrackLyrics> = dao.getAll()
 
-    suspend fun save(lyrics: TrackLyrics) =
-        dao.upsert(lyrics.copy(offsetMs = LyricsOffset.clamp(lyrics.offsetMs)))
+    /**
+     * Saves [lyrics]. Unless [clearAlternate] is set (the user
+     * explicitly removed their translation), an alternate already
+     * stored for this track is preserved when the incoming row does
+     * not carry one — no caller that rebuilds a row (paste, import,
+     * offset save) can accidentally wipe the user's translation.
+     * A stale alternate (written for different original words) is
+     * stripped on the way in, never stored to be shown against the
+     * wrong lyrics later.
+     */
+    suspend fun save(lyrics: TrackLyrics, clearAlternate: Boolean = false) {
+        var toSave = lyrics.copy(
+            offsetMs = LyricsOffset.clamp(lyrics.offsetMs),
+        )
+        if (!clearAlternate && toSave.alternate() == null) {
+            dao.get(lyrics.songId)?.alternate()?.let { stored ->
+                toSave = toSave.withAlternate(stored)
+            }
+        }
+        dao.upsert(toSave.stripStaleAlternate())
+    }
 
     /**
      * Fetches from LRCLIB and caches the result — unless the user has
@@ -399,7 +463,16 @@ class LyricsRepository(private val dao: LyricsDao) {
         val toSave = fetched.copy(
             offsetMs = existing?.offsetMs ?: 0L,
             hasOffsetProfile = existing?.hasOffsetProfile ?: false,
-        )
+            // The user's translation/transliteration survives a
+            // refresh only while the refreshed original is still the
+            // words it was written for (checksum match); a different
+            // original strips it instead of mislabelling new lyrics.
+            alternateLyrics = existing?.alternateLyrics,
+            alternateKind = existing?.alternateKind,
+            alternateLanguage = existing?.alternateLanguage,
+            alternateOriginalChecksum =
+                existing?.alternateOriginalChecksum,
+        ).stripStaleAlternate()
         dao.upsert(toSave)
         return toSave
     }
