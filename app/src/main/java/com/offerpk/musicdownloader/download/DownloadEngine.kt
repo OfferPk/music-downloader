@@ -73,6 +73,21 @@ sealed interface DownloadState {
         val category: ContentCategory? = null,
     ) : DownloadState
 
+    /**
+     * Download scheduler (v2.74): outside the time window, in
+     * quiet hours, or waiting for Wi-Fi/charging. Held like
+     * [QueuedForWifi] — not in the queue, no foreground service,
+     * nothing spent — persisted with its category, woken by
+     * WorkManager at the window, or started at once with
+     * Download Now Anyway (manual override).
+     */
+    data class QueuedForSchedule(
+        val url: String,
+        val category: ContentCategory? = null,
+        val reason: ScheduleWaitReason =
+            ScheduleWaitReason.OUTSIDE_WINDOW,
+    ) : DownloadState
+
     data class Duplicate(
         val title: String,
         val songId: Long,
@@ -176,6 +191,61 @@ class DownloadEngine(
     fun wifiOnlyEnabled(): Boolean = settings.wifiOnlyDownloads
 
     fun isMetered(): Boolean = isMeteredConnection()
+
+    // ---- Download scheduler (v2.74) --------------------------------
+    // Policy is pure (DownloadScheduler); this engine feeds it the
+    // local minute, the unmetered-internet flag and the charger.
+    // The podcast queue asks through here too, so songs and
+    // podcasts follow the same rules while staying in their own
+    // queues with their own folders/categories.
+
+    /** Scheduler standing for [kind] right now. */
+    fun scheduleStatus(kind: ScheduleKind): ScheduleStatus {
+        val now = java.util.Calendar.getInstance()
+        return DownloadScheduler.evaluate(
+            config = settings.downloadScheduleConfig(),
+            kind = kind,
+            minuteOfDay = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 +
+                now.get(java.util.Calendar.MINUTE),
+            unmeteredInternet = hasUnmeteredInternet(),
+            charging = isCharging(),
+        )
+    }
+
+    /** True on an unmetered network that can reach the internet. */
+    fun hasUnmeteredInternet(): Boolean = try {
+        val manager = context.getSystemService(
+            android.net.ConnectivityManager::class.java,
+        )
+        val network = manager?.activeNetwork
+        val caps = network?.let { manager.getNetworkCapabilities(it) }
+        caps != null &&
+            caps.hasCapability(
+                android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET,
+            ) &&
+            caps.hasCapability(
+                android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            )
+    } catch (_: Exception) {
+        false
+    }
+
+    /** True while plugged in and charging (or full on the charger). */
+    fun isCharging(): Boolean = try {
+        val intent = context.registerReceiver(
+            null,
+            android.content.IntentFilter(
+                android.content.Intent.ACTION_BATTERY_CHANGED,
+            ),
+        )
+        val status = intent?.getIntExtra(
+            android.os.BatteryManager.EXTRA_STATUS, -1,
+        ) ?: -1
+        status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == android.os.BatteryManager.BATTERY_STATUS_FULL
+    } catch (_: Exception) {
+        false
+    }
 
     // ---- Download data saver (v2.67) --------------------------------
     // Policy is pure (DownloadDataSaver); this engine feeds it the
@@ -360,6 +430,7 @@ class DownloadEngine(
         ignoreWifiGate: Boolean = false,
         category: ContentCategory? = null,
         ignoreBudgetGate: Boolean = false,
+        ignoreScheduleGate: Boolean = false,
     ) {
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
@@ -379,6 +450,27 @@ class DownloadEngine(
                 )
             }
             return
+        }
+        // Download scheduler (v2.74): outside the window / in
+        // quiet hours / waiting for Wi-Fi or charging, hold the
+        // job (category rides along) instead of starting it.
+        // Download Now Anyway is the manual override.
+        if (!ignoreScheduleGate) {
+            val schedule = scheduleStatus(ScheduleKind.SONG)
+            if (schedule.decision == ScheduleDecision.WAIT) {
+                if (!DownloadQueue.isBusy(OWNER)) {
+                    _state.value = DownloadState.QueuedForSchedule(
+                        url, category,
+                        schedule.reason
+                            ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                    )
+                    watchForUnmeteredNetwork()
+                    runCatching {
+                        DownloadScheduleWork.sync(context)
+                    }
+                }
+                return
+            }
         }
         // Wi-Fi Only: on a metered connection, hold the download and
         // let the UI offer "Download Now Anyway" instead of silently
@@ -444,6 +536,7 @@ class DownloadEngine(
             val waitingUrl = when (val s = _state.value) {
                 is DownloadState.QueuedForWifi -> s.url
                 is DownloadState.QueuedForBudget -> s.url
+                is DownloadState.QueuedForSchedule -> s.url
                 else -> null
             }
             if (waitingUrl != null && waitingUrl != url) return
@@ -454,6 +547,9 @@ class DownloadEngine(
                 ignoreWifiGate = true,
                 category = category,
                 ignoreBudgetGate = true,
+                // Manual override: the explicit tap beats the
+                // scheduler window, quiet hours and conditions.
+                ignoreScheduleGate = true,
             )
         }
     }
@@ -526,6 +622,13 @@ class DownloadEngine(
         actions.forEach { runCatching { it() } }
     }
 
+    /**
+     * Scheduler wake (v2.74): re-check every held job against
+     * the window/quiet/Wi-Fi/charging rules and the older gates.
+     * Safe to call any time; it only acts on a waiting state.
+     */
+    fun onScheduleWake() = maybeStartWifiWaiting()
+
     private fun maybeStartWifiWaiting() {
         // A job held by the Wi-Fi gate or the budget gate starts
         // by itself once both gates allow it (unmetered Wi-Fi with
@@ -541,7 +644,26 @@ class DownloadEngine(
                 waitingUrl = s.url
                 waitingCategory = s.category
             }
+            is DownloadState.QueuedForSchedule -> {
+                waitingUrl = s.url
+                waitingCategory = s.category
+            }
             else -> return
+        }
+        // Scheduler (v2.74): no held job starts while the
+        // window/quiet/Wi-Fi/charging rules say wait — including
+        // a Wi-Fi/budget-held job whose window closed while it
+        // waited. It becomes schedule-held, category unchanged,
+        // and the card shows the real reason.
+        val schedule = scheduleStatus(ScheduleKind.SONG)
+        if (schedule.decision == ScheduleDecision.WAIT) {
+            _state.value = DownloadState.QueuedForSchedule(
+                waitingUrl, waitingCategory,
+                schedule.reason
+                    ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+            )
+            runCatching { DownloadScheduleWork.sync(context) }
+            return
         }
         if (settings.wifiOnlyDownloads && isMeteredConnection()) return
         if (budgetStatus().decision == BudgetDecision.PAUSE) {
@@ -570,6 +692,10 @@ class DownloadEngine(
                 // gate here also avoids a warning toast for a
                 // download the user did not just tap.
                 ignoreBudgetGate = true,
+                // Scheduler rules were checked above too (for a
+                // schedule-held job); Wi-Fi/budget-held jobs keep
+                // their old release behaviour.
+                ignoreScheduleGate = true,
             )
         }
     }

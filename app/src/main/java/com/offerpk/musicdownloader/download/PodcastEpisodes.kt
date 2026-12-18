@@ -21,6 +21,13 @@ enum class PodcastDownloadStatus {
 
     /** Mobile-data budget used up (v2.67); waits like WAITING_WIFI. */
     WAITING_BUDGET,
+
+    /**
+     * Download scheduler (v2.74): outside the window, in quiet
+     * hours, or waiting for Wi-Fi/charging. Waits like
+     * WAITING_WIFI, in the podcast queue only — never a song.
+     */
+    WAITING_SCHEDULE,
     DOWNLOADING,
     DOWNLOADED,
     FAILED,
@@ -96,6 +103,7 @@ object PodcastEpisodePlanner {
         wifiOnly: Boolean,
         metered: Boolean,
         budgetPaused: Boolean = false,
+        scheduleBlocked: Boolean = false,
     ): List<PodcastEpisode> = episodes.map { episode ->
         if (episode.id != id) {
             episode
@@ -107,6 +115,8 @@ object PodcastEpisodePlanner {
                 -> episode
                 else -> episode.copy(
                     status = when {
+                        scheduleBlocked ->
+                            PodcastDownloadStatus.WAITING_SCHEDULE
                         wifiOnly && metered ->
                             PodcastDownloadStatus.WAITING_WIFI
                         budgetPaused ->
@@ -131,6 +141,8 @@ object PodcastEpisodePlanner {
         wifiOnly: Boolean,
         metered: Boolean,
         budgetPaused: Boolean = false,
+        scheduleBlocked: Boolean = false,
+        onlyId: String? = null,
     ): PodcastEpisode? {
         if (episodes.any {
                 it.status == PodcastDownloadStatus.DOWNLOADING
@@ -138,12 +150,18 @@ object PodcastEpisodePlanner {
         ) {
             return null
         }
+        if (scheduleBlocked) return null
         if (wifiOnly && metered) return null
         if (budgetPaused) return null
+        // A manual override names one episode: it must never
+        // start a different episode that is still waiting for
+        // its window.
         return episodes.firstOrNull {
-            it.status == PodcastDownloadStatus.QUEUED ||
+            (onlyId == null || it.id == onlyId) &&
+                (it.status == PodcastDownloadStatus.QUEUED ||
                 it.status == PodcastDownloadStatus.WAITING_WIFI ||
-                it.status == PodcastDownloadStatus.WAITING_BUDGET
+                it.status == PodcastDownloadStatus.WAITING_BUDGET ||
+                it.status == PodcastDownloadStatus.WAITING_SCHEDULE)
         }
     }
 
@@ -215,6 +233,7 @@ object PodcastEpisodePlanner {
             PodcastDownloadStatus.QUEUED,
             PodcastDownloadStatus.WAITING_WIFI,
             PodcastDownloadStatus.WAITING_BUDGET,
+            PodcastDownloadStatus.WAITING_SCHEDULE,
             PodcastDownloadStatus.DOWNLOADING,
             -> episode.copy(
                 status = PodcastDownloadStatus.NOT_DOWNLOADED,
@@ -233,6 +252,7 @@ object PodcastEpisodePlanner {
             PodcastDownloadStatus.QUEUED,
             PodcastDownloadStatus.WAITING_WIFI,
             PodcastDownloadStatus.WAITING_BUDGET,
+            PodcastDownloadStatus.WAITING_SCHEDULE,
             PodcastDownloadStatus.DOWNLOADING,
             PodcastDownloadStatus.FAILED,
             -> it.copy(
@@ -406,6 +426,7 @@ object PodcastForegroundPolicy {
         episodes: List<PodcastEpisode>,
         wifiBlocked: Boolean,
         budgetPaused: Boolean = false,
+        scheduleBlocked: Boolean = false,
     ): PodcastForegroundStatus? {
         val active = episodes.firstOrNull {
             it.status == PodcastDownloadStatus.DOWNLOADING
@@ -415,13 +436,16 @@ object PodcastForegroundPolicy {
         }
         val waiting = episodes.filter {
             it.status == PodcastDownloadStatus.WAITING_WIFI ||
-                it.status == PodcastDownloadStatus.WAITING_BUDGET
+                it.status == PodcastDownloadStatus.WAITING_BUDGET ||
+                it.status == PodcastDownloadStatus.WAITING_SCHEDULE
         }
         // Startable work: an active download always keeps the
         // service (the Wi-Fi gate applies before an episode
         // starts, never mid-episode); queued work keeps it only
         // when it may actually start now.
-        val startable = if (wifiBlocked || budgetPaused) {
+        val startable = if (
+            wifiBlocked || budgetPaused || scheduleBlocked
+        ) {
             0
         } else {
             queued.size + waiting.size

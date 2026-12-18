@@ -1,0 +1,200 @@
+package com.offerpk.musicdownloader.download
+
+/** Which queue a scheduled job belongs to. Songs and podcasts stay
+ * in their own queues; the scheduler only decides WHEN a job may
+ * start, never where it lands (v2.74). */
+enum class ScheduleKind { SONG, PODCAST }
+
+/** Which queues the schedule applies to. */
+enum class ScheduleScope { SONGS, PODCASTS, BOTH }
+
+/** Why a job is being held by the scheduler. */
+enum class ScheduleWaitReason {
+    OUTSIDE_WINDOW,
+    QUIET_HOURS,
+    WAITING_WIFI,
+    WAITING_CHARGING,
+}
+
+enum class ScheduleDecision { ALLOW, WAIT }
+
+/**
+ * Download scheduler settings (v2.74). Times are minutes of the
+ * local day (0..1439). The window is start-inclusive,
+ * end-exclusive and may wrap past midnight (22:00-06:00).
+ * start == end means the window is open all day. Quiet hours use
+ * the same wrap rule and block starts even inside the window;
+ * they only apply while [quietEnabled] is on.
+ */
+data class ScheduleConfig(
+    val enabled: Boolean = false,
+    val windowStartMinute: Int = 22 * 60,
+    val windowEndMinute: Int = 6 * 60,
+    val quietEnabled: Boolean = false,
+    val quietStartMinute: Int = 23 * 60,
+    val quietEndMinute: Int = 7 * 60,
+    /** Only start on an unmetered (Wi-Fi) connection. */
+    val requireWifi: Boolean = false,
+    /** Only start while the phone is charging (or full on charger). */
+    val requireCharging: Boolean = false,
+    val scope: ScheduleScope = ScheduleScope.BOTH,
+) {
+    fun sanitized(): ScheduleConfig = copy(
+        windowStartMinute = DownloadScheduler.sanitizeMinute(windowStartMinute),
+        windowEndMinute = DownloadScheduler.sanitizeMinute(windowEndMinute),
+        quietStartMinute = DownloadScheduler.sanitizeMinute(quietStartMinute),
+        quietEndMinute = DownloadScheduler.sanitizeMinute(quietEndMinute),
+    )
+
+    fun appliesTo(kind: ScheduleKind): Boolean = when (scope) {
+        ScheduleScope.BOTH -> true
+        ScheduleScope.SONGS -> kind == ScheduleKind.SONG
+        ScheduleScope.PODCASTS -> kind == ScheduleKind.PODCAST
+    }
+}
+
+data class ScheduleStatus(
+    val decision: ScheduleDecision,
+    /** Null when [decision] is ALLOW. */
+    val reason: ScheduleWaitReason?,
+    /**
+     * Minutes until the time rules (window + quiet hours) allow a
+     * start: 0 when they already do, null when they never do
+     * (quiet hours cover the whole window). Wi-Fi/charging waits
+     * are not predictable, so they never change this value.
+     */
+    val minutesUntilTimeWindow: Int?,
+)
+
+/**
+ * Pure download-scheduler policy (v2.74): time windows, quiet
+ * hours, Wi-Fi/charging conditions and manual override. No
+ * Android types here, so every rule is unit-tested; the engines
+ * only feed it the local minute, the connection and the charger.
+ *
+ * Honest limits, by construction:
+ * - The gate applies before a download starts. A download already
+ *   running when the window ends (or quiet hours begin) is not
+ *   killed; the next one waits.
+ * - "Wi-Fi" means an unmetered internet connection, the same
+ *   signal the Wi-Fi-only gate and data saver already use. A
+ *   metered hotspot therefore waits, which is the safe side.
+ * - A manual Download Now Anyway always overrides every rule
+ *   here. The separate Wi-Fi-only and data-budget gates keep
+ *   their own override behaviour.
+ */
+object DownloadScheduler {
+
+    const val MINUTES_PER_DAY = 24 * 60
+
+    fun sanitizeMinute(minute: Int): Int =
+        ((minute % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY
+
+    fun parseScope(name: String?): ScheduleScope =
+        ScheduleScope.entries.firstOrNull { it.name == name }
+            ?: ScheduleScope.BOTH
+
+    /** "22:05" for a minute of day; out-of-range values wrap. */
+    fun formatMinute(minute: Int): String {
+        val m = sanitizeMinute(minute)
+        return "%02d:%02d".format(m / 60, m % 60)
+    }
+
+    /** Parse "H:MM"/"HH:MM"; null when it is not a real time. */
+    fun parseMinute(text: String?): Int? {
+        val parts = text?.trim()?.split(":") ?: return null
+        if (parts.size != 2) return null
+        val hour = parts[0].toIntOrNull() ?: return null
+        val minute = parts[1].toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return hour * 60 + minute
+    }
+
+    /**
+     * Is [minute] inside [start, end)? start == end is the whole
+     * day; start > end wraps past midnight.
+     */
+    fun inRange(minute: Int, start: Int, end: Int): Boolean {
+        val m = sanitizeMinute(minute)
+        val s = sanitizeMinute(start)
+        val e = sanitizeMinute(end)
+        return when {
+            s == e -> true
+            s < e -> m >= s && m < e
+            else -> m >= s || m < e
+        }
+    }
+
+    /** Time rules only: inside the window and outside quiet hours. */
+    fun timeAllowed(config: ScheduleConfig, minute: Int): Boolean {
+        val c = config.sanitized()
+        if (!inRange(minute, c.windowStartMinute, c.windowEndMinute)) {
+            return false
+        }
+        if (c.quietEnabled &&
+            inRange(minute, c.quietStartMinute, c.quietEndMinute)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Minutes from [minute] until the time rules first allow a
+     * start (0 = right now), or null when quiet hours cover the
+     * whole window so no minute of the day qualifies.
+     */
+    fun minutesUntilTimeWindow(
+        config: ScheduleConfig,
+        minute: Int,
+    ): Int? {
+        val start = sanitizeMinute(minute)
+        for (offset in 0 until MINUTES_PER_DAY) {
+            if (timeAllowed(config, start + offset)) return offset
+        }
+        return null
+    }
+
+    /**
+     * Decide whether a new download may start now. Disabled, out
+     * of scope, or [manualOverride] always allows. Otherwise the
+     * first failing rule wins, in this order: quiet hours (the
+     * user's do-not-disturb), window, Wi-Fi, charging.
+     */
+    fun evaluate(
+        config: ScheduleConfig,
+        kind: ScheduleKind,
+        minuteOfDay: Int,
+        unmeteredInternet: Boolean,
+        charging: Boolean,
+        manualOverride: Boolean = false,
+    ): ScheduleStatus {
+        val c = config.sanitized()
+        if (!c.enabled || manualOverride || !c.appliesTo(kind)) {
+            return ScheduleStatus(ScheduleDecision.ALLOW, null, 0)
+        }
+        val until = minutesUntilTimeWindow(c, minuteOfDay)
+        val reason = when {
+            c.quietEnabled && inRange(
+                minuteOfDay, c.quietStartMinute, c.quietEndMinute,
+            ) -> ScheduleWaitReason.QUIET_HOURS
+            !inRange(
+                minuteOfDay, c.windowStartMinute, c.windowEndMinute,
+            ) -> ScheduleWaitReason.OUTSIDE_WINDOW
+            c.requireWifi && !unmeteredInternet ->
+                ScheduleWaitReason.WAITING_WIFI
+            c.requireCharging && !charging ->
+                ScheduleWaitReason.WAITING_CHARGING
+            else -> null
+        }
+        return ScheduleStatus(
+            decision = if (reason == null) {
+                ScheduleDecision.ALLOW
+            } else {
+                ScheduleDecision.WAIT
+            },
+            reason = reason,
+            minutesUntilTimeWindow = until,
+        )
+    }
+}

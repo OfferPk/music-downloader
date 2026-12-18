@@ -1,4 +1,4 @@
-# version: 2.71
+# version: 2.74
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Backup ab password se band karke bhi export ho sakta hai: file koi aur parh nahi sakta, password kahin save nahi hota, aur ghalat password par kuch import nahi hota.
-- Purane saada (baghair password) backups pehle ki tarah import hote hain. Automatic backup saada hi rehta hai, kyunke app aapka password save nahi karti.
+- Download scheduler aa gaya: Network & Backup mein waqt ki window (masalan raat 22:00-06:00), quiet hours, sirf Wi-Fi aur sirf charging ki shartein set karein. Songs, podcasts ya dono par laga sakte hain.
+- Ruka hua download app band honay aur phone restart honay par bhi save rehta hai, waqt aanay par khud shuru hota hai, aur Phir Bhi Abhi Download hamesha schedule bypass kar deta hai. Category aur podcast queue alag hi rehte hain.

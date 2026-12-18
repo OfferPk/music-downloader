@@ -370,6 +370,18 @@ fun DownloadScreen(
                 actionLabel = stringResource(R.string.library_cancel),
                 onAction = { viewModel.clearState() },
             )
+            is DownloadState.QueuedForSchedule -> StatusCard(
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                text = stringResource(R.string.queued_schedule_title),
+                actionLabel = stringResource(R.string.library_cancel),
+                onAction = { viewModel.clearState() },
+            )
             DownloadState.Idle -> {
                 Text(
                     text = if (ytdlpVersion != null) {
@@ -471,6 +483,32 @@ fun DownloadScreen(
                 confirmButton = {
                     androidx.compose.material3.TextButton(
                         onClick = { viewModel.downloadNowAnyway(queued.url, queued.category) },
+                    ) { Text(stringResource(R.string.download_now_anyway)) }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.clearState() },
+                    ) { Text(stringResource(R.string.library_cancel)) }
+                },
+            )
+        }
+
+        (state as? DownloadState.QueuedForSchedule)?.let { queued ->
+            ResponsiveAlertDialog(
+                onDismissRequest = { viewModel.clearState() },
+                title = {
+                    Text(stringResource(R.string.queued_schedule_title))
+                },
+                text = {
+                    Text(stringResource(R.string.queued_schedule_body))
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            viewModel.downloadNowAnyway(
+                                queued.url, queued.category,
+                            )
+                        },
                     ) { Text(stringResource(R.string.download_now_anyway)) }
                 },
                 dismissButton = {

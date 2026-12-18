@@ -8,6 +8,8 @@ import com.offerpk.musicdownloader.playback.SavedPlaybackSession
 import com.offerpk.musicdownloader.playback.EqOutputPolicy
 import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.download.DownloadDataSaver
+import com.offerpk.musicdownloader.download.DownloadScheduler
+import com.offerpk.musicdownloader.download.ScheduleConfig
 import com.offerpk.musicdownloader.download.UsageLedger
 import java.util.Calendar
 import com.offerpk.musicdownloader.playback.CrossfadePolicy
@@ -434,6 +436,49 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_SAVED_SEARCHES, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SAVED_SEARCHES, value).apply()
 
+    // ---- Download scheduler (v2.74) --------------------------------
+    // Time window + quiet hours + Wi-Fi/charging conditions. Rules
+    // live in DownloadScheduler (pure, unit-tested); this store
+    // only keeps the values on-device. Default off, so an upgrade
+    // changes nothing until the user turns it on.
+
+    /** The whole scheduler config, sanitized on read. */
+    fun downloadScheduleConfig(): ScheduleConfig = ScheduleConfig(
+        enabled = prefs.getBoolean(KEY_SCHED_ENABLED, false),
+        windowStartMinute = prefs.getInt(
+            KEY_SCHED_WINDOW_START, 22 * 60,
+        ),
+        windowEndMinute = prefs.getInt(KEY_SCHED_WINDOW_END, 6 * 60),
+        quietEnabled = prefs.getBoolean(KEY_SCHED_QUIET_ENABLED, false),
+        quietStartMinute = prefs.getInt(
+            KEY_SCHED_QUIET_START, 23 * 60,
+        ),
+        quietEndMinute = prefs.getInt(KEY_SCHED_QUIET_END, 7 * 60),
+        requireWifi = prefs.getBoolean(KEY_SCHED_REQUIRE_WIFI, false),
+        requireCharging = prefs.getBoolean(
+            KEY_SCHED_REQUIRE_CHARGING, false,
+        ),
+        scope = DownloadScheduler.parseScope(
+            prefs.getString(KEY_SCHED_SCOPE, null),
+        ),
+    ).sanitized()
+
+    /** Save the whole scheduler config in one edit. */
+    fun saveDownloadScheduleConfig(config: ScheduleConfig) {
+        val c = config.sanitized()
+        prefs.edit()
+            .putBoolean(KEY_SCHED_ENABLED, c.enabled)
+            .putInt(KEY_SCHED_WINDOW_START, c.windowStartMinute)
+            .putInt(KEY_SCHED_WINDOW_END, c.windowEndMinute)
+            .putBoolean(KEY_SCHED_QUIET_ENABLED, c.quietEnabled)
+            .putInt(KEY_SCHED_QUIET_START, c.quietStartMinute)
+            .putInt(KEY_SCHED_QUIET_END, c.quietEndMinute)
+            .putBoolean(KEY_SCHED_REQUIRE_WIFI, c.requireWifi)
+            .putBoolean(KEY_SCHED_REQUIRE_CHARGING, c.requireCharging)
+            .putString(KEY_SCHED_SCOPE, c.scope.name)
+            .apply()
+    }
+
     /** Pending download jobs "owner|url" lines, restored on launch. */
     var pendingDownloads: String
         get() = prefs.getString(KEY_PENDING_DOWNLOADS, "") ?: ""
@@ -659,6 +704,15 @@ class SettingsStore(context: Context) {
         const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
         const val KEY_CROSSFADE_ALLOW_NAAT_QAWWALI =
             "crossfade_allow_naat_qawwali"
+        const val KEY_SCHED_ENABLED = "sched_enabled"
+        const val KEY_SCHED_WINDOW_START = "sched_window_start_min"
+        const val KEY_SCHED_WINDOW_END = "sched_window_end_min"
+        const val KEY_SCHED_QUIET_ENABLED = "sched_quiet_enabled"
+        const val KEY_SCHED_QUIET_START = "sched_quiet_start_min"
+        const val KEY_SCHED_QUIET_END = "sched_quiet_end_min"
+        const val KEY_SCHED_REQUIRE_WIFI = "sched_require_wifi"
+        const val KEY_SCHED_REQUIRE_CHARGING = "sched_require_charging"
+        const val KEY_SCHED_SCOPE = "sched_scope"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"

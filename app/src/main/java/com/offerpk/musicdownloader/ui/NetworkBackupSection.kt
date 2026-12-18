@@ -54,6 +54,13 @@ import com.offerpk.musicdownloader.download.BudgetAction
 import com.offerpk.musicdownloader.download.BudgetDecision
 import com.offerpk.musicdownloader.download.DownloadDataSaver
 import com.offerpk.musicdownloader.download.DownloadQueue
+import com.offerpk.musicdownloader.download.DownloadScheduleWork
+import com.offerpk.musicdownloader.download.DownloadScheduler
+import com.offerpk.musicdownloader.download.ScheduleConfig
+import com.offerpk.musicdownloader.download.ScheduleDecision
+import com.offerpk.musicdownloader.download.ScheduleKind
+import com.offerpk.musicdownloader.download.ScheduleScope
+import com.offerpk.musicdownloader.download.ScheduleWaitReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -98,6 +105,16 @@ fun NetworkBackupSection(
     }
     var wifiUnlimited by remember {
         mutableStateOf(settings.wifiUnlimitedDataSaver)
+    }
+    // Download scheduler (v2.74) state; every change saves at
+    // once and re-arms (or cancels) the WorkManager wake-up.
+    var schedule by remember {
+        mutableStateOf(settings.downloadScheduleConfig())
+    }
+    fun saveSchedule(config: ScheduleConfig) {
+        schedule = config.sanitized()
+        settings.saveDownloadScheduleConfig(schedule)
+        runCatching { DownloadScheduleWork.sync(context) }
     }
     var summary by remember { mutableStateOf<String?>(null) }
     // Auto-backup (v2.59) state, refreshed from settings on change.
@@ -607,6 +624,281 @@ fun NetworkBackupSection(
             )
             BudgetDecision.ALLOW -> Unit
         }
+        // ---- Download scheduler (v2.74) ----------------------------
+        Text(
+            stringResource(R.string.scheduler_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            stringResource(R.string.scheduler_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.scheduler_enable))
+                Text(
+                    stringResource(R.string.scheduler_enable_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val schedulerLabel =
+                stringResource(R.string.scheduler_enable)
+            Switch(
+                checked = schedule.enabled,
+                onCheckedChange = {
+                    saveSchedule(schedule.copy(enabled = it))
+                },
+                modifier = Modifier.semantics {
+                    contentDescription = schedulerLabel
+                },
+            )
+        }
+        if (schedule.enabled) {
+            SchedulerTimeRow(
+                label = stringResource(R.string.scheduler_window_start),
+                minute = schedule.windowStartMinute,
+                onChange = {
+                    saveSchedule(schedule.copy(windowStartMinute = it))
+                },
+            )
+            SchedulerTimeRow(
+                label = stringResource(R.string.scheduler_window_end),
+                minute = schedule.windowEndMinute,
+                onChange = {
+                    saveSchedule(schedule.copy(windowEndMinute = it))
+                },
+            )
+            Text(
+                stringResource(R.string.scheduler_window_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.scheduler_quiet_enable),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.scheduler_quiet_enable_desc,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                val quietLabel =
+                    stringResource(R.string.scheduler_quiet_enable)
+                Switch(
+                    checked = schedule.quietEnabled,
+                    onCheckedChange = {
+                        saveSchedule(
+                            schedule.copy(quietEnabled = it),
+                        )
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = quietLabel
+                    },
+                )
+            }
+            if (schedule.quietEnabled) {
+                SchedulerTimeRow(
+                    label = stringResource(
+                        R.string.scheduler_quiet_start,
+                    ),
+                    minute = schedule.quietStartMinute,
+                    onChange = {
+                        saveSchedule(
+                            schedule.copy(quietStartMinute = it),
+                        )
+                    },
+                )
+                SchedulerTimeRow(
+                    label = stringResource(R.string.scheduler_quiet_end),
+                    minute = schedule.quietEndMinute,
+                    onChange = {
+                        saveSchedule(
+                            schedule.copy(quietEndMinute = it),
+                        )
+                    },
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.scheduler_require_wifi),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.scheduler_require_wifi_desc,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                val wifiLabel =
+                    stringResource(R.string.scheduler_require_wifi)
+                Switch(
+                    checked = schedule.requireWifi,
+                    onCheckedChange = {
+                        saveSchedule(schedule.copy(requireWifi = it))
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = wifiLabel
+                    },
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(
+                            R.string.scheduler_require_charging,
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.scheduler_require_charging_desc,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                val chargingLabel = stringResource(
+                    R.string.scheduler_require_charging,
+                )
+                Switch(
+                    checked = schedule.requireCharging,
+                    onCheckedChange = {
+                        saveSchedule(
+                            schedule.copy(requireCharging = it),
+                        )
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = chargingLabel
+                    },
+                )
+            }
+            Text(stringResource(R.string.scheduler_scope))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    ScheduleScope.SONGS to
+                        R.string.scheduler_scope_songs,
+                    ScheduleScope.PODCASTS to
+                        R.string.scheduler_scope_podcasts,
+                    ScheduleScope.BOTH to
+                        R.string.scheduler_scope_both,
+                ).forEach { (scope, labelRes) ->
+                    val label = stringResource(labelRes)
+                    FilterChip(
+                        selected = schedule.scope == scope,
+                        onClick = {
+                            saveSchedule(schedule.copy(scope = scope))
+                        },
+                        label = { Text(label) },
+                        modifier = Modifier.semantics {
+                            contentDescription = context.getString(
+                                R.string.scheduler_a11y_choice, label,
+                            )
+                        },
+                    )
+                }
+            }
+            Text(
+                stringResource(R.string.scheduler_scope_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // Live standing for songs, from the same pure policy
+            // the engines use (time rules + this connection; the
+            // charger is read by the engine at start time).
+            val chargingNow = remember(schedule) {
+                runCatching {
+                    val intent = context.registerReceiver(
+                        null,
+                        android.content.IntentFilter(
+                            android.content.Intent
+                                .ACTION_BATTERY_CHANGED,
+                        ),
+                    )
+                    val status = intent?.getIntExtra(
+                        android.os.BatteryManager.EXTRA_STATUS, -1,
+                    ) ?: -1
+                    status == android.os.BatteryManager
+                        .BATTERY_STATUS_CHARGING ||
+                        status == android.os.BatteryManager
+                            .BATTERY_STATUS_FULL
+                }.getOrDefault(false)
+            }
+            val nowCal = java.util.Calendar.getInstance()
+            val scheduleStatus = DownloadScheduler.evaluate(
+                config = schedule,
+                kind = ScheduleKind.SONG,
+                minuteOfDay = nowCal.get(
+                    java.util.Calendar.HOUR_OF_DAY,
+                ) * 60 + nowCal.get(java.util.Calendar.MINUTE),
+                unmeteredInternet = !meteredNow,
+                charging = chargingNow,
+            )
+            Text(
+                text = if (
+                    scheduleStatus.decision == ScheduleDecision.WAIT
+                ) {
+                    stringResource(
+                        R.string.scheduler_status_now,
+                        stringResource(
+                            when (scheduleStatus.reason) {
+                                ScheduleWaitReason.QUIET_HOURS ->
+                                    R.string
+                                        .queued_schedule_reason_quiet
+                                ScheduleWaitReason.WAITING_WIFI ->
+                                    R.string
+                                        .queued_schedule_reason_wifi
+                                ScheduleWaitReason.WAITING_CHARGING ->
+                                    R.string
+                                        .queued_schedule_reason_charging
+                                else -> R.string
+                                    .queued_schedule_reason_window
+                            },
+                            DownloadScheduler.formatMinute(
+                                if (
+                                    scheduleStatus.reason ==
+                                    ScheduleWaitReason.QUIET_HOURS
+                                ) {
+                                    schedule.quietStartMinute
+                                } else {
+                                    schedule.windowStartMinute
+                                },
+                            ),
+                            DownloadScheduler.formatMinute(
+                                if (
+                                    scheduleStatus.reason ==
+                                    ScheduleWaitReason.QUIET_HOURS
+                                ) {
+                                    schedule.quietEndMinute
+                                } else {
+                                    schedule.windowEndMinute
+                                },
+                            ),
+                        ),
+                    )
+                } else {
+                    stringResource(R.string.scheduler_status_open)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+        }
         Text(
             stringResource(R.string.backup_title),
             style = MaterialTheme.typography.titleMedium,
@@ -1068,5 +1360,57 @@ fun NetworkBackupSection(
                 TextButton(onClick = { summary = null }) { Text(stringResource(R.string.update_ok)) }
             },
         )
+    }
+}
+
+/**
+ * One scheduler time (window/quiet start or end) with steppers:
+ * -1h, -15m, the time, +15m, +1h. Wraps past midnight, matching
+ * [DownloadScheduler.sanitizeMinute].
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SchedulerTimeRow(
+    label: String,
+    minute: Int,
+    onChange: (Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val timeText = DownloadScheduler.formatMinute(minute)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "$label · $timeText",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.semantics {
+                contentDescription = context.getString(
+                    R.string.scheduler_a11y_time, label, timeText,
+                )
+            },
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                -60 to R.string.scheduler_minus_60,
+                -15 to R.string.scheduler_minus_15,
+                15 to R.string.scheduler_plus_15,
+                60 to R.string.scheduler_plus_60,
+            ).forEach { (delta, labelRes) ->
+                val deltaLabel = stringResource(labelRes)
+                OutlinedButton(
+                    onClick = {
+                        onChange(
+                            DownloadScheduler.sanitizeMinute(
+                                minute + delta,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = "$label $deltaLabel"
+                    },
+                ) { Text(deltaLabel) }
+            }
+        }
     }
 }

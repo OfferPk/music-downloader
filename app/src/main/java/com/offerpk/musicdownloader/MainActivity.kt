@@ -802,6 +802,8 @@ private fun MainScreen(
                         DownloadState.QueuedForWifi,
                     budgetWaiting = downloadState as?
                         DownloadState.QueuedForBudget,
+                    scheduleWaiting = downloadState as?
+                        DownloadState.QueuedForSchedule,
                     onDownloadNowAnyway = { url, category ->
                         downloadViewModel.downloadNowAnyway(url, category)
                     },
