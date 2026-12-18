@@ -1,4 +1,4 @@
-# version: 2.76
+# version: 2.78
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Library mein ab pehle se maujood audio folder import ho sakta hai: folder chunein, preview mein Songs/Naat/Qawwali ki ginti dekhein, section khud bhi badal sakte hain, duplicates khud skip ho jate hain.
-- Copy ya asal file istemal karne ka choice wazeh hai; asal files kabhi move ya delete nahi hoti. Title, artist aur cover art file se parha jata hai.
+- Discover offline packs: aakhri suggestions phone par Songs, Naat aur Qawwali ke alag packs mein save hoti hain. Har pack ki tadaad, size aur freshness card par saaf dikhti hai; ek din se purana pack "Stale" likha aata hai.
+- Offline ya mobile data par saved packs hi dikhte hain, live keh kar nahi. "Refresh only on Wi-Fi" on kar dein to mobile data par search chalti hi nahi; Refresh now se jab chahein manually update karein.
