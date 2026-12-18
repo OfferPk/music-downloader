@@ -1,5 +1,8 @@
 package com.offerpk.musicdownloader.ui
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
@@ -34,6 +37,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.diagnostics.DiagnosticsReport
+import com.offerpk.musicdownloader.diagnostics.DownloadHealth
 import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.StorageSafety
@@ -46,7 +50,11 @@ import kotlinx.coroutines.withContext
 /**
  * Diagnostics (v2.45, error history v2.46): app version, storage,
  * download-queue state and the persistent download-error history
- * on one screen, with a copyable report for support. The report is
+ * on one screen, with a copyable report for support. The download
+ * health score (v2.89) sits on top: engine, network, storage and
+ * queue checks from measured signals only — a check that is not
+ * known yet is excluded, never guessed — and every deduction
+ * names the next step. The report is
  * built by [DiagnosticsReport], which includes only counts, sizes,
  * versions and sanitized error text — never titles, links, file
  * paths, account details or tokens. The history itself was scrubbed
@@ -84,10 +92,14 @@ fun DiagnosticsScreen(
     }
     var deviceFree by remember { mutableStateOf<Long?>(null) }
     var deviceTotal by remember { mutableStateOf<Long?>(null) }
+    var networkState by remember {
+        mutableStateOf(DownloadHealth.NetworkState.UNKNOWN)
+    }
 
     LaunchedEffect(refresh) {
         copied = false
         confirmClear = false
+        networkState = probeNetworkState(context)
         withContext(Dispatchers.IO) {
             runCatching { ErrorHistoryStore.load(context) }
         }
@@ -154,6 +166,46 @@ fun DiagnosticsScreen(
     )
 
     val currentSummary = summary
+    // Health score from measured signals only: storage fields stay
+    // null until the scan really measured them, so that check is
+    // excluded (not zero) while scanning. Counts only — no titles,
+    // links or paths can enter the score or the report.
+    val health = DownloadHealth.evaluate(
+        DownloadHealth.Input(
+            engineReady = ready,
+            network = networkState,
+            deviceFreeBytes = if (currentSummary == null) {
+                null
+            } else {
+                deviceFree
+            },
+            deviceTotalBytes = if (currentSummary == null) {
+                null
+            } else {
+                deviceTotal
+            },
+            cacheBytes = currentSummary
+                ?.total(StorageSafety.Bucket.CACHE)?.bytes,
+            cacheLimitBytes = StorageSafety.CACHE_LIMIT_BYTES,
+            leftoverCount = currentSummary?.let {
+                it.total(StorageSafety.Bucket.PARTIAL).count +
+                    it.total(StorageSafety.Bucket.QUARANTINE).count +
+                    it.total(StorageSafety.Bucket.ORPHAN_TEMP).count
+            },
+            leftoverBytes = currentSummary?.let {
+                it.total(StorageSafety.Bucket.PARTIAL).bytes +
+                    it.total(StorageSafety.Bucket.QUARANTINE).bytes +
+                    it.total(StorageSafety.Bucket.ORPHAN_TEMP).bytes
+            },
+            activeJobs = queueCounts.active,
+            queuedJobs = queueCounts.queued,
+            failedJobs = queueCounts.failed,
+            recentErrorEntries = errorHistory.size,
+            recentErrorOccurrences = errorHistory.sumOf {
+                it.count.coerceIn(1, 999)
+            },
+        ),
+    )
     val report = if (currentSummary == null) {
         null
     } else {
@@ -179,6 +231,7 @@ fun DiagnosticsScreen(
                 queue = queueCounts,
                 activeOwners = activeOwners,
                 errors = errors,
+                health = health,
             ),
         )
     }
@@ -200,6 +253,68 @@ fun DiagnosticsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        DiagnosticsCard(
+            title = stringResource(R.string.dl_health_title),
+        ) {
+            val percent = health.percent
+            if (percent == null) {
+                Text(stringResource(R.string.dl_health_checking))
+            } else {
+                Text(
+                    text = stringResource(
+                        R.string.dl_health_score,
+                        percent,
+                        health.earned,
+                        health.maxKnown,
+                        health.knownChecks,
+                        health.totalChecks,
+                    ),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = healthGradeText(health.grade),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                text = stringResource(R.string.dl_health_basis),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            health.sections.forEach { section ->
+                val name = healthSectionText(section.section)
+                val score = section.score
+                Text(
+                    if (score == null) {
+                        stringResource(
+                            R.string.dl_health_section_unknown,
+                            name,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.dl_health_section_score,
+                            name,
+                            score,
+                            section.max,
+                        )
+                    },
+                )
+            }
+            if (health.issues.isEmpty()) {
+                if (health.knownChecks == health.totalChecks) {
+                    Text(stringResource(R.string.dl_health_no_issues))
+                }
+            } else {
+                health.issues.forEach { issue ->
+                    Text(
+                        text = healthIssueText(issue),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
 
         DiagnosticsCard(title = stringResource(R.string.diagnostics_app)) {
             Text(
@@ -421,6 +536,126 @@ fun DiagnosticsScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
+    }
+}
+
+/**
+ * Current network state from Android itself (ACCESS_NETWORK_STATE
+ * is already declared): no active network = offline, internet
+ * without validation = limited (captive portal / no real route),
+ * validated but metered = mobile data, validated unmetered =
+ * Wi-Fi-like. Any probe failure is UNKNOWN, which the score
+ * excludes instead of guessing.
+ */
+private fun probeNetworkState(
+    context: Context,
+): DownloadHealth.NetworkState = try {
+    val manager = context.getSystemService(
+        ConnectivityManager::class.java,
+    )
+    val network = manager?.activeNetwork
+    when {
+        manager == null -> DownloadHealth.NetworkState.UNKNOWN
+        network == null -> DownloadHealth.NetworkState.OFFLINE
+        else -> {
+            val caps = manager.getNetworkCapabilities(network)
+            when {
+                caps == null -> DownloadHealth.NetworkState.UNKNOWN
+                !caps.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_INTERNET,
+                ) -> DownloadHealth.NetworkState.OFFLINE
+                !caps.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+                ) -> DownloadHealth.NetworkState.LIMITED
+                !caps.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+                ) -> DownloadHealth.NetworkState.METERED
+                else -> DownloadHealth.NetworkState.UNMETERED
+            }
+        }
+    }
+} catch (_: Exception) {
+    DownloadHealth.NetworkState.UNKNOWN
+}
+
+@Composable
+private fun healthGradeText(grade: DownloadHealth.Grade): String =
+    stringResource(
+        when (grade) {
+            DownloadHealth.Grade.EXCELLENT ->
+                R.string.dl_health_grade_excellent
+            DownloadHealth.Grade.GOOD -> R.string.dl_health_grade_good
+            DownloadHealth.Grade.FAIR -> R.string.dl_health_grade_fair
+            DownloadHealth.Grade.POOR -> R.string.dl_health_grade_poor
+            DownloadHealth.Grade.CRITICAL ->
+                R.string.dl_health_grade_critical
+            DownloadHealth.Grade.UNKNOWN ->
+                R.string.dl_health_grade_unknown
+        },
+    )
+
+@Composable
+private fun healthSectionText(
+    section: DownloadHealth.Section,
+): String = stringResource(
+    when (section) {
+        DownloadHealth.Section.ENGINE -> R.string.dl_health_section_engine
+        DownloadHealth.Section.NETWORK ->
+            R.string.dl_health_section_network
+        DownloadHealth.Section.STORAGE ->
+            R.string.dl_health_section_storage
+        DownloadHealth.Section.QUEUE -> R.string.dl_health_section_queue
+    },
+)
+
+/** Problem + next step for one deduction, EN / Roman Urdu. */
+@Composable
+private fun healthIssueText(issue: DownloadHealth.Issue): String {
+    val bytes = DiagnosticsReport.formatBytes(issue.detailBytes)
+    return when (issue.code) {
+        DownloadHealth.IssueCode.ENGINE_NOT_READY ->
+            stringResource(R.string.dl_health_issue_engine_not_ready)
+        DownloadHealth.IssueCode.NETWORK_OFFLINE ->
+            stringResource(R.string.dl_health_issue_network_offline)
+        DownloadHealth.IssueCode.NETWORK_LIMITED ->
+            stringResource(R.string.dl_health_issue_network_limited)
+        DownloadHealth.IssueCode.NETWORK_METERED ->
+            stringResource(R.string.dl_health_issue_network_metered)
+        DownloadHealth.IssueCode.STORAGE_CRITICAL ->
+            stringResource(
+                R.string.dl_health_issue_storage_critical,
+                bytes,
+            )
+        DownloadHealth.IssueCode.STORAGE_LOW ->
+            stringResource(R.string.dl_health_issue_storage_low, bytes)
+        DownloadHealth.IssueCode.STORAGE_TIGHT ->
+            stringResource(R.string.dl_health_issue_storage_tight, bytes)
+        DownloadHealth.IssueCode.CACHE_OVER_LIMIT ->
+            stringResource(
+                R.string.dl_health_issue_cache_over_limit,
+                bytes,
+            )
+        DownloadHealth.IssueCode.LEFTOVER_FILES ->
+            stringResource(
+                R.string.dl_health_issue_leftover_files,
+                issue.detailCount,
+                bytes,
+            )
+        DownloadHealth.IssueCode.QUEUE_FAILED ->
+            stringResource(
+                R.string.dl_health_issue_queue_failed,
+                issue.detailCount,
+            )
+        DownloadHealth.IssueCode.QUEUE_BACKLOG ->
+            stringResource(
+                R.string.dl_health_issue_queue_backlog,
+                issue.detailCount,
+            )
+        DownloadHealth.IssueCode.REPEATED_ERRORS ->
+            stringResource(
+                R.string.dl_health_issue_repeated_errors,
+                issue.detailCount,
+            )
     }
 }
 
