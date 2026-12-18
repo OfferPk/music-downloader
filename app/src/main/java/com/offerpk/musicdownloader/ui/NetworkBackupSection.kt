@@ -6,13 +6,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +31,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -35,6 +42,10 @@ import com.offerpk.musicdownloader.data.AutoBackupPlan
 import com.offerpk.musicdownloader.data.AutoBackupScheduler
 import com.offerpk.musicdownloader.data.AutoBackupStatus
 import com.offerpk.musicdownloader.data.BackupManager
+import com.offerpk.musicdownloader.data.EncryptedBackupError
+import com.offerpk.musicdownloader.data.EncryptedBackupException
+import com.offerpk.musicdownloader.data.EncryptedBackupFormat
+import com.offerpk.musicdownloader.data.ImportResult
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.DownloadQueue
 import kotlinx.coroutines.Dispatchers
@@ -102,78 +113,163 @@ fun NetworkBackupSection(
         }
     }
 
+    // Encrypted backup (v2.71) is manual-only: the password lives
+    // in this one pending CharArray between the password dialog and
+    // the file picker returning, is wiped right after that single
+    // export, and is never stored in settings or anywhere else.
+    // Automatic backup below therefore stays plain — Settings says
+    // so plainly instead of pretending otherwise.
+    var showExportDialog by remember { mutableStateOf(false) }
+    var pendingExportPassword by remember {
+        mutableStateOf<CharArray?>(null)
+    }
+    var pendingEncryptedText by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { pendingExportPassword?.fill('\u0000') }
+    }
+
+    fun encryptedErrorText(error: EncryptedBackupError): String =
+        when (error) {
+            EncryptedBackupError.WRONG_PASSWORD_OR_TAMPERED ->
+                context.getString(
+                    R.string.backup_encrypted_wrong_password,
+                )
+            EncryptedBackupError.UNSUPPORTED ->
+                context.getString(R.string.backup_encrypted_unsupported)
+            EncryptedBackupError.PASSWORD_TOO_SHORT ->
+                context.getString(
+                    R.string.backup_encrypted_too_short,
+                    EncryptedBackupFormat.MIN_PASSWORD_LENGTH,
+                )
+            EncryptedBackupError.MALFORMED ->
+                context.getString(R.string.backup_encrypted_malformed)
+        }
+
+    fun showImportSummary(result: ImportResult) {
+        // Restored preferences take effect now, not next launch:
+        // refresh the switches above and the download queue.
+        wifiOnly = settings.wifiOnlyDownloads
+        maxConcurrent = settings.maxConcurrentDownloads
+        autoRetry = settings.autoRetryDownloads
+        DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
+        DownloadQueue.autoRetry = settings.autoRetryDownloads
+        summary = listOf(
+            context.getString(
+                R.string.backup_summary_playlists,
+                result.librariesCreated,
+            ),
+            context.getString(
+                R.string.backup_summary_songs,
+                result.songsLinkedToLibraries,
+            ),
+            context.getString(
+                R.string.backup_summary_favourites,
+                result.favouritesRestored,
+            ),
+            context.getString(
+                R.string.backup_summary_categories,
+                result.categoriesRestored,
+                result.categoryConflictsKept,
+            ),
+            context.getString(
+                R.string.backup_summary_lyrics,
+                result.lyricsRestored,
+                result.lyricsKeptExisting,
+            ),
+            context.getString(
+                R.string.backup_summary_settings,
+                result.settingsRestored,
+            ),
+            context.getString(
+                R.string.backup_summary_missing,
+                result.missingSongs.size,
+            ) + if (result.lyricsForMissingSongs > 0) {
+                context.getString(
+                    R.string.backup_summary_missing_lyrics,
+                    result.lyricsForMissingSongs,
+                )
+            } else {
+                ""
+            },
+        ).joinToString("\n")
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
+        // Take ownership of the pending password either way: wiped
+        // after this one export, or right now if the picker was
+        // cancelled. It is never kept for a later export.
+        val password = pendingExportPassword
+        pendingExportPassword = null
         if (uri != null && backupManager != null) {
             scope.launch {
-                val json = backupManager.exportJson()
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use {
-                        it.write(json.toByteArray())
+                try {
+                    val text = if (password == null) {
+                        backupManager.exportJson()
+                    } else {
+                        // PBKDF2 is deliberately slow; off the UI thread.
+                        withContext(Dispatchers.Default) {
+                            backupManager.exportEncryptedJson(password)
+                        }
                     }
+                    withContext(Dispatchers.IO) {
+                        val stream = context.contentResolver
+                            .openOutputStream(uri)
+                            ?: throw IllegalStateException(
+                                "could not open file",
+                            )
+                        stream.use {
+                            it.write(text.toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                    Toast.makeText(
+                        context,
+                        if (password == null) {
+                            R.string.backup_saved
+                        } else {
+                            R.string.backup_encrypted_saved
+                        },
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } catch (e: Exception) {
+                    summary = context.getString(
+                        R.string.backup_export_failed,
+                        e.message ?: "",
+                    )
+                } finally {
+                    password?.fill('\u0000')
                 }
-                Toast.makeText(context, R.string.backup_saved, Toast.LENGTH_SHORT).show()
             }
+        } else {
+            password?.fill('\u0000')
         }
     }
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null && backupManager != null) {
+            val manager = backupManager
             scope.launch {
                 try {
-                    val json = withContext(Dispatchers.IO) {
+                    val text = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)
                             ?.bufferedReader()?.readText() ?: ""
                     }
-                    val result = backupManager.importJson(json)
-                    // Restored preferences take effect now, not next launch:
-                    // refresh the switches above and the download queue.
-                    wifiOnly = settings.wifiOnlyDownloads
-                    maxConcurrent = settings.maxConcurrentDownloads
-                    autoRetry = settings.autoRetryDownloads
-                    DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
-                    DownloadQueue.autoRetry = settings.autoRetryDownloads
-                    summary = listOf(
-                        context.getString(
-                            R.string.backup_summary_playlists,
-                            result.librariesCreated,
-                        ),
-                        context.getString(
-                            R.string.backup_summary_songs,
-                            result.songsLinkedToLibraries,
-                        ),
-                        context.getString(
-                            R.string.backup_summary_favourites,
-                            result.favouritesRestored,
-                        ),
-                        context.getString(
-                            R.string.backup_summary_categories,
-                            result.categoriesRestored,
-                            result.categoryConflictsKept,
-                        ),
-                        context.getString(
-                            R.string.backup_summary_lyrics,
-                            result.lyricsRestored,
-                            result.lyricsKeptExisting,
-                        ),
-                        context.getString(
-                            R.string.backup_summary_settings,
-                            result.settingsRestored,
-                        ),
-                        context.getString(
-                            R.string.backup_summary_missing,
-                            result.missingSongs.size,
-                        ) + if (result.lyricsForMissingSongs > 0) {
-                            context.getString(
-                                R.string.backup_summary_missing_lyrics,
-                                result.lyricsForMissingSongs,
-                            )
-                        } else {
-                            ""
-                        },
-                    ).joinToString("\n")
+                    if (EncryptedBackupFormat.isEncrypted(text)) {
+                        // Check the envelope is intact and supported
+                        // before asking for a password, so a damaged
+                        // or newer file gets its real error at once.
+                        try {
+                            EncryptedBackupFormat.parseHeader(text)
+                            pendingEncryptedText = text
+                        } catch (e: EncryptedBackupException) {
+                            summary = encryptedErrorText(e.error)
+                        }
+                    } else {
+                        // Plain backup, exactly as before v2.71.
+                        showImportSummary(manager.importJson(text))
+                    }
                 } catch (e: Exception) {
                     summary = context.getString(
                         R.string.backup_import_failed,
@@ -269,7 +365,7 @@ fun NetworkBackupSection(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
                 enabled = backupManager != null,
-                onClick = { exportLauncher.launch("music-downloader-backup.json") },
+                onClick = { showExportDialog = true },
             ) { Text(stringResource(R.string.backup_export)) }
             OutlinedButton(
                 enabled = backupManager != null,
@@ -285,6 +381,11 @@ fun NetworkBackupSection(
         )
         Text(
             stringResource(R.string.auto_backup_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.auto_backup_plain_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -415,6 +516,285 @@ fun NetworkBackupSection(
                 },
             ) { Text(stringResource(R.string.auto_backup_run_now)) }
         }
+    }
+
+    if (showExportDialog) {
+        var password by remember { mutableStateOf("") }
+        var confirm by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
+        ResponsiveAlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            title = { Text(stringResource(R.string.backup_export)) },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.backup_encrypted_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = {
+                            password = it
+                            error = null
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.backup_encrypted_password,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation =
+                            PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = confirm,
+                        onValueChange = {
+                            confirm = it
+                            error = null
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .backup_encrypted_password_confirm,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation =
+                            PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    error?.let { message ->
+                        Text(
+                            message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            when {
+                                password.length <
+                                    EncryptedBackupFormat
+                                        .MIN_PASSWORD_LENGTH ->
+                                    error = context.getString(
+                                        R.string
+                                            .backup_encrypted_too_short,
+                                        EncryptedBackupFormat
+                                            .MIN_PASSWORD_LENGTH,
+                                    )
+                                password != confirm ->
+                                    error = context.getString(
+                                        R.string
+                                            .backup_encrypted_mismatch,
+                                    )
+                                else -> {
+                                    pendingExportPassword =
+                                        password.toCharArray()
+                                    password = ""
+                                    confirm = ""
+                                    showExportDialog = false
+                                    exportLauncher.launch(
+                                        "music-downloader-backup" +
+                                            "-encrypted.json",
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.backup_export_encrypted,
+                            ),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            pendingExportPassword?.fill('\u0000')
+                            pendingExportPassword = null
+                            password = ""
+                            confirm = ""
+                            showExportDialog = false
+                            exportLauncher.launch(
+                                "music-downloader-backup.json",
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(R.string.backup_export_plain),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showExportDialog = false }) {
+                    Text(stringResource(R.string.update_cancel))
+                }
+            },
+        )
+    }
+
+    pendingEncryptedText?.let { envelopeText ->
+        var password by remember(envelopeText) { mutableStateOf("") }
+        var error by remember(envelopeText) {
+            mutableStateOf<String?>(null)
+        }
+        var busy by remember(envelopeText) { mutableStateOf(false) }
+        ResponsiveAlertDialog(
+            onDismissRequest = {
+                if (!busy) pendingEncryptedText = null
+            },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.backup_encrypted_import_title,
+                    ),
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.backup_encrypted_import_note,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = {
+                            password = it
+                            error = null
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.backup_encrypted_password,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        enabled = !busy,
+                        visualTransformation =
+                            PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (busy) {
+                        Text(
+                            stringResource(
+                                R.string.backup_encrypted_working,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color =
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        )
+                    }
+                    error?.let { message ->
+                        Text(
+                            message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && password.isNotEmpty() &&
+                        backupManager != null,
+                    onClick = {
+                        val manager = backupManager
+                            ?: return@TextButton
+                        val attempt = password.toCharArray()
+                        password = ""
+                        busy = true
+                        error = null
+                        scope.launch {
+                            try {
+                                val result = withContext(
+                                    Dispatchers.Default,
+                                ) {
+                                    manager.importEncryptedJson(
+                                        envelopeText, attempt,
+                                    )
+                                }
+                                pendingEncryptedText = null
+                                showImportSummary(result)
+                            } catch (e: EncryptedBackupException) {
+                                if (
+                                    e.error ==
+                                    EncryptedBackupError
+                                        .WRONG_PASSWORD_OR_TAMPERED
+                                ) {
+                                    // Stay open for another try;
+                                    // nothing was imported.
+                                    error = context.getString(
+                                        R.string
+                                            .backup_encrypted_wrong_password,
+                                    )
+                                } else {
+                                    pendingEncryptedText = null
+                                    summary =
+                                        encryptedErrorText(e.error)
+                                }
+                            } catch (e: Exception) {
+                                pendingEncryptedText = null
+                                summary = context.getString(
+                                    R.string.backup_import_failed,
+                                    e.message ?: "",
+                                )
+                            } finally {
+                                attempt.fill('\u0000')
+                                busy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.backup_encrypted_unlock_import,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { pendingEncryptedText = null },
+                ) {
+                    Text(stringResource(R.string.update_cancel))
+                }
+            },
+        )
     }
 
     summary?.let { text ->
