@@ -69,6 +69,7 @@ import com.offerpk.musicdownloader.ui.CarModeScreen
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.MainBottomBar
 import com.offerpk.musicdownloader.ui.MusicDownloaderTheme
+import com.offerpk.musicdownloader.ui.ThemeStudioConfig
 import com.offerpk.musicdownloader.ui.NowPlayingScreen
 import com.offerpk.musicdownloader.ui.PlayerViewModel
 import com.offerpk.musicdownloader.ui.PreviewScreen
@@ -133,8 +134,20 @@ class MainActivity : ComponentActivity() {
         handleCarModeIntent(intent)
         requestNotificationPermissionOnce()
         setContent {
-            MusicDownloaderTheme {
+            // Theme Studio (v2.81): read once from settings, then
+            // every change in Settings applies live and is saved.
+            var themeConfig by remember {
+                mutableStateOf(
+                    ThemeStudioConfig.decode(app.settings.themeStudioRaw),
+                )
+            }
+            MusicDownloaderTheme(config = themeConfig) {
                 MainScreen(
+                    themeConfig = themeConfig,
+                    onThemeConfigChange = { updated ->
+                        themeConfig = updated
+                        app.settings.themeStudioRaw = updated.encode()
+                    },
                     app = app,
                     factory = factory,
                     sharedLink = sharedLink,
@@ -296,6 +309,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun MainScreen(
+    themeConfig: ThemeStudioConfig = ThemeStudioConfig.DEFAULT,
+    onThemeConfigChange: (ThemeStudioConfig) -> Unit = {},
     app: MusicApp,
     factory: AppViewModelFactory,
     sharedLink: String?,
@@ -1027,6 +1042,8 @@ private fun MainScreen(
                 viewModel = downloadViewModel,
                 updateViewModel = updateViewModel,
                 settings = app.settings,
+                themeConfig = themeConfig,
+                onThemeConfigChange = onThemeConfigChange,
                 sharedLink = if (sharedTab == Tab.DOWNLOAD) sharedLink else null,
                 autoDownloadShared = sharedAutoDownload,
                 onSharedLinkConsumed = onSharedLinkConsumed,

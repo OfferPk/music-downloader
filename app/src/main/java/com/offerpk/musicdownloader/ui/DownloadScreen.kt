@@ -77,6 +77,8 @@ fun DownloadScreen(
     onOpenDiagnostics: () -> Unit = {},
     onBatchDownload: (BatchIntakeResult) -> Unit = {},
     backupManager: com.offerpk.musicdownloader.data.BackupManager? = null,
+    themeConfig: ThemeStudioConfig = ThemeStudioConfig.DEFAULT,
+    onThemeConfigChange: (ThemeStudioConfig) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
@@ -417,6 +419,11 @@ fun DownloadScreen(
         Text(
             text = stringResource(R.string.settings_title),
             style = MaterialTheme.typography.titleMedium,
+        )
+        // Theme Studio (v2.81): colours, mode, section accents.
+        ThemeStudioSection(
+            config = themeConfig,
+            onConfigChange = onThemeConfigChange,
         )
         SettingRow(
             title = stringResource(R.string.settings_car_open),

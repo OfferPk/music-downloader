@@ -710,6 +710,17 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putLong(KEY_AUTO_BACKUP_LAST_ATTEMPT, value).apply()
 
+    /**
+     * Theme Studio choices as one encoded line (v2.81). The format
+     * is owned by ui.ThemeStudioConfig.encode/decode; the store
+     * keeps the raw string so the data layer stays free of UI
+     * types. Empty means the factory theme.
+     */
+    var themeStudioRaw: String
+        get() = prefs.getString(KEY_THEME_STUDIO, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_THEME_STUDIO, value).apply()
+
     /** NEVER / SUCCESS / FAILED / PERMISSION_LOST (AutoBackupStatus). */
     var autoBackupLastStatus: String
         get() = prefs.getString(KEY_AUTO_BACKUP_LAST_STATUS, "NEVER")
@@ -791,6 +802,7 @@ class SettingsStore(context: Context) {
         const val KEY_AUTO_BACKUP_LAST_SUCCESS = "auto_backup_last_success"
         const val KEY_AUTO_BACKUP_LAST_ATTEMPT = "auto_backup_last_attempt"
         const val KEY_AUTO_BACKUP_LAST_STATUS = "auto_backup_last_status"
+        const val KEY_THEME_STUDIO = "theme_studio_v1"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }

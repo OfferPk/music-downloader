@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -282,13 +284,30 @@ fun LibraryScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Each section chip carries its Theme Studio accent
+            // (Songs / Naat / Qawwali), so the open section is
+            // recognisable by colour as well as by its label.
+            val themeConfig = LocalThemeStudioConfig.current
+            val themeDark = LocalThemeDark.current
             com.offerpk.musicdownloader.data.ContentCategory.entries.forEach { cat ->
+                val (container, onContainer, _) =
+                    ThemeStudio.sectionColors(
+                        themeConfig,
+                        cat,
+                        systemDark = themeDark,
+                    )
                 FilterChip(
                     selected = section == cat,
                     onClick = { section = cat },
                     label = {
                         Text("${cat.label} (${categoryCounts[cat.name] ?: 0})")
                     },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor =
+                            Color(container),
+                        selectedLabelColor =
+                            Color(onContainer),
+                    ),
                 )
             }
         }

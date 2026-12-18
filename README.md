@@ -31,6 +31,18 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.81
+
+- **Theme Studio** — in Settings: light / dark / follow-system
+  mode, six accent colours, optional dynamic colour from the
+  wallpaper on Android 12+, and a high-contrast scheme for sun or
+  low vision. Songs, Naat and Qawwali each get their own accent
+  colour on the Library section chips, with a live preview card
+  (including the text-contrast ratio) and one-tap reset. Every
+  palette pair passes the WCAG AA contrast check in unit tests,
+  choices are saved on-device only, and changing colours never
+  touches playback, the library or any audio file.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time
