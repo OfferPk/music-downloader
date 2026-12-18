@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Smart Shuffle: shuffle mein ek hi artist lagataar nahi aata (jab doosra artist mojood ho), aur playlist mein Songs/Naat/Qawwali ka balance bhi rehta hai. Section queues pehle ki tarah bilkul alag rehti hain.
-- Settings mein Smart Shuffle on/off aur fixed seed option: seed on ho to wohi library har dafa wohi order degi. Library ya audio files par koi asar nahi.
+- Smart Shuffle: shuffle mein ek hi artist lagataar nahi aata (jab doosra artist mojood ho), aur playlist mein Songs/Naat/Qawwali ka balance bhi rehta hai. Section queues bilkul alag rehti hain.
+- Settings mein Smart Shuffle on/off aur fixed seed option: seed on ho to wohi library har dafa wohi order degi. Library/audio par koi asar nahi.
