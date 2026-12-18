@@ -1228,4 +1228,21 @@
     <string name="voice_unknown">That command is not known. Say play, pause, next, a section name, or favourites.</string>
     <string name="voice_refused_destructive">Voice control never deletes or removes anything. Use the buttons for that, with confirmation.</string>
     <string name="voice_refused_negated">Heard a \'do not\', so nothing was done.</string>
+    <string name="goal_title">Weekly listening goal — %1$s</string>
+    <string name="goal_week_progress">This week: %1$d of %2$d minutes listened</string>
+    <string name="goal_week_no_target">This week: %1$d minutes listened. Pick a weekly goal below if you like.</string>
+    <string name="goal_remaining">%1$d minutes to go this week. No pressure — a little at a time counts.</string>
+    <string name="goal_met">Goal met for this week. Well done!</string>
+    <string name="goal_today_streak">Today: %1$d min · Streak: %2$d day(s) · Active days this week: %3$d</string>
+    <string name="goal_target_label">Weekly goal for this section</string>
+    <string name="goal_off">Off</string>
+    <string name="goal_minutes">%1$d min</string>
+    <string name="goal_reminder_title">Gentle reminder</string>
+    <string name="goal_reminder_desc">Off unless you turn it on. One quiet reminder a day at most, only while this section\'s goal is not met yet.</string>
+    <string name="goal_reminder_needs_target">Pick a weekly goal above too — the reminder only fires while a goal is set.</string>
+    <string name="goal_honest_note">Minutes are real time actually played, counted from this version on — older listening was not recorded and is never guessed. Songs, Naat and Qawwali always count separately, and everything stays on this phone.</string>
+    <string name="goal_reminder_channel">Listening goal reminders</string>
+    <string name="goal_reminder_channel_desc">Gentle weekly-goal reminders you switched on yourself, one per section per day at most.</string>
+    <string name="goal_reminder_notif_title">A little listening time?</string>
+    <string name="goal_reminder_line">%1$s: %2$d of %3$d weekly minutes still to go. Whenever you are ready — no pressure.</string>
 </resources>

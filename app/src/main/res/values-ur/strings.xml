@@ -1228,4 +1228,21 @@
     <string name="voice_unknown">یہ حکم سمجھ نہیں آیا۔ چلاؤ، روکو، اگلا، سیکشن کا نام یا پسندیدہ کہیں۔</string>
     <string name="voice_refused_destructive">آواز سے کبھی کچھ حذف یا ختم نہیں ہوتا۔ اس کے لیے بٹن استعمال کریں، تصدیق کے ساتھ۔</string>
     <string name="voice_refused_negated">\'نہ کرو\' سنا، اس لیے کچھ نہیں کیا گیا۔</string>
+    <string name="goal_title">Haftay ka listening goal — %1$s</string>
+    <string name="goal_week_progress">Is haftay: %2$d mein se %1$d minute sunay</string>
+    <string name="goal_week_no_target">Is haftay: %1$d minute sunay. Chahen to neechay haftay ka goal chunein.</string>
+    <string name="goal_remaining">Is haftay abhi %1$d minute baaki hain. Koi dabao nahi — thora thora bhi gina jata hai.</string>
+    <string name="goal_met">Is haftay ka goal poora ho gaya. Shabash!</string>
+    <string name="goal_today_streak">Aaj: %1$d minute · Streak: %2$d din · Is haftay active din: %3$d</string>
+    <string name="goal_target_label">Is section ka haftay ka goal</string>
+    <string name="goal_off">Band</string>
+    <string name="goal_minutes">%1$d minute</string>
+    <string name="goal_reminder_title">Halki si reminder</string>
+    <string name="goal_reminder_desc">Band rehti hai jab tak aap khud on na karein. Din mein zyada se zyada ek khamosh reminder, sirf jab is section ka goal poora na hua ho.</string>
+    <string name="goal_reminder_needs_target">Upar haftay ka goal bhi chunein — reminder sirf tab aati hai jab goal set ho.</string>
+    <string name="goal_honest_note">Minutes wohi hain jo asal mein bajay, is version se ginay ja rahe hain — purani listening record nahi thi aur kabhi andazay se nahi jori jati. Songs, Naat aur Qawwali hamesha alag alag ginay jatay hain, aur sab kuch sirf is phone par rehta hai.</string>
+    <string name="goal_reminder_channel">Listening goal reminders</string>
+    <string name="goal_reminder_channel_desc">Halki haftay-goal reminders jo aap ne khud on ki hain, har section ke liye din mein zyada se zyada ek.</string>
+    <string name="goal_reminder_notif_title">Thora sa sunnay ka waqt?</string>
+    <string name="goal_reminder_line">%1$s: haftay ke %3$d minute mein se %2$d abhi baaki hain. Jab dil chahay — koi dabao nahi.</string>
 </resources>

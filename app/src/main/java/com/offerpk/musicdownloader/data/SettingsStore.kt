@@ -535,6 +535,28 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putString(KEY_SMART_PLAYLISTS, value).apply()
 
+    /**
+     * Listening goals per section (v2.87), one per line (see
+     * [ListeningGoals] for the encoding). Only the goal, the
+     * opt-in reminder choice and the last-reminded day are stored.
+     * On-device only; no account, no server.
+     */
+    var listeningGoals: String
+        get() = prefs.getString(KEY_LISTENING_GOALS, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_LISTENING_GOALS, value).apply()
+
+    /**
+     * Real listening history (v2.87): seconds actually played per
+     * section per day, one row per line (see [ListeningGoals]).
+     * Recording starts with this version — older play counts are
+     * never turned into invented minutes. On-device only.
+     */
+    var listeningHistory: String
+        get() = prefs.getString(KEY_LISTENING_HISTORY, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_LISTENING_HISTORY, value).apply()
+
     // ---- Download scheduler (v2.74) --------------------------------
     // Time window + quiet hours + Wi-Fi/charging conditions. Rules
     // live in DownloadScheduler (pure, unit-tested); this store
@@ -869,6 +891,8 @@ class SettingsStore(context: Context) {
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"
         const val KEY_SMART_PLAYLISTS = "smart_playlists"
+        const val KEY_LISTENING_GOALS = "listening_goals"
+        const val KEY_LISTENING_HISTORY = "listening_history"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_SHUFFLE_ENABLED = "playback_shuffle_enabled"
