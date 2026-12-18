@@ -51,6 +51,13 @@ data class PodcastEpisode(
     /** 0..100 while downloading, -1 when unknown. */
     val progressPercent: Int = -1,
     val addedAtMs: Long = 0L,
+    /**
+     * Subscription auto-download Wi-Fi rule (v2.84): this episode
+     * may only start on unmetered Wi-Fi, even when the global
+     * Download-only-on-Wi-Fi setting is off. A manual Download
+     * tap clears it — the user's explicit choice wins.
+     */
+    val autoWifiOnly: Boolean = false,
 )
 
 object PodcastEpisodePlanner {
@@ -104,6 +111,7 @@ object PodcastEpisodePlanner {
         metered: Boolean,
         budgetPaused: Boolean = false,
         scheduleBlocked: Boolean = false,
+        forceWifiOnly: Boolean = false,
     ): List<PodcastEpisode> = episodes.map { episode ->
         if (episode.id != id) {
             episode
@@ -117,13 +125,14 @@ object PodcastEpisodePlanner {
                     status = when {
                         scheduleBlocked ->
                             PodcastDownloadStatus.WAITING_SCHEDULE
-                        wifiOnly && metered ->
+                        (wifiOnly || forceWifiOnly) && metered ->
                             PodcastDownloadStatus.WAITING_WIFI
                         budgetPaused ->
                             PodcastDownloadStatus.WAITING_BUDGET
                         else -> PodcastDownloadStatus.QUEUED
                     },
                     progressPercent = -1,
+                    autoWifiOnly = forceWifiOnly,
                 )
             }
         }
@@ -158,6 +167,9 @@ object PodcastEpisodePlanner {
         // its window.
         return episodes.firstOrNull {
             (onlyId == null || it.id == onlyId) &&
+                // A subscription Wi-Fi-only episode never starts
+                // on metered data; later episodes still may.
+                !(it.autoWifiOnly && metered) &&
                 (it.status == PodcastDownloadStatus.QUEUED ||
                 it.status == PodcastDownloadStatus.WAITING_WIFI ||
                 it.status == PodcastDownloadStatus.WAITING_BUDGET ||
@@ -500,6 +512,7 @@ object PodcastEpisodeStoreCodec {
                 episode.fileName ?: "",
                 episode.sizeBytes.toString(),
                 episode.addedAtMs.toString(),
+                episode.autoWifiOnly.toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -531,6 +544,10 @@ object PodcastEpisodeStoreCodec {
                     fileName = fields[8].takeIf { it.isNotBlank() },
                     sizeBytes = fields[9].toLongOrNull() ?: 0L,
                     addedAtMs = fields[10].toLongOrNull() ?: 0L,
+                    // Field 12 arrived in v2.84; older saves
+                    // simply have no Wi-Fi-only auto rule.
+                    autoWifiOnly = fields.getOrNull(11)?.toBoolean()
+                        ?: false,
                 )
             }.getOrNull()
         }.toList()

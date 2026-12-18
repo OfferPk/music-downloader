@@ -145,6 +145,26 @@ always holds the newest build.
   v16 adds four nullable columns (additive migration only); the
   library and audio files are never touched.
 
+## What's new in v2.84
+
+- **Podcast subscriptions** — in the Podcast tab, follow a YouTube
+  channel or playlist (paste its link or an @handle). "Check now"
+  looks for new episodes at once; a background check also runs
+  roughly every 12 hours when Android allows it — the phone picks
+  the exact moment and battery saver can delay it, so it is not a
+  live alert, and each subscription shows when it was last
+  checked. The first check only notes what is already there, so
+  subscribing never floods the list or auto-downloads a back
+  catalogue; after that, genuinely new episodes join the episode
+  list. Per subscription you can turn on auto-download for new
+  episodes, with a Wi-Fi-only rule (on mobile data the episode
+  waits instead of downloading; the global Download-only-on-Wi-Fi,
+  data budget and scheduler gates still apply). "Clean played
+  downloads" frees space from played episode files only after you
+  confirm — unplayed episodes and the Songs / Naat / Qawwali
+  library are never touched, and nothing is ever deleted
+  automatically.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time

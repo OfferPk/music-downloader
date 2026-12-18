@@ -164,6 +164,42 @@ class PodcastViewModel(
     fun setEpisodePlayed(id: String, played: Boolean) =
         PodcastDownloadManager.setEpisodePlayed(id, played)
 
+    // ---- Subscriptions (v2.84): PodcastSubscriptionManager ----
+
+    init {
+        PodcastSubscriptionManager.init(context, searchEngine, downloadEngine)
+    }
+
+    val subscriptions: StateFlow<List<PodcastSubscription>> =
+        PodcastSubscriptionManager.subscriptions
+
+    val subscriptionChecking: StateFlow<Boolean> =
+        PodcastSubscriptionManager.checking
+
+    /** False when the pasted link is not a channel/playlist. */
+    fun subscribe(rawUrl: String): Boolean =
+        PodcastSubscriptionManager.subscribe(rawUrl)
+
+    fun unsubscribe(url: String) =
+        PodcastSubscriptionManager.unsubscribe(url)
+
+    fun setSubscriptionAutoDownload(url: String, enabled: Boolean) =
+        PodcastSubscriptionManager.setAutoDownload(url, enabled)
+
+    fun setSubscriptionAutoWifiOnly(url: String, enabled: Boolean) =
+        PodcastSubscriptionManager.setAutoWifiOnly(url, enabled)
+
+    /** Manual check now (background checks run ~every 12 hours). */
+    fun checkSubscriptionsNow() {
+        viewModelScope.launch {
+            PodcastSubscriptionManager.checkNow()
+        }
+    }
+
+    /** Played cleanup: only ever after explicit confirmation. */
+    fun cleanupPlayedEpisodes(confirmed: Boolean): Int =
+        PodcastSubscriptionManager.cleanupPlayed(confirmed)
+
     fun updateEpisodePosition(
         id: String,
         positionMs: Long,

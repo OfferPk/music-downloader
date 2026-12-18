@@ -1,0 +1,299 @@
+package com.offerpk.musicdownloader.download
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.search.SearchEngine
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Owner of podcast subscriptions (v2.84): the saved channel /
+ * playlist list, manual "Check now", and the background check.
+ *
+ * Honest limits, also stated in the UI: no server, no push. The
+ * background check is WorkManager periodic work roughly every
+ * [PodcastSubscriptionPlanner.BACKGROUND_INTERVAL_HOURS] hours
+ * with a network constraint; Android chooses the exact moment
+ * and battery saver may defer it. A check only lists metadata
+ * through yt-dlp (the same flat-playlist dump search uses) and
+ * adds genuinely new episodes to the podcast list; auto-download
+ * queues them in the existing podcast queue under its Wi-Fi /
+ * budget / scheduler gates. Nothing here can touch the Songs /
+ * Naat / Qawwali library, and played cleanup deletes only after
+ * explicit confirmation, only played downloaded episode files.
+ */
+object PodcastSubscriptionManager {
+
+    private var appContext: Context? = null
+    private var searchEngine: SearchEngine? = null
+    private var downloadEngine: DownloadEngine? = null
+    private var initialised = false
+
+    private val _subscriptions =
+        MutableStateFlow<List<PodcastSubscription>>(emptyList())
+    val subscriptions: StateFlow<List<PodcastSubscription>> =
+        _subscriptions.asStateFlow()
+
+    private val _checking = MutableStateFlow(false)
+    val checking: StateFlow<Boolean> = _checking.asStateFlow()
+
+    @Synchronized
+    fun init(
+        context: Context,
+        search: SearchEngine,
+        engine: DownloadEngine,
+    ) {
+        if (initialised) return
+        initialised = true
+        val app = context.applicationContext
+        appContext = app
+        searchEngine = search
+        downloadEngine = engine
+        _subscriptions.value = PodcastSubscriptionStoreCodec.decode(
+            prefs(app)?.getString(KEY_SUBSCRIPTIONS, null),
+        )
+        PodcastCheckWork.sync(app, _subscriptions.value.isNotEmpty())
+    }
+
+    private fun prefs(context: Context? = appContext) =
+        context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun save(list: List<PodcastSubscription>) {
+        _subscriptions.value = list
+        prefs()?.edit()
+            ?.putString(
+                KEY_SUBSCRIPTIONS,
+                PodcastSubscriptionStoreCodec.encode(list),
+            )
+            ?.apply()
+        appContext?.let { PodcastCheckWork.sync(it, list.isNotEmpty()) }
+    }
+
+    /**
+     * Subscribe to the pasted channel/playlist link. Returns
+     * false (and changes nothing) when the link is not one.
+     */
+    fun subscribe(rawUrl: String): Boolean {
+        val url = PodcastSubscriptionPlanner
+            .normalizeSubscriptionUrl(rawUrl) ?: return false
+        save(
+            PodcastSubscriptionPlanner.subscribe(
+                _subscriptions.value, url, System.currentTimeMillis(),
+            ),
+        )
+        return true
+    }
+
+    /** Unsubscribe; episodes already added stay exactly as-is. */
+    fun unsubscribe(url: String) {
+        save(
+            PodcastSubscriptionPlanner.unsubscribe(
+                _subscriptions.value, url,
+            ),
+        )
+    }
+
+    fun setAutoDownload(url: String, enabled: Boolean) {
+        save(_subscriptions.value.map { sub ->
+            if (sub.url == url) sub.copy(autoDownload = enabled) else sub
+        })
+    }
+
+    fun setAutoWifiOnly(url: String, enabled: Boolean) {
+        save(_subscriptions.value.map { sub ->
+            if (sub.url == url) sub.copy(autoWifiOnly = enabled) else sub
+        })
+    }
+
+    /**
+     * Check every subscription once, in order. Safe to call from
+     * the UI (manual) and from the background worker; a second
+     * call while one runs is a no-op. Failures are recorded per
+     * subscription in plain words and never lose the baseline.
+     */
+    suspend fun checkNow() {
+        val search = searchEngine ?: return
+        val engine = downloadEngine ?: return
+        if (_checking.value) return
+        if (_subscriptions.value.isEmpty()) return
+        _checking.value = true
+        try {
+            for (sub in _subscriptions.value) {
+                checkOne(search, engine, sub)
+            }
+        } finally {
+            _checking.value = false
+        }
+    }
+
+    private suspend fun checkOne(
+        search: SearchEngine,
+        engine: DownloadEngine,
+        sub: PodcastSubscription,
+    ) {
+        if (!engine.engineReady.value) {
+            recordFailure(
+                sub,
+                appContext?.getString(R.string.err_downloader_starting),
+            )
+            return
+        }
+        val result = search.listSubscriptionEntries(
+            sub.url, PodcastSubscriptionPlanner.FETCH_LIMIT,
+        )
+        result.onSuccess { entries ->
+            val fetched = entries.map { entry ->
+                PodcastFeedEntry(
+                    id = entry.videoId,
+                    title = entry.title,
+                    show = entry.artist
+                        .takeIf { it != "Unknown artist" } ?: "",
+                    durationMs = entry.durationSec * 1000L,
+                )
+            }
+            val existingIds = PodcastDownloadManager.episodes.value
+                .map { it.id }.toSet()
+            val (updated, newEntries) =
+                PodcastSubscriptionPlanner.applyCheck(
+                    sub, fetched, existingIds,
+                    System.currentTimeMillis(),
+                )
+            save(_subscriptions.value.map {
+                if (it.url == sub.url) updated else it
+            })
+            // New episodes join the podcast list (never the
+            // library); auto-download queues them under the
+            // subscription's Wi-Fi rule plus the global gates.
+            for (entry in newEntries) {
+                PodcastDownloadManager.upsertResolved(
+                    PodcastEpisode(
+                        id = entry.id,
+                        url = "https://www.youtube.com/watch?v=${entry.id}",
+                        title = entry.title,
+                        show = entry.show.ifBlank { updated.title },
+                        durationMs = entry.durationMs,
+                        addedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+                when (
+                    PodcastSubscriptionPlanner.autoDownloadDecision(
+                        updated, metered = engine.isMetered(),
+                    )
+                ) {
+                    PodcastAutoDownload.OFF -> Unit
+                    PodcastAutoDownload.QUEUE ->
+                        PodcastDownloadManager.queueEpisodeDownload(
+                            entry.id,
+                        )
+                    PodcastAutoDownload.QUEUE_WIFI_ONLY ->
+                        PodcastDownloadManager.queueEpisodeDownload(
+                            entry.id, forceWifiOnly = true,
+                        )
+                }
+            }
+        }.onFailure { error ->
+            recordFailure(sub, search.friendlyError(error))
+        }
+    }
+
+    private fun recordFailure(
+        sub: PodcastSubscription,
+        message: String?,
+    ) {
+        val text = message?.takeIf { it.isNotBlank() } ?: return
+        save(_subscriptions.value.map {
+            if (it.url == sub.url) {
+                PodcastSubscriptionPlanner.applyCheckFailure(it, text)
+            } else {
+                it
+            }
+        })
+    }
+
+    /**
+     * Delete played downloaded episode files — only with explicit
+     * confirmation from the UI, only the candidates the planner
+     * names. Episode entries, resume points and unplayed
+     * downloads stay; library audio is never reachable here.
+     */
+    fun cleanupPlayed(confirmed: Boolean): Int {
+        if (!confirmed) return 0
+        val candidates = PodcastSubscriptionPlanner
+            .playedCleanupCandidates(
+                PodcastDownloadManager.episodes.value,
+            )
+        candidates.forEach { episode ->
+            PodcastDownloadManager.deleteDownloadedEpisode(
+                episode.id, confirmed = true,
+            )
+        }
+        return candidates.size
+    }
+
+    private const val PREFS = "podcast-subscriptions"
+    private const val KEY_SUBSCRIPTIONS = "subscriptions"
+}
+
+/**
+ * Background subscription check (v2.84). Periodic WorkManager
+ * work, roughly every 12 hours with any network; Android picks
+ * the exact moment and may defer it — the UI says so instead of
+ * promising live alerts. Scheduled only while at least one
+ * subscription exists, so an unused feature costs no wake-ups.
+ */
+class PodcastCheckWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val app = applicationContext as? MusicApp ?: return Result.success()
+        PodcastSubscriptionManager.init(
+            app, app.searchEngine, app.downloadEngine,
+        )
+        // The engine unpacks at process start; if it is not ready
+        // yet, ask WorkManager to retry rather than recording a
+        // false failure against every subscription.
+        if (!app.downloadEngine.engineReady.value) return Result.retry()
+        runCatching { PodcastSubscriptionManager.checkNow() }
+        return Result.success()
+    }
+}
+
+object PodcastCheckWork {
+
+    private const val UNIQUE_WORK = "podcast-subscription-check"
+
+    fun sync(context: Context, hasSubscriptions: Boolean) {
+        val workManager = WorkManager.getInstance(context)
+        if (!hasSubscriptions) {
+            workManager.cancelUniqueWork(UNIQUE_WORK)
+            return
+        }
+        val request = PeriodicWorkRequestBuilder<PodcastCheckWorker>(
+            PodcastSubscriptionPlanner.BACKGROUND_INTERVAL_HOURS,
+            TimeUnit.HOURS,
+        )
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .build()
+        workManager.enqueueUniquePeriodicWork(
+            UNIQUE_WORK,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        )
+    }
+}

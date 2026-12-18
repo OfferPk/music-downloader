@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,6 +67,8 @@ import com.offerpk.musicdownloader.download.PodcastDownloadStatus
 import com.offerpk.musicdownloader.download.PodcastEpisode
 import com.offerpk.musicdownloader.download.PodcastEpisodePlanner
 import com.offerpk.musicdownloader.download.PodcastState
+import com.offerpk.musicdownloader.download.PodcastSubscription
+import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.SavedPodcast
 import com.offerpk.musicdownloader.playback.PlayerController
@@ -100,6 +103,9 @@ fun PodcastScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val episodes by viewModel.episodes.collectAsState()
+    val subscriptions by viewModel.subscriptions.collectAsState()
+    val subscriptionChecking by viewModel.subscriptionChecking
+        .collectAsState()
     val episodeError by viewModel.episodeError.collectAsState()
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
@@ -144,6 +150,9 @@ fun PodcastScreen(
     var episodeToDelete by remember {
         mutableStateOf<PodcastEpisode?>(null)
     }
+    var subscriptionUrl by rememberSaveable { mutableStateOf("") }
+    var subscriptionBadLink by remember { mutableStateOf(false) }
+    var cleanupConfirm by remember { mutableStateOf(false) }
 
     val resolving = state is PodcastState.Resolving
     val playingTrack = (state as? PodcastState.Playing)?.track
@@ -628,6 +637,167 @@ fun PodcastScreen(
             }
         }
 
+
+        // Subscriptions (v2.84): follow a channel/playlist.
+        // Manual check + ~12h background check; honest note, no
+        // live-alert claim. Auto-download honours its Wi-Fi rule.
+        Text(
+            text = stringResource(R.string.pc_subs_title),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
+        )
+        OutlinedTextField(
+            value = subscriptionUrl,
+            onValueChange = {
+                subscriptionUrl = it
+                subscriptionBadLink = false
+            },
+            label = { Text(stringResource(R.string.pc_subs_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Button(
+                onClick = {
+                    if (viewModel.subscribe(subscriptionUrl)) {
+                        subscriptionUrl = ""
+                        viewModel.checkSubscriptionsNow()
+                    } else {
+                        subscriptionBadLink = true
+                    }
+                },
+                enabled = subscriptionUrl.isNotBlank(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.pc_subs_add))
+            }
+            OutlinedButton(
+                onClick = { viewModel.checkSubscriptionsNow() },
+                enabled = ready && !subscriptionChecking &&
+                    subscriptions.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    stringResource(
+                        if (subscriptionChecking) {
+                            R.string.pc_subs_checking
+                        } else {
+                            R.string.pc_subs_check_now
+                        },
+                    ),
+                )
+            }
+        }
+        if (subscriptionBadLink) {
+            Text(
+                text = stringResource(R.string.pc_subs_bad_link),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Text(
+            text = stringResource(R.string.pc_subs_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (subscriptions.isEmpty()) {
+            Text(
+                text = stringResource(R.string.pc_subs_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            subscriptions.forEach { subscription ->
+                PodcastSubscriptionCard(
+                    subscription = subscription,
+                    onAutoDownload = { enabled ->
+                        viewModel.setSubscriptionAutoDownload(
+                            subscription.url, enabled,
+                        )
+                    },
+                    onAutoWifiOnly = { enabled ->
+                        viewModel.setSubscriptionAutoWifiOnly(
+                            subscription.url, enabled,
+                        )
+                    },
+                    onRemove = {
+                        viewModel.unsubscribe(subscription.url)
+                    },
+                )
+            }
+        }
+
+        // Played cleanup: only played downloaded episode files,
+        // only after explicit confirmation — never automatic.
+        val cleanupCandidates = PodcastSubscriptionPlanner
+            .playedCleanupCandidates(episodes)
+        if (cleanupCandidates.isNotEmpty()) {
+            OutlinedButton(
+                onClick = { cleanupConfirm = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    stringResource(
+                        R.string.pc_cleanup_played,
+                        formatFileSize(
+                            PodcastSubscriptionPlanner
+                                .playedCleanupBytes(episodes),
+                        ),
+                    ),
+                )
+            }
+        }
+        if (cleanupConfirm) {
+            ResponsiveAlertDialog(
+                onDismissRequest = { cleanupConfirm = false },
+                title = {
+                    Text(
+                        stringResource(
+                            R.string.pc_cleanup_confirm_title,
+                        ),
+                    )
+                },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.pc_cleanup_confirm_body,
+                            cleanupCandidates.size,
+                            formatFileSize(
+                                PodcastSubscriptionPlanner
+                                    .playedCleanupBytes(episodes),
+                            ),
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.cleanupPlayedEpisodes(
+                                confirmed = true,
+                            )
+                            cleanupConfirm = false
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.pc_cleanup_confirm_yes,
+                            ),
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { cleanupConfirm = false },
+                    ) {
+                        Text(stringResource(R.string.library_cancel))
+                    }
+                },
+            )
+        }
+
         Card(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = stringResource(R.string.pc_manager_note),
@@ -979,6 +1149,98 @@ private fun PodcastEpisodeCard(
                         ),
                     )
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun PodcastSubscriptionCard(
+    subscription: PodcastSubscription,
+    onAutoDownload: (Boolean) -> Unit,
+    onAutoWifiOnly: (Boolean) -> Unit,
+    onRemove: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = subscription.title.ifBlank { subscription.url },
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (subscription.lastCheckedMs == 0L) {
+                    stringResource(R.string.pc_subs_never_checked)
+                } else {
+                    stringResource(
+                        R.string.pc_subs_last_checked,
+                        java.text.DateFormat.getDateTimeInstance(
+                            java.text.DateFormat.SHORT,
+                            java.text.DateFormat.SHORT,
+                        ).format(
+                            java.util.Date(subscription.lastCheckedMs),
+                        ),
+                    )
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (subscription.lastNewCount > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.pc_subs_new_found,
+                        subscription.lastNewCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            subscription.lastError?.let { error ->
+                Text(
+                    text = stringResource(
+                        R.string.pc_subs_check_failed, error,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.pc_subs_auto_download,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = subscription.autoDownload,
+                    onCheckedChange = onAutoDownload,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.pc_subs_auto_wifi),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = subscription.autoWifiOnly,
+                    onCheckedChange = onAutoWifiOnly,
+                    enabled = subscription.autoDownload,
+                )
+            }
+            OutlinedButton(onClick = onRemove) {
+                Text(stringResource(R.string.pc_subs_remove))
             }
         }
     }
