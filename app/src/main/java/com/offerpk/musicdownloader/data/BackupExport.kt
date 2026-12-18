@@ -129,6 +129,14 @@ data class BackupSettings(
     val wifiOnlyDownloads: Boolean? = null,
     val maxConcurrentDownloads: Int? = null,
     val autoRetryDownloads: Boolean? = null,
+    // Download data saver (v2.67) settings; the measured-usage
+    // ledger itself is device-local and never backed up.
+    val downloadGlobalSpeedLimitKbPerSec: Int? = null,
+    val downloadPerDownloadSpeedLimitKbPerSec: Int? = null,
+    val mobileDailyBudgetMb: Int? = null,
+    val mobileMonthlyBudgetMb: Int? = null,
+    val budgetAction: String? = null,
+    val wifiUnlimitedDataSaver: Boolean? = null,
     val eqEnabled: Boolean? = null,
     val eqPreset: String? = null,
     val eqCustomBands: String? = null,
@@ -420,6 +428,22 @@ object BackupFormat {
         settings.wifiOnlyDownloads?.let { obj.put("wifiOnlyDownloads", it) }
         settings.maxConcurrentDownloads?.let { obj.put("maxConcurrentDownloads", it) }
         settings.autoRetryDownloads?.let { obj.put("autoRetryDownloads", it) }
+        settings.downloadGlobalSpeedLimitKbPerSec?.let {
+            obj.put("downloadGlobalSpeedLimitKbPerSec", it)
+        }
+        settings.downloadPerDownloadSpeedLimitKbPerSec?.let {
+            obj.put("downloadPerDownloadSpeedLimitKbPerSec", it)
+        }
+        settings.mobileDailyBudgetMb?.let {
+            obj.put("mobileDailyBudgetMb", it)
+        }
+        settings.mobileMonthlyBudgetMb?.let {
+            obj.put("mobileMonthlyBudgetMb", it)
+        }
+        settings.budgetAction?.let { obj.put("budgetAction", it) }
+        settings.wifiUnlimitedDataSaver?.let {
+            obj.put("wifiUnlimitedDataSaver", it)
+        }
         settings.eqEnabled?.let { obj.put("eqEnabled", it) }
         settings.eqPreset?.let { obj.put("eqPreset", it) }
         settings.eqCustomBands?.let { obj.put("eqCustomBands", it) }
@@ -572,6 +596,28 @@ object BackupFormat {
             maxConcurrentDownloads = int("maxConcurrentDownloads")
                 ?.coerceIn(1, 3),
             autoRetryDownloads = bool("autoRetryDownloads"),
+            downloadGlobalSpeedLimitKbPerSec =
+                int("downloadGlobalSpeedLimitKbPerSec")?.let {
+                    com.offerpk.musicdownloader.download
+                        .DownloadDataSaver.sanitizeSpeedKbPerSec(it)
+                },
+            downloadPerDownloadSpeedLimitKbPerSec =
+                int("downloadPerDownloadSpeedLimitKbPerSec")?.let {
+                    com.offerpk.musicdownloader.download
+                        .DownloadDataSaver.sanitizeSpeedKbPerSec(it)
+                },
+            mobileDailyBudgetMb = int("mobileDailyBudgetMb")?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadDataSaver.sanitizeBudgetMb(it)
+            },
+            mobileMonthlyBudgetMb = int("mobileMonthlyBudgetMb")?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadDataSaver.sanitizeBudgetMb(it)
+            },
+            budgetAction = string("budgetAction")?.takeIf {
+                it == "WARN_ONLY" || it == "PAUSE_AT_LIMIT"
+            },
+            wifiUnlimitedDataSaver = bool("wifiUnlimitedDataSaver"),
             eqEnabled = bool("eqEnabled"),
             eqPreset = string("eqPreset")?.take(64),
             eqCustomBands = string("eqCustomBands")?.takeIf {
@@ -674,6 +720,14 @@ class BackupManager(
             wifiOnlyDownloads = store.wifiOnlyDownloads,
             maxConcurrentDownloads = store.maxConcurrentDownloads,
             autoRetryDownloads = store.autoRetryDownloads,
+            downloadGlobalSpeedLimitKbPerSec =
+                store.downloadGlobalSpeedLimitKbPerSec,
+            downloadPerDownloadSpeedLimitKbPerSec =
+                store.downloadPerDownloadSpeedLimitKbPerSec,
+            mobileDailyBudgetMb = store.mobileDailyBudgetMb,
+            mobileMonthlyBudgetMb = store.mobileMonthlyBudgetMb,
+            budgetAction = store.budgetAction,
+            wifiUnlimitedDataSaver = store.wifiUnlimitedDataSaver,
             eqEnabled = store.eqEnabled,
             eqPreset = store.eqPreset,
             eqCustomBands = store.eqCustomBands,
@@ -926,6 +980,26 @@ class BackupManager(
         apply(backup.autoRetryDownloads, store.autoRetryDownloads) {
             store.autoRetryDownloads = it
         }
+        apply(
+            backup.downloadGlobalSpeedLimitKbPerSec,
+            store.downloadGlobalSpeedLimitKbPerSec,
+        ) { store.downloadGlobalSpeedLimitKbPerSec = it }
+        apply(
+            backup.downloadPerDownloadSpeedLimitKbPerSec,
+            store.downloadPerDownloadSpeedLimitKbPerSec,
+        ) { store.downloadPerDownloadSpeedLimitKbPerSec = it }
+        apply(backup.mobileDailyBudgetMb, store.mobileDailyBudgetMb) {
+            store.mobileDailyBudgetMb = it
+        }
+        apply(
+            backup.mobileMonthlyBudgetMb, store.mobileMonthlyBudgetMb,
+        ) { store.mobileMonthlyBudgetMb = it }
+        apply(backup.budgetAction, store.budgetAction) {
+            store.budgetAction = it
+        }
+        apply(
+            backup.wifiUnlimitedDataSaver, store.wifiUnlimitedDataSaver,
+        ) { store.wifiUnlimitedDataSaver = it }
         apply(backup.eqEnabled, store.eqEnabled) { store.eqEnabled = it }
         apply(backup.eqPreset, store.eqPreset) { store.eqPreset = it }
         apply(backup.eqCustomBands, store.eqCustomBands) { store.eqCustomBands = it }

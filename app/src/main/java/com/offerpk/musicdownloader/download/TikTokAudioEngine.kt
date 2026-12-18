@@ -203,7 +203,11 @@ class TikTokAudioEngine(
      * publicly, so Naat/Qawwali never mix into Songs in external
      * players or the car. Null keeps the legacy TikTok folder/root.
      */
-    fun download(rawUrl: String, category: ContentCategory? = null) {
+    fun download(
+        rawUrl: String,
+        category: ContentCategory? = null,
+        ignoreBudgetGate: Boolean = false,
+    ) {
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -221,6 +225,21 @@ context.getString(R.string.err_not_tiktok_link),
             }
             return
         }
+        // Data saver (v2.67): budget used up + pause action holds
+        // the job like the YouTube Wi-Fi gate — not queued, no data
+        // spent — until unmetered Wi-Fi releases it or the user
+        // taps Download Now Anyway. WARN starts with a warning.
+        if (!ignoreBudgetGate &&
+            downloadEngine.budgetDecisionOrWarn() ==
+            BudgetDecision.PAUSE
+        ) {
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.QueuedForBudget(url, category)
+                watchForBudgetRelease()
+            }
+            return
+        }
+        downloadEngine.resetUsageTracker(OWNER)
         _state.value = DownloadState.Downloading(
             title = context.getString(R.string.download_queued_title),
             percent = -1f,
@@ -241,6 +260,46 @@ context.getString(R.string.err_not_tiktok_link),
                 category = category,
             ),
         )
+    }
+
+    /** Explicit override from the budget-waiting card. */
+    fun downloadNowAnyway(url: String, category: ContentCategory? = null) {
+        synchronized(this) {
+            val waiting = _state.value as? DownloadState.QueuedForBudget
+            if (waiting != null && waiting.url != url) return
+            if (waiting == null && DownloadQueue.isBusy(OWNER)) return
+            if (waiting != null) _state.value = DownloadState.Idle
+            download(url, category, ignoreBudgetGate = true)
+        }
+    }
+
+    @Volatile
+    private var budgetWatcherRegistered = false
+
+    private fun watchForBudgetRelease() {
+        if (budgetWatcherRegistered) return
+        budgetWatcherRegistered = true
+        downloadEngine.watchForNetworkChange {
+            maybeStartBudgetWaiting()
+        }
+    }
+
+    private fun maybeStartBudgetWaiting() {
+        val waiting = _state.value as? DownloadState.QueuedForBudget
+            ?: return
+        if (downloadEngine.budgetStatus().decision ==
+            BudgetDecision.PAUSE
+        ) {
+            return
+        }
+        synchronized(this) {
+            if (_state.value != waiting) return
+            _state.value = DownloadState.Idle
+            download(
+                waiting.url, waiting.category,
+                ignoreBudgetGate = true,
+            )
+        }
     }
 
     private fun beginDownload(url: String, category: ContentCategory?) {
@@ -300,11 +359,13 @@ context.getString(R.string.err_not_tiktok_link),
             .addOption("--convert-thumbnails", "jpg")
             // Deterministic name: <title>-<videoId>.mp3 — the list shows the title.
             .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
+        downloadEngine.applyDataSaverSpeedLimit(request)
         currentJob = YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->
                 // Called on a background thread; StateFlow is thread-safe.
                 if (gen == generation) {
+                    downloadEngine.recordProgressUsage(OWNER, bytes)
                     _state.value = DownloadState.Downloading(title, percent, bytes, status)
                 }
             },
