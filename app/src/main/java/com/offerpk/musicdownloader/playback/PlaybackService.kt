@@ -1377,6 +1377,15 @@ class PlaybackService : MediaLibraryService() {
         }
         lastSavedSession = session
         app.settings.savePlaybackSession(session, synchronous = commit)
+        // Queue history (v2.88): the same one-section snapshot
+        // joins the recently played queues. A mixed queue never
+        // reaches here (session is null above and only the live
+        // session is cleared), so history can never hold — or
+        // restore — a mixed Songs/Naat/Qawwali queue.
+        app.settings.recordQueueHistory(
+            session,
+            synchronous = commit,
+        )
     }
 
     /**
@@ -1402,6 +1411,7 @@ class PlaybackService : MediaLibraryService() {
         )
         lastSavedSession = updated
         app.settings.savePlaybackSession(updated, synchronous = true)
+        app.settings.recordQueueHistory(updated, synchronous = true)
     }
 
     /** Periodic position save while playing (force-stop safety). */

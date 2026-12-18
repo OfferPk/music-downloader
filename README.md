@@ -99,6 +99,20 @@ always holds the newest build.
   a storage failure only advises freeing space by hand: no audio
   is ever deleted to make room.
 
+## What's new in v2.88
+
+- **Queue history** — the recently played queues (newest first,
+  up to eight) now appear under Up Next on the Now Playing
+  screen. Restoring one brings back its exact order, track and
+  position, loaded **paused** — it never starts playing by
+  itself, whatever the auto-resume setting says. Only
+  one-section queues are recorded (Songs / Naat / Qawwali never
+  mix, and an intentionally mixed custom-library queue never
+  enters history); tracks deleted, moved or moved to another
+  section since are skipped and counted on the row. Clearing
+  history asks for confirmation first and removes only the
+  list — no song or audio file is ever deleted.
+
 ## What's new in v2.81
 
 - **Theme Studio** — in Settings: light / dark / follow-system

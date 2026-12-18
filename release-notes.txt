@@ -1,4 +1,4 @@
-# version: 2.87
+# version: 2.88
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Har section (Songs, Naat, Qawwali) ke liye alag haftay ka listening goal aur streak: Smart tab mein goal chunein, asal bajay hue minutes ginay jayenge, teeno section hamesha alag.
-- Halki reminder sirf tab jab aap khud on karein, din mein ek dafa. Purani listening ka andaza nahi lagaya jata; gin-ti is version se shuru hai. Songs aur audio bilkul mehfooz.
+- Queue history: haal mein chalai hui queues Now Playing mein milengi. Restore karne par queue ruki hui (paused) wahi track aur position par load hogi jahan chhodi thi — khud nahi chalegi.
+- Songs, Naat aur Qawwali hamesha alag rahenge, delete shuda track skip ho jayenge, aur history saaf karne se pehle tasdeeq mangi jayegi. Ganay ya audio files kabhi delete nahi hongi.

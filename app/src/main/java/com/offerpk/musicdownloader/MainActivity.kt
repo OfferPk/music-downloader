@@ -390,6 +390,8 @@ private fun MainScreen(
     val sleepRemainingMs by playerViewModel.sleepRemainingMs.collectAsStateWithLifecycle()
     val sleepEndOfTrack by playerViewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
     val bookmarks by playerViewModel.bookmarks.collectAsStateWithLifecycle()
+    val queueHistory by playerViewModel.queueHistory
+        .collectAsStateWithLifecycle()
     val abLoop by playerViewModel.abLoop.collectAsStateWithLifecycle()
     val pendingLoopStartMs by playerViewModel.pendingLoopStartMs
         .collectAsStateWithLifecycle()
@@ -879,6 +881,11 @@ private fun MainScreen(
     }
 
     if (showNowPlaying) {
+        // Queue history rows follow the library as it is now
+        // (deleted tracks counted/skipped on each row).
+        LaunchedEffect(songs) {
+            playerViewModel.refreshQueueHistory(songs)
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -931,6 +938,13 @@ private fun MainScreen(
                 onSetLoopPointA = { playerViewModel.setLoopPointA() },
                 onSetLoopPointB = { playerViewModel.setLoopPointB() },
                 onClearLoop = { playerViewModel.clearLoop() },
+                queueHistory = queueHistory,
+                onRestoreQueueHistory = { entry ->
+                    playerViewModel.restoreQueueHistory(entry, songs)
+                },
+                onClearQueueHistory = {
+                    playerViewModel.clearQueueHistory(songs)
+                },
                 onBack = { showNowPlaying = false },
             )
             val lyricsSong = currentSong

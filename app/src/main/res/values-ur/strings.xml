@@ -1245,4 +1245,14 @@
     <string name="goal_reminder_channel_desc">Halki haftay-goal reminders jo aap ne khud on ki hain, har section ke liye din mein zyada se zyada ek.</string>
     <string name="goal_reminder_notif_title">Thora sa sunnay ka waqt?</string>
     <string name="goal_reminder_line">%1$s: haftay ke %3$d minute mein se %2$d abhi baaki hain. Jab dil chahay — koi dabao nahi.</string>
+    <string name="queue_history_title">Haal ki queues</string>
+    <string name="queue_history_hint">Pehle chalai hui queue wapas le aayein. Ye ruki hui (paused) load hogi, bilkul wahi jahan chhodi thi — tayyar hon to play dabayein.</string>
+    <string name="queue_history_restore">Wapas lao</string>
+    <string name="queue_history_clear">History saaf karo</string>
+    <string name="queue_history_clear_title">Queue history saaf kar dein?</string>
+    <string name="queue_history_clear_body">Sirf haal ki queues ki ye list hatay gi. Aap ke ganay, audio files aur ab chalti queue ko kuch nahi hoga.</string>
+    <string name="queue_history_cancel">Cancel</string>
+    <string name="queue_history_tracks">%1$d track · %2$s</string>
+    <string name="queue_history_skipped">%1$d ab mojood nahi, skip ho jayenge</string>
+    <string name="queue_history_all_deleted">Saray track delete ho chukay</string>
 </resources>
