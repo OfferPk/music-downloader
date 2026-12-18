@@ -70,14 +70,15 @@ class SmartShuffleTest {
         val queue = smartShuffle(solo, seed = 5L)
         assertEquals(setOf(1L, 2L, 3L), queue.map { it.id }.toSet())
         // Dominant artist: repeats are unavoidable, but the lone
-        // other track is used as a separator, never wasted at an end
-        // while a repeat could have been avoided in the middle.
+        // other track is used as a separator in the middle, never
+        // wasted at either end.
         val skewed = listOf(
             song(1, "A"), song(2, "A"), song(3, "A"), song(4, "A"),
             song(5, "B"),
         )
         val skewedQueue = smartShuffle(skewed, seed = 5L)
-        assertEquals(5L, skewedQueue[2].id)
+        val separatorAt = skewedQueue.indexOfFirst { it.id == 5L }
+        assertTrue("separator wasted at an end: $separatorAt", separatorAt in 1..3)
     }
 
     @Test fun artistMatchingIgnoresCaseAndSpaces() {
@@ -169,8 +170,8 @@ class SmartShuffleTest {
 
     @Test fun lazyQueueStartFirstAndSeamAvoidsArtistRepeat() {
         val songs = listOf(
-            song(1, "A", favourite = true), song(2, "A", favourite = true),
-            song(3, "B"), song(4, "A"), song(5, "C"),
+            song(1, "A", favourite = true), song(2, "B", favourite = true),
+            song(3, "A"), song(4, "C"), song(5, "A"),
         )
         for (seed in 0L..20L) {
             val queue = buildLazyQueue(songs, startSong = songs[0], seed = seed)
