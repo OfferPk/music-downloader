@@ -111,6 +111,29 @@ always holds the newest build.
   choices are saved on-device only, and changing colours never
   touches playback, the library or any audio file.
 
+## What's new in v2.86
+
+- **Voice control** — a big microphone button in the Library and
+  an even bigger one in Car Mode, for hands-busy and low-vision
+  use. Tap it and say, in English, Roman Urdu or Urdu script:
+  *play / chalao*, *pause / roko*, *next / agla*, *previous /
+  pichla*, a section name (*naat kholo*, *qawwali section*,
+  *gano wala hissa*), *pasandeeda dikhao* (favourites, optionally
+  per section: *naat ke pasandeeda*), or *is ko pasandeeda karo*
+  to mark the playing track. Every command is confirmed on
+  screen and to TalkBack. The command set is closed and
+  non-destructive by design: there is no voice delete, remove,
+  clear or unfavourite, asking for one is refused out loud, and
+  a negated command (*don't play*, *mat chalao*) does nothing.
+  Section and favourites commands only navigate — they never
+  start playback and never build a queue — so Songs, Naat and
+  Qawwali stay apart, and marking a favourite only ever sets it.
+  While listening, the music pauses so the phone hears you, then
+  resumes unless you said pause. The microphone permission is
+  asked for only when the button is tapped; recognition is the
+  phone's own speech service (online or offline depending on
+  the phone), and the app stores no audio and no transcript.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time
@@ -795,6 +818,9 @@ installed:
 - **Bluetooth connect** — notice when the car connects, to start the
   music by itself.
 - **Wake lock** — keep the CPU awake while playing.
+- **Microphone** — voice control only, asked for when the big
+  microphone button is tapped, never at launch. Denying it
+  changes nothing else.
 
 No storage permission: downloads go to the app's own music folder
 (`Android/data/com.offerpk.musicdownloader/files/Music/MusicDownloader/`),
@@ -806,4 +832,7 @@ No account, no sync, no cloud, no analytics, no ads, no tracking. The
 app only talks to the internet to download a song you asked for, to
 check for yt-dlp updates, and to check for app updates (it fetches a
 public version number and APK link — no user data is sent). Your
-library and your settings stay on your phone.
+library and your settings stay on your phone. Voice control
+sends your spoken command to the phone's own speech service
+(which may process it online, depending on the phone); the app
+itself stores no audio and no transcript.
