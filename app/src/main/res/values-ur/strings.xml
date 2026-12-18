@@ -708,6 +708,14 @@
     <string name="eq_guard_note">Automatic preset har output ke liye mehfooz had rakhta hai — phone speaker par kam bass boost, wired aur car par zyada — taake zor daar gaane phatne ke bajaye saaf sunain.</string>
     <string name="eq_use_manual">Manual EQ use karein</string>
     <string name="eq_manual_title">Manual EQ</string>
+    <string name="transition_title">Track transition</string>
+    <string name="transition_off">Off</string>
+    <string name="transition_gapless">Gapless</string>
+    <string name="transition_crossfade">Crossfade</string>
+    <string name="transition_note">Off mein gaane pehle ki tarah ek ke baad ek chalte hain. Gapless mein baghair pause aur baghair overlap ke jud jate hain. Crossfade mein agla gaana ahista ahista shuru hota hai jab ye khatam ho raha ho. Sections kabhi overlap nahi hotay, aur repeat-one ya sleep timer hamesha crossfade par jeetega.</string>
+    <string name="transition_seconds">Crossfade length: %1$d seconds</string>
+    <string name="transition_allow_naat_qawwali">Naat aur Qawwali mein crossfade allow karein</string>
+    <string name="transition_naat_qawwali_note">Default off hai, ehtiram ki wajah se: Naat aur Qawwali normal tareeqay se badlenge jab tak aap ye on na karein. Crossfade sections ke darmiyan kabhi nahi hoga.</string>
     <string name="artwork_menu">Custom cover…</string>
     <string name="artwork_title">%1$s ka cover</string>
     <string name="artwork_note">Image choose karo, woh app ke andar square cover copy ban kar save ho jayegi. Aapki audio file aur original thumbnail kabhi change nahi hotay. Custom cover remove karne se original wapas aa jayega.</string>

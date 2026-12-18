@@ -708,6 +708,14 @@
     <string name="eq_guard_note">Automatic presets keep a safe limit per output — less bass boost on the phone speaker, more on wired and car — so loud tracks stay clear instead of distorting.</string>
     <string name="eq_use_manual">Use manual EQ</string>
     <string name="eq_manual_title">Manual EQ</string>
+    <string name="transition_title">Track transition</string>
+    <string name="transition_off">Off</string>
+    <string name="transition_gapless">Gapless</string>
+    <string name="transition_crossfade">Crossfade</string>
+    <string name="transition_note">Off plays tracks one after another as before. Gapless joins them with no pause and no overlap. Crossfade fades the next track in while this one fades out. Sections never overlap, and repeat-one or a sleep timer always wins over crossfade.</string>
+    <string name="transition_seconds">Crossfade length: %1$d seconds</string>
+    <string name="transition_allow_naat_qawwali">Allow crossfade in Naat and Qawwali</string>
+    <string name="transition_naat_qawwali_note">Off by default, out of respect: Naat and Qawwali hand over normally unless you turn this on. Crossfade never crosses between sections either way.</string>
     <string name="artwork_menu">Custom cover…</string>
     <string name="artwork_title">Cover for %1$s</string>
     <string name="artwork_note">Choose an image and it will be saved as a square cover copy inside the app. Your audio file and original thumbnail are never changed. Removing the custom cover brings the original back.</string>

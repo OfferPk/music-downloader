@@ -31,6 +31,25 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.70
+
+- **Crossfade + gapless playback** — the Equalizer screen gains
+  Track transition: Off (normal hand-over, the default), Gapless
+  (seamless join, no pause and no overlap), or Crossfade (the next
+  track fades in over 2-12 seconds while this one fades out, on a
+  second player; the main player then continues from where the
+  overlap reached). Crossfade never crosses between Songs / Naat /
+  Qawwali, and inside Naat/Qawwali it stays off unless you allow
+  it. Repeat-one, a counted repeat, or an armed sleep timer blocks
+  crossfade, and pause/seek/queue change cancels a running fade
+  and restores the listening volume exactly. Volume normalisation
+  gains in the planner are attenuate-only, so they can never push
+  a fade above the listening volume; no per-track loudness data
+  exists yet, so that gain is currently 1. The overlap player has
+  no EQ/bass of its own for those few seconds. Needs a phone test:
+  listen to a Songs hand-over at 5 s, check Naat stays normal, and
+  pause/seek mid-fade.
+
 ## What's new in v2.40
 
 - **What's-new in the update prompt** — when a new version is ready,

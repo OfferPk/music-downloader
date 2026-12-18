@@ -105,6 +105,14 @@ class PlayerController(
      */
     private var pendingEqApply: Boolean = false
 
+    /**
+     * Sleep-timer armed state (v2.70), remembered before connect
+     * and re-sent on every connect: the service must know a sleep
+     * timer is armed so crossfade never fights its fade or
+     * advances past an end-of-track stop. Null = never told.
+     */
+    private var sleepTimerArmed: Boolean? = null
+
 
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
@@ -211,6 +219,7 @@ class PlayerController(
                     pendingEqApply = false
                     applyEqualizer()
                 }
+                sleepTimerArmed?.let { setSleepTimerArmed(it) }
                 flushDesiredRepeat()
                 startPositionPolling()
             } catch (e: CancellationException) {
@@ -517,6 +526,26 @@ class PlayerController(
                 PlaybackService.COMMAND_APPLY_EQ, android.os.Bundle.EMPTY,
             ),
             android.os.Bundle.EMPTY,
+        )
+    }
+
+    /**
+     * Tell the service whether a sleep timer is armed (v2.70).
+     * Safe before connecting — the state is remembered and sent
+     * on connect. Arming also cancels any crossfade already
+     * running in the service and restores the listening volume.
+     */
+    fun setSleepTimerArmed(armed: Boolean) {
+        sleepTimerArmed = armed
+        val c = controller ?: return
+        c.sendCustomCommand(
+            androidx.media3.session.SessionCommand(
+                PlaybackService.COMMAND_SLEEP_TIMER_ARMED,
+                android.os.Bundle.EMPTY,
+            ),
+            android.os.Bundle().apply {
+                putBoolean(PlaybackService.ARG_SLEEP_TIMER_ARMED, armed)
+            },
         )
     }
 
