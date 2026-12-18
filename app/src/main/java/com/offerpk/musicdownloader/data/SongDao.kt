@@ -98,6 +98,30 @@ interface SongDao {
         genre: String?,
     )
 
+    /**
+     * Loudness measurement write (v2.72): only the five loudness
+     * columns move, and only while the row still points at the
+     * file that was measured — a category move or re-download
+     * mid-analysis can never inherit the old file's gain.
+     */
+    @Query(
+        "UPDATE songs SET loudnessLufs = :integratedLufs, " +
+            "loudnessPeakDbfs = :peakDbfs, " +
+            "loudnessMeasuredAt = :measuredAt, " +
+            "loudnessFileSize = :fileSize, " +
+            "loudnessFileModifiedAt = :fileModifiedAt " +
+            "WHERE id = :id AND filePath = :filePath",
+    )
+    suspend fun setLoudness(
+        id: Long,
+        filePath: String,
+        integratedLufs: Double,
+        peakDbfs: Double,
+        measuredAt: Long,
+        fileSize: Long,
+        fileModifiedAt: Long,
+    )
+
     /** Restores listening stats from a backup (already merged: max wins). */
     @Query(
         "UPDATE songs SET playCount = :playCount, " +

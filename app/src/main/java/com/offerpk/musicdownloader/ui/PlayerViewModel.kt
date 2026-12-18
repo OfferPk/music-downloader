@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
  * same favourites-first queue is built in the library's own order.
  */
 class PlayerViewModel(app: MusicApp) : ViewModel() {
+    private val appRef = app
     private val settings = app.settings
     private val repository = app.repository
     private val controller = PlayerController(app.applicationContext, app.repository)
@@ -220,8 +221,17 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     /** Music playback speed from the Equalizer screen. */
     fun setSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
 
-    /** Re-apply saved equalizer/bass settings in the service. */
-    fun applyEqualizer() = controller.applyEqualizer()
+    /**
+     * Re-apply saved equalizer/bass/transition/loudness settings
+     * in the service, and wake background loudness measurement
+     * (current track first) in case it was just switched on.
+     */
+    fun applyEqualizer() {
+        controller.applyEqualizer()
+        appRef.loudnessAnalysis.requestScan(
+            listOfNotNull(currentSong.value?.id),
+        )
+    }
 
     /**
      * Restore the saved playback session after process death /

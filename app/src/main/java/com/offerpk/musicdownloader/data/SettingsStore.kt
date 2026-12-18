@@ -418,6 +418,41 @@ class SettingsStore(context: Context) {
     }
 
     /**
+     * Loudness normalisation (v2.72): one global switch plus a
+     * switch per section, so Naat/Qawwali can stay exactly as
+     * recorded while Songs are levelled (or the reverse). Global
+     * defaults off — playback is untouched until the user opts
+     * in; each section defaults on, so turning the global switch
+     * on levels everything until a section is exempted. Saved in
+     * one synchronous edit, like the equalizer/transition, so
+     * the service never re-reads a half-written mix.
+     */
+    val loudnessNormalizationEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOUDNESS_GLOBAL, false)
+
+    fun loudnessEnabledForCategory(category: ContentCategory): Boolean =
+        prefs.getBoolean(
+            KEY_LOUDNESS_CATEGORY_PREFIX + category.name.lowercase(),
+            true,
+        )
+
+    fun saveLoudnessSettings(
+        globalEnabled: Boolean,
+        categoryEnabled: Map<ContentCategory, Boolean>,
+    ) {
+        val editor = prefs.edit()
+            .putBoolean(KEY_LOUDNESS_GLOBAL, globalEnabled)
+        ContentCategory.entries.forEach { category ->
+            editor.putBoolean(
+                KEY_LOUDNESS_CATEGORY_PREFIX +
+                    category.name.lowercase(),
+                categoryEnabled[category] ?: true,
+            )
+        }
+        editor.commit()
+    }
+
+    /**
      * Recent Search-tab queries, one per line, most recent first
      * (see RecentSearches for the encoding rules). On-device only.
      */
@@ -659,6 +694,8 @@ class SettingsStore(context: Context) {
         const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
         const val KEY_CROSSFADE_ALLOW_NAAT_QAWWALI =
             "crossfade_allow_naat_qawwali"
+        const val KEY_LOUDNESS_GLOBAL = "loudness_normalization"
+        const val KEY_LOUDNESS_CATEGORY_PREFIX = "loudness_category_"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"

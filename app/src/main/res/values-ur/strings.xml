@@ -846,6 +846,11 @@
     <string name="transition_seconds">Crossfade length: %1$d seconds</string>
     <string name="transition_allow_naat_qawwali">Naat aur Qawwali mein crossfade allow karein</string>
     <string name="transition_naat_qawwali_note">Default off hai, ehtiram ki wajah se: Naat aur Qawwali normal tareeqay se badlenge jab tak aap ye on na karein. Crossfade sections ke darmiyan kabhi nahi hoga.</string>
+    <string name="loudness_title">Volume levelling</string>
+    <string name="loudness_global">Track volume barabar karein</string>
+    <string name="loudness_note">Har download shuda track background mein measure hota hai aur takreeban ek jaisi awaz par chalta hai, taake har track par volume na badalna pare. Tez awaz wale tracks neeche aate hain, halki awaz wale thora upar jate hain, safety cap ke sath taake awaz phate nahi. Jo track abhi measure nahi hua woh bilkul pehle ki tarah chalega. Aapki files kabhi nahi badalti.</string>
+    <string name="loudness_category">%1$s ki awaz barabar karein</string>
+    <string name="loudness_category_note">Kisi section ko off kar dein to woh bilkul asal recording jaisa sunega, chahe baqi sections par levelling on ho.</string>
     <string name="backup_export_plain">Baghair Password Export Karo</string>
     <string name="backup_export_encrypted">Password Ke Sath Export Karo</string>
     <string name="backup_encrypted_note">Ikhtiyari: is backup file ko password se band kar dein, taake file se koi aapki playlists, favourites aur lyrics na parh sake. Password kahin save nahi hota — agar bhool gaye to ye backup phir kabhi nahi khulega, kisi se bhi nahi.</string>

@@ -846,6 +846,11 @@
     <string name="transition_seconds">Crossfade length: %1$d seconds</string>
     <string name="transition_allow_naat_qawwali">Allow crossfade in Naat and Qawwali</string>
     <string name="transition_naat_qawwali_note">Off by default, out of respect: Naat and Qawwali hand over normally unless you turn this on. Crossfade never crosses between sections either way.</string>
+    <string name="loudness_title">Volume levelling</string>
+    <string name="loudness_global">Level track volume</string>
+    <string name="loudness_note">Each downloaded track is measured in the background and played at a similar loudness, so you stop reaching for the volume between tracks. Loud tracks come down, quiet tracks rise a little with a safety cap so they never distort. A track that has not been measured yet plays exactly as before. Your files are never changed.</string>
+    <string name="loudness_category">Level %1$s</string>
+    <string name="loudness_category_note">Turn a section off to hear it exactly as recorded, even while levelling is on for the others.</string>
     <string name="backup_export_plain">Export Without Password</string>
     <string name="backup_export_encrypted">Export With Password</string>
     <string name="backup_encrypted_note">Optional: lock this backup file with a password, so nobody can read your playlists, favourites and lyrics from the file. The password is never saved anywhere — if you forget it, this backup cannot be opened again, by anyone.</string>
