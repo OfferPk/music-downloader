@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.74
+
+- **Download scheduler** — in Network & Backup: a start/end time
+  window (it may cross midnight, e.g. 22:00–06:00; same start and
+  end means all day), optional quiet hours that block new starts
+  even inside the window, and optional only-on-Wi-Fi (unmetered)
+  and only-while-charging conditions. It can apply to songs only,
+  podcasts only, or both. A held job waits like a Wi-Fi-waiting
+  job — not queued, no data spent — is persisted with its
+  Songs/Naat/Qawwali category (podcasts stay in the podcast
+  queue), survives the app closing and the phone restarting, and
+  is woken by WorkManager when its window opens (Android may
+  delay that wake in deep sleep; the job then starts at the next
+  wake or when the app opens, and is never lost). Download Now
+  Anyway is always a manual override, and a download already
+  running when the window ends is never killed. Nothing is
+  deleted and no audio is touched.
+
 ## What's new in v2.67
 
 - **Download Data Saver** — in Network & Backup: a global speed
@@ -138,6 +156,17 @@ always holds the newest build.
   on shuffle or car Next. Naat/Qawwali sections get One by One /
   Repeat controls with exact N-times repeat (3x/5x/10x/∞) and a
   live counter badge.
+- **Car Mode dashboard (v2.75)** — Library opens a big-button
+  phone dashboard for driving: Songs / Naat / Qawwali tabs kept
+  strictly apart, each section's Favourites / Recent / All, huge
+  Play/Pause/Next/Previous, voice-safe labels naming their
+  section (English + Roman Urdu), and no typing anywhere on the
+  screen, with a do-not-type-while-driving warning. Opening Car
+  Mode on car Bluetooth connect and auto-playing on connect are
+  separate explicit settings, both off by default: connecting
+  the car alone neither opens a screen nor starts music. (A
+  saved auto-play choice from before is kept; only the
+  never-touched default changed.)
 - **Password-encrypted backup (v2.71)** — Export Backup can now lock
   the backup file with a password (PBKDF2-HMAC-SHA256 + AES-256-GCM):
   nobody can read playlists/favourites/lyrics from the file, the
@@ -587,9 +616,11 @@ songs or files: the music stays in your gallery.
   own. The queue is built as *favourites first (shuffled), then the rest
   (shuffled)* and repeats forever. One tap on **Play all (shuffle)** and
   the music just runs.
-- **Auto-play on car Bluetooth** — get in the car, the phone connects,
-  the music starts by itself (last song, favourites first). A setting
-  turns this off.
+- **Auto-play on car Bluetooth** — only if you switch it on in
+  Settings (off by default since v2.75): get in the car, the phone
+  connects, the music starts by itself (last song, favourites
+  first). A separate setting can open the Car Mode dashboard on
+  connect instead, without starting anything.
 - **Auto-resume** — optionally, reopening the app picks up from the
   last song and position (Settings toggle, off by default).
 - **Background playback** — the music keeps playing with the screen off,
@@ -617,7 +648,10 @@ songs or files: the music stays in your gallery.
 - **Bluetooth auto-play needs the app process alive.** Open the app once
   after install; after that it stays cached and the car trigger works.
   If the app was force-stopped, opening it while already connected to
-  the car starts the music instead.
+  the car starts the music instead (with auto-play switched on), or
+  opens Car Mode (with that setting on) — Android can refuse a
+  background screen open, so the already-connected launch check is
+  the reliable path.
 - **Android Auto** shows your library on the car screen (All songs,
   Favourites, and each of your own libraries) since v2.5.
 - **Debug APK only (still, at v2.9).** No release signing yet — see

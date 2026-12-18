@@ -1,0 +1,306 @@
+package com.offerpk.musicdownloader.playback
+
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.Song
+
+/**
+ * Pure car-mode dashboard state (v2.75).
+ *
+ * The phone dashboard mirrors the Android Auto browse tree that
+ * already existed (Songs / Naat / Qawwali, each with its own
+ * Favourites / Recent / All list), but with controls sized for a
+ * glance and a thumb, no typing anywhere, and labels that say the
+ * section out loud so a voice assistant or TalkBack can never
+ * confuse "play favourites" in one section with another section.
+ *
+ * Everything here is side-effect free: the screen renders this
+ * state, Bluetooth connect decisions come from [carConnectAction],
+ * and playback still goes through the existing section-scoped
+ * queue builders. Songs / Naat / Qawwali never mix in a car list
+ * or a car queue.
+ */
+
+/** Intent extra: open straight into the car dashboard. */
+const val EXTRA_OPEN_CAR_MODE =
+    "com.offerpk.musicdownloader.extra.OPEN_CAR_MODE"
+
+/** Which list of the selected section the dashboard shows. */
+enum class CarListKind { FAVOURITES, RECENT, ALL }
+
+/** Dashboard selection: one section, one list of that section. */
+data class CarDashboardState(
+    val section: ContentCategory = ContentCategory.SONGS,
+    val listKind: CarListKind = CarListKind.FAVOURITES,
+) {
+    /** Switching section keeps the list kind (Favourites stays). */
+    fun selectSection(section: ContentCategory): CarDashboardState =
+        copy(section = section)
+
+    fun selectListKind(listKind: CarListKind): CarDashboardState =
+        copy(listKind = listKind)
+}
+
+/** Counts shown on the big section / list tabs. */
+data class CarSectionCounts(
+    val favourites: Int,
+    val recent: Int,
+    val all: Int,
+) {
+    fun countFor(listKind: CarListKind): Int = when (listKind) {
+        CarListKind.FAVOURITES -> favourites
+        CarListKind.RECENT -> recent
+        CarListKind.ALL -> all
+    }
+}
+
+fun carSectionCounts(
+    songs: List<Song>,
+    section: ContentCategory,
+): CarSectionCounts {
+    val inSection = sectionSongs(songs, section.name)
+    return CarSectionCounts(
+        favourites = inSection.count { it.isFavourite },
+        recent = minOf(inSection.size, CAR_RECENT_LIMIT),
+        all = inSection.size,
+    )
+}
+
+/**
+ * Tracks the dashboard shows for [state]: exactly one section,
+ * favourites most-recently-favourited first, recent newest first
+ * (capped like Android Auto), all in library order.
+ */
+fun carVisibleSongs(
+    songs: List<Song>,
+    state: CarDashboardState,
+): List<Song> = when (state.listKind) {
+    CarListKind.FAVOURITES ->
+        favouriteSectionSongs(songs, state.section.name)
+    CarListKind.RECENT ->
+        recentSectionSongs(songs, state.section.name)
+    CarListKind.ALL -> sectionSongs(songs, state.section.name)
+}
+
+/**
+ * Where the dashboard opens: the section that is already playing
+ * when there is one (opening car mode must never suggest a
+ * different section than the music), otherwise Songs when it has
+ * tracks, otherwise the first section that does. The list kind
+ * opens on Favourites when the section has any, else Recent, else
+ * All — never on an empty list while another list has tracks.
+ */
+fun initialCarState(
+    songs: List<Song>,
+    currentCategory: String?,
+): CarDashboardState {
+    val playing = ContentCategory.entries
+        .firstOrNull { it.name == currentCategory }
+    val section = playing
+        ?: ContentCategory.entries.firstOrNull { category ->
+            songs.any { it.category == category.name }
+        }
+        ?: ContentCategory.SONGS
+    val counts = carSectionCounts(songs, section)
+    val listKind = when {
+        counts.favourites > 0 -> CarListKind.FAVOURITES
+        counts.recent > 0 -> CarListKind.RECENT
+        else -> CarListKind.ALL
+    }
+    return CarDashboardState(section, listKind)
+}
+
+/**
+ * The queue a dashboard tap builds: the tapped track first, then
+ * the rest of the shown list in shown order. The shown list is
+ * re-filtered to the dashboard section here as well, so even a
+ * caller handing over the whole mixed library can never put
+ * another section into the car queue. A tapped track from a
+ * different section than the dashboard shows builds no queue at
+ * all — the dashboard only ever plays what it displays.
+ */
+fun carQueueSongs(
+    songs: List<Song>,
+    state: CarDashboardState,
+    tapped: Song,
+): List<Song> {
+    if (tapped.category != state.section.name) return emptyList()
+    val visible = carVisibleSongs(songs, state)
+    val rest = visible.filter { it.id != tapped.id }
+    return listOf(tapped) + rest
+}
+
+/**
+ * Big-control sizes (dp) for the dashboard. Every tappable target
+ * is at least [MIN_TOUCH_DP] — well above the 48dp accessibility
+ * minimum — so it can be hit with a thumb without looking away
+ * from the road for a precise tap.
+ */
+object CarControlSizes {
+    const val MIN_TOUCH_DP = 72
+    const val SECTION_TAB_HEIGHT_DP = 76
+    const val LIST_TAB_HEIGHT_DP = 72
+    const val TRACK_ROW_MIN_HEIGHT_DP = 76
+    const val TRANSPORT_BUTTON_DP = 88
+    const val PLAY_BUTTON_DP = 104
+    const val TRANSPORT_ICON_DP = 44
+    const val PLAY_ICON_DP = 56
+}
+
+/**
+ * The two Bluetooth-connect choices. Both default to off: opening
+ * car mode on connect is opt-in, and auto-play happens only when
+ * the user has explicitly switched it on. Connecting a car, by
+ * itself, never starts music and never opens a screen.
+ */
+data class CarConnectSettings(
+    val openCarModeOnConnect: Boolean = false,
+    val autoPlayOnConnect: Boolean = false,
+)
+
+/** What a Bluetooth connect event may do. */
+enum class CarConnectAction {
+    NOTHING,
+    OPEN_CAR_MODE,
+    AUTO_PLAY,
+    OPEN_AND_AUTO_PLAY,
+    ;
+
+    val opensCarMode: Boolean
+        get() = this == OPEN_CAR_MODE || this == OPEN_AND_AUTO_PLAY
+
+    val autoPlays: Boolean
+        get() = this == AUTO_PLAY || this == OPEN_AND_AUTO_PLAY
+}
+
+/**
+ * Decide a connect event. Only a recognised car counts (earbuds
+ * and speakers are not cars — see BluetoothReceiver), and each
+ * effect needs its own explicit setting.
+ */
+fun carConnectAction(
+    isCar: Boolean,
+    settings: CarConnectSettings,
+): CarConnectAction {
+    if (!isCar) return CarConnectAction.NOTHING
+    return when {
+        settings.openCarModeOnConnect && settings.autoPlayOnConnect ->
+            CarConnectAction.OPEN_AND_AUTO_PLAY
+        settings.openCarModeOnConnect -> CarConnectAction.OPEN_CAR_MODE
+        settings.autoPlayOnConnect -> CarConnectAction.AUTO_PLAY
+        else -> CarConnectAction.NOTHING
+    }
+}
+
+/**
+ * The already-connected case: the app is opened while the car is
+ * connected (or a background activity start was refused). Car
+ * mode opens once per launch, only with the explicit setting on.
+ * This never auto-plays by itself; playback on open still needs
+ * the separate auto-play setting (session restore checks it).
+ */
+fun carOpenOnLaunch(
+    settings: CarConnectSettings,
+    isCarConnected: Boolean,
+    alreadyOpenedThisLaunch: Boolean,
+): Boolean =
+    settings.openCarModeOnConnect &&
+        isCarConnected &&
+        !alreadyOpenedThisLaunch
+
+/** One voice-safe label in English and Roman Urdu. */
+data class CarLabel(val english: String, val romanUrdu: String)
+
+/**
+ * Voice-safe labels: every action names its section, so "Play
+ * Naat favourites" / "Naat pasandeeda chalao" can never be
+ * mistaken for the Songs or Qawwali list, and transport labels
+ * are whole words a voice assistant can match unambiguously.
+ */
+object CarLabels {
+
+    val title = CarLabel("Car Mode", "Car Mode")
+    val exit = CarLabel("Exit Car Mode", "Car Mode band karo")
+    val warning = CarLabel(
+        "Do not type while driving. Use only the big buttons, " +
+            "or stop the car first.",
+        "Driving mein type na karein. Sirf bare button use " +
+            "karein, ya pehle gaari rok lein.",
+    )
+    val play = CarLabel("Play", "Chalao")
+    val pause = CarLabel("Pause", "Roko")
+    val next = CarLabel("Next track", "Agla track")
+    val previous = CarLabel("Previous track", "Pichla track")
+    val nowPlaying = CarLabel("Now playing", "Ab chal raha hai")
+    val nothingPlaying = CarLabel(
+        "Nothing is playing yet",
+        "Abhi kuch nahi chal raha",
+    )
+    val openOnConnect = CarLabel(
+        "Open Car Mode when the car connects",
+        "Gaari connect ho to Car Mode kholo",
+    )
+    val autoPlayOnConnect = CarLabel(
+        "Auto-play when the car connects",
+        "Gaari connect ho to khud chalao",
+    )
+
+    fun sectionName(section: ContentCategory): CarLabel =
+        when (section) {
+            ContentCategory.SONGS -> CarLabel("Songs", "Songs")
+            ContentCategory.NAAT -> CarLabel("Naat", "Naat")
+            ContentCategory.QAWWALI -> CarLabel("Qawwali", "Qawwali")
+        }
+
+    /** "Show Naat" / "Naat dikhao" — a tab, never a play command. */
+    fun sectionTab(section: ContentCategory): CarLabel {
+        val name = sectionName(section)
+        return CarLabel(
+            "Show ${name.english}",
+            "${name.romanUrdu} dikhao",
+        )
+    }
+
+    /** "Naat favourites" / "Naat pasandeeda", and so on. */
+    fun listName(
+        section: ContentCategory,
+        listKind: CarListKind,
+    ): CarLabel {
+        val name = sectionName(section)
+        return when (listKind) {
+            CarListKind.FAVOURITES -> CarLabel(
+                "${name.english} favourites",
+                "${name.romanUrdu} pasandeeda",
+            )
+            CarListKind.RECENT -> CarLabel(
+                "Recent ${name.english}",
+                "Haaliya ${name.romanUrdu}",
+            )
+            CarListKind.ALL -> CarLabel(
+                "All ${name.english}",
+                "Saaray ${name.romanUrdu}",
+            )
+        }
+    }
+
+    /** "Play Naat favourites" / "Naat pasandeeda chalao". */
+    fun playList(
+        section: ContentCategory,
+        listKind: CarListKind,
+    ): CarLabel {
+        val list = listName(section, listKind)
+        return CarLabel(
+            "Play ${list.english}",
+            "${list.romanUrdu} chalao",
+        )
+    }
+
+    /** "Play Naat: <title>" / "Naat chalao: <title>". */
+    fun playTrack(section: ContentCategory, title: String): CarLabel {
+        val name = sectionName(section)
+        val cleanTitle = title.trim().ifEmpty { "track" }
+        return CarLabel(
+            "Play ${name.english}: $cleanTitle",
+            "${name.romanUrdu} chalao: $cleanTitle",
+        )
+    }
+}

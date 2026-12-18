@@ -8,6 +8,8 @@ import com.offerpk.musicdownloader.playback.SavedPlaybackSession
 import com.offerpk.musicdownloader.playback.EqOutputPolicy
 import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.download.DownloadDataSaver
+import com.offerpk.musicdownloader.download.DownloadScheduler
+import com.offerpk.musicdownloader.download.ScheduleConfig
 import com.offerpk.musicdownloader.download.UsageLedger
 import java.util.Calendar
 import com.offerpk.musicdownloader.playback.CrossfadePolicy
@@ -18,10 +20,27 @@ class SettingsStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** Start the music by itself when the car Bluetooth connects. Default: on. */
+    /**
+     * Start the music by itself when the car Bluetooth connects.
+     * Default: off (v2.75) — auto-play happens only when the user
+     * has explicitly switched this on. A choice already saved in
+     * Settings is kept as-is; only the never-touched default
+     * changes, so connecting a car never starts music unasked.
+     */
     var bluetoothAutoplay: Boolean
-        get() = prefs.getBoolean(KEY_BT_AUTOPLAY, true)
+        get() = prefs.getBoolean(KEY_BT_AUTOPLAY, false)
         set(value) = prefs.edit().putBoolean(KEY_BT_AUTOPLAY, value).apply()
+
+    /**
+     * Open the car mode dashboard when the car Bluetooth connects
+     * (or when the app is opened already connected). Default:
+     * off — an explicit opt-in, separate from auto-play: opening
+     * the dashboard never starts the music by itself.
+     */
+    var carModeOpenOnBluetooth: Boolean
+        get() = prefs.getBoolean(KEY_CAR_OPEN_ON_BT, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_CAR_OPEN_ON_BT, value).apply()
 
     /**
      * BLUETOOTH_CONNECT has been asked for once (granted or denied).
@@ -418,6 +437,41 @@ class SettingsStore(context: Context) {
     }
 
     /**
+     * Loudness normalisation (v2.72): one global switch plus a
+     * switch per section, so Naat/Qawwali can stay exactly as
+     * recorded while Songs are levelled (or the reverse). Global
+     * defaults off — playback is untouched until the user opts
+     * in; each section defaults on, so turning the global switch
+     * on levels everything until a section is exempted. Saved in
+     * one synchronous edit, like the equalizer/transition, so
+     * the service never re-reads a half-written mix.
+     */
+    val loudnessNormalizationEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOUDNESS_GLOBAL, false)
+
+    fun loudnessEnabledForCategory(category: ContentCategory): Boolean =
+        prefs.getBoolean(
+            KEY_LOUDNESS_CATEGORY_PREFIX + category.name.lowercase(),
+            true,
+        )
+
+    fun saveLoudnessSettings(
+        globalEnabled: Boolean,
+        categoryEnabled: Map<ContentCategory, Boolean>,
+    ) {
+        val editor = prefs.edit()
+            .putBoolean(KEY_LOUDNESS_GLOBAL, globalEnabled)
+        ContentCategory.entries.forEach { category ->
+            editor.putBoolean(
+                KEY_LOUDNESS_CATEGORY_PREFIX +
+                    category.name.lowercase(),
+                categoryEnabled[category] ?: true,
+            )
+        }
+        editor.commit()
+    }
+
+    /**
      * Recent Search-tab queries, one per line, most recent first
      * (see RecentSearches for the encoding rules). On-device only.
      */
@@ -433,6 +487,49 @@ class SettingsStore(context: Context) {
     var savedSearches: String
         get() = prefs.getString(KEY_SAVED_SEARCHES, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SAVED_SEARCHES, value).apply()
+
+    // ---- Download scheduler (v2.74) --------------------------------
+    // Time window + quiet hours + Wi-Fi/charging conditions. Rules
+    // live in DownloadScheduler (pure, unit-tested); this store
+    // only keeps the values on-device. Default off, so an upgrade
+    // changes nothing until the user turns it on.
+
+    /** The whole scheduler config, sanitized on read. */
+    fun downloadScheduleConfig(): ScheduleConfig = ScheduleConfig(
+        enabled = prefs.getBoolean(KEY_SCHED_ENABLED, false),
+        windowStartMinute = prefs.getInt(
+            KEY_SCHED_WINDOW_START, 22 * 60,
+        ),
+        windowEndMinute = prefs.getInt(KEY_SCHED_WINDOW_END, 6 * 60),
+        quietEnabled = prefs.getBoolean(KEY_SCHED_QUIET_ENABLED, false),
+        quietStartMinute = prefs.getInt(
+            KEY_SCHED_QUIET_START, 23 * 60,
+        ),
+        quietEndMinute = prefs.getInt(KEY_SCHED_QUIET_END, 7 * 60),
+        requireWifi = prefs.getBoolean(KEY_SCHED_REQUIRE_WIFI, false),
+        requireCharging = prefs.getBoolean(
+            KEY_SCHED_REQUIRE_CHARGING, false,
+        ),
+        scope = DownloadScheduler.parseScope(
+            prefs.getString(KEY_SCHED_SCOPE, null),
+        ),
+    ).sanitized()
+
+    /** Save the whole scheduler config in one edit. */
+    fun saveDownloadScheduleConfig(config: ScheduleConfig) {
+        val c = config.sanitized()
+        prefs.edit()
+            .putBoolean(KEY_SCHED_ENABLED, c.enabled)
+            .putInt(KEY_SCHED_WINDOW_START, c.windowStartMinute)
+            .putInt(KEY_SCHED_WINDOW_END, c.windowEndMinute)
+            .putBoolean(KEY_SCHED_QUIET_ENABLED, c.quietEnabled)
+            .putInt(KEY_SCHED_QUIET_START, c.quietStartMinute)
+            .putInt(KEY_SCHED_QUIET_END, c.quietEndMinute)
+            .putBoolean(KEY_SCHED_REQUIRE_WIFI, c.requireWifi)
+            .putBoolean(KEY_SCHED_REQUIRE_CHARGING, c.requireCharging)
+            .putString(KEY_SCHED_SCOPE, c.scope.name)
+            .apply()
+    }
 
     /** Pending download jobs "owner|url" lines, restored on launch. */
     var pendingDownloads: String
@@ -623,6 +720,7 @@ class SettingsStore(context: Context) {
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
+        const val KEY_CAR_OPEN_ON_BT = "car_mode_open_on_bluetooth"
         const val KEY_BT_PERMISSION_ASKED = "bluetooth_permission_asked"
         const val KEY_AUTO_RESUME = "auto_resume"
         const val KEY_HINDI_URDU_ONLY = "hindi_urdu_only"
@@ -659,6 +757,17 @@ class SettingsStore(context: Context) {
         const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
         const val KEY_CROSSFADE_ALLOW_NAAT_QAWWALI =
             "crossfade_allow_naat_qawwali"
+        const val KEY_LOUDNESS_GLOBAL = "loudness_normalization"
+        const val KEY_LOUDNESS_CATEGORY_PREFIX = "loudness_category_"
+        const val KEY_SCHED_ENABLED = "sched_enabled"
+        const val KEY_SCHED_WINDOW_START = "sched_window_start_min"
+        const val KEY_SCHED_WINDOW_END = "sched_window_end_min"
+        const val KEY_SCHED_QUIET_ENABLED = "sched_quiet_enabled"
+        const val KEY_SCHED_QUIET_START = "sched_quiet_start_min"
+        const val KEY_SCHED_QUIET_END = "sched_quiet_end_min"
+        const val KEY_SCHED_REQUIRE_WIFI = "sched_require_wifi"
+        const val KEY_SCHED_REQUIRE_CHARGING = "sched_require_charging"
+        const val KEY_SCHED_SCOPE = "sched_scope"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"

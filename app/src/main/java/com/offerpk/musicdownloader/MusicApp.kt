@@ -12,6 +12,7 @@ import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.download.DownloadEngine
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
+import com.offerpk.musicdownloader.download.DownloadScheduleWork
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.PodcastDownloadManager
 import com.offerpk.musicdownloader.download.StorageSafety
@@ -23,6 +24,7 @@ import coil.memory.MemoryCache
 import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
+import com.offerpk.musicdownloader.playback.LoudnessAnalysisManager
 import com.offerpk.musicdownloader.search.SearchEngine
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
 import java.io.File
@@ -51,6 +53,14 @@ class MusicApp : Application(), ImageLoaderFactory {
     lateinit var searchEngine: SearchEngine
         private set
 
+    /**
+     * Background loudness measurement (v2.72). App-scoped so it
+     * keeps working with the screen off; it does nothing at all
+     * while normalisation is off.
+     */
+    lateinit var loudnessAnalysis: LoudnessAnalysisManager
+        private set
+
     private val bluetoothReceiver = BluetoothReceiver()
 
     override fun onCreate() {
@@ -64,6 +74,7 @@ class MusicApp : Application(), ImageLoaderFactory {
         repository = SongRepository(database.songDao())
         libraryRepository = LibraryRepository(database.libraryDao())
         settings = SettingsStore(this)
+        loudnessAnalysis = LoudnessAnalysisManager(repository, settings)
         downloadEngine = DownloadEngine(this, settings, repository)
         downloadEngine.init()
         // Podcast episode queue (v2.62): app-scoped and foreground-
@@ -133,8 +144,15 @@ class MusicApp : Application(), ImageLoaderFactory {
         // re-arms it after an app update). A scheduling failure must
         // never stop the app opening; manual backup still works.
         runCatching { AutoBackupScheduler.sync(this) }
+        // Download scheduler (v2.74): re-arm the window wake-up
+        // after reboot/update; held jobs restore below through
+        // their gates, category unchanged.
+        runCatching { DownloadScheduleWork.sync(this) }
         restorePendingDownloads()
         registerBluetoothReceiver()
+        // Measure any not-yet-measured downloads in the
+        // background (no-op while normalisation is off).
+        loudnessAnalysis.requestScan()
     }
 
     /**
@@ -236,6 +254,14 @@ class MusicApp : Application(), ImageLoaderFactory {
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
                         )
+                    // Scheduler-held jobs (v2.74) persist exactly
+                    // like Wi-Fi/budget-held ones: owner + category
+                    // + url, so restart keeps the same routing and
+                    // restore re-applies the scheduler gate.
+                    is DownloadState.QueuedForSchedule ->
+                        DownloadQueueUx.PendingJob(
+                            owner, state.url, state.category,
+                        )
                     else -> null
                 }
                 pending + listOfNotNull(
@@ -246,8 +272,27 @@ class MusicApp : Application(), ImageLoaderFactory {
             }.collect { pending ->
                 settings.pendingDownloads =
                     DownloadQueueUx.encodePending(pending)
+                // Keep the scheduler wake-up matched to the jobs
+                // actually held (v2.74); sync cancels it when
+                // nothing is waiting.
+                runCatching {
+                    DownloadScheduleWork.sync(this@MusicApp)
+                }
             }
         }
+    }
+
+    /**
+     * Scheduler wake (v2.74), called by DownloadScheduleWorker:
+     * every queue re-checks its gates. Songs keep their category,
+     * podcasts stay in the podcast queue; a wake that is early
+     * for any rule simply keeps the job waiting.
+     */
+    fun onScheduleWake() {
+        downloadEngine.onScheduleWake()
+        tiktokAudioEngine.onScheduleWake()
+        facebookVideoEngine.onScheduleWake()
+        PodcastDownloadManager.refreshEpisodeQueue()
     }
 
     private fun registerBluetoothReceiver() {
