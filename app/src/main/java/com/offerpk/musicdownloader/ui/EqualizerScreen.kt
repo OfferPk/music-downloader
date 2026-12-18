@@ -102,6 +102,28 @@ fun EqualizerScreen(
         mutableStateOf(settings.crossfadeAllowNaatQawwali)
     }
 
+    // Loudness normalisation (v2.72): global + per-section.
+    var loudnessGlobal by remember {
+        mutableStateOf(settings.loudnessNormalizationEnabled)
+    }
+    var loudnessCategories by remember {
+        mutableStateOf(
+            ContentCategory.entries.associateWith {
+                settings.loudnessEnabledForCategory(it)
+            },
+        )
+    }
+
+    fun saveLoudness() {
+        settings.saveLoudnessSettings(
+            globalEnabled = loudnessGlobal,
+            categoryEnabled = loudnessCategories,
+        )
+        // Applies to the playing track at once and wakes
+        // background measurement when switched on.
+        onApply()
+    }
+
     fun saveTransition() {
         settings.saveTransitionSettings(
             mode = transitionMode,
@@ -442,6 +464,71 @@ fun EqualizerScreen(
             }
             Text(
                 stringResource(R.string.transition_naat_qawwali_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // Loudness normalisation (v2.72): measured per track,
+        // global switch plus one switch per section.
+        Text(
+            stringResource(R.string.loudness_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.loudness_global),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            val loudnessLabel =
+                stringResource(R.string.loudness_global)
+            Switch(
+                checked = loudnessGlobal,
+                onCheckedChange = {
+                    loudnessGlobal = it
+                    saveLoudness()
+                },
+                modifier = Modifier.semantics {
+                    contentDescription = loudnessLabel
+                },
+            )
+        }
+        Text(
+            stringResource(R.string.loudness_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (loudnessGlobal) {
+            ContentCategory.entries.forEach { category ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(
+                            R.string.loudness_category,
+                            category.label,
+                        ),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    val categoryLabel = stringResource(
+                        R.string.loudness_category,
+                        category.label,
+                    )
+                    Switch(
+                        checked = loudnessCategories[category] ?: true,
+                        onCheckedChange = { checked ->
+                            loudnessCategories =
+                                loudnessCategories +
+                                    (category to checked)
+                            saveLoudness()
+                        },
+                        modifier = Modifier.semantics {
+                            contentDescription = categoryLabel
+                        },
+                    )
+                }
+            }
+            Text(
+                stringResource(R.string.loudness_category_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

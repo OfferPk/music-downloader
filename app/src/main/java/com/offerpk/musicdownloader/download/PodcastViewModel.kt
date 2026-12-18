@@ -146,6 +146,12 @@ class PodcastViewModel(
     fun queueEpisodeDownload(id: String) =
         PodcastDownloadManager.queueEpisodeDownload(id)
 
+    /** Manual override: start this episode despite the scheduler. */
+    fun downloadEpisodeNowAnyway(id: String) =
+        PodcastDownloadManager.queueEpisodeDownload(
+            id, manualOverride = true,
+        )
+
     fun refreshEpisodeQueue() =
         PodcastDownloadManager.refreshEpisodeQueue()
 

@@ -95,6 +95,22 @@ class SongRepository(private val dao: SongDao) {
         )
     }
 
+    /** Stores a measured loudness for the exact file measured. */
+    suspend fun setLoudness(
+        songId: Long,
+        filePath: String,
+        integratedLufs: Double,
+        peakDbfs: Double,
+        measuredAt: Long,
+        fileSize: Long,
+        fileModifiedAt: Long,
+    ) {
+        dao.setLoudness(
+            songId, filePath, integratedLufs, peakDbfs,
+            measuredAt, fileSize, fileModifiedAt,
+        )
+    }
+
     /** Applies merged backup listening stats; never lowers a count. */
     suspend fun setPlayStats(songId: Long, playCount: Int, lastPlayedAt: Long?) {
         dao.setPlayStats(songId, playCount.coerceAtLeast(0), lastPlayedAt)
@@ -132,6 +148,17 @@ class SongRepository(private val dao: SongDao) {
         _deletedSongIds.tryEmit(song.id)
         dao.delete(song)
         return true
+    }
+
+    /**
+     * Remove only the library row, never any file. For a
+     * duplicate row that points at the same audio file as the
+     * kept copy (v2.73): deleting the file would break the copy
+     * the user chose to keep.
+     */
+    suspend fun deleteRowOnly(song: Song) {
+        _deletedSongIds.tryEmit(song.id)
+        dao.delete(song)
     }
 
     /** Deletes the record and the audio + thumbnail files from the phone. */

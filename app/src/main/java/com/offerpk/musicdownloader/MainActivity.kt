@@ -349,6 +349,10 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val missingFileSongIds by libraryViewModel.missingFileSongIds
         .collectAsStateWithLifecycle()
+    val duplicateReview by libraryViewModel.duplicateReview
+        .collectAsStateWithLifecycle()
+    val duplicateMessage by libraryViewModel.duplicateMessage
+        .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
@@ -919,6 +923,8 @@ private fun MainScreen(
                         DownloadState.QueuedForWifi,
                     budgetWaiting = downloadState as?
                         DownloadState.QueuedForBudget,
+                    scheduleWaiting = downloadState as?
+                        DownloadState.QueuedForSchedule,
                     onDownloadNowAnyway = { url, category ->
                         downloadViewModel.downloadNowAnyway(url, category)
                     },
@@ -974,8 +980,27 @@ private fun MainScreen(
                     onCleanupBroken = {
                         libraryViewModel.cleanupBrokenEntries()
                     },
-                    onRemoveDuplicateExtras = { extras ->
-                        libraryViewModel.removeDuplicateExtras(extras)
+                    duplicateReview = duplicateReview,
+                    duplicateMessage = duplicateMessage,
+                    playlistNames = libraries.associate {
+                        it.library.id to it.library.name
+                    },
+                    onScanDuplicates = {
+                        libraryViewModel.scanDuplicates()
+                    },
+                    onCancelDuplicateScan = {
+                        libraryViewModel.cancelDuplicateScan()
+                    },
+                    // Preview one copy only: a single-song queue,
+                    // so previewing a cross-section group can
+                    // never mix Songs / Naat / Qawwali playback.
+                    onPreviewSong = { song ->
+                        playerViewModel.playSong(song, listOf(song))
+                    },
+                    onApplyDuplicateMerge = { group, keepId, options ->
+                        libraryViewModel.applyDuplicateMerge(
+                            group, keepId, options,
+                        )
                     },
                 )
             }

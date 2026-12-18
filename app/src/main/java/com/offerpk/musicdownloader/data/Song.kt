@@ -72,4 +72,19 @@ data class Song(
     val album: String? = null,
     val releaseYear: Int? = null,
     val genre: String? = null,
+    /**
+     * Measured loudness (v2.72, DB v14): K-weighted integrated
+     * LUFS + decoded sample peak dBFS, measured in the background
+     * from the downloaded file itself. Null means "not measured
+     * yet" — such a track plays at gain 1, never a guessed gain.
+     * [loudnessFileSize]/[loudnessFileModifiedAt] pin the
+     * measurement to the exact file it came from; a replaced
+     * file is unknown again until re-measured. The audio file
+     * itself is never modified by measuring it.
+     */
+    val loudnessLufs: Double? = null,
+    val loudnessPeakDbfs: Double? = null,
+    val loudnessMeasuredAt: Long? = null,
+    val loudnessFileSize: Long? = null,
+    val loudnessFileModifiedAt: Long? = null,
 )

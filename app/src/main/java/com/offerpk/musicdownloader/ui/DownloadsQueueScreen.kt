@@ -53,6 +53,7 @@ fun DownloadsQueueScreen(
     onDownloadNowAnyway: (String, ContentCategory?) -> Unit = { _, _ -> },
     onCancelWifiWaiting: () -> Unit = {},
     budgetWaiting: DownloadState.QueuedForBudget? = null,
+    scheduleWaiting: DownloadState.QueuedForSchedule? = null,
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -130,7 +131,7 @@ fun DownloadsQueueScreen(
             )
         }
         if (snapshots.isEmpty() && wifiWaiting == null &&
-            budgetWaiting == null
+            budgetWaiting == null && scheduleWaiting == null
         ) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
@@ -270,6 +271,66 @@ fun DownloadsQueueScreen(
                                 )
                             }
                             OutlinedButton(onClick = onCancelWifiWaiting) {
+                                Text(
+                                    stringResource(
+                                        R.string.downloads_wifi_cancel,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (scheduleWaiting != null) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.queued_schedule_title,
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            scheduleWaiting.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            stringResource(
+                                R.string
+                                    .downloads_schedule_waiting_body,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(onClick = {
+                                onDownloadNowAnyway(
+                                    scheduleWaiting.url,
+                                    scheduleWaiting.category,
+                                )
+                            }) {
+                                Text(
+                                    stringResource(
+                                        R.string.download_now_anyway,
+                                    ),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCancelWifiWaiting,
+                            ) {
                                 Text(
                                     stringResource(
                                         R.string.downloads_wifi_cancel,
