@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -103,6 +105,8 @@ fun LibraryScreen(
     /** Last playlist add outcome (added / duplicate skipped). */
     playlistMessage: String? = null,
     onOpenLibraryHealth: () -> Unit = {},
+    /** Big-controls car dashboard (v2.75); navigation only. */
+    onOpenCarMode: () -> Unit = {},
     /** Multi-select bulk actions (v2.53). No bulk delete exists. */
     onBulkSetFavourite: (List<Song>, Boolean) -> Unit = { _, _ -> },
     onBulkMoveCategory: (List<Song>, ContentCategory) -> Unit = { _, _ -> },
@@ -218,6 +222,27 @@ fun LibraryScreen(
                 .padding(start = 16.dp, top = 16.dp, end = 16.dp)
                 .semantics { heading() },
         )
+
+        // Car Mode: big section tabs and transport for driving,
+        // no typing. Opening it never starts playback.
+        val carModeLabel = stringResource(R.string.car_open)
+        Button(
+            onClick = onOpenCarMode,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .padding(start = 16.dp, top = 12.dp, end = 16.dp)
+                .semantics { contentDescription = carModeLabel },
+        ) {
+            Icon(
+                imageVector = Icons.Filled.DirectionsCar,
+                contentDescription = null,
+            )
+            Text(
+                text = carModeLabel,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
 
         // Search filters the song tabs by title or artist, right here in
         // the UI. The libraries tab has its own names, so the box hides

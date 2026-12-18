@@ -128,6 +128,7 @@ data class BackupLibrary(
  */
 data class BackupSettings(
     val bluetoothAutoplay: Boolean? = null,
+    val carModeOpenOnBluetooth: Boolean? = null,
     val autoResume: Boolean? = null,
     val hindiUrduOnly: Boolean? = null,
     val autoStartShareDownloads: Boolean? = null,
@@ -437,6 +438,9 @@ object BackupFormat {
     private fun settingsToJson(settings: BackupSettings): JSONObject {
         val obj = JSONObject()
         settings.bluetoothAutoplay?.let { obj.put("bluetoothAutoplay", it) }
+        settings.carModeOpenOnBluetooth?.let {
+            obj.put("carModeOpenOnBluetooth", it)
+        }
         settings.autoResume?.let { obj.put("autoResume", it) }
         settings.hindiUrduOnly?.let { obj.put("hindiUrduOnly", it) }
         settings.autoStartShareDownloads?.let { obj.put("autoStartShareDownloads", it) }
@@ -617,6 +621,7 @@ object BackupFormat {
             (obj.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
         return BackupSettings(
             bluetoothAutoplay = bool("bluetoothAutoplay"),
+            carModeOpenOnBluetooth = bool("carModeOpenOnBluetooth"),
             autoResume = bool("autoResume"),
             hindiUrduOnly = bool("hindiUrduOnly"),
             autoStartShareDownloads = bool("autoStartShareDownloads"),
@@ -749,6 +754,7 @@ class BackupManager(
     private fun snapshotSettings(store: SettingsStore): BackupSettings =
         BackupSettings(
             bluetoothAutoplay = store.bluetoothAutoplay,
+            carModeOpenOnBluetooth = store.carModeOpenOnBluetooth,
             autoResume = store.autoResume,
             hindiUrduOnly = store.hindiUrduOnly,
             autoStartShareDownloads = store.autoStartShareDownloads,
@@ -1045,6 +1051,10 @@ class BackupManager(
         apply(backup.bluetoothAutoplay, store.bluetoothAutoplay) {
             store.bluetoothAutoplay = it
         }
+        apply(
+            backup.carModeOpenOnBluetooth,
+            store.carModeOpenOnBluetooth,
+        ) { store.carModeOpenOnBluetooth = it }
         apply(backup.autoResume, store.autoResume) { store.autoResume = it }
         apply(backup.hindiUrduOnly, store.hindiUrduOnly) { store.hindiUrduOnly = it }
         apply(backup.autoStartShareDownloads, store.autoStartShareDownloads) {

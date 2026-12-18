@@ -46,6 +46,9 @@ import com.offerpk.musicdownloader.download.extractFacebookUrl
 import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
+import com.offerpk.musicdownloader.playback.CarConnectSettings
+import com.offerpk.musicdownloader.playback.EXTRA_OPEN_CAR_MODE
+import com.offerpk.musicdownloader.playback.carOpenOnLaunch
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
@@ -62,6 +65,7 @@ import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryHealthScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
 import com.offerpk.musicdownloader.ui.LyricsSheet
+import com.offerpk.musicdownloader.ui.CarModeScreen
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.MainBottomBar
 import com.offerpk.musicdownloader.ui.MusicDownloaderTheme
@@ -92,6 +96,11 @@ class MainActivity : ComponentActivity() {
     // starts playback. Null when this launch was not a shortcut.
     private var shortcutTarget by mutableStateOf<ShortcutTarget?>(null)
 
+    // Car Bluetooth connected with "open Car Mode" explicitly on:
+    // land on the dashboard. Navigation only — whether music
+    // also starts is the separate auto-play setting's decision.
+    private var openCarModeRequest by mutableStateOf(false)
+
     private val bluetoothPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
             // Asked once, whatever the answer: a denial must not turn
@@ -121,6 +130,7 @@ class MainActivity : ComponentActivity() {
         factory = AppViewModelFactory(app)
         handleShareIntent(intent)
         handleShortcutIntent(intent)
+        handleCarModeIntent(intent)
         requestNotificationPermissionOnce()
         setContent {
             MusicDownloaderTheme {
@@ -137,6 +147,10 @@ class MainActivity : ComponentActivity() {
                     },
                     shortcutTarget = shortcutTarget,
                     onShortcutConsumed = { shortcutTarget = null },
+                    openCarModeRequest = openCarModeRequest,
+                    onCarModeRequestConsumed = {
+                        openCarModeRequest = false
+                    },
                 )
             }
         }
@@ -149,6 +163,14 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         handleShareIntent(intent)
         handleShortcutIntent(intent)
+        handleCarModeIntent(intent)
+    }
+
+    /** A car-connect open request: show the dashboard, play nothing. */
+    private fun handleCarModeIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_CAR_MODE, false) == true) {
+            openCarModeRequest = true
+        }
     }
 
     /**
@@ -245,14 +267,16 @@ class MainActivity : ComponentActivity() {
 
     /**
      * BLUETOOTH_CONNECT is a runtime permission on Android 12+. Ask at
-     * most once, and only while car auto-play is switched on: if the
-     * user said no (or turned the feature off), never nag again on
-     * later launches.
+     * most once, and only while a car-connect feature (auto-play or
+     * open Car Mode) is explicitly switched on: if the user said no
+     * (or turned both off), never nag again on later launches.
      */
     private fun requestBluetoothPermissionIfNeeded() {
         if (bluetoothPermissionRequested) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        if (!app.settings.bluetoothAutoplay) return
+        if (!app.settings.bluetoothAutoplay &&
+            !app.settings.carModeOpenOnBluetooth
+        ) return
         if (app.settings.bluetoothPermissionAsked) return
         if (ContextCompat.checkSelfPermission(
                 this,
@@ -280,6 +304,8 @@ private fun MainScreen(
     onSharedLinkConsumed: () -> Unit,
     shortcutTarget: ShortcutTarget?,
     onShortcutConsumed: () -> Unit,
+    openCarModeRequest: Boolean,
+    onCarModeRequestConsumed: () -> Unit,
 ) {
     val libraryViewModel: LibraryViewModel = viewModel(factory = factory)
     val downloadViewModel: DownloadViewModel = viewModel(factory = factory)
@@ -352,6 +378,15 @@ private fun MainScreen(
     val downloadState by downloadViewModel.state.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
+    var showCarMode by rememberSaveable { mutableStateOf(false) }
+    // Car-connect switches shown on the dashboard (hoisted:
+    // hooks must not sit inside the showCarMode branch below).
+    var carOpenOnConnect by rememberSaveable {
+        mutableStateOf(app.settings.carModeOpenOnBluetooth)
+    }
+    var carAutoPlay by rememberSaveable {
+        mutableStateOf(app.settings.bluetoothAutoplay)
+    }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
@@ -391,6 +426,7 @@ private fun MainScreen(
         if (sharedLink != null) {
             tab = sharedTab ?: Tab.DOWNLOAD
             showNowPlaying = false
+            showCarMode = false
         }
     }
 
@@ -411,12 +447,50 @@ private fun MainScreen(
             tab = Tab.DOWNLOAD
         }
         showNowPlaying = false
+        showCarMode = false
         showDownloads = false
         showDiagnostics = false
         showLibraryHealth = false
         showEqualizer = false
         openLibraryId = null
         onShortcutConsumed()
+    }
+
+    // A car-connect open request (explicit setting only): land on
+    // the dashboard and leave overlays. Playback is untouched —
+    // auto-play, if also explicitly on, is the service's job.
+    LaunchedEffect(openCarModeRequest) {
+        if (!openCarModeRequest) return@LaunchedEffect
+        showCarMode = true
+        showNowPlaying = false
+        showDownloads = false
+        showDiagnostics = false
+        showLibraryHealth = false
+        showEqualizer = false
+        openLibraryId = null
+        onCarModeRequestConsumed()
+    }
+
+    // Opened while already connected to the car (or the
+    // background activity start was refused): with the explicit
+    // "open Car Mode on connect" setting on, the dashboard opens
+    // once per launch. This never starts music by itself.
+    var carLaunchChecked by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (carLaunchChecked) return@LaunchedEffect
+        carLaunchChecked = true
+        if (carOpenOnLaunch(
+                settings = CarConnectSettings(
+                    openCarModeOnConnect =
+                        app.settings.carModeOpenOnBluetooth,
+                    autoPlayOnConnect = app.settings.bluetoothAutoplay,
+                ),
+                isCarConnected = isCarConnected(app),
+                alreadyOpenedThisLaunch = false,
+            )
+        ) {
+            showCarMode = true
+        }
     }
 
     val downloadedVideoIds = remember(songs) { songs.map { it.videoId }.toSet() }
@@ -532,7 +606,8 @@ private fun MainScreen(
     // position, repeat, shuffle and section come back paused — the
     // music never starts by itself. Only the user's explicit
     // auto-resume setting (or opening the app already connected to
-    // the car with Bluetooth auto-play on) also presses play.
+    // the car with Bluetooth auto-play explicitly switched on)
+    // also presses play.
     // Only when the
     // player is truly idle, though: if something is already playing, or a
     // queue / preview / podcast is already loaded (paused counts — the
@@ -564,6 +639,48 @@ private fun MainScreen(
         val song = songs.firstOrNull { it.videoId == videoId } ?: return
         playerViewModel.playSong(song, songs)
         showNowPlaying = true
+    }
+
+    if (showCarMode) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            CarModeScreen(
+                songs = songs,
+                currentSong = currentSong,
+                isPlaying = isPlaying,
+                openOnConnect = carOpenOnConnect,
+                autoPlayOnConnect = carAutoPlay,
+                onOpenOnConnectChange = {
+                    carOpenOnConnect = it
+                    app.settings.carModeOpenOnBluetooth = it
+                },
+                onAutoPlayOnConnectChange = {
+                    carAutoPlay = it
+                    app.settings.bluetoothAutoplay = it
+                },
+                onPlayQueue = { queue ->
+                    // The queue is already section-only (built by
+                    // carQueueSongs from the shown list); play it
+                    // exactly as shown, tapped track first.
+                    queue.firstOrNull()?.let { first ->
+                        playerViewModel.playFromIntentionalList(
+                            first,
+                            queue,
+                        )
+                    }
+                },
+                onTogglePlayPause = {
+                    playerViewModel.togglePlayPause()
+                },
+                onNext = { playerViewModel.next() },
+                onPrevious = { playerViewModel.previous() },
+                onExit = { showCarMode = false },
+            )
+        }
+        return
     }
 
     if (preview != null) {
@@ -1054,6 +1171,7 @@ private fun MainScreen(
                 autoSortResult = autoSortResult,
                 playlistMessage = playlistMessage,
                 onOpenLibraryHealth = { showLibraryHealth = true },
+                onOpenCarMode = { showCarMode = true },
                 onBulkSetFavourite = { selected, favourite ->
                     libraryViewModel.bulkSetFavourite(selected, favourite)
                 },

@@ -18,10 +18,27 @@ class SettingsStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** Start the music by itself when the car Bluetooth connects. Default: on. */
+    /**
+     * Start the music by itself when the car Bluetooth connects.
+     * Default: off (v2.75) — auto-play happens only when the user
+     * has explicitly switched this on. A choice already saved in
+     * Settings is kept as-is; only the never-touched default
+     * changes, so connecting a car never starts music unasked.
+     */
     var bluetoothAutoplay: Boolean
-        get() = prefs.getBoolean(KEY_BT_AUTOPLAY, true)
+        get() = prefs.getBoolean(KEY_BT_AUTOPLAY, false)
         set(value) = prefs.edit().putBoolean(KEY_BT_AUTOPLAY, value).apply()
+
+    /**
+     * Open the car mode dashboard when the car Bluetooth connects
+     * (or when the app is opened already connected). Default:
+     * off — an explicit opt-in, separate from auto-play: opening
+     * the dashboard never starts the music by itself.
+     */
+    var carModeOpenOnBluetooth: Boolean
+        get() = prefs.getBoolean(KEY_CAR_OPEN_ON_BT, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_CAR_OPEN_ON_BT, value).apply()
 
     /**
      * BLUETOOTH_CONNECT has been asked for once (granted or denied).
@@ -623,6 +640,7 @@ class SettingsStore(context: Context) {
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
+        const val KEY_CAR_OPEN_ON_BT = "car_mode_open_on_bluetooth"
         const val KEY_BT_PERMISSION_ASKED = "bluetooth_permission_asked"
         const val KEY_AUTO_RESUME = "auto_resume"
         const val KEY_HINDI_URDU_ONLY = "hindi_urdu_only"

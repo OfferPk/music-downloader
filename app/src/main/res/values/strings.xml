@@ -53,7 +53,7 @@
 
     <string name="settings_title">Settings</string>
     <string name="settings_bt_autoplay">Auto-play on car Bluetooth</string>
-    <string name="settings_bt_autoplay_desc">When your car connects, the music starts by itself (favourites first, shuffled).</string>
+    <string name="settings_bt_autoplay_desc">Off unless you switch it on: only then, when your car connects, the music starts by itself (favourites first, shuffled).</string>
     <string name="settings_auto_resume">Resume where you left off</string>
     <string name="settings_auto_resume_desc">Your last queue always comes back paused when you reopen the app. Turn this on to also start playing by itself.</string>
     <string name="settings_session_restore">Last queue restored</string>
@@ -578,6 +578,24 @@
     <string name="auto_section_recent">Recent %1$s</string>
     <string name="auto_section_favourites">%1$s Favourites</string>
     <string name="auto_track_count">%1$d tracks</string>
+    <string name="car_title">Car Mode</string>
+    <string name="car_open">Open Car Mode</string>
+    <string name="car_exit">Exit</string>
+    <string name="car_warning">Do not type while driving. Use only the big buttons, or stop the car first.</string>
+    <string name="car_list_favourites">Favourites</string>
+    <string name="car_list_recent">Recent</string>
+    <string name="car_list_all">All</string>
+    <string name="car_now_playing">Now playing</string>
+    <string name="car_nothing_playing">Nothing is playing yet</string>
+    <string name="car_play">Play</string>
+    <string name="car_pause">Pause</string>
+    <string name="car_next">Next track</string>
+    <string name="car_previous">Previous track</string>
+    <string name="car_empty_list">No %1$s in %2$s yet.</string>
+    <string name="car_bluetooth_title">When the car connects</string>
+    <string name="car_bluetooth_note">Both are off unless you switch them on here, before driving. Connecting the car alone never opens Car Mode and never starts the music.</string>
+    <string name="settings_car_open">Open Car Mode on car Bluetooth</string>
+    <string name="settings_car_open_desc">When your car connects, the big-button Car Mode dashboard opens. This never starts the music by itself.</string>
     <string name="diagnostics_history_note">Saved on this phone only: newest 20 errors, kept for 30 days. Links, file paths and tokens are removed before saving.</string>
     <string name="diagnostics_error_meta">%1$s</string>
     <string name="diagnostics_error_meta_count">%1$s · happened %2$d times</string>

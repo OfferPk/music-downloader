@@ -20,13 +20,20 @@ import com.offerpk.musicdownloader.data.SettingsStore
  * was force-stopped, the "already connected on open" check in
  * MainActivity covers the same case.
  *
- * Only a car starts the music: earbuds, headphones and speakers also
- * connect over A2DP, and auto-playing for those is a surprise nobody
+ * Only a car counts: earbuds, headphones and speakers also
+ * connect over A2DP, and reacting to those is a surprise nobody
  * asked for. The device is recognised by its Bluetooth class first
  * (car audio), then by its name (brand / "car" / "auto" …). A device
- * that cannot be recognised as a car does not auto-play — pressing
- * play still works as always. The existing "Auto-play on car
- * Bluetooth" setting remains the master switch.
+ * that cannot be recognised as a car does nothing — pressing
+ * play still works as always.
+ *
+ * What a car connect may do is decided by the pure
+ * [carConnectAction]: opening the car mode dashboard and
+ * auto-playing are separate explicit opt-ins, both off by
+ * default, so connecting a car by itself neither opens a screen
+ * nor starts music. A background activity start can be refused
+ * by Android; opening the app while already connected then
+ * covers the dashboard case (MainActivity checks on launch).
  *
  * The service is started with a plain startService (not
  * startForegroundService): the service promotes itself to the foreground
@@ -41,15 +48,45 @@ class BluetoothReceiver : BroadcastReceiver() {
             BluetoothProfile.STATE_DISCONNECTED,
         )
         if (state != BluetoothProfile.STATE_CONNECTED) return
-        if (!SettingsStore(context).bluetoothAutoplay) return
-        if (!isCarDevice(deviceFrom(intent))) return
-        try {
-            val serviceIntent = Intent(context, PlaybackService::class.java)
-                .setAction(PlaybackService.ACTION_AUTOPLAY_BT)
-            context.startService(serviceIntent)
-        } catch (_: Exception) {
-            // Background-start restriction or the app was force-stopped:
-            // opening the app while connected covers it instead.
+        val settings = SettingsStore(context)
+        val action = carConnectAction(
+            isCar = isCarDevice(deviceFrom(intent)),
+            settings = CarConnectSettings(
+                openCarModeOnConnect = settings.carModeOpenOnBluetooth,
+                autoPlayOnConnect = settings.bluetoothAutoplay,
+            ),
+        )
+        if (action == CarConnectAction.NOTHING) return
+        if (action.autoPlays) {
+            try {
+                val serviceIntent =
+                    Intent(context, PlaybackService::class.java)
+                        .setAction(PlaybackService.ACTION_AUTOPLAY_BT)
+                context.startService(serviceIntent)
+            } catch (_: Exception) {
+                // Background-start restriction or the app was
+                // force-stopped: opening the app while connected
+                // covers it instead.
+            }
+        }
+        if (action.opensCarMode) {
+            try {
+                val activityIntent = Intent()
+                    .setClassName(
+                        context,
+                        "com.offerpk.musicdownloader.MainActivity",
+                    )
+                    .putExtra(EXTRA_OPEN_CAR_MODE, true)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    )
+                context.startActivity(activityIntent)
+            } catch (_: Exception) {
+                // Background activity start refused: the launch
+                // check in MainActivity opens car mode when the
+                // user opens the app while still connected.
+            }
         }
     }
 

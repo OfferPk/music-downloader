@@ -1,0 +1,695 @@
+package com.offerpk.musicdownloader.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.playback.CarControlSizes
+import com.offerpk.musicdownloader.playback.CarDashboardState
+import com.offerpk.musicdownloader.playback.CarLabels
+import com.offerpk.musicdownloader.playback.CarListKind
+import com.offerpk.musicdownloader.playback.carQueueSongs
+import com.offerpk.musicdownloader.playback.carSectionCounts
+import com.offerpk.musicdownloader.playback.carVisibleSongs
+import com.offerpk.musicdownloader.playback.initialCarState
+
+/**
+ * Car mode dashboard (v2.75): the phone companion to Android
+ * Auto. One section at a time (Songs / Naat / Qawwali tabs), that
+ * section's Favourites / Recent / All list, and transport
+ * controls big enough for a thumb. There is deliberately no
+ * search box and no typing anywhere on this screen — the warning
+ * at the top says so — and every control carries a voice-safe
+ * label naming its section, in English with a Roman Urdu line
+ * under it. Opening this screen never starts playback; the
+ * Bluetooth switches at the bottom are explicit opt-ins, set
+ * before driving.
+ */
+@Composable
+fun CarModeScreen(
+    songs: List<Song>,
+    currentSong: Song?,
+    isPlaying: Boolean,
+    openOnConnect: Boolean,
+    autoPlayOnConnect: Boolean,
+    onOpenOnConnectChange: (Boolean) -> Unit,
+    onAutoPlayOnConnectChange: (Boolean) -> Unit,
+    /** Tapped track plus its section-only car queue. */
+    onPlayQueue: (List<Song>) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var sectionName by rememberSaveable {
+        mutableStateOf(
+            initialCarState(songs, currentSong?.category).section.name,
+        )
+    }
+    var listKindName by rememberSaveable {
+        mutableStateOf(
+            initialCarState(songs, currentSong?.category).listKind.name,
+        )
+    }
+    val state = CarDashboardState(
+        section = ContentCategory.fromName(sectionName),
+        listKind = CarListKind.entries
+            .firstOrNull { it.name == listKindName }
+            ?: CarListKind.FAVOURITES,
+    )
+    val visible = remember(songs, state) {
+        carVisibleSongs(songs, state)
+    }
+    val counts = remember(songs, state.section) {
+        carSectionCounts(songs, state.section)
+    }
+    val sectionTotals = remember(songs) {
+        ContentCategory.entries.associateWith { category ->
+            carSectionCounts(songs, category).all
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DirectionsCar,
+                    contentDescription = null,
+                    modifier = Modifier.size(40.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.car_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = CarLabels.title.romanUrdu,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val exitLabel = stringResource(R.string.car_exit)
+                OutlinedButton(
+                    onClick = onExit,
+                    modifier = Modifier
+                        .heightIn(
+                            min = CarControlSizes.MIN_TOUCH_DP.dp,
+                        )
+                        .semantics { contentDescription = exitLabel },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                    )
+                    Text(
+                        text = exitLabel,
+                        fontSize = 18.sp,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
+        }
+
+        item {
+            // No typing while driving: this screen has no text
+            // field at all, and says why up front.
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor =
+                        MaterialTheme.colorScheme.errorContainer,
+                    contentColor =
+                        MaterialTheme.colorScheme.onErrorContainer,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.WarningAmber,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.car_warning),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = CarLabels.warning.romanUrdu,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            // Section tabs: Songs / Naat / Qawwali, always apart.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ContentCategory.entries.forEach { category ->
+                    val selected = state.section == category
+                    val label = CarLabels.sectionTab(category)
+                    val count = sectionTotals[category] ?: 0
+                    val tabModifier = Modifier
+                        .weight(1f)
+                        .height(
+                            CarControlSizes.SECTION_TAB_HEIGHT_DP.dp,
+                        )
+                        .semantics {
+                            this.selected = selected
+                            contentDescription = label.english
+                        }
+                    val tabContent: @Composable () -> Unit = {
+                        Column(
+                            horizontalAlignment =
+                                Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    sectionStringRes(category),
+                                ),
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.auto_track_count,
+                                    count,
+                                ),
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Button(
+                            onClick = { sectionName = category.name },
+                            modifier = tabModifier,
+                        ) { tabContent() }
+                    } else {
+                        OutlinedButton(
+                            onClick = { sectionName = category.name },
+                            modifier = tabModifier,
+                        ) { tabContent() }
+                    }
+                }
+            }
+        }
+
+        item {
+            // This section's Favourites / Recent / All.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                CarListKind.entries.forEach { kind ->
+                    val selected = state.listKind == kind
+                    val label = CarLabels.listName(state.section, kind)
+                    val tabModifier = Modifier
+                        .weight(1f)
+                        .height(CarControlSizes.LIST_TAB_HEIGHT_DP.dp)
+                        .semantics {
+                            this.selected = selected
+                            contentDescription = label.english
+                        }
+                    val tabContent: @Composable () -> Unit = {
+                        Column(
+                            horizontalAlignment =
+                                Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    listKindStringRes(kind),
+                                ),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "${counts.countFor(kind)}",
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Button(
+                            onClick = { listKindName = kind.name },
+                            modifier = tabModifier,
+                        ) { tabContent() }
+                    } else {
+                        OutlinedButton(
+                            onClick = { listKindName = kind.name },
+                            modifier = tabModifier,
+                        ) { tabContent() }
+                    }
+                }
+            }
+        }
+
+        item {
+            CarNowPlayingCard(
+                currentSong = currentSong,
+                isPlaying = isPlaying,
+                playListLabel = CarLabels.playList(
+                    state.section,
+                    state.listKind,
+                ),
+                canPlayList = visible.isNotEmpty(),
+                onPlayList = {
+                    visible.firstOrNull()?.let { first ->
+                        onPlayQueue(
+                            carQueueSongs(songs, state, first),
+                        )
+                    }
+                },
+                onTogglePlayPause = onTogglePlayPause,
+                onNext = onNext,
+                onPrevious = onPrevious,
+            )
+        }
+
+        if (visible.isEmpty()) {
+            item {
+                Text(
+                    text = stringResource(
+                        R.string.car_empty_list,
+                        stringResource(
+                            listKindStringRes(state.listKind),
+                        ),
+                        stringResource(
+                            sectionStringRes(state.section),
+                        ),
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(vertical = 16.dp),
+                )
+            }
+        }
+
+        items(visible, key = { it.id }) { song ->
+            val isCurrent = song.id == currentSong?.id
+            val trackLabel = CarLabels.playTrack(state.section, song.title)
+            Surface(
+                color = if (isCurrent) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                contentColor = if (isCurrent) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(
+                        min = CarControlSizes.TRACK_ROW_MIN_HEIGHT_DP.dp,
+                    )
+                    .semantics {
+                        contentDescription = trackLabel.english
+                        this.selected = isCurrent
+                    }
+                    .clickable(role = Role.Button) {
+                        onPlayQueue(carQueueSongs(songs, state, song))
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp,
+                        vertical = 12.dp,
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isCurrent && isPlaying) {
+                            Icons.Filled.Pause
+                        } else {
+                            Icons.Filled.PlayArrow
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = song.title,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = song.uploader,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (isCurrent) {
+                            Text(
+                                text = stringResource(
+                                    R.string.car_now_playing,
+                                ),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    if (song.isFavourite) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = stringResource(
+                                R.string.content_favourite,
+                            ),
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            // Explicit Bluetooth choices, set before driving.
+            // Both default off; connecting a car alone neither
+            // opens this screen nor starts the music.
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.car_bluetooth_title,
+                        ),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.car_bluetooth_note,
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color =
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CarSwitchRow(
+                        title = stringResource(
+                            R.string.settings_car_open,
+                        ),
+                        romanUrdu =
+                            CarLabels.openOnConnect.romanUrdu,
+                        checked = openOnConnect,
+                        onCheckedChange = onOpenOnConnectChange,
+                    )
+                    CarSwitchRow(
+                        title = stringResource(
+                            R.string.settings_bt_autoplay,
+                        ),
+                        romanUrdu =
+                            CarLabels.autoPlayOnConnect.romanUrdu,
+                        checked = autoPlayOnConnect,
+                        onCheckedChange = onAutoPlayOnConnectChange,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun CarNowPlayingCard(
+    currentSong: Song?,
+    isPlaying: Boolean,
+    playListLabel: com.offerpk.musicdownloader.playback.CarLabel,
+    canPlayList: Boolean,
+    onPlayList: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (currentSong != null) {
+                Text(
+                    text = stringResource(R.string.car_now_playing),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = currentSong.title,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(
+                        sectionStringRes(
+                            ContentCategory.fromName(
+                                currentSong.category,
+                            ),
+                        ),
+                    ) + " · " + currentSong.uploader,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val previousLabel =
+                        stringResource(R.string.car_previous)
+                    FilledIconButton(
+                        onClick = onPrevious,
+                        modifier = Modifier
+                            .size(
+                                CarControlSizes.TRANSPORT_BUTTON_DP.dp,
+                            )
+                            .semantics {
+                                contentDescription = previousLabel
+                            },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SkipPrevious,
+                            contentDescription = null,
+                            modifier = Modifier.size(
+                                CarControlSizes.TRANSPORT_ICON_DP.dp,
+                            ),
+                        )
+                    }
+                    val playPauseLabel = stringResource(
+                        if (isPlaying) {
+                            R.string.car_pause
+                        } else {
+                            R.string.car_play
+                        },
+                    )
+                    FilledIconButton(
+                        onClick = onTogglePlayPause,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor =
+                                MaterialTheme.colorScheme.primary,
+                            contentColor =
+                                MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .size(CarControlSizes.PLAY_BUTTON_DP.dp)
+                            .semantics {
+                                contentDescription = playPauseLabel
+                            },
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) {
+                                Icons.Filled.Pause
+                            } else {
+                                Icons.Filled.PlayArrow
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(
+                                CarControlSizes.PLAY_ICON_DP.dp,
+                            ),
+                        )
+                    }
+                    val nextLabel = stringResource(R.string.car_next)
+                    FilledIconButton(
+                        onClick = onNext,
+                        modifier = Modifier
+                            .size(
+                                CarControlSizes.TRANSPORT_BUTTON_DP.dp,
+                            )
+                            .semantics {
+                                contentDescription = nextLabel
+                            },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SkipNext,
+                            contentDescription = null,
+                            modifier = Modifier.size(
+                                CarControlSizes.TRANSPORT_ICON_DP.dp,
+                            ),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.car_nothing_playing),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Button(
+                    onClick = onPlayList,
+                    enabled = canPlayList,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(CarControlSizes.PLAY_BUTTON_DP.dp)
+                        .semantics {
+                            contentDescription = playListLabel.english
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Column(
+                        modifier = Modifier.padding(start = 12.dp),
+                    ) {
+                        Text(
+                            text = playListLabel.english,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = playListLabel.romanUrdu,
+                            fontSize = 15.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarSwitchRow(
+    title: String,
+    romanUrdu: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = CarControlSizes.MIN_TOUCH_DP.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = romanUrdu,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics {
+                contentDescription = title
+            },
+        )
+    }
+}
+
+private fun sectionStringRes(category: ContentCategory): Int =
+    when (category) {
+        ContentCategory.SONGS -> R.string.auto_section_songs
+        ContentCategory.NAAT -> R.string.auto_section_naat
+        ContentCategory.QAWWALI -> R.string.auto_section_qawwali
+    }
+
+private fun listKindStringRes(kind: CarListKind): Int = when (kind) {
+    CarListKind.FAVOURITES -> R.string.car_list_favourites
+    CarListKind.RECENT -> R.string.car_list_recent
+    CarListKind.ALL -> R.string.car_list_all
+}
