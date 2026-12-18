@@ -1,4 +1,4 @@
-# version: 2.84
+# version: 2.85
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Podcast subscriptions: channel ya playlist follow karo, naye episodes Check now se ya takreeban har 12 ghante background check se milenge (live alert nahi, aakhri check ka waqt dikhta hai).
-- Auto-download per show on kar sakte ho, Wi-Fi-only rule ke saath; sune hue downloads sirf tumhari confirmation se saaf honge, library mehfooz.
+- Storage Analyzer Library se: section (Songs/Naat/Qawwali), format, umar aur size ke hisab se jagah ki tafseel, sab se bari files ki list bhi.
+- Cache saaf karne se pehle pakki tadaad aur size ki preview + tasdeeq; audio sirf tick kiye gaye tracks ka delete hota hai, baqi kabhi nahi.

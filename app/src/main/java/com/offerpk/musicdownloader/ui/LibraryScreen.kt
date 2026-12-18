@@ -111,6 +111,8 @@ fun LibraryScreen(
     /** Last playlist add outcome (added / duplicate skipped). */
     playlistMessage: String? = null,
     onOpenLibraryHealth: () -> Unit = {},
+    /** Storage analyzer (v2.85); measurement + confirmed cleanup only. */
+    onOpenStorageAnalyzer: () -> Unit = {},
     /** Big-controls car dashboard (v2.75); navigation only. */
     onOpenCarMode: () -> Unit = {},
     /** Folder import (v2.76): inserts one imported row. */
@@ -390,6 +392,14 @@ fun LibraryScreen(
                 .padding(start = 16.dp, top = 8.dp, end = 16.dp),
         ) {
             Text(stringResource(R.string.health_open))
+        }
+        OutlinedButton(
+            onClick = onOpenStorageAnalyzer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp),
+        ) {
+            Text(stringResource(R.string.storage_analyzer_open))
         }
         autoSortResult?.let { result ->
             Text(
