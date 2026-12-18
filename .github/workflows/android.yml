@@ -46,7 +46,23 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee /tmp/gradle.log
+
+      - name: Report test failures (temporary diagnostic)
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, re
+          try:
+              log = open('/tmp/gradle.log').read().splitlines()
+          except Exception as e:
+              log = [str(e)]
+          hits = [l for l in log if re.search(r'FAILED|^e: |error:|AssertionError|expected', l)]
+          for line in hits[-15:]:
+              print('::error::' + line[:400])
+          PY
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
