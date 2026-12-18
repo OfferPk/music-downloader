@@ -107,6 +107,8 @@ fun LibraryScreen(
     onOpenLibraryHealth: () -> Unit = {},
     /** Big-controls car dashboard (v2.75); navigation only. */
     onOpenCarMode: () -> Unit = {},
+    /** Folder import (v2.76): inserts one imported row. */
+    onAddImportedSong: suspend (Song) -> Long = { 0L },
     /** Multi-select bulk actions (v2.53). No bulk delete exists. */
     onBulkSetFavourite: (List<Song>, Boolean) -> Unit = { _, _ -> },
     onBulkMoveCategory: (List<Song>, ContentCategory) -> Unit = { _, _ -> },
@@ -157,6 +159,7 @@ fun LibraryScreen(
     var songToAdd by remember { mutableStateOf<Song?>(null) }
     var showNewLibrary by remember { mutableStateOf(false) }
     var showAutoSortPreview by remember { mutableStateOf(false) }
+    var showImportFolder by remember { mutableStateOf(false) }
     var newLibraryName by remember { mutableStateOf("") }
     // Multi-select (v2.53): long-press a row or tap Select.
     // Selection survives section/filter/search switches, so it
@@ -340,6 +343,21 @@ fun LibraryScreen(
                 } else {
                     stringResource(R.string.library_autosort)
                 },
+            )
+        }
+        OutlinedButton(
+            onClick = { showImportFolder = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp),
+        ) {
+            Text(stringResource(R.string.import_open))
+        }
+        if (showImportFolder) {
+            LibraryImportDialog(
+                existingSongs = songs,
+                onAddImportedSong = onAddImportedSong,
+                onDismiss = { showImportFolder = false },
             )
         }
         OutlinedButton(

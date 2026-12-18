@@ -281,6 +281,14 @@ class LibraryViewModel(
         }
     }
 
+    /**
+     * Inserts one track imported from an existing audio folder
+     * (v2.76). The import engine already copied or referenced the
+     * audio; this only adds the library row.
+     */
+    suspend fun addImportedSong(song: Song): Long =
+        repository.addSong(song)
+
     fun deleteSong(song: Song) {
         viewModelScope.launch { repository.deleteSong(song) }
     }

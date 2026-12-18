@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import com.offerpk.musicdownloader.data.LibraryImportPlanner
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import java.io.File
@@ -30,7 +31,15 @@ fun Song.toMediaItem(queueSource: String? = null): MediaItem {
     }
     return MediaItem.Builder()
         .setMediaId(id.toString())
-        .setUri(Uri.fromFile(File(filePath)))
+        // Imported-by-reference tracks (v2.76) store a SAF
+        // content:// uri instead of a file path; both play offline.
+        .setUri(
+            if (LibraryImportPlanner.isReferencePath(filePath)) {
+                Uri.parse(filePath)
+            } else {
+                Uri.fromFile(File(filePath))
+            },
+        )
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)

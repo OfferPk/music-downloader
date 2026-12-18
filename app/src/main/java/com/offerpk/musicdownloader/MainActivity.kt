@@ -1197,6 +1197,9 @@ private fun MainScreen(
                 playlistMessage = playlistMessage,
                 onOpenLibraryHealth = { showLibraryHealth = true },
                 onOpenCarMode = { showCarMode = true },
+                onAddImportedSong = { song ->
+                    libraryViewModel.addImportedSong(song)
+                },
                 onBulkSetFavourite = { selected, favourite ->
                     libraryViewModel.bulkSetFavourite(selected, favourite)
                 },
