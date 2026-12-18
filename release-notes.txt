@@ -1,4 +1,4 @@
-# version: 2.76
+# version: 2.77
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Library mein ab pehle se maujood audio folder import ho sakta hai: folder chunein, preview mein Songs/Naat/Qawwali ki ginti dekhein, section khud bhi badal sakte hain, duplicates khud skip ho jate hain.
-- Copy ya asal file istemal karne ka choice wazeh hai; asal files kabhi move ya delete nahi hoti. Title, artist aur cover art file se parha jata hai.
+- Library ke Smart tab mein ab Smart Playlists hain: artist, album, genre, saal, section, favourite aur play count ke rules lagayein, preview mein tracks dekhein.
+- Smart playlist khud update hoti hai jab library badle. Songs, Naat aur Qawwali kabhi mix nahi hote, aur manual playlists bilkul nahi badalti.
