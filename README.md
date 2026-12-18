@@ -65,6 +65,25 @@ always holds the newest build.
   the app's private folder; downloaded audio is never touched
   and nothing is deleted.
 
+## What's new in v2.79
+
+- **Bookmarks, chapters & notes + A–B repeat** — on Now Playing,
+  save any moment of the playing track as a bookmark, a chapter or
+  a timestamped note (title + note, time editable as `1:30`),
+  jump to it with one tap, and step previous/next chapter. Set A
+  and B to repeat one part of the track, or loop a whole chapter
+  (to its end point, the next chapter, or the track end). A jump
+  or loop only ever seeks inside the track already playing: it
+  stops when another track starts and can never cross the
+  Songs/Naat/Qawwali boundary — a bookmark made before a track
+  changed section stays saved but inert until the track is back.
+  Bookmarks travel in the normal backup (plain, encrypted and
+  automatic) and import add-only: duplicates and section
+  mismatches are skipped, re-importing adds zero, and nothing is
+  deleted. Deleting a bookmark removes only that bookmark row —
+  the audio file is never touched. Database v15 adds one new
+  table (additive migration only).
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time
