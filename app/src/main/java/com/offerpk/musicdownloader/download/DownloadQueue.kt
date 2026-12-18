@@ -174,6 +174,12 @@ object DownloadQueue {
         startService(context)
     }
 
+    /**
+     * Downloads running right now (all engines). The data saver
+     * splits the global speed cap across this many downloads.
+     */
+    fun activeCount(): Int = synchronized(lock) { activeTasks.size }
+
     /** True while [owner] has a running or queued download. */
     fun isBusy(owner: String): Boolean = synchronized(lock) {
         activeTasks.any { it.owner == owner } || pending.any { it.owner == owner }

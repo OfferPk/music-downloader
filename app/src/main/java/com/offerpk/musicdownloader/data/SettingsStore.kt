@@ -7,6 +7,9 @@ import com.offerpk.musicdownloader.playback.PlaybackSessionPolicy
 import com.offerpk.musicdownloader.playback.SavedPlaybackSession
 import com.offerpk.musicdownloader.playback.EqOutputPolicy
 import com.offerpk.musicdownloader.playback.EqOutputRoute
+import com.offerpk.musicdownloader.download.DownloadDataSaver
+import com.offerpk.musicdownloader.download.UsageLedger
+import java.util.Calendar
 
 /** Small settings store (SharedPreferences — no account, no cloud, on-device only). */
 class SettingsStore(context: Context) {
@@ -103,6 +106,118 @@ class SettingsStore(context: Context) {
     var autoRetryDownloads: Boolean
         get() = prefs.getBoolean(KEY_AUTO_RETRY, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_RETRY, value).apply()
+
+    // ---- Download data saver (v2.67) --------------------------------
+    // Speed caps (KB/s, 0 = unlimited), mobile-data budgets (MB,
+    // 0 = unlimited) and the measured-usage ledger. Rules live in
+    // DownloadDataSaver (pure, unit-tested); this store only keeps
+    // the values on-device. Usage is measured from yt-dlp progress
+    // bytes, never simulated, and is not part of a backup document.
+
+    /** Global speed cap shared by active downloads; 0 = unlimited. */
+    var downloadGlobalSpeedLimitKbPerSec: Int
+        get() = DownloadDataSaver.sanitizeSpeedKbPerSec(
+            prefs.getInt(KEY_DS_GLOBAL_SPEED, 0),
+        )
+        set(value) = prefs.edit().putInt(
+            KEY_DS_GLOBAL_SPEED,
+            DownloadDataSaver.sanitizeSpeedKbPerSec(value),
+        ).apply()
+
+    /** Cap for each single download; 0 = unlimited. */
+    var downloadPerDownloadSpeedLimitKbPerSec: Int
+        get() = DownloadDataSaver.sanitizeSpeedKbPerSec(
+            prefs.getInt(KEY_DS_PER_DOWNLOAD_SPEED, 0),
+        )
+        set(value) = prefs.edit().putInt(
+            KEY_DS_PER_DOWNLOAD_SPEED,
+            DownloadDataSaver.sanitizeSpeedKbPerSec(value),
+        ).apply()
+
+    /** Daily mobile-data budget in MB; 0 = unlimited. */
+    var mobileDailyBudgetMb: Int
+        get() = DownloadDataSaver.sanitizeBudgetMb(
+            prefs.getInt(KEY_DS_DAILY_BUDGET_MB, 0),
+        )
+        set(value) = prefs.edit().putInt(
+            KEY_DS_DAILY_BUDGET_MB,
+            DownloadDataSaver.sanitizeBudgetMb(value),
+        ).apply()
+
+    /** Monthly mobile-data budget in MB; 0 = unlimited. */
+    var mobileMonthlyBudgetMb: Int
+        get() = DownloadDataSaver.sanitizeBudgetMb(
+            prefs.getInt(KEY_DS_MONTHLY_BUDGET_MB, 0),
+        )
+        set(value) = prefs.edit().putInt(
+            KEY_DS_MONTHLY_BUDGET_MB,
+            DownloadDataSaver.sanitizeBudgetMb(value),
+        ).apply()
+
+    /** WARN_ONLY / PAUSE_AT_LIMIT (see BudgetAction). Default: pause. */
+    var budgetAction: String
+        get() = DownloadDataSaver.parseBudgetAction(
+            prefs.getString(KEY_DS_BUDGET_ACTION, null),
+        ).name
+        set(value) = prefs.edit().putString(
+            KEY_DS_BUDGET_ACTION,
+            DownloadDataSaver.parseBudgetAction(value).name,
+        ).apply()
+
+    /**
+     * On unmetered Wi-Fi the caps and budgets do not apply and
+     * usage is not counted. Default on; turning it off makes the
+     * caps/budgets cover Wi-Fi downloads too.
+     */
+    var wifiUnlimitedDataSaver: Boolean
+        get() = prefs.getBoolean(KEY_DS_WIFI_UNLIMITED, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_DS_WIFI_UNLIMITED, value).apply()
+
+    private fun todayKeys(): Pair<String, String> {
+        val cal = Calendar.getInstance()
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        return DownloadDataSaver.dayKey(
+            year, month, cal.get(Calendar.DAY_OF_MONTH),
+        ) to DownloadDataSaver.monthKey(year, month)
+    }
+
+    private fun storedUsageLedger(): UsageLedger = UsageLedger(
+        dayKey = prefs.getString(KEY_DS_USAGE_DAY_KEY, "") ?: "",
+        dayBytes = prefs.getLong(KEY_DS_USAGE_DAY_BYTES, 0L),
+        monthKey = prefs.getString(KEY_DS_USAGE_MONTH_KEY, "") ?: "",
+        monthBytes = prefs.getLong(KEY_DS_USAGE_MONTH_BYTES, 0L),
+    )
+
+    /** Measured usage for today / this month (rolled over). */
+    fun dataUsageLedger(): UsageLedger {
+        val (today, month) = todayKeys()
+        return DownloadDataSaver.rollover(
+            storedUsageLedger(), today, month,
+        )
+    }
+
+    /**
+     * Add measured progress bytes to the ledger. Progress ticks
+     * arrive on background threads from several engines, so the
+     * read-add-write is one synchronized step on this store.
+     */
+    fun recordDownloadUsage(bytes: Long) {
+        if (bytes <= 0L) return
+        synchronized(this) {
+            val (today, month) = todayKeys()
+            val updated = DownloadDataSaver.addUsage(
+                storedUsageLedger(), bytes, today, month,
+            )
+            prefs.edit()
+                .putString(KEY_DS_USAGE_DAY_KEY, updated.dayKey)
+                .putLong(KEY_DS_USAGE_DAY_BYTES, updated.dayBytes)
+                .putString(KEY_DS_USAGE_MONTH_KEY, updated.monthKey)
+                .putLong(KEY_DS_USAGE_MONTH_BYTES, updated.monthBytes)
+                .apply()
+        }
+    }
 
     var eqEnabled: Boolean
         get() = prefs.getBoolean(KEY_EQ_ENABLED, false)
@@ -471,6 +586,16 @@ class SettingsStore(context: Context) {
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_MAX_CONCURRENT = "max_concurrent"
         const val KEY_AUTO_RETRY = "auto_retry"
+        const val KEY_DS_GLOBAL_SPEED = "ds_global_speed_kb_s"
+        const val KEY_DS_PER_DOWNLOAD_SPEED = "ds_per_download_speed_kb_s"
+        const val KEY_DS_DAILY_BUDGET_MB = "ds_daily_budget_mb"
+        const val KEY_DS_MONTHLY_BUDGET_MB = "ds_monthly_budget_mb"
+        const val KEY_DS_BUDGET_ACTION = "ds_budget_action"
+        const val KEY_DS_WIFI_UNLIMITED = "ds_wifi_unlimited"
+        const val KEY_DS_USAGE_DAY_KEY = "ds_usage_day_key"
+        const val KEY_DS_USAGE_DAY_BYTES = "ds_usage_day_bytes"
+        const val KEY_DS_USAGE_MONTH_KEY = "ds_usage_month_key"
+        const val KEY_DS_USAGE_MONTH_BYTES = "ds_usage_month_bytes"
         const val KEY_EQ_ENABLED = "eq_enabled"
         const val KEY_EQ_PRESET = "eq_preset"
         const val KEY_EQ_BANDS = "eq_bands"

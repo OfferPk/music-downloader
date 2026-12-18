@@ -61,6 +61,18 @@ sealed interface DownloadState {
         val category: ContentCategory? = null,
     ) : DownloadState
 
+    /**
+     * Mobile-data budget used up and the budget action is pause
+     * (v2.67): held like [QueuedForWifi] — not in the queue, no
+     * foreground service, no data spent — until Wi-Fi/unmetered
+     * arrives, the budget period rolls over and the user retries,
+     * or the user taps Download Now Anyway.
+     */
+    data class QueuedForBudget(
+        val url: String,
+        val category: ContentCategory? = null,
+    ) : DownloadState
+
     data class Duplicate(
         val title: String,
         val songId: Long,
@@ -165,6 +177,110 @@ class DownloadEngine(
 
     fun isMetered(): Boolean = isMeteredConnection()
 
+    // ---- Download data saver (v2.67) --------------------------------
+    // Policy is pure (DownloadDataSaver); this engine feeds it the
+    // metered flag + saved settings, applies yt-dlp's --limit-rate
+    // to every download request it builds (YouTube, podcast, shared
+    // links; TikTok/Facebook call in here too), and records measured
+    // progress bytes into the usage ledger.
+
+    /** Current daily/monthly budget standing on this connection. */
+    fun budgetStatus(): BudgetStatus {
+        val usage = settings.dataUsageLedger()
+        return DownloadDataSaver.evaluateBudget(
+            metered = isMeteredConnection(),
+            wifiUnlimited = settings.wifiUnlimitedDataSaver,
+            dailyUsedBytes = usage.dayBytes,
+            monthlyUsedBytes = usage.monthBytes,
+            dailyBudgetMb = settings.mobileDailyBudgetMb,
+            monthlyBudgetMb = settings.mobileMonthlyBudgetMb,
+            action = DownloadDataSaver.parseBudgetAction(
+                settings.budgetAction,
+            ),
+        )
+    }
+
+    /**
+     * Budget decision for a download about to start; a WARN also
+     * tells the user once, at the moment it matters, instead of
+     * only showing in Settings.
+     */
+    fun budgetDecisionOrWarn(): BudgetDecision {
+        val status = budgetStatus()
+        if (status.decision == BudgetDecision.WARN) {
+            scope.launch {
+                android.widget.Toast.makeText(
+                    context,
+                    R.string.data_saver_budget_warning,
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+        return status.decision
+    }
+
+    /**
+     * Add yt-dlp's `--limit-rate` for the effective per-download
+     * cap (smaller of the per-download cap and this download's
+     * share of the global cap; no cap on unmetered Wi-Fi when
+     * Wi-Fi-unlimited is on). [extraActive] counts a download that
+     * is not in [DownloadQueue] (the podcast episode) so the
+     * global share stays honest.
+     */
+    fun applyDataSaverSpeedLimit(
+        request: YoutubeDLRequest,
+        extraActive: Int = 0,
+    ): YoutubeDLRequest {
+        val effective = DownloadDataSaver
+            .effectivePerDownloadKbPerSec(
+                globalKbPerSec =
+                    settings.downloadGlobalSpeedLimitKbPerSec,
+                perDownloadKbPerSec =
+                    settings.downloadPerDownloadSpeedLimitKbPerSec,
+                activeDownloads =
+                    DownloadQueue.activeCount() + extraActive,
+                metered = isMeteredConnection(),
+                wifiUnlimited = settings.wifiUnlimitedDataSaver,
+            )
+        DownloadDataSaver.ytDlpLimitRateArg(effective)?.let { arg ->
+            request.addOption("--limit-rate", arg)
+        }
+        return request
+    }
+
+    /** Last cumulative progress bytes per owner, for usage deltas. */
+    private val usageLastBytes = mutableMapOf<String, Long>()
+
+    /** A new job for [owner]: its first progress tick counts fresh. */
+    fun resetUsageTracker(owner: String) {
+        synchronized(usageLastBytes) { usageLastBytes.remove(owner) }
+    }
+
+    /**
+     * Record measured bytes from one progress tick. Only the new
+     * bytes since the last tick count, and only when this
+     * connection counts toward the budget (metered, or Wi-Fi too
+     * when Wi-Fi-unlimited is off).
+     */
+    fun recordProgressUsage(owner: String, downloadedBytes: Long) {
+        val delta = synchronized(usageLastBytes) {
+            val d = DownloadDataSaver.progressDelta(
+                usageLastBytes[owner], downloadedBytes,
+            )
+            if (downloadedBytes > 0L) {
+                usageLastBytes[owner] = downloadedBytes
+            }
+            d
+        }
+        if (delta > 0L && DownloadDataSaver.shouldRecordUsage(
+                metered = isMeteredConnection(),
+                wifiUnlimited = settings.wifiUnlimitedDataSaver,
+            )
+        ) {
+            settings.recordDownloadUsage(delta)
+        }
+    }
+
     /** First start unpacks Python + yt-dlp (a few seconds); later starts are fast. */
     fun init() {
         _state.value = DownloadState.Preparing
@@ -243,6 +359,7 @@ class DownloadEngine(
         rawUrl: String,
         ignoreWifiGate: Boolean = false,
         category: ContentCategory? = null,
+        ignoreBudgetGate: Boolean = false,
     ) {
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
@@ -269,6 +386,19 @@ class DownloadEngine(
         if (!ignoreWifiGate && settings.wifiOnlyDownloads && isMeteredConnection()) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.QueuedForWifi(url, category)
+                watchForUnmeteredNetwork()
+            }
+            return
+        }
+        // Data saver: the mobile-data budget is used up and the
+        // action is pause — hold the job like the Wi-Fi gate does,
+        // spending nothing, instead of silently using more data.
+        // WARN still starts, with a warning toast.
+        if (!ignoreBudgetGate &&
+            budgetDecisionOrWarn() == BudgetDecision.PAUSE
+        ) {
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.QueuedForBudget(url, category)
                 watchForUnmeteredNetwork()
             }
             return
@@ -306,15 +436,25 @@ class DownloadEngine(
     var nextDownloadCategory: ContentCategory? = null
 
     fun downloadNowAnyway(url: String, category: ContentCategory? = null) {
-        // Only from the Wi-Fi-waiting dialog/card. If the network
-        // watcher already auto-started this job, the owner is busy
-        // and a late tap must not enqueue the same link again.
+        // Only from the Wi-Fi/budget-waiting dialog/card. If the
+        // network watcher already auto-started this job, the owner
+        // is busy and a late tap must not enqueue the same link
+        // again. The explicit tap overrides both gates.
         synchronized(this) {
-            val waiting = _state.value as? DownloadState.QueuedForWifi
-            if (waiting != null && waiting.url != url) return
-            if (waiting == null && DownloadQueue.isBusy(OWNER)) return
-            if (waiting != null) _state.value = DownloadState.Idle
-            download(url, ignoreWifiGate = true, category = category)
+            val waitingUrl = when (val s = _state.value) {
+                is DownloadState.QueuedForWifi -> s.url
+                is DownloadState.QueuedForBudget -> s.url
+                else -> null
+            }
+            if (waitingUrl != null && waitingUrl != url) return
+            if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
+            if (waitingUrl != null) _state.value = DownloadState.Idle
+            download(
+                url,
+                ignoreWifiGate = true,
+                category = category,
+                ignoreBudgetGate = true,
+            )
         }
     }
 
@@ -333,6 +473,19 @@ class DownloadEngine(
      * job is also persisted (see MusicApp), so after process
      * death it restores through the same gate.
      */
+    /**
+     * Extra actions to run on every network change (TikTok /
+     * Facebook budget-waiting jobs, v2.67). Each engine registers
+     * once, guarded by its own flag; actions only ever act while
+     * their engine is actually waiting.
+     */
+    private val networkWatchers = mutableListOf<() -> Unit>()
+
+    fun watchForNetworkChange(action: () -> Unit) {
+        synchronized(networkWatchers) { networkWatchers.add(action) }
+        watchForUnmeteredNetwork()
+    }
+
     private fun watchForUnmeteredNetwork() {
         if (wifiWatcherRegistered) return
         wifiWatcherRegistered = true
@@ -347,14 +500,14 @@ class DownloadEngine(
             manager.registerDefaultNetworkCallback(
                 object : android.net.ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: android.net.Network) {
-                        maybeStartWifiWaiting()
+                        onNetworkChanged()
                     }
 
                     override fun onCapabilitiesChanged(
                         network: android.net.Network,
                         capabilities: android.net.NetworkCapabilities,
                     ) {
-                        maybeStartWifiWaiting()
+                        onNetworkChanged()
                     }
                 },
             )
@@ -365,9 +518,43 @@ class DownloadEngine(
         }
     }
 
+    private fun onNetworkChanged() {
+        maybeStartWifiWaiting()
+        val actions = synchronized(networkWatchers) {
+            networkWatchers.toList()
+        }
+        actions.forEach { runCatching { it() } }
+    }
+
     private fun maybeStartWifiWaiting() {
-        val waiting = _state.value as? DownloadState.QueuedForWifi ?: return
+        // A job held by the Wi-Fi gate or the budget gate starts
+        // by itself once both gates allow it (unmetered Wi-Fi with
+        // Wi-Fi-unlimited on releases both at once).
+        val waitingUrl: String
+        val waitingCategory: ContentCategory?
+        when (val s = _state.value) {
+            is DownloadState.QueuedForWifi -> {
+                waitingUrl = s.url
+                waitingCategory = s.category
+            }
+            is DownloadState.QueuedForBudget -> {
+                waitingUrl = s.url
+                waitingCategory = s.category
+            }
+            else -> return
+        }
         if (settings.wifiOnlyDownloads && isMeteredConnection()) return
+        if (budgetStatus().decision == BudgetDecision.PAUSE) {
+            // Wi-Fi arrived but the budget still pauses (Wi-Fi-
+            // unlimited off): show the real reason it is waiting.
+            if (_state.value is DownloadState.QueuedForWifi) {
+                _state.value = DownloadState.QueuedForBudget(
+                    waitingUrl, waitingCategory,
+                )
+            }
+            return
+        }
+        val waiting = _state.value
         // Claim and start atomically: only the caller that still
         // sees this exact waiting state may start it, and a user
         // tap racing the network event sees a busy owner instead
@@ -376,9 +563,13 @@ class DownloadEngine(
             if (_state.value != waiting) return
             _state.value = DownloadState.Idle
             download(
-                waiting.url,
+                waitingUrl,
                 ignoreWifiGate = true,
-                category = waiting.category,
+                category = waitingCategory,
+                // Already checked above: not PAUSE. Skipping the
+                // gate here also avoids a warning toast for a
+                // download the user did not just tap.
+                ignoreBudgetGate = true,
             )
         }
     }
@@ -398,6 +589,7 @@ class DownloadEngine(
     }
 
     private fun enqueueDownload(url: String, category: ContentCategory?) {
+        resetUsageTracker(OWNER)
         // One download at a time across all engines; this one waits
         // in line if another is running.
         _state.value = DownloadState.Downloading(
@@ -463,27 +655,34 @@ class DownloadEngine(
                     )
                 val title = info.fulltitle ?: info.title ?: "Podcast"
                 val format = settings.audioFormat
-                val request = YoutubeDLRequest(url)
-                    .addOption("--no-playlist")
-                    .addOption("-x")
-                    // Resume a kept .part instead of restarting.
-                    .addOption("--continue")
-                    .addOption("--audio-format", format)
-                    .addOption("--audio-quality", qualityBitrate())
-                    .addOption(
-                        "-o",
-                        File(
-                            podcastDir,
-                            PodcastEpisodePlanner.PODCAST_FILE_PREFIX +
-                                "$videoId.%(ext)s",
-                        ).absolutePath,
-                    )
+                val request = applyDataSaverSpeedLimit(
+                    YoutubeDLRequest(url)
+                        .addOption("--no-playlist")
+                        .addOption("-x")
+                        // Resume a kept .part instead of restarting.
+                        .addOption("--continue")
+                        .addOption("--audio-format", format)
+                        .addOption("--audio-quality", qualityBitrate())
+                        .addOption(
+                            "-o",
+                            File(
+                                podcastDir,
+                                PodcastEpisodePlanner.PODCAST_FILE_PREFIX +
+                                    "$videoId.%(ext)s",
+                            ).absolutePath,
+                        ),
+                    // The episode is not in DownloadQueue; count it
+                    // so the global cap share stays honest.
+                    extraActive = 1,
+                )
+                resetUsageTracker(PODCAST_OWNER)
                 val (exitCode, rawError) = runDownload(
                     request, title, gen,
                     targetState = _podcastDownloadState,
                     isCurrent = { gen == podcastGeneration },
                     onJob = { podcastJob = it },
                     onProgress = onProgress,
+                    usageOwner = PODCAST_OWNER,
                 )
                 if (exitCode != 0) {
                     throw DownloadFailure(
@@ -597,6 +796,20 @@ class DownloadEngine(
             }
             return
         }
+        // Data saver budget pause. A shared link is not held in
+        // QueuedForBudget: that state restores through the YouTube
+        // download path, which would reject a non-YouTube link, so
+        // the honest answer here is a plain paused message and the
+        // user shares again on Wi-Fi / after the budget resets.
+        if (budgetDecisionOrWarn() == BudgetDecision.PAUSE) {
+            if (!DownloadQueue.isBusy(OWNER)) {
+                _state.value = DownloadState.Error(
+                    context.getString(R.string.data_saver_budget_paused),
+                )
+            }
+            return
+        }
+        resetUsageTracker(OWNER)
         _state.value = DownloadState.Downloading(
             title = context.getString(R.string.download_queued_title),
             percent = -1f,
@@ -666,6 +879,7 @@ context.getString(R.string.err_link_unreadable),
                         "-o",
                         File(musicDir, "$libraryId.%(ext)s").absolutePath,
                     )
+                applyDataSaverSpeedLimit(request)
                 val (exitCode, rawError) = runDownload(request, title, gen)
                 if (exitCode != 0) {
                     throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
@@ -1036,6 +1250,7 @@ context.getString(R.string.err_link_unreadable),
             }
             // Deterministic name: <videoId>.mp3 / <videoId>.jpg — easy to find again.
             .addOption("-o", File(musicDir, "%(id)s.%(ext)s").absolutePath)
+        applyDataSaverSpeedLimit(request)
         val (exitCode, rawError) = runDownload(request, (progressPrefix ?: "") + title, gen)
         if (exitCode != 0) {
             throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
@@ -1070,6 +1285,7 @@ context.getString(R.string.err_link_unreadable),
         isCurrent: () -> Boolean = { gen == generation },
         onJob: (Job) -> Unit = { currentJob = it },
         onProgress: ((Float) -> Unit)? = null,
+        usageOwner: String = OWNER,
     ): Pair<Int, String> = suspendCancellableCoroutine { cont ->
         val job = YoutubeDL.download(
             request = request,
@@ -1078,6 +1294,10 @@ context.getString(R.string.err_link_unreadable),
                 // The generation guard keeps a late progress tick
                 // from reviving the Downloading state after a cancel.
                 if (isCurrent()) {
+                    // Measured usage for the data-saver budget:
+                    // only new progress bytes, only on a counted
+                    // connection (see recordProgressUsage).
+                    recordProgressUsage(usageOwner, bytes)
                     targetState.value =
                         DownloadState.Downloading(progressTitle, percent, bytes, status)
                     onProgress?.invoke(percent)
@@ -1386,6 +1606,9 @@ context.getString(R.string.err_file_missing_song),
 
     companion object {
         private const val OWNER = "youtube"
+
+        /** Usage-ledger tracker key for podcast episodes. */
+        private const val PODCAST_OWNER = "podcast"
 
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
