@@ -69,6 +69,26 @@ always holds the newest build.
   plainly. Everything is local: no account, no server, no
   notifications, and nothing runs by itself.
 
+## What's new in v2.69
+
+- **Safe metadata editor** — from a track's menu in the Library,
+  edit title, artist, album, year and genre. A preview shows
+  every old → new change before saving, and the last edit can
+  be undone. On mp3 files the values are also written into the
+  file's ID3 tag (unknown frames and cover art preserved, audio
+  bytes copied exactly, file name and section never change);
+  if the tag write fails, nothing is changed, so the library
+  and the file never disagree. Other formats (m4a etc.) are
+  library-only edits, and the preview says so before you
+  confirm. Album/year/genre are new additive database columns
+  (DB v13, no data rewritten) and travel in backups, fill-only
+  on import like the other metadata.
+- **Bulk artist/album fix** — in multi-select, set the same
+  artist and/or album on the selected tracks after a
+  confirmation that shows how many will change; blank fields
+  are left as they are, already-correct tracks are untouched,
+  and the whole bulk edit is undoable as one.
+
 ## What's new in v2.40
 
 - **What's-new in the update prompt** — when a new version is ready,

@@ -62,4 +62,14 @@ data class Song(
      * audio file or the original thumbnail.
      */
     val customArtworkPath: String? = null,
+    /**
+     * Editable metadata (v2.69, DB v13): album / release year /
+     * genre. Null means "not set" — older rows and downloads
+     * whose tags carried none stay null until the user edits
+     * them in the metadata editor. Title stays [title] and the
+     * artist stays [uploader], so no existing query changes.
+     */
+    val album: String? = null,
+    val releaseYear: Int? = null,
+    val genre: String? = null,
 )

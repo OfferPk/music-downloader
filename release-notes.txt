@@ -1,4 +1,4 @@
-# version: 2.68
+# version: 2.69
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Saved searches aur pasandeeda artists: Search par query + category (Songs/Naat/Qawwali alag) save karein, ek tap par wohi category ke sath dobara chalayein, naam badlein ya sirf saved search delete karein — downloaded gaane kabhi nahi chhehte.
-- Aakhri results phone par timestamp ke sath save rehte hain; offline hon to wohi purane results saaf label ke sath dikhte hain. Koi account ya notification nahi — sab sirf is phone par hai.
+- Library mein metadata editor: kisi track ka naam, artist, album, saal aur genre theek karein; pehle tabdeeli ka preview dikhta hai, phir save hota hai, aur aakhri tabdeeli undo bhi ho sakti hai.
+- Mp3 par values file tag mein bhi likhi jati hain; tag fail ho jaye to kuch change nahi hota. Chune hue tracks ka artist/album ek saath bhi theek ho sakta hai.

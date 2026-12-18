@@ -23,4 +23,10 @@ class MusicDatabaseMigrationTest {
         assertEquals(11, MIGRATION_11_12.startVersion)
         assertEquals(12, MIGRATION_11_12.endVersion)
     }
+
+    /** v2.69 metadata editor: album/releaseYear/genre columns. */
+    @Test fun metadataMigrationIs12To13() {
+        assertEquals(12, MIGRATION_12_13.startVersion)
+        assertEquals(13, MIGRATION_12_13.endVersion)
+    }
 }
