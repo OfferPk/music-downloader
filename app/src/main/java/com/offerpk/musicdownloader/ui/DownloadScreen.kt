@@ -122,6 +122,9 @@ fun DownloadScreen(
     }
 
     var btAutoplay by rememberSaveable { mutableStateOf(settings.bluetoothAutoplay) }
+    var carOpenOnConnect by rememberSaveable {
+        mutableStateOf(settings.carModeOpenOnBluetooth)
+    }
     var autoResume by rememberSaveable { mutableStateOf(settings.autoResume) }
     var autoStartShare by rememberSaveable {
         mutableStateOf(settings.autoStartShareDownloads)
@@ -414,6 +417,15 @@ fun DownloadScreen(
         Text(
             text = stringResource(R.string.settings_title),
             style = MaterialTheme.typography.titleMedium,
+        )
+        SettingRow(
+            title = stringResource(R.string.settings_car_open),
+            description = stringResource(R.string.settings_car_open_desc),
+            checked = carOpenOnConnect,
+            onCheckedChange = {
+                carOpenOnConnect = it
+                settings.carModeOpenOnBluetooth = it
+            },
         )
         SettingRow(
             title = stringResource(R.string.settings_bt_autoplay),

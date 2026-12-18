@@ -53,7 +53,7 @@
 
     <string name="settings_title">ترتیبات</string>
     <string name="settings_bt_autoplay">گاڑی کے بلوٹوتھ پر خودکار چلانا</string>
-    <string name="settings_bt_autoplay_desc">جب آپ کی گاڑی منسلک ہوتی ہے تو موسیقی خود بخود شروع ہو جاتی ہے (پہلے پسندیدہ گانے، شفل کے ساتھ)۔</string>
+    <string name="settings_bt_autoplay_desc">بند رہتا ہے جب تک آپ آن نہ کریں: صرف تب، جب گاڑی منسلک ہو، موسیقی خود بخود شروع ہوتی ہے (پہلے پسندیدہ، شفل کے ساتھ)۔</string>
     <string name="settings_auto_resume">جہاں چھوڑا تھا وہیں سے جاری رکھیں</string>
     <string name="settings_auto_resume_desc">App dobara kholne par aap ki aakhri queue hamesha ruki hui (paused) wapas aati hai. Ye on karein to music khud bhi chal parega.</string>
     <string name="settings_session_restore">Aakhri queue wapas</string>
@@ -937,4 +937,22 @@
     <string name="scheduler_status_open">Is waqt scheduler window khuli hai.</string>
     <string name="downloads_schedule_waiting_body">Download scheduler ne is download ko roka hua hai, is liye ye abhi shuru nahi hua aur data istemal nahi ho raha. Jab is ki window aur shartein poori hongi to ye khud shuru ho jayega, aur app band ho ya phone restart ho jaye to bhi ye save rehta hai. Ya abhi phir bhi shuru karein:</string>
     <string name="pc_status_waiting_schedule">Schedule mein — waqt ka intezar</string>
+    <string name="car_title">کار موڈ</string>
+    <string name="car_open">کار موڈ کھولیں</string>
+    <string name="car_exit">بند کریں</string>
+    <string name="car_warning">ڈرائیونگ کے دوران ٹائپ نہ کریں۔ صرف بڑے بٹن استعمال کریں، یا پہلے گاڑی روک لیں۔</string>
+    <string name="car_list_favourites">پسندیدہ</string>
+    <string name="car_list_recent">حالیہ</string>
+    <string name="car_list_all">تمام</string>
+    <string name="car_now_playing">اب چل رہا ہے</string>
+    <string name="car_nothing_playing">ابھی کچھ نہیں چل رہا</string>
+    <string name="car_play">چلائیں</string>
+    <string name="car_pause">روکیں</string>
+    <string name="car_next">اگلا ٹریک</string>
+    <string name="car_previous">پچھلا ٹریک</string>
+    <string name="car_empty_list">%2$s میں ابھی %1$s نہیں ہیں۔</string>
+    <string name="car_bluetooth_title">جب گاڑی منسلک ہو</string>
+    <string name="car_bluetooth_note">دونوں بند رہتے ہیں جب تک آپ یہاں سے، ڈرائیونگ سے پہلے، آن نہ کریں۔ صرف گاڑی منسلک ہونے سے نہ کار موڈ کھلتا ہے نہ موسیقی شروع ہوتی ہے۔</string>
+    <string name="settings_car_open">گاڑی کے بلوٹوتھ پر کار موڈ کھولیں</string>
+    <string name="settings_car_open_desc">جب آپ کی گاڑی منسلک ہوتی ہے تو بڑے بٹنوں والا کار موڈ کھل جاتا ہے۔ اس سے موسیقی خود بخود شروع نہیں ہوتی۔</string>
 </resources>
