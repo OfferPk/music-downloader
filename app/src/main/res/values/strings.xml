@@ -363,7 +363,7 @@
     <string name="data_saver_budget_paused">Mobile data budget used up — new downloads are paused. They start on Wi-Fi, after the budget period resets, or with Download Now Anyway.</string>
     <string name="data_saver_a11y_choice">Data saver choice: %1$s</string>
     <string name="backup_title">Backup &amp; Restore</string>
-    <string name="backup_note">Playlists, favourites, categories, lyrics and settings as one JSON file. Import merges safely — nothing is overwritten or deleted.</string>
+    <string name="backup_note">Playlists, favourites, categories, lyrics and settings as one JSON file, plain or locked with a password. Import merges safely — nothing is overwritten or deleted.</string>
     <string name="backup_export">Export Backup</string>
     <string name="backup_import">Import Backup</string>
     <string name="backup_restore_summary">Restore summary</string>
@@ -846,4 +846,21 @@
     <string name="transition_seconds">Crossfade length: %1$d seconds</string>
     <string name="transition_allow_naat_qawwali">Allow crossfade in Naat and Qawwali</string>
     <string name="transition_naat_qawwali_note">Off by default, out of respect: Naat and Qawwali hand over normally unless you turn this on. Crossfade never crosses between sections either way.</string>
+    <string name="backup_export_plain">Export Without Password</string>
+    <string name="backup_export_encrypted">Export With Password</string>
+    <string name="backup_encrypted_note">Optional: lock this backup file with a password, so nobody can read your playlists, favourites and lyrics from the file. The password is never saved anywhere — if you forget it, this backup cannot be opened again, by anyone.</string>
+    <string name="backup_encrypted_password">Backup password</string>
+    <string name="backup_encrypted_password_confirm">Type the password again</string>
+    <string name="backup_encrypted_too_short">Password must be at least %1$d characters. A longer password protects the backup better.</string>
+    <string name="backup_encrypted_mismatch">The two passwords do not match. Type the same password in both boxes.</string>
+    <string name="backup_encrypted_saved">Encrypted backup saved ✓</string>
+    <string name="backup_export_failed">Export failed: %1$s</string>
+    <string name="backup_encrypted_import_title">Password-Protected Backup</string>
+    <string name="backup_encrypted_import_note">This backup is locked with a password. Type the password you set when you exported it. Nothing is imported until the password opens the file.</string>
+    <string name="backup_encrypted_unlock_import">Unlock and Import</string>
+    <string name="backup_encrypted_working">Unlocking…</string>
+    <string name="backup_encrypted_wrong_password">Wrong password, or this file has been changed or damaged. Nothing was imported. Check the password and try again.</string>
+    <string name="backup_encrypted_malformed">This encrypted backup file is damaged or incomplete. Nothing was imported.</string>
+    <string name="backup_encrypted_unsupported">This encrypted backup was made by a newer app version. Update the app, then import again. Nothing was imported.</string>
+    <string name="auto_backup_plain_note">Automatic backups are not password-encrypted: the app cannot ask for your password by itself, and it never saves your password. For a password-protected copy, use Export Backup above.</string>
 </resources>

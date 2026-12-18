@@ -1,4 +1,4 @@
-# version: 2.70
+# version: 2.71
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Track transition options Equalizer screen mein: Off, Gapless, ya 2-12 second Crossfade. Naat/Qawwali mein crossfade default off hai, sirf aapki marzi se on hoga, aur sections kabhi overlap nahi honge.
-- Repeat-one, counted repeat ya sleep timer crossfade ko rok dega; pause/seek par fade cancel ho kar volume wapas normal ho jayegi.
+- Backup ab password se band karke bhi export ho sakta hai: file koi aur parh nahi sakta, password kahin save nahi hota, aur ghalat password par kuch import nahi hota.
+- Purane saada (baghair password) backups pehle ki tarah import hote hain. Automatic backup saada hi rehta hai, kyunke app aapka password save nahi karti.

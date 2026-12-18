@@ -138,6 +138,14 @@ always holds the newest build.
   on shuffle or car Next. Naat/Qawwali sections get One by One /
   Repeat controls with exact N-times repeat (3x/5x/10x/∞) and a
   live counter badge.
+- **Password-encrypted backup (v2.71)** — Export Backup can now lock
+  the backup file with a password (PBKDF2-HMAC-SHA256 + AES-256-GCM):
+  nobody can read playlists/favourites/lyrics from the file, the
+  password is never stored anywhere, and a wrong password or a
+  tampered file imports nothing. Plain backups from older versions
+  still import exactly as before. Automatic backup stays plain by
+  design — the app cannot ask for your password by itself and never
+  saves it — and Settings says so.
 - **Custom covers (v2.63)** — any song or playlist can get its own
   cover image from the track menu / playlist header: pick an image,
   preview the square crop, save, or remove it to return to the

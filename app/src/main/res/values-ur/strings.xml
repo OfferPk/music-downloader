@@ -363,7 +363,7 @@
     <string name="data_saver_budget_paused">Mobile data budget khatam — naye downloads rukay hue hain. Wi-Fi par, budget period reset hone par, ya Phir Bhi Abhi Download Karo se shuru honge.</string>
     <string name="data_saver_a11y_choice">Data saver choice: %1$s</string>
     <string name="backup_title">Backup aur Restore</string>
-    <string name="backup_note">Playlists, favourites, categories, lyrics aur settings ek JSON file mein. Import mehfooz tareeqay se merge hota hai — kuch overwrite ya delete nahi hota.</string>
+    <string name="backup_note">Playlists, favourites, categories, lyrics aur settings ek JSON file mein — saada, ya password se band. Import mehfooz tareeqay se merge hota hai — kuch overwrite ya delete nahi hota.</string>
     <string name="backup_export">Backup Export Karo</string>
     <string name="backup_import">Backup Import Karo</string>
     <string name="backup_restore_summary">Restore ki tafseel</string>
@@ -846,4 +846,21 @@
     <string name="transition_seconds">Crossfade length: %1$d seconds</string>
     <string name="transition_allow_naat_qawwali">Naat aur Qawwali mein crossfade allow karein</string>
     <string name="transition_naat_qawwali_note">Default off hai, ehtiram ki wajah se: Naat aur Qawwali normal tareeqay se badlenge jab tak aap ye on na karein. Crossfade sections ke darmiyan kabhi nahi hoga.</string>
+    <string name="backup_export_plain">Baghair Password Export Karo</string>
+    <string name="backup_export_encrypted">Password Ke Sath Export Karo</string>
+    <string name="backup_encrypted_note">Ikhtiyari: is backup file ko password se band kar dein, taake file se koi aapki playlists, favourites aur lyrics na parh sake. Password kahin save nahi hota — agar bhool gaye to ye backup phir kabhi nahi khulega, kisi se bhi nahi.</string>
+    <string name="backup_encrypted_password">Backup ka password</string>
+    <string name="backup_encrypted_password_confirm">Password dobara likhein</string>
+    <string name="backup_encrypted_too_short">Password kam az kam %1$d characters ka ho. Lamba password backup ko zyada mehfooz rakhta hai.</string>
+    <string name="backup_encrypted_mismatch">Dono passwords aik jaise nahi hain. Dono khano mein aik hi password likhein.</string>
+    <string name="backup_encrypted_saved">Password wala backup save ho gaya ✓</string>
+    <string name="backup_export_failed">Export nahi ho saka: %1$s</string>
+    <string name="backup_encrypted_import_title">Password Se Band Backup</string>
+    <string name="backup_encrypted_import_note">Ye backup password se band hai. Wohi password likhein jo export karte waqt rakha tha. Jab tak password file na khole, kuch import nahi hota.</string>
+    <string name="backup_encrypted_unlock_import">Kholo aur Import Karo</string>
+    <string name="backup_encrypted_working">Khul raha hai…</string>
+    <string name="backup_encrypted_wrong_password">Password ghalat hai, ya ye file badli gayi hai ya kharab hai. Kuch import nahi hua. Password check karke dobara try karein.</string>
+    <string name="backup_encrypted_malformed">Ye password wali backup file kharab ya adhoori hai. Kuch import nahi hua.</string>
+    <string name="backup_encrypted_unsupported">Ye password wala backup nayi app version se bana hai. Pehle app update karein, phir dobara import karein. Kuch import nahi hua.</string>
+    <string name="auto_backup_plain_note">Automatic backups password se band nahi hote: app khud aapse password nahi maang sakti, aur aapka password kabhi save bhi nahi karti. Password wali copy ke liye upar wala Export Backup istemal karein.</string>
 </resources>

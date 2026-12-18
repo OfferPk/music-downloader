@@ -16,6 +16,12 @@ import java.util.Locale
  * (SAF). Restore is unchanged: Import Backup reads any of these
  * files exactly like a manual export.
  *
+ * Automatic backups are deliberately NOT password-encrypted
+ * (v2.71): this worker runs with nobody present to type a
+ * password, and the app never stores the backup password, so
+ * there is no safe key to encrypt with. Password protection is
+ * manual-Export only; Settings says so next to these controls.
+ *
  * Retention safety rule: pruning may only ever delete files whose
  * names match [isOwnBackupFile] — files this feature itself created.
  * A manual export (`music-downloader-backup.json`), the user's

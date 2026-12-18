@@ -775,6 +775,31 @@ class BackupManager(
         )
 
     /**
+     * The same backup document as [exportJson], wrapped in the
+     * password-encrypted envelope (v2.71, see EncryptedBackup.kt).
+     * Manual export only: the password is used for this one
+     * derivation and never stored, so automatic backup — which runs
+     * with nobody present to type it — stays plain by design.
+     * CPU-heavy (PBKDF2); call off the main thread. The caller owns
+     * [password] and wipes it after the call.
+     */
+    suspend fun exportEncryptedJson(password: CharArray): String =
+        EncryptedBackupCrypto.encrypt(exportJson(), password)
+
+    /**
+     * Decrypts an encrypted envelope and merges it exactly like
+     * [importJson]. A wrong password or a tampered file throws
+     * [EncryptedBackupException] before anything is merged.
+     * CPU-heavy (PBKDF2); call off the main thread. The caller owns
+     * [password] and wipes it after the call.
+     */
+    suspend fun importEncryptedJson(
+        envelopeText: String,
+        password: CharArray,
+    ): ImportResult =
+        importJson(EncryptedBackupCrypto.decrypt(envelopeText, password))
+
+    /**
      * Merges a backup into the current database (see file header).
      * Idempotent: importing the same backup twice changes nothing the
      * second time, apart from re-reporting still-missing songs and
