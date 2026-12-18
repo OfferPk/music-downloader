@@ -1,4 +1,4 @@
-# version: 2.66
+# version: 2.68
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Large font, landscape aur tablet layout behtar: bottom nav aur mini-player ab clip nahi hote, Now Playing ki artwork window ke hisab se chhoti/bari hoti hai taake controls hamesha screen par rahen.
-- Library aur Downloads queue tablet par 2-3 column grid mein dikhte hain, dialogs ki width mehdood hai, aur TalkBack labels/order saaf kiye gaye hain.
+- Saved searches aur pasandeeda artists: Search par query + category (Songs/Naat/Qawwali alag) save karein, ek tap par wohi category ke sath dobara chalayein, naam badlein ya sirf saved search delete karein — downloaded gaane kabhi nahi chhehte.
+- Aakhri results phone par timestamp ke sath save rehte hain; offline hon to wohi purane results saaf label ke sath dikhte hain. Koi account ya notification nahi — sab sirf is phone par hai.

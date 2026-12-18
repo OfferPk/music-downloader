@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -24,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,6 +52,7 @@ import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.search.DiscoverFreshness
 import com.offerpk.musicdownloader.search.DiscoverSection
 import com.offerpk.musicdownloader.search.DiscoverViewModel
+import com.offerpk.musicdownloader.search.SavedSearchPlanner
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.search.discoverAgeHours
 import com.offerpk.musicdownloader.search.discoverAgeMinutes
@@ -72,6 +76,7 @@ fun DiscoverScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val hindiUrduOnly by viewModel.hindiUrduOnly.collectAsState()
     val previewLoadingId by searchViewModel.previewLoadingId.collectAsState()
+    val savedSearches by searchViewModel.savedSearches.collectAsState()
     val downloadState by downloadViewModel.state.collectAsState()
 
     LaunchedEffect(Unit) { viewModel.loadIfNeeded() }
@@ -297,6 +302,9 @@ fun DiscoverScreen(
                     section.items.forEach { result ->
                         item(key = "${section.title}-${result.videoId}") {
                             val downloaded = result.videoId in downloadedVideoIds
+                            val resultCategory = ContentCategoryClassifier
+                                .classify(result.title, result.artist)
+                            Column {
                             SearchResultRow(
                                 result = result,
                                 isDownloaded = downloaded,
@@ -320,13 +328,58 @@ fun DiscoverScreen(
                                     if (downloaded) {
                                         add(stringResource(R.string.discover_badge_downloaded))
                                     }
-                                    add(
-                                        ContentCategoryClassifier
-                                            .classify(result.title, result.artist)
-                                            .label,
-                                    )
+                                    add(resultCategory.label)
                                 },
                             )
+                            // Favourite this channel/artist locally,
+                            // under its own category (Songs / Naat /
+                            // Qawwali stay apart). It appears under
+                            // Saved searches on the Search tab; no
+                            // account, nothing runs by itself.
+                            val isFavourite = SavedSearchPlanner
+                                .isFavouriteArtist(
+                                    savedSearches, result.artist,
+                                    resultCategory,
+                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 72.dp, end = 8.dp),
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        searchViewModel.saveFavouriteArtist(
+                                            result.artist, resultCategory,
+                                        )
+                                    },
+                                    enabled = !isFavourite &&
+                                        result.artist.isNotBlank(),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFavourite) {
+                                            Icons.Filled.Favorite
+                                        } else {
+                                            Icons.Filled.FavoriteBorder
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (isFavourite) {
+                                                R.string
+                                                    .saved_search_favourite_saved
+                                            } else {
+                                                R.string
+                                                    .saved_search_favourite_artist
+                                            },
+                                            result.artist,
+                                        ),
+                                        modifier = Modifier.padding(start = 6.dp),
+                                    )
+                                }
+                            }
+                            }
                         }
                     }
                 }
