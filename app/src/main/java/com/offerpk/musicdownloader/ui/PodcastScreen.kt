@@ -521,6 +521,9 @@ fun PodcastScreen(
                     onDownload = {
                         viewModel.queueEpisodeDownload(episode.id)
                     },
+                    onDownloadNowAnyway = {
+                        viewModel.downloadEpisodeNowAnyway(episode.id)
+                    },
                     onCancelDownload = {
                         viewModel.cancelEpisodeDownload(episode.id)
                     },
@@ -839,6 +842,7 @@ private fun PodcastEpisodeCard(
     episode: PodcastEpisode,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
+    onDownloadNowAnyway: () -> Unit,
     onCancelDownload: () -> Unit,
     onTogglePlayed: () -> Unit,
     onDeleteDownload: () -> Unit,
@@ -872,6 +876,10 @@ private fun PodcastEpisodeCard(
                     stringResource(R.string.pc_status_waiting_wifi)
                 PodcastDownloadStatus.WAITING_BUDGET ->
                     stringResource(R.string.pc_status_waiting_budget)
+                PodcastDownloadStatus.WAITING_SCHEDULE ->
+                    stringResource(
+                        R.string.pc_status_waiting_schedule,
+                    )
                 PodcastDownloadStatus.DOWNLOADING ->
                     if (episode.progressPercent >= 0) {
                         stringResource(
@@ -919,6 +927,24 @@ private fun PodcastEpisodeCard(
                     Text(stringResource(R.string.pc_play))
                 }
                 when (episode.status) {
+                    // Scheduler-held (v2.74): manual override or
+                    // cancel; the episode stays a podcast either way.
+                    PodcastDownloadStatus.WAITING_SCHEDULE -> {
+                        Button(onClick = onDownloadNowAnyway) {
+                            Text(
+                                stringResource(
+                                    R.string.download_now_anyway,
+                                ),
+                            )
+                        }
+                        OutlinedButton(onClick = onCancelDownload) {
+                            Text(
+                                stringResource(
+                                    R.string.pc_cancel_download,
+                                ),
+                            )
+                        }
+                    }
                     PodcastDownloadStatus.QUEUED,
                     PodcastDownloadStatus.WAITING_WIFI,
                     PodcastDownloadStatus.WAITING_BUDGET,

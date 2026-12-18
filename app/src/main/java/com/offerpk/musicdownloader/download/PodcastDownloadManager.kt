@@ -120,6 +120,9 @@ object PodcastDownloadManager {
             wifiBlocked = eng?.wifiOnlyBlocked() ?: false,
             budgetPaused = eng?.budgetStatus()?.decision ==
                 BudgetDecision.PAUSE,
+            scheduleBlocked = eng?.scheduleStatus(
+                ScheduleKind.PODCAST,
+            )?.decision == ScheduleDecision.WAIT,
         )
     }
 
@@ -190,22 +193,47 @@ object PodcastDownloadManager {
      * Download-only-on-Wi-Fi: on metered data with the setting on
      * it waits instead of starting.
      */
-    fun queueEpisodeDownload(id: String) {
+    fun queueEpisodeDownload(
+        id: String,
+        manualOverride: Boolean = false,
+    ) {
         val eng = engine ?: return
         // Data saver: WARN toasts and starts; PAUSE waits as
         // WAITING_BUDGET until unmetered Wi-Fi releases it.
+        // Scheduler (v2.74): outside the window / quiet hours /
+        // Wi-Fi / charging waits as WAITING_SCHEDULE in this
+        // podcast queue only. Download Now Anyway
+        // (manualOverride) beats the scheduler, never the
+        // Wi-Fi-only or budget gates.
         val budgetPaused = eng.budgetDecisionOrWarn() ==
             BudgetDecision.PAUSE
+        val scheduleBlocked = !manualOverride &&
+            eng.scheduleStatus(ScheduleKind.PODCAST).decision ==
+            ScheduleDecision.WAIT
         saveEpisodes(
             PodcastEpisodePlanner.enqueue(
                 _episodes.value, id,
                 wifiOnly = eng.wifiOnlyEnabled(),
                 metered = eng.isMetered(),
                 budgetPaused = budgetPaused,
+                scheduleBlocked = scheduleBlocked,
             ),
         )
-        startNextEpisodeDownload()
+        if (scheduleBlocked) {
+            appContext?.let {
+                runCatching { DownloadScheduleWork.sync(it) }
+            }
+        }
+        startNextEpisodeDownload(
+            manualOverrideId = if (manualOverride) id else null,
+        )
     }
+
+    /** True while an episode waits for the scheduler window. */
+    fun hasScheduleWaitingEpisode(): Boolean =
+        _episodes.value.any {
+            it.status == PodcastDownloadStatus.WAITING_SCHEDULE
+        }
 
     /** Re-check Wi-Fi gating and start the next queued episode. */
     fun refreshEpisodeQueue() {
@@ -213,7 +241,9 @@ object PodcastDownloadManager {
         startNextEpisodeDownload()
     }
 
-    private fun startNextEpisodeDownload() {
+    private fun startNextEpisodeDownload(
+        manualOverrideId: String? = null,
+    ) {
         val eng = engine ?: return
         if (activeDownloadId != null) {
             ensureForegroundService()
@@ -233,6 +263,10 @@ object PodcastDownloadManager {
             metered = eng.isMetered(),
             budgetPaused = eng.budgetStatus().decision ==
                 BudgetDecision.PAUSE,
+            scheduleBlocked = manualOverrideId == null &&
+                eng.scheduleStatus(ScheduleKind.PODCAST)
+                    .decision == ScheduleDecision.WAIT,
+            onlyId = manualOverrideId,
         )
         if (next == null) {
             publishStatus()

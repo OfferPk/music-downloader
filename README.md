@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.74
+
+- **Download scheduler** — in Network & Backup: a start/end time
+  window (it may cross midnight, e.g. 22:00–06:00; same start and
+  end means all day), optional quiet hours that block new starts
+  even inside the window, and optional only-on-Wi-Fi (unmetered)
+  and only-while-charging conditions. It can apply to songs only,
+  podcasts only, or both. A held job waits like a Wi-Fi-waiting
+  job — not queued, no data spent — is persisted with its
+  Songs/Naat/Qawwali category (podcasts stay in the podcast
+  queue), survives the app closing and the phone restarting, and
+  is woken by WorkManager when its window opens (Android may
+  delay that wake in deep sleep; the job then starts at the next
+  wake or when the app opens, and is never lost). Download Now
+  Anyway is always a manual override, and a download already
+  running when the window ends is never killed. Nothing is
+  deleted and no audio is touched.
+
 ## What's new in v2.67
 
 - **Download Data Saver** — in Network & Backup: a global speed

@@ -207,6 +207,7 @@ class TikTokAudioEngine(
         rawUrl: String,
         category: ContentCategory? = null,
         ignoreBudgetGate: Boolean = false,
+        ignoreScheduleGate: Boolean = false,
     ) {
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
@@ -224,6 +225,27 @@ context.getString(R.string.err_not_tiktok_link),
                 )
             }
             return
+        }
+        // Download scheduler (v2.74): same window/quiet/Wi-Fi/
+        // charging rules as the YouTube engine, category kept.
+        // Download Now Anyway is the manual override.
+        if (!ignoreScheduleGate) {
+            val schedule =
+                downloadEngine.scheduleStatus(ScheduleKind.SONG)
+            if (schedule.decision == ScheduleDecision.WAIT) {
+                if (!DownloadQueue.isBusy(OWNER)) {
+                    _state.value = DownloadState.QueuedForSchedule(
+                        url, category,
+                        schedule.reason
+                            ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                    )
+                    watchForBudgetRelease()
+                    runCatching {
+                        DownloadScheduleWork.sync(context)
+                    }
+                }
+                return
+            }
         }
         // Data saver (v2.67): budget used up + pause action holds
         // the job like the YouTube Wi-Fi gate — not queued, no data
@@ -262,16 +284,28 @@ context.getString(R.string.err_not_tiktok_link),
         )
     }
 
-    /** Explicit override from the budget-waiting card. */
+    /** Explicit override from the budget/schedule-waiting card. */
     fun downloadNowAnyway(url: String, category: ContentCategory? = null) {
         synchronized(this) {
-            val waiting = _state.value as? DownloadState.QueuedForBudget
-            if (waiting != null && waiting.url != url) return
-            if (waiting == null && DownloadQueue.isBusy(OWNER)) return
-            if (waiting != null) _state.value = DownloadState.Idle
-            download(url, category, ignoreBudgetGate = true)
+            val waitingUrl = when (val s = _state.value) {
+                is DownloadState.QueuedForBudget -> s.url
+                is DownloadState.QueuedForSchedule -> s.url
+                else -> null
+            }
+            if (waitingUrl != null && waitingUrl != url) return
+            if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
+            if (waitingUrl != null) _state.value = DownloadState.Idle
+            download(
+                url, category,
+                ignoreBudgetGate = true,
+                // Manual override beats the scheduler too.
+                ignoreScheduleGate = true,
+            )
         }
     }
+
+    /** Scheduler wake (v2.74): re-check a held job's gates. */
+    fun onScheduleWake() = maybeStartBudgetWaiting()
 
     @Volatile
     private var budgetWatcherRegistered = false
@@ -285,19 +319,51 @@ context.getString(R.string.err_not_tiktok_link),
     }
 
     private fun maybeStartBudgetWaiting() {
-        val waiting = _state.value as? DownloadState.QueuedForBudget
-            ?: return
+        val waitingUrl: String
+        val waitingCategory: ContentCategory?
+        when (val s = _state.value) {
+            is DownloadState.QueuedForBudget -> {
+                waitingUrl = s.url
+                waitingCategory = s.category
+            }
+            is DownloadState.QueuedForSchedule -> {
+                waitingUrl = s.url
+                waitingCategory = s.category
+            }
+            else -> return
+        }
+        // Scheduler first (v2.74): no held job starts while the
+        // window/quiet/Wi-Fi/charging rules say wait.
+        val schedule =
+            downloadEngine.scheduleStatus(ScheduleKind.SONG)
+        if (schedule.decision == ScheduleDecision.WAIT) {
+            _state.value = DownloadState.QueuedForSchedule(
+                waitingUrl, waitingCategory,
+                schedule.reason
+                    ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+            )
+            runCatching { DownloadScheduleWork.sync(context) }
+            return
+        }
         if (downloadEngine.budgetStatus().decision ==
             BudgetDecision.PAUSE
         ) {
+            if (_state.value is DownloadState.QueuedForSchedule) {
+                _state.value = DownloadState.QueuedForBudget(
+                    waitingUrl, waitingCategory,
+                )
+            }
             return
         }
+        val waiting = _state.value
         synchronized(this) {
             if (_state.value != waiting) return
             _state.value = DownloadState.Idle
             download(
-                waiting.url, waiting.category,
+                waitingUrl, waitingCategory,
                 ignoreBudgetGate = true,
+                // Scheduler rules were checked just above.
+                ignoreScheduleGate = true,
             )
         }
     }
