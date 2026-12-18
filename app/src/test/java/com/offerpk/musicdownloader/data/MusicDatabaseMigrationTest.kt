@@ -29,4 +29,10 @@ class MusicDatabaseMigrationTest {
         assertEquals(12, MIGRATION_12_13.startVersion)
         assertEquals(13, MIGRATION_12_13.endVersion)
     }
+
+    /** v2.72 loudness: five nullable measurement columns. */
+    @Test fun loudnessMigrationIs13To14() {
+        assertEquals(13, MIGRATION_13_14.startVersion)
+        assertEquals(14, MIGRATION_13_14.endVersion)
+    }
 }

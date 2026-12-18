@@ -23,6 +23,7 @@ import coil.memory.MemoryCache
 import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
+import com.offerpk.musicdownloader.playback.LoudnessAnalysisManager
 import com.offerpk.musicdownloader.search.SearchEngine
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
 import java.io.File
@@ -51,6 +52,14 @@ class MusicApp : Application(), ImageLoaderFactory {
     lateinit var searchEngine: SearchEngine
         private set
 
+    /**
+     * Background loudness measurement (v2.72). App-scoped so it
+     * keeps working with the screen off; it does nothing at all
+     * while normalisation is off.
+     */
+    lateinit var loudnessAnalysis: LoudnessAnalysisManager
+        private set
+
     private val bluetoothReceiver = BluetoothReceiver()
 
     override fun onCreate() {
@@ -64,6 +73,7 @@ class MusicApp : Application(), ImageLoaderFactory {
         repository = SongRepository(database.songDao())
         libraryRepository = LibraryRepository(database.libraryDao())
         settings = SettingsStore(this)
+        loudnessAnalysis = LoudnessAnalysisManager(repository, settings)
         downloadEngine = DownloadEngine(this, settings, repository)
         downloadEngine.init()
         // Podcast episode queue (v2.62): app-scoped and foreground-
@@ -135,6 +145,9 @@ class MusicApp : Application(), ImageLoaderFactory {
         runCatching { AutoBackupScheduler.sync(this) }
         restorePendingDownloads()
         registerBluetoothReceiver()
+        // Measure any not-yet-measured downloads in the
+        // background (no-op while normalisation is off).
+        loudnessAnalysis.requestScan()
     }
 
     /**
