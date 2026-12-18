@@ -21,6 +21,17 @@ import com.offerpk.musicdownloader.data.TagWriteOutcome
 import com.offerpk.musicdownloader.data.TrackMetadata
 import com.offerpk.musicdownloader.data.UndoPlan
 import com.offerpk.musicdownloader.data.PlaylistM3u
+import com.offerpk.musicdownloader.data.DuplicateCandidate
+import com.offerpk.musicdownloader.data.DuplicateGroup
+import com.offerpk.musicdownloader.data.DuplicateMergeOptions
+import com.offerpk.musicdownloader.data.DuplicateMergePlanner
+import com.offerpk.musicdownloader.data.DuplicateReview
+import com.offerpk.musicdownloader.download.DuplicateSafety
+import java.io.File
+import java.io.FileInputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
 import kotlinx.coroutines.flow.Flow
@@ -283,14 +294,186 @@ class LibraryViewModel(
     }
 
     /**
-     * Delete duplicate extra copies (row + audio file), one at a
-     * time. Call ONLY after the user's explicit confirmation in
-     * Library Health, which keeps one copy of every title; this
-     * is the one health action that deletes audio.
+     * Duplicate review (v2.73): fingerprint scan state for
+     * Library Health. Hashing the whole library is real work,
+     * so it runs only when the user taps scan, reports progress,
+     * can be cancelled, and keeps hashes in memory only — no
+     * schema change and nothing is stored or deleted by a scan.
      */
-    fun removeDuplicateExtras(extras: List<Song>) {
+    private val _duplicateReview =
+        MutableStateFlow<DuplicateReviewState>(DuplicateReviewState.Idle)
+    val duplicateReview: StateFlow<DuplicateReviewState> =
+        _duplicateReview.asStateFlow()
+
+    /** Outcome of the last confirmed duplicate-group cleanup. */
+    private val _duplicateMessage = MutableStateFlow<String?>(null)
+    val duplicateMessage: StateFlow<String?> =
+        _duplicateMessage.asStateFlow()
+
+    private var duplicateScanJob: Job? = null
+
+    fun scanDuplicates() {
+        if (duplicateScanJob?.isActive == true) return
+        _duplicateMessage.value = null
+        duplicateScanJob = viewModelScope.launch {
+            val songs = repository.getAllSongsOnce()
+            _duplicateReview.value =
+                DuplicateReviewState.Scanning(0, songs.size)
+            val candidates = withContext(Dispatchers.IO) {
+                songs.mapIndexed { index, song ->
+                    if (!isActive) return@withContext null
+                    val candidate = fingerprint(song)
+                    _duplicateReview.value =
+                        DuplicateReviewState.Scanning(index + 1, songs.size)
+                    candidate
+                }
+            }
+            if (candidates == null) {
+                _duplicateReview.value = DuplicateReviewState.Idle
+                return@launch
+            }
+            val groups = DuplicateReview.group(candidates)
+            val playlistIds = groups.flatMap { it.songs }
+                .associate { song ->
+                    song.id to libraryRepository.getLibraryIdsForSong(song.id)
+                }
+            _duplicateReview.value = DuplicateReviewState.Ready(
+                groups = groups,
+                playlistIdsBySong = playlistIds,
+                scannedSongs = songs.size,
+            )
+        }
+    }
+
+    fun cancelDuplicateScan() {
+        duplicateScanJob?.cancel()
+        duplicateScanJob = null
+        _duplicateReview.value = DuplicateReviewState.Idle
+    }
+
+    /** SHA-256 + size of one audio file; null hash when unreadable. */
+    private fun fingerprint(song: Song): DuplicateCandidate {
+        val file = File(song.filePath)
+        if (!file.isFile || file.length() <= 0L) {
+            return DuplicateCandidate(song, audioHash = null, fileSizeBytes = null)
+        }
+        val hash = runCatching {
+            FileInputStream(file).use { DuplicateSafety.sha256Hex(it) }
+        }.getOrNull()
+        return DuplicateCandidate(
+            song = song,
+            audioHash = hash,
+            fileSizeBytes = file.length(),
+        )
+    }
+
+    /**
+     * Apply ONE duplicate group cleanup. Call ONLY after the
+     * user's explicit per-group confirmation in Library Health
+     * (keep copy + merge options chosen there). The group is
+     * re-validated against the database first — fresh rows,
+     * fresh fingerprints, same member set must still group
+     * together — so a stale scan can never delete a copy that
+     * changed since. Merging (favourite / playlists / play
+     * count) lands before any delete, and only this group's
+     * extra copies are deleted; the kept copy is never touched
+     * beyond the chosen merge.
+     */
+    fun applyDuplicateMerge(
+        group: DuplicateGroup,
+        keepId: Long,
+        options: DuplicateMergeOptions,
+    ) {
         viewModelScope.launch {
-            extras.forEach { repository.deleteSong(it) }
+            try {
+                val freshById = repository.getAllSongsOnce()
+                    .associateBy { it.id }
+                val freshSongs = group.songs.map { freshById[it.id] }
+                if (freshSongs.any { it == null }) {
+                    _duplicateMessage.value = context.getString(
+                        R.string.health_dup_stale,
+                    )
+                    return@launch
+                }
+                val fresh = freshSongs.filterNotNull()
+                val freshCandidates = withContext(Dispatchers.IO) {
+                    fresh.map { fingerprint(it) }
+                }
+                val regrouped = DuplicateReview.group(freshCandidates)
+                    .firstOrNull { candidate ->
+                        candidate.songs.map { it.id }.toSet() ==
+                            group.songs.map { it.id }.toSet()
+                    }
+                if (regrouped == null) {
+                    _duplicateMessage.value = context.getString(
+                        R.string.health_dup_stale,
+                    )
+                    return@launch
+                }
+                val playlistIds = fresh.associate { song ->
+                    song.id to libraryRepository.getLibraryIdsForSong(song.id)
+                }
+                val plan = DuplicateMergePlanner.plan(
+                    group = regrouped,
+                    keepId = keepId,
+                    options = options,
+                    playlistIdsBySong = playlistIds,
+                    confirmed = true,
+                )
+                if (plan == null) {
+                    _duplicateMessage.value = context.getString(
+                        R.string.health_dup_stale,
+                    )
+                    return@launch
+                }
+                val keep = fresh.first { it.id == plan.keepId }
+                if (plan.favouriteAfter && !keep.isFavourite) {
+                    repository.setFavourite(
+                        plan.keepId,
+                        favourite = true,
+                        at = plan.favoritedAtAfter
+                            ?: System.currentTimeMillis(),
+                    )
+                }
+                if (options.mergePlayCount &&
+                    (plan.playCountAfter != keep.playCount ||
+                        plan.lastPlayedAtAfter != keep.lastPlayedAt)
+                ) {
+                    repository.setPlayStats(
+                        plan.keepId,
+                        plan.playCountAfter,
+                        plan.lastPlayedAtAfter,
+                    )
+                }
+                plan.playlistIdsToAdd.forEach { libraryId ->
+                    libraryRepository.addSongToLibrary(libraryId, plan.keepId)
+                }
+                // Deletes last, one at a time, this group only.
+                fresh.filter { it.id in plan.deleteIds }
+                    .forEach { extra ->
+                        if (extra.id in plan.rowOnlyDeleteIds) {
+                            repository.deleteRowOnly(extra)
+                        } else {
+                            repository.deleteSong(extra)
+                        }
+                    }
+                val state = _duplicateReview.value
+                if (state is DuplicateReviewState.Ready) {
+                    _duplicateReview.value = state.copy(
+                        groups = state.groups.filter { it.id != group.id },
+                    )
+                }
+                _duplicateMessage.value = context.getString(
+                    R.string.health_dup_done,
+                    plan.deleteIds.size,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _duplicateMessage.value = context.getString(
+                    R.string.health_dup_failed,
+                )
+            }
         }
     }
 
@@ -905,4 +1088,17 @@ class LibraryViewModel(
             libraryRepository.removeSongFromLibrary(libraryId, song.id)
         }
     }
+}
+
+/** Duplicate-review scan state shown by Library Health (v2.73). */
+sealed interface DuplicateReviewState {
+    data object Idle : DuplicateReviewState
+
+    data class Scanning(val done: Int, val total: Int) : DuplicateReviewState
+
+    data class Ready(
+        val groups: List<DuplicateGroup>,
+        val playlistIdsBySong: Map<Long, List<Long>>,
+        val scannedSongs: Int,
+    ) : DuplicateReviewState
 }
