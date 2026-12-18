@@ -84,6 +84,21 @@ always holds the newest build.
   the audio file is never touched. Database v15 adds one new
   table (additive migration only).
 
+## What's new in v2.80
+
+- **Failed-download Repair Center** — every failed job on the
+  Downloads screen now shows the diagnosed cause and the fix in
+  plain words (English / Roman Urdu): unreadable link, private or
+  login-only, geo-restricted, removed, audio format unavailable,
+  storage full, rate-limited, or network. Only safe retry variants
+  are offered — the same link, a tracking-cleaned link, a playlist
+  link narrowed to its single video, or a short/share link in
+  standard form — and the Songs/Naat/Qawwali section is always
+  preserved. Private, login, paywall and geo-blocked links get no
+  retry at all (never bypassed), grouped retry skips them too, and
+  a storage failure only advises freeing space by hand: no audio
+  is ever deleted to make room.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time
