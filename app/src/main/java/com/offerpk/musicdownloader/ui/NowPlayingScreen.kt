@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
@@ -86,10 +89,13 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.AbLoop
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.BookmarkKind
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackBookmark
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
+import com.offerpk.musicdownloader.playback.QueueHistoryEntry
+import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
 
@@ -156,6 +162,11 @@ fun NowPlayingScreen(
     onSetLoopPointA: () -> Unit = {},
     onSetLoopPointB: () -> Boolean = { false },
     onClearLoop: () -> Unit = {},
+    // Queue history (v2.88): recently played queues, restored
+    // paused; defaults keep older call sites inert.
+    queueHistory: List<QueueHistorySummary> = emptyList(),
+    onRestoreQueueHistory: (QueueHistoryEntry) -> Unit = {},
+    onClearQueueHistory: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // v2.66: artwork/spacers follow the window so landscape and
@@ -922,6 +933,169 @@ fun NowPlayingScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Queue history (v2.88): recently played one-section
+        // queues, newest first. Restoring loads the queue
+        // paused at the track and position it was left at —
+        // it never starts playing by itself. Deleted tracks
+        // are skipped and counted on the row. Clearing asks
+        // first and removes only this list, never songs or
+        // audio files.
+        if (queueHistory.isNotEmpty()) {
+            var showClearHistory by remember {
+                mutableStateOf(false)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(
+                        R.string.queue_history_title,
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.TextButton(
+                    onClick = { showClearHistory = true },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.queue_history_clear,
+                        ),
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.queue_history_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                queueHistory.forEach { summary ->
+                    Row(
+                        verticalAlignment =
+                            Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = summary.currentTitle
+                                    ?: stringResource(
+                                        R.string
+                                            .queue_history_all_deleted,
+                                    ),
+                                style = MaterialTheme.typography
+                                    .bodyMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.queue_history_tracks,
+                                    summary.survivingCount,
+                                    ContentCategory.fromName(
+                                        summary.entry.category,
+                                    ).label,
+                                ),
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                            if (summary.skippedCount > 0) {
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .queue_history_skipped,
+                                        summary.skippedCount,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                )
+                            }
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                onRestoreQueueHistory(
+                                    summary.entry,
+                                )
+                            },
+                            enabled = summary.survivingCount > 0,
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .queue_history_restore,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            if (showClearHistory) {
+                AlertDialog(
+                    onDismissRequest = {
+                        showClearHistory = false
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .queue_history_clear_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .queue_history_clear_body,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                showClearHistory = false
+                                onClearQueueHistory()
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.queue_history_clear,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                showClearHistory = false
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.queue_history_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
             }
         }
     }

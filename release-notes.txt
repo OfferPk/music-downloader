@@ -1,4 +1,4 @@
-# version: 2.81
+# version: 2.88
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Theme Studio Settings mein: Light/Dark/System mode, 6 accent rang, Android 12+ par wallpaper se dynamic rang, aur high contrast mode.
-- Songs, Naat aur Qawwali ka apna apna rang Library mein; preview card aur ek tap reset bhi hai. Rang badalne se playback ya files par koi asar nahi.
+- Queue history: haal mein chalai hui queues Now Playing mein milengi. Restore karne par queue ruki hui (paused) wahi track aur position par load hogi jahan chhodi thi — khud nahi chalegi.
+- Songs, Naat aur Qawwali hamesha alag rahenge, delete shuda track skip ho jayenge, aur history saaf karne se pehle tasdeeq mangi jayegi. Ganay ya audio files kabhi delete nahi hongi.
