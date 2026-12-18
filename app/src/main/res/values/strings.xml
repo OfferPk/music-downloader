@@ -838,4 +838,12 @@
     <string name="bulk_metadata_library_only_note">%1$d of these are not mp3 (or the file is missing), so only their library values will change; their files stay untouched.</string>
     <string name="bulk_metadata_confirm">Apply to %1$d tracks</string>
     <string name="bulk_metadata_result">Artist/album fixed on %1$d tracks (%2$d file tags written, %3$d library-only, %4$d already matched, %5$d failed and were left unchanged).</string>
+    <string name="transition_title">Track transition</string>
+    <string name="transition_off">Off</string>
+    <string name="transition_gapless">Gapless</string>
+    <string name="transition_crossfade">Crossfade</string>
+    <string name="transition_note">Off plays tracks one after another as before. Gapless joins them with no pause and no overlap. Crossfade fades the next track in while this one fades out. Sections never overlap, and repeat-one or a sleep timer always wins over crossfade.</string>
+    <string name="transition_seconds">Crossfade length: %1$d seconds</string>
+    <string name="transition_allow_naat_qawwali">Allow crossfade in Naat and Qawwali</string>
+    <string name="transition_naat_qawwali_note">Off by default, out of respect: Naat and Qawwali hand over normally unless you turn this on. Crossfade never crosses between sections either way.</string>
 </resources>

@@ -838,4 +838,12 @@
     <string name="bulk_metadata_library_only_note">In mein se %1$d mp3 nahi hain (ya file maujood nahi), is liye sirf un ki library values badlengi; un ki files waisi hi rahengi.</string>
     <string name="bulk_metadata_confirm">%1$d tracks par lagayein</string>
     <string name="bulk_metadata_result">%1$d tracks ka artist/album theek ho gaya (%2$d file tags likhe gaye, %3$d sirf library, %4$d pehle se theek thay, %5$d fail hue aur waisay hi chhor diye gaye).</string>
+    <string name="transition_title">Track transition</string>
+    <string name="transition_off">Off</string>
+    <string name="transition_gapless">Gapless</string>
+    <string name="transition_crossfade">Crossfade</string>
+    <string name="transition_note">Off mein gaane pehle ki tarah ek ke baad ek chalte hain. Gapless mein baghair pause aur baghair overlap ke jud jate hain. Crossfade mein agla gaana ahista ahista shuru hota hai jab ye khatam ho raha ho. Sections kabhi overlap nahi hotay, aur repeat-one ya sleep timer hamesha crossfade par jeetega.</string>
+    <string name="transition_seconds">Crossfade length: %1$d seconds</string>
+    <string name="transition_allow_naat_qawwali">Naat aur Qawwali mein crossfade allow karein</string>
+    <string name="transition_naat_qawwali_note">Default off hai, ehtiram ki wajah se: Naat aur Qawwali normal tareeqay se badlenge jab tak aap ye on na karein. Crossfade sections ke darmiyan kabhi nahi hoga.</string>
 </resources>

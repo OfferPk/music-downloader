@@ -37,6 +37,7 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.playback.AudioFxPolicy
 import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.playback.EqualizerPresets
+import com.offerpk.musicdownloader.playback.TransitionMode
 
 /**
  * 5-band equalizer + bass boost + per-category playback speed.
@@ -88,6 +89,28 @@ fun EqualizerScreen(
                 settings.eqCategoryPreset(it)
             },
         )
+    }
+
+    // Track hand-over (v2.70): off / gapless / crossfade.
+    var transitionMode by remember {
+        mutableStateOf(settings.transitionMode)
+    }
+    var crossfadeSeconds by remember {
+        mutableStateOf(settings.crossfadeSeconds.toFloat())
+    }
+    var allowNaatQawwaliCrossfade by remember {
+        mutableStateOf(settings.crossfadeAllowNaatQawwali)
+    }
+
+    fun saveTransition() {
+        settings.saveTransitionSettings(
+            mode = transitionMode,
+            crossfadeSeconds = crossfadeSeconds.toInt(),
+            allowNaatQawwali = allowNaatQawwaliCrossfade,
+        )
+        // The service re-reads the choice and cancels any fade
+        // already running, so a change mid-fade is safe.
+        onApply()
     }
 
     fun save() {
@@ -333,6 +356,95 @@ fun EqualizerScreen(
                     label = { Text("${value}x") },
                 )
             }
+        }
+        // Track transition (v2.70): off / gapless / crossfade.
+        Text(
+            stringResource(R.string.transition_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = transitionMode == TransitionMode.OFF,
+                onClick = {
+                    transitionMode = TransitionMode.OFF
+                    saveTransition()
+                },
+                label = { Text(stringResource(R.string.transition_off)) },
+            )
+            FilterChip(
+                selected = transitionMode == TransitionMode.GAPLESS,
+                onClick = {
+                    transitionMode = TransitionMode.GAPLESS
+                    saveTransition()
+                },
+                label = {
+                    Text(stringResource(R.string.transition_gapless))
+                },
+            )
+            FilterChip(
+                selected = transitionMode == TransitionMode.CROSSFADE,
+                onClick = {
+                    transitionMode = TransitionMode.CROSSFADE
+                    saveTransition()
+                },
+                label = {
+                    Text(stringResource(R.string.transition_crossfade))
+                },
+            )
+        }
+        Text(
+            stringResource(R.string.transition_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (transitionMode == TransitionMode.CROSSFADE) {
+            Text(
+                stringResource(
+                    R.string.transition_seconds,
+                    crossfadeSeconds.toInt(),
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            val secondsLabel = stringResource(
+                R.string.transition_seconds, crossfadeSeconds.toInt(),
+            )
+            Slider(
+                value = crossfadeSeconds,
+                onValueChange = { crossfadeSeconds = it },
+                onValueChangeFinished = { saveTransition() },
+                valueRange = 2f..12f,
+                steps = 9,
+                modifier = Modifier.semantics {
+                    contentDescription = secondsLabel
+                },
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(
+                        R.string.transition_allow_naat_qawwali,
+                    ),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                val allowLabel = stringResource(
+                    R.string.transition_allow_naat_qawwali,
+                )
+                Switch(
+                    checked = allowNaatQawwaliCrossfade,
+                    onCheckedChange = {
+                        allowNaatQawwaliCrossfade = it
+                        saveTransition()
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = allowLabel
+                    },
+                )
+            }
+            Text(
+                stringResource(R.string.transition_naat_qawwali_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Text(
             stringResource(R.string.eq_no_hardware_note),

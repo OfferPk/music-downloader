@@ -10,6 +10,8 @@ import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.download.DownloadDataSaver
 import com.offerpk.musicdownloader.download.UsageLedger
 import java.util.Calendar
+import com.offerpk.musicdownloader.playback.CrossfadePolicy
+import com.offerpk.musicdownloader.playback.TransitionMode
 
 /** Small settings store (SharedPreferences — no account, no cloud, on-device only). */
 class SettingsStore(context: Context) {
@@ -377,6 +379,45 @@ class SettingsStore(context: Context) {
         KEY_SPEED_PREFIX + category.name.lowercase()
 
     /**
+     * Track hand-over (v2.70): off / gapless / crossfade, the
+     * crossfade length (2-12 s), and whether crossfade may run
+     * inside Naat/Qawwali. Defaults are respectful: off, and
+     * Naat/Qawwali never overlap unless the user allows it here.
+     * Saved in one synchronous edit, like the equalizer, so the
+     * service never re-reads a half-written mix.
+     */
+    val transitionMode: TransitionMode
+        get() = TransitionMode.fromName(
+            prefs.getString(KEY_TRANSITION_MODE, null),
+        )
+
+    val crossfadeSeconds: Int
+        get() = CrossfadePolicy.sanitizeSeconds(
+            prefs.getInt(
+                KEY_CROSSFADE_SECONDS,
+                CrossfadePolicy.DEFAULT_CROSSFADE_SECONDS,
+            ),
+        )
+
+    val crossfadeAllowNaatQawwali: Boolean
+        get() = prefs.getBoolean(KEY_CROSSFADE_ALLOW_NAAT_QAWWALI, false)
+
+    fun saveTransitionSettings(
+        mode: TransitionMode,
+        crossfadeSeconds: Int,
+        allowNaatQawwali: Boolean,
+    ) {
+        prefs.edit()
+            .putString(KEY_TRANSITION_MODE, mode.name)
+            .putInt(
+                KEY_CROSSFADE_SECONDS,
+                CrossfadePolicy.sanitizeSeconds(crossfadeSeconds),
+            )
+            .putBoolean(KEY_CROSSFADE_ALLOW_NAAT_QAWWALI, allowNaatQawwali)
+            .commit()
+    }
+
+    /**
      * Recent Search-tab queries, one per line, most recent first
      * (see RecentSearches for the encoding rules). On-device only.
      */
@@ -614,6 +655,10 @@ class SettingsStore(context: Context) {
         const val KEY_EQ_CATEGORY_PREFIX = "eq_category_preset_"
         const val KEY_MUSIC_SPEED = "music_speed"
         const val KEY_SPEED_PREFIX = "music_speed_"
+        const val KEY_TRANSITION_MODE = "transition_mode"
+        const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
+        const val KEY_CROSSFADE_ALLOW_NAAT_QAWWALI =
+            "crossfade_allow_naat_qawwali"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"
