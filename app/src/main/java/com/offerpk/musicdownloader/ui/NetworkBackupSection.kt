@@ -3,8 +3,11 @@ package com.offerpk.musicdownloader.ui
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.net.ConnectivityManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +39,9 @@ import com.offerpk.musicdownloader.data.AutoBackupScheduler
 import com.offerpk.musicdownloader.data.AutoBackupStatus
 import com.offerpk.musicdownloader.data.BackupManager
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.download.BudgetAction
+import com.offerpk.musicdownloader.download.BudgetDecision
+import com.offerpk.musicdownloader.download.DownloadDataSaver
 import com.offerpk.musicdownloader.download.DownloadQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,6 +53,7 @@ import kotlinx.coroutines.withContext
  * Smart network controls + playlist backup/restore (SAF, no extra
  * storage permission). Import merges, never overwrites.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NetworkBackupSection(
     settings: SettingsStore,
@@ -60,6 +67,27 @@ fun NetworkBackupSection(
         mutableStateOf(settings.maxConcurrentDownloads)
     }
     var autoRetry by remember { mutableStateOf(settings.autoRetryDownloads) }
+    // Data saver (v2.67) state, refreshed from settings on change.
+    var globalSpeed by remember {
+        mutableStateOf(settings.downloadGlobalSpeedLimitKbPerSec)
+    }
+    var perDownloadSpeed by remember {
+        mutableStateOf(settings.downloadPerDownloadSpeedLimitKbPerSec)
+    }
+    var dailyBudgetMb by remember {
+        mutableStateOf(settings.mobileDailyBudgetMb)
+    }
+    var monthlyBudgetMb by remember {
+        mutableStateOf(settings.mobileMonthlyBudgetMb)
+    }
+    var budgetAction by remember {
+        mutableStateOf(
+            DownloadDataSaver.parseBudgetAction(settings.budgetAction),
+        )
+    }
+    var wifiUnlimited by remember {
+        mutableStateOf(settings.wifiUnlimitedDataSaver)
+    }
     var summary by remember { mutableStateOf<String?>(null) }
     // Auto-backup (v2.59) state, refreshed from settings on change.
     var autoFrequency by remember {
@@ -133,6 +161,15 @@ fun NetworkBackupSection(
                     wifiOnly = settings.wifiOnlyDownloads
                     maxConcurrent = settings.maxConcurrentDownloads
                     autoRetry = settings.autoRetryDownloads
+                    globalSpeed =
+                        settings.downloadGlobalSpeedLimitKbPerSec
+                    perDownloadSpeed =
+                        settings.downloadPerDownloadSpeedLimitKbPerSec
+                    dailyBudgetMb = settings.mobileDailyBudgetMb
+                    monthlyBudgetMb = settings.mobileMonthlyBudgetMb
+                    budgetAction = DownloadDataSaver
+                        .parseBudgetAction(settings.budgetAction)
+                    wifiUnlimited = settings.wifiUnlimitedDataSaver
                     DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
                     DownloadQueue.autoRetry = settings.autoRetryDownloads
                     summary = listOf(
@@ -255,6 +292,224 @@ fun NetworkBackupSection(
                     },
                 )
             }
+        }
+
+        // ---- Download data saver (v2.67) ---------------------------
+        Text(
+            stringResource(R.string.data_saver_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            stringResource(R.string.data_saver_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(stringResource(R.string.data_saver_global_speed))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DownloadDataSaver.SPEED_CHOICES_KB_PER_SEC.forEach { value ->
+                val label = if (value == 0) {
+                    stringResource(R.string.data_saver_unlimited)
+                } else {
+                    stringResource(R.string.data_saver_speed_value, value)
+                }
+                FilterChip(
+                    selected = globalSpeed == value,
+                    onClick = {
+                        globalSpeed = value
+                        settings.downloadGlobalSpeedLimitKbPerSec = value
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(
+                            R.string.data_saver_a11y_choice, label,
+                        )
+                    },
+                )
+            }
+        }
+        Text(stringResource(R.string.data_saver_per_download_speed))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DownloadDataSaver.SPEED_CHOICES_KB_PER_SEC.forEach { value ->
+                val label = if (value == 0) {
+                    stringResource(R.string.data_saver_unlimited)
+                } else {
+                    stringResource(R.string.data_saver_speed_value, value)
+                }
+                FilterChip(
+                    selected = perDownloadSpeed == value,
+                    onClick = {
+                        perDownloadSpeed = value
+                        settings.downloadPerDownloadSpeedLimitKbPerSec =
+                            value
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(
+                            R.string.data_saver_a11y_choice, label,
+                        )
+                    },
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.data_saver_wifi_unlimited))
+                Text(
+                    stringResource(
+                        R.string.data_saver_wifi_unlimited_desc,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val wifiUnlimitedLabel =
+                stringResource(R.string.data_saver_wifi_unlimited)
+            Switch(
+                checked = wifiUnlimited,
+                onCheckedChange = {
+                    wifiUnlimited = it
+                    settings.wifiUnlimitedDataSaver = it
+                },
+                modifier = Modifier.semantics {
+                    contentDescription = wifiUnlimitedLabel
+                },
+            )
+        }
+        Text(stringResource(R.string.data_saver_daily_budget))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DownloadDataSaver.DAILY_BUDGET_MB_CHOICES.forEach { value ->
+                val label = if (value == 0) {
+                    stringResource(R.string.data_saver_unlimited)
+                } else {
+                    stringResource(R.string.data_saver_budget_value, value)
+                }
+                FilterChip(
+                    selected = dailyBudgetMb == value,
+                    onClick = {
+                        dailyBudgetMb = value
+                        settings.mobileDailyBudgetMb = value
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(
+                            R.string.data_saver_a11y_choice, label,
+                        )
+                    },
+                )
+            }
+        }
+        Text(stringResource(R.string.data_saver_monthly_budget))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DownloadDataSaver.MONTHLY_BUDGET_MB_CHOICES.forEach { value ->
+                val label = if (value == 0) {
+                    stringResource(R.string.data_saver_unlimited)
+                } else {
+                    stringResource(R.string.data_saver_budget_value, value)
+                }
+                FilterChip(
+                    selected = monthlyBudgetMb == value,
+                    onClick = {
+                        monthlyBudgetMb = value
+                        settings.mobileMonthlyBudgetMb = value
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(
+                            R.string.data_saver_a11y_choice, label,
+                        )
+                    },
+                )
+            }
+        }
+        Text(stringResource(R.string.data_saver_budget_action))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                BudgetAction.WARN_ONLY to
+                    R.string.data_saver_action_warn,
+                BudgetAction.PAUSE_AT_LIMIT to
+                    R.string.data_saver_action_pause,
+            ).forEach { (action, labelRes) ->
+                val label = stringResource(labelRes)
+                FilterChip(
+                    selected = budgetAction == action,
+                    onClick = {
+                        budgetAction = action
+                        settings.budgetAction = action.name
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(
+                            R.string.data_saver_a11y_choice, label,
+                        )
+                    },
+                )
+            }
+        }
+        // Measured usage (progress bytes, approximate) — labelled
+        // measured, never mixed with the queue screen's estimate.
+        val usage = settings.dataUsageLedger()
+        Text(
+            stringResource(
+                R.string.data_saver_usage_measured,
+                formatFileSize(usage.dayBytes),
+                formatFileSize(usage.monthBytes),
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            stringResource(R.string.data_saver_usage_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val meteredNow = remember {
+            runCatching {
+                context.getSystemService(ConnectivityManager::class.java)
+                    ?.isActiveNetworkMetered == true
+            }.getOrDefault(false)
+        }
+        val budgetStatus = DownloadDataSaver.evaluateBudget(
+            metered = meteredNow,
+            wifiUnlimited = wifiUnlimited,
+            dailyUsedBytes = usage.dayBytes,
+            monthlyUsedBytes = usage.monthBytes,
+            dailyBudgetMb = dailyBudgetMb,
+            monthlyBudgetMb = monthlyBudgetMb,
+            action = budgetAction,
+        )
+        when (budgetStatus.decision) {
+            BudgetDecision.WARN -> Text(
+                stringResource(R.string.data_saver_budget_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+            BudgetDecision.PAUSE -> Text(
+                stringResource(R.string.data_saver_budget_paused),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+            BudgetDecision.ALLOW -> Unit
         }
         Text(
             stringResource(R.string.backup_title),
