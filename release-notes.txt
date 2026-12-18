@@ -1,4 +1,4 @@
-# version: 2.81
+# version: 2.89
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Theme Studio Settings mein: Light/Dark/System mode, 6 accent rang, Android 12+ par wallpaper se dynamic rang, aur high contrast mode.
-- Songs, Naat aur Qawwali ka apna apna rang Library mein; preview card aur ek tap reset bhi hai. Rang badalne se playback ya files par koi asar nahi.
+- Download Health Score Diagnostics mein: engine, network, storage aur queue ke asal signals se score, har kamzori ke saath wazeh next step.
+- Jo check maloom na ho woh score mein shamil nahi hota; koi fake number nahi, aur report mein sirf counts/codes jate hain — link, title ya file path nahi. Audio delete nahi hota.

@@ -99,6 +99,26 @@ always holds the newest build.
   a storage failure only advises freeing space by hand: no audio
   is ever deleted to make room.
 
+## What's new in v2.89
+
+- **Download health score** — at the top of Diagnostics: one
+  explainable score from four measured checks (download engine
+  ready, current network state from Android — offline / limited /
+  metered / unmetered — real free storage with cache and leftover
+  counts, and the real queue plus scrubbed error-history counts).
+  Every deduction names the problem and the next step in English /
+  Roman Urdu (connect Wi-Fi, free space by hand, clear cache from
+  Storage, retry from Downloads). No fake metrics: a check that is
+  not known yet — storage still scanning, network probe failed —
+  is excluded from both earned points and the maximum, and the
+  card says how many of the four checks were known; no speed,
+  success rate or finish time is guessed. The copyable report
+  carries the score, section points and issue codes only — the
+  engine input is enums, counts and byte sizes, so no title, link
+  or file path can enter. Nothing is deleted or changed by the
+  score, finished audio is never touched, and Songs / Naat /
+  Qawwali routing is unchanged.
+
 ## What's new in v2.81
 
 - **Theme Studio** — in Settings: light / dark / follow-system

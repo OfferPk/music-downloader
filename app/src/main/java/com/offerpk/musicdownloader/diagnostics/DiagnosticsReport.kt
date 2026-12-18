@@ -54,6 +54,8 @@ object DiagnosticsReport {
         val queue: QueueCounts,
         val activeOwners: List<String>,
         val errors: List<ErrorEntry>,
+        /** Download health score (v2.89); codes/counts only. */
+        val health: DownloadHealth.Result? = null,
     )
 
     const val MAX_ERRORS = 5
@@ -226,6 +228,10 @@ object DiagnosticsReport {
         val owners = input.activeOwners.map { safeOwner(it) }.distinct()
         lines += "Active engines: " +
             if (owners.isEmpty()) "none" else owners.joinToString(", ")
+        input.health?.let { health ->
+            lines += ""
+            lines += DownloadHealth.reportLines(health)
+        }
         lines += ""
         lines += "Last errors:"
         val errors = cleanErrors(input.errors)
