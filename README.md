@@ -111,6 +111,23 @@ always holds the newest build.
   choices are saved on-device only, and changing colours never
   touches playback, the library or any audio file.
 
+## What's new in v2.82
+
+- **Smart Shuffle** — shuffled queues now spread artists instead
+  of pure random: the same artist does not play back-to-back
+  while another artist is still waiting (a repeat only happens
+  when nothing else is left), and a dominant artist is spread
+  through the queue rather than stranded in a block at the end.
+  Inside an intentional mixed playlist, Songs / Naat / Qawwali
+  also stay proportionally balanced instead of clumping.
+  Section queues are exactly as isolated as before — the section
+  filter still runs first, favourites still come first, and only
+  the order changes: the library and audio files are never
+  touched. Settings has a Smart Shuffle on/off switch (off =
+  the old plain shuffle) and a **fixed seed** option: with a seed
+  number saved, the same library and start track always shuffle
+  into the same order; off, every shuffle is fresh.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time

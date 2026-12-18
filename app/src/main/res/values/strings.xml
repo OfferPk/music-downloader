@@ -1121,4 +1121,11 @@
     <string name="theme_preview_button">Play</string>
     <string name="theme_preview_contrast">Text contrast %1$s:1 — passes the AA readability check.</string>
     <string name="theme_reset">Reset theme</string>
+    <string name="settings_smart_shuffle">Smart Shuffle</string>
+    <string name="settings_smart_shuffle_desc">Shuffle spreads artists so the same artist does not play back-to-back while another artist is waiting, and keeps Songs, Naat and Qawwali balanced inside a mixed playlist. Section queues stay separate as always; only the order changes, never your library or audio files.</string>
+    <string name="settings_smart_shuffle_fixed_seed">Fixed shuffle seed</string>
+    <string name="settings_smart_shuffle_fixed_seed_desc">Off: every shuffle is fresh. On: the same library and start track always shuffle into the same order, using the seed number below.</string>
+    <string name="settings_smart_shuffle_seed_label">Seed number</string>
+    <string name="settings_smart_shuffle_seed_hint">Change the number for a different repeatable order.</string>
+    <string name="settings_smart_shuffle_seed_invalid">Enter a whole number (up to 18 digits); the last good seed stays saved until then.</string>
 </resources>

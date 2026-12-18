@@ -1,4 +1,4 @@
-# version: 2.81
+# version: 2.82
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Theme Studio Settings mein: Light/Dark/System mode, 6 accent rang, Android 12+ par wallpaper se dynamic rang, aur high contrast mode.
-- Songs, Naat aur Qawwali ka apna apna rang Library mein; preview card aur ek tap reset bhi hai. Rang badalne se playback ya files par koi asar nahi.
+- Smart Shuffle: shuffle mein ek hi artist lagataar nahi aata (jab doosra artist mojood ho), aur playlist mein Songs/Naat/Qawwali ka balance bhi rehta hai. Section queues bilkul alag rehti hain.
+- Settings mein Smart Shuffle on/off aur fixed seed option: seed on ho to wohi library har dafa wohi order degi. Library/audio par koi asar nahi.
