@@ -307,4 +307,78 @@ class BackupFormatTest {
         )
         assertFalse(again.changed)
     }
+
+    @Test fun bookmarksSurviveBackupRoundTrip() {
+        val marks = listOf(
+            BackupBookmark(
+                positionMs = 60_000L,
+                endPositionMs = 120_000L,
+                title = "Chapter one",
+                note = "salaam part",
+                kind = "CHAPTER",
+                category = "NAAT",
+                createdAt = 111L,
+                updatedAt = 222L,
+            ),
+            BackupBookmark(
+                positionMs = 150_000L,
+                title = "Favourite line",
+                kind = "NOTE",
+                category = "NAAT",
+            ),
+        )
+        val data = BackupData(
+            version = BackupFormat.VERSION,
+            exportedAt = 789L,
+            songs = listOf(
+                BackupSong(
+                    videoId = "naat1",
+                    title = "Naat Title",
+                    uploader = "Reciter",
+                    isFavourite = false,
+                    category = "NAAT",
+                    durationSec = 321L,
+                    bookmarks = marks,
+                ),
+            ),
+            libraries = emptyList(),
+        )
+        val parsed = BackupFormat.parse(BackupFormat.toJson(data))
+        assertEquals(marks, parsed.songs[0].bookmarks)
+    }
+
+    @Test fun oldBackupHasNoBookmarksAndBadRowsAreDropped() {
+        // Pre-v2.79 document: no bookmarks key at all.
+        val old = """
+            {"version":2,"exportedAt":1,"songs":[
+              {"videoId":"abc","title":"T","uploader":"U",
+               "favourite":false,"durationSec":180}
+            ],"libraries":[]}
+        """.trimIndent()
+        assertTrue(
+            BackupFormat.parse(old).songs[0].bookmarks.isEmpty(),
+        )
+        // Hand-edited rows: negative position dropped, unknown
+        // kind/section normalised, position clamped to the track,
+        // duplicate collapsed, bad end dropped.
+        val edited = """
+            {"version":2,"exportedAt":1,"songs":[
+              {"videoId":"abc","title":"T","uploader":"U",
+               "favourite":false,"durationSec":180,"bookmarks":[
+                 {"positionMs":-5,"title":"bad"},
+                 {"positionMs":999000,"endPositionMs":10,
+                  "title":"  Past end ","kind":"WAT","category":"???"},
+                 {"positionMs":180400,"title":"Past end",
+                  "kind":"BOOKMARK","category":"SONGS"}
+               ]}
+            ],"libraries":[]}
+        """.trimIndent()
+        val marks = BackupFormat.parse(edited).songs[0].bookmarks
+        assertEquals(1, marks.size)
+        assertEquals(180_000L, marks[0].positionMs)
+        assertNull(marks[0].endPositionMs)
+        assertEquals("Past end", marks[0].title)
+        assertEquals("BOOKMARK", marks[0].kind)
+        assertEquals("SONGS", marks[0].category)
+    }
 }

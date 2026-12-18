@@ -226,15 +226,50 @@ val MIGRATION_13_14: Migration = object : Migration(13, 14) {
     }
 }
 
+/** v15: track_bookmarks (bookmarks/chapters/notes + A-B loop
+ * ranges, v2.79). One new table, additive only - existing rows and
+ * audio untouched. The FK cascade removes only bookmark rows if
+ * their song row is deleted. */
+val MIGRATION_14_15: Migration = object : Migration(14, 15) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `track_bookmarks` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`songId` INTEGER NOT NULL, " +
+                "`positionMs` INTEGER NOT NULL, " +
+                "`endPositionMs` INTEGER, " +
+                "`title` TEXT NOT NULL, `note` TEXT NOT NULL, " +
+                "`kind` TEXT NOT NULL, `category` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL, " +
+                "FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) " +
+                "ON UPDATE NO ACTION ON DELETE CASCADE)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_track_bookmarks_songId` " +
+                "ON `track_bookmarks` (`songId`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS " +
+                "`index_track_bookmarks_songId_positionMs` " +
+                "ON `track_bookmarks` (`songId`, `positionMs`)",
+        )
+    }
+}
+
 @Database(
-    entities = [Song::class, Library::class, LibrarySong::class, TrackLyrics::class],
-    version = 14,
+    entities = [
+        Song::class, Library::class, LibrarySong::class,
+        TrackLyrics::class, TrackBookmark::class,
+    ],
+    version = 15,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun libraryDao(): LibraryDao
     abstract fun lyricsDao(): LyricsDao
+    abstract fun trackBookmarkDao(): TrackBookmarkDao
 
     companion object {
         @Volatile
@@ -246,7 +281,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

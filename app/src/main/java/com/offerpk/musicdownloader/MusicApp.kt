@@ -9,6 +9,7 @@ import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.MusicDatabase
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
+import com.offerpk.musicdownloader.data.TrackBookmarkRepository
 import com.offerpk.musicdownloader.download.DownloadEngine
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
@@ -42,6 +43,8 @@ class MusicApp : Application(), ImageLoaderFactory {
         private set
     lateinit var libraryRepository: LibraryRepository
         private set
+    lateinit var bookmarkRepository: TrackBookmarkRepository
+        private set
     lateinit var settings: SettingsStore
         private set
     lateinit var downloadEngine: DownloadEngine
@@ -73,6 +76,8 @@ class MusicApp : Application(), ImageLoaderFactory {
         database = MusicDatabase.getInstance(this)
         repository = SongRepository(database.songDao())
         libraryRepository = LibraryRepository(database.libraryDao())
+        bookmarkRepository =
+            TrackBookmarkRepository(database.trackBookmarkDao())
         settings = SettingsStore(this)
         loudnessAnalysis = LoudnessAnalysisManager(repository, settings)
         downloadEngine = DownloadEngine(this, settings, repository)
