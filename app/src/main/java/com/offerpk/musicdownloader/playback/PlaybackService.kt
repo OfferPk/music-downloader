@@ -1160,6 +1160,8 @@ class PlaybackService : MediaLibraryService() {
             val queue = buildDefaultSectionQueue(
                 all,
                 app.settings.lastSongId,
+                smartShuffleEnabled = app.settings.smartShuffleEnabled,
+                seed = app.settings.smartShuffleSeedOrNull,
             )
             // Saved track first when it exists; its position applies
             // only then (a deleted track's position must not seek
@@ -1835,7 +1837,11 @@ class PlaybackService : MediaLibraryService() {
                     buildIntentionalListQueue(
                         sourceSongs, startSong = song, shuffle = false,
                     )
-                else -> buildLazyQueue(all, startSong = song)
+                else -> buildLazyQueue(
+                    all, startSong = song,
+                    smartShuffleEnabled = app.settings.smartShuffleEnabled,
+                    seed = app.settings.smartShuffleSeedOrNull,
+                )
             }
             return queue to 0
         }

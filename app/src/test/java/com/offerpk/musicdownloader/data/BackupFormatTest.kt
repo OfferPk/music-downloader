@@ -258,6 +258,75 @@ class BackupFormatTest {
         assertEquals(0L, lyrics.offsetMs)
     }
 
+    @Test fun lyricsAlternateSurvivesBackupRoundTripAndMerge() {
+        val original = "asal line ek\nasal line do"
+        val alternate = LyricsTranslation.build(
+            "roman line ek\nroman line do",
+            LyricsAlternateKind.TRANSLITERATION,
+            LyricsAlternateLanguage.ROMAN_URDU,
+            original,
+        )!!
+        val withAlternate = BackupLyrics(
+            syncedLrc = null,
+            plainLyrics = original,
+            isCustom = true,
+            alternateLyrics = alternate.text,
+            alternateKind = alternate.kind.name,
+            alternateLanguage = alternate.language.tag,
+            alternateOriginalChecksum = alternate.originalChecksum,
+        )
+        val data = BackupData(
+            version = BackupFormat.VERSION,
+            exportedAt = 790L,
+            songs = listOf(
+                BackupSong(
+                    videoId = "alt", title = "T", uploader = "U",
+                    isFavourite = false, lyrics = withAlternate,
+                ),
+            ),
+            libraries = emptyList(),
+        )
+        val parsed = BackupFormat.parse(BackupFormat.toJson(data))
+        assertEquals(data.songs, parsed.songs)
+        assertEquals(alternate, parsed.songs[0].lyrics!!.alternate())
+
+        // Phone has the original but no alternate: backup fills it.
+        val filled = mergeLyrics(
+            BackupLyrics(null, original, isCustom = true),
+            withAlternate,
+        )
+        assertTrue(filled.changed)
+        assertEquals(alternate, filled.alternate)
+        assertEquals(original, filled.plainLyrics)
+
+        // Phone's own alternate wins over the backup's.
+        val phoneAlternate = LyricsTranslation.build(
+            "phone roman ek\nphone roman do",
+            LyricsAlternateKind.TRANSLITERATION,
+            LyricsAlternateLanguage.ROMAN_URDU,
+            original,
+        )!!
+        val kept = mergeLyrics(
+            withAlternate.copy(
+                alternateLyrics = phoneAlternate.text,
+                alternateOriginalChecksum = phoneAlternate.originalChecksum,
+            ),
+            withAlternate,
+        )
+        assertEquals(phoneAlternate, kept.alternate)
+
+        // Stale alternate (checksum for other words) is stripped on
+        // merge, never restored against a different original.
+        val stale = mergeLyrics(
+            null,
+            withAlternate.copy(
+                plainLyrics = "bilkul mukhtalif alfaaz",
+            ),
+        )
+        assertNull(stale.alternate)
+        assertEquals("bilkul mukhtalif alfaaz", stale.plainLyrics)
+    }
+
     @Test fun backupOffsetClampedOnParse() {
         val json = """
             {"version": 2, "songs": [
