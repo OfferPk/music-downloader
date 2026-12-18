@@ -59,7 +59,7 @@ jobs:
               log = open('/tmp/gradle.log').read().splitlines()
           except Exception as e:
               log = [str(e)]
-          hits = [l for l in log if re.search(r'FAILED|^e: |error:|AssertionError|expected', l)]
+          hits = [l for l in log if re.search(r'FAILED|^e: |error:|AssertionError|expected|seed=|Actual', l)]
           for line in hits[-15:]:
               print('::error::' + line[:400])
           PY

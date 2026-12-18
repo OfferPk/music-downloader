@@ -105,7 +105,7 @@ class SmartShuffleTest {
         for (seed in 0L..20L) {
             val queue = smartShuffle(songs, seed = seed)
             queue.zipWithNext().forEach { (a, b) ->
-                assertNotEquals(a.category, b.category)
+                assertNotEquals("seed=$seed cats=${queue.map { it.category }} artists=${queue.map { it.uploader }}", a.category, b.category)
             }
             assertEquals(6, queue.count { it.category == "SONGS" })
             assertEquals(6, queue.count { it.category == "NAAT" })
