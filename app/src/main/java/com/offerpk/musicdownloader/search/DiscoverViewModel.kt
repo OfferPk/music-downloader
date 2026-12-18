@@ -2,10 +2,12 @@ package com.offerpk.musicdownloader.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -39,6 +42,16 @@ data class DiscoverSection(
      *  section stays visible with its own Retry instead of silently
      *  disappearing or looking like a filter-empty result. */
     val failed: Boolean = false,
+    /** Set for an offline cache pack section (Songs / Naat /
+     *  Qawwali): the header names the pack, never a live section. */
+    val category: ContentCategory? = null,
+    /** True when saved results are a day old or more: the header
+     *  carries a plain stale label instead of implying freshness. */
+    val stale: Boolean = false,
+    /** True when [items] came from the saved offline pack on disk
+     *  (v2.78) rather than a search in this session. Always paired
+     *  with [fromCache] and the pack's real saved time. */
+    val offlinePack: Boolean = false,
 )
 
 /**
@@ -58,6 +71,9 @@ class DiscoverViewModel(
     private val engine: SearchEngine,
     private val repository: SongRepository,
     private val settings: SettingsStore,
+    /** Saved offline packs (v2.78); null only in tests that do not
+     *  exercise the cache. The app always passes the real store. */
+    private val offlineCache: DiscoverOfflineCacheStore? = null,
 ) : ViewModel() {
     private val _sections = MutableStateFlow<List<DiscoverSection>>(emptyList())
     val sections: StateFlow<List<DiscoverSection>> = _sections.asStateFlow()
@@ -67,6 +83,33 @@ class DiscoverViewModel(
 
     private val _hindiUrduOnly = MutableStateFlow(settings.hindiUrduOnly)
     val hindiUrduOnly: StateFlow<Boolean> = _hindiUrduOnly.asStateFlow()
+
+    /** Refresh Discover only on Wi-Fi (v2.78 option, default off).
+     *  While on, a refresh on mobile data runs no search at all:
+     *  the saved offline packs are shown, labelled as saved. */
+    private val _wifiOnlyRefresh =
+        MutableStateFlow(settings.discoverWifiOnlyRefresh)
+    val wifiOnlyRefresh: StateFlow<Boolean> =
+        _wifiOnlyRefresh.asStateFlow()
+
+    /** One row per category pack: count, size and freshness. */
+    private val _cachePacks =
+        MutableStateFlow<List<DiscoverCachePackInfo>>(emptyList())
+    val cachePacks: StateFlow<List<DiscoverCachePackInfo>> =
+        _cachePacks.asStateFlow()
+
+    /** Why the last refresh did not run (offline / Wi-Fi only), or
+     *  null when it ran. The screen explains it in plain words;
+     *  saved packs are never passed off as live results. */
+    private val _refreshGate =
+        MutableStateFlow<DiscoverRefreshGate?>(null)
+    val refreshGate: StateFlow<DiscoverRefreshGate?> =
+        _refreshGate.asStateFlow()
+
+    /** Last network state the screen reported; a filter change
+     *  re-refreshes through the same gate as a manual refresh. */
+    private var lastNetwork: DiscoverNetworkState =
+        DiscoverNetworkState.MOBILE_OR_OTHER
 
     private var loaded = false
 
@@ -96,10 +139,34 @@ class DiscoverViewModel(
      */
     private val searchSemaphore = Semaphore(MAX_CONCURRENT_SEARCHES)
 
-    fun loadIfNeeded() {
+    fun loadIfNeeded(
+        network: DiscoverNetworkState =
+            DiscoverNetworkState.MOBILE_OR_OTHER,
+    ) {
         if (!loaded) {
             loaded = true
-            refresh()
+            refresh(network)
+        }
+    }
+
+    /** Save the Wi-Fi-only refresh option. Turning it on never
+     *  starts a search by itself; the next refresh obeys it. */
+    fun setWifiOnlyRefresh(value: Boolean) {
+        if (value == _wifiOnlyRefresh.value) return
+        settings.discoverWifiOnlyRefresh = value
+        _wifiOnlyRefresh.value = value
+    }
+
+    /** Re-read the saved packs' facts (count / size / freshness)
+     *  for the offline-pack card. Cheap file stats only. */
+    private suspend fun publishCachePackInfos(nowMs: Long) {
+        val store = offlineCache ?: return
+        _cachePacks.value = withContext(Dispatchers.IO) {
+            discoverCachePackInfos(
+                packs = store.loadPacks(),
+                sizeBytesByCategory = store.packSizes(),
+                nowMs = nowMs,
+            )
         }
     }
 
@@ -113,16 +180,38 @@ class DiscoverViewModel(
         if (value == _hindiUrduOnly.value) return
         settings.hindiUrduOnly = value
         _hindiUrduOnly.value = value
-        refresh()
+        refresh(lastNetwork)
     }
 
-    fun refresh() {
+    /**
+     * Manual refresh (and the first load). The gate runs first:
+     * offline, or mobile data with the Wi-Fi-only option on, runs
+     * NO search — the saved category packs are shown instead,
+     * marked as saved with their real age and stale label. Only a
+     * gate-passing refresh touches the network, and its real
+     * results are what refills the packs.
+     */
+    fun refresh(
+        network: DiscoverNetworkState =
+            DiscoverNetworkState.MOBILE_OR_OTHER,
+    ) {
+        lastNetwork = network
         // A new refresh supersedes the old one: cancel it so its
         // results can never land on top of the newer sections.
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             _isRefreshing.value = true
             try {
+                val gate = discoverRefreshGate(
+                    wifiOnly = _wifiOnlyRefresh.value,
+                    network = network,
+                )
+                if (gate != DiscoverRefreshGate.ALLOWED) {
+                    _refreshGate.value = gate
+                    showOfflinePacks()
+                    return@launch
+                }
+                _refreshGate.value = null
                 val songs = repository.getAllSongsOnce()
                 // Never suggest a song the user already has — every
                 // downloaded song counts, not just the favourites.
@@ -203,6 +292,19 @@ class DiscoverViewModel(
                 // the first offer so Discover never repeats itself.
                 if (isActive) {
                     _sections.value = dedupeDiscoverSections(_sections.value)
+                    val liveItems = _sections.value.flatMap { it.items }
+                    if (liveItems.isNotEmpty()) {
+                        saveOfflinePacks(liveItems)
+                    } else {
+                        // The live refresh produced nothing (every
+                        // section failed or filtered empty). Fall
+                        // back to the saved packs, labelled as
+                        // saved — never an empty screen pretending
+                        // there is nothing, and never saved results
+                        // dressed up as live ones.
+                        showOfflinePacks(onlyIfSaved = true)
+                    }
+                    publishCachePackInfos(System.currentTimeMillis())
                 }
             } catch (e: CancellationException) {
                 // Superseded by a newer refresh (or the ViewModel is
@@ -216,6 +318,60 @@ class DiscoverViewModel(
                     _isRefreshing.value = false
                 }
             }
+        }
+    }
+
+    /**
+     * Refill the offline packs from real live [items]: group by
+     * category (Songs / Naat / Qawwali apart), merge over the saved
+     * packs so a category this fetch did not fill keeps its old
+     * pack and timestamp, and write the result to disk. A failed
+     * write leaves the previous packs in place.
+     */
+    private suspend fun saveOfflinePacks(items: List<SearchResult>) {
+        val store = offlineCache ?: return
+        val fresh = buildDiscoverCachePacks(
+            items = items,
+            savedAtMs = System.currentTimeMillis(),
+        )
+        if (fresh.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            store.savePacks(
+                mergeDiscoverCachePacks(store.loadPacks(), fresh),
+            )
+        }
+    }
+
+    /**
+     * Show the saved category packs as Discover sections, owned
+     * songs filtered out, each marked cached with its real saved
+     * time and stale flag. With [onlyIfSaved], sections stay
+     * untouched when nothing is saved (a failed live refresh keeps
+     * its own failed/empty states); otherwise an empty save clears
+     * the sections so no stale live results linger either.
+     */
+    private suspend fun showOfflinePacks(onlyIfSaved: Boolean = false) {
+        val store = offlineCache
+        val packs = if (store == null) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.IO) { store.loadPacks() }
+        }
+        publishCachePackInfos(System.currentTimeMillis())
+        if (packs.isEmpty()) {
+            if (!onlyIfSaved) _sections.value = emptyList()
+            return
+        }
+        val ownedVideoIds = repository.getAllSongsOnce()
+            .map { it.videoId }
+            .toSet()
+        val sections = discoverSectionsFromPacks(
+            packs = packs,
+            ownedVideoIds = ownedVideoIds,
+            nowMs = System.currentTimeMillis(),
+        )
+        if (sections.isNotEmpty() || !onlyIfSaved) {
+            _sections.value = sections
         }
     }
 
