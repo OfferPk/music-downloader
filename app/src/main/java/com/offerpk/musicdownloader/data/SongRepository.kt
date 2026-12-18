@@ -150,6 +150,17 @@ class SongRepository(private val dao: SongDao) {
         return true
     }
 
+    /**
+     * Remove only the library row, never any file. For a
+     * duplicate row that points at the same audio file as the
+     * kept copy (v2.73): deleting the file would break the copy
+     * the user chose to keep.
+     */
+    suspend fun deleteRowOnly(song: Song) {
+        _deletedSongIds.tryEmit(song.id)
+        dao.delete(song)
+    }
+
     /** Deletes the record and the audio + thumbnail files from the phone. */
     suspend fun deleteSong(song: Song) {
         // Tell the player first, so it drops the song from the queue
