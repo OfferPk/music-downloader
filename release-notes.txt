@@ -1,4 +1,4 @@
-# version: 2.76
+# version: 2.80
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Library mein ab pehle se maujood audio folder import ho sakta hai: folder chunein, preview mein Songs/Naat/Qawwali ki ginti dekhein, section khud bhi badal sakte hain, duplicates khud skip ho jate hain.
-- Copy ya asal file istemal karne ka choice wazeh hai; asal files kabhi move ya delete nahi hoti. Title, artist aur cover art file se parha jata hai.
+- Fail download par ab Repair Center wajah aur hal batata hai: link, private/login, geo, format, storage ya network — saaf alfaaz mein, English aur Roman Urdu.
+- Sirf mehfooz retry milta hai: wahi link, saaf link, ya playlist se sirf ek video; Songs/Naat/Qawwali section wahi rehta hai. Private, login, paywall ya geo bandish kabhi bypass nahi hoti, aur songs kabhi delete nahi hote.

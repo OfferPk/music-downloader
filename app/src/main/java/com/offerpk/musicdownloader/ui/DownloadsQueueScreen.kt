@@ -24,14 +24,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
+import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
 
 /**
@@ -42,6 +45,10 @@ import com.offerpk.musicdownloader.download.DownloadState
  * and size estimates live in [DownloadQueueUx] so they are tested;
  * this screen only renders and forwards taps. Retry keeps each
  * job's category chip choice via the snapshot it hands back.
+ * Failed cards carry the v2.80 Repair Center: the diagnosed cause
+ * and fix in plain words, and only the safe retry variants
+ * [DownloadRepair] allows (never for private/login/geo/removed
+ * links — no bypass, no wasted data).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -76,7 +83,31 @@ fun DownloadsQueueScreen(
     }
     val summary = DownloadQueueUx.summarize(jobs)
     val failedGroups = DownloadQueueUx.failedGroups(jobs)
-    val retryableCount = failedGroups.values.sumOf { it.size }
+    val clipboard = LocalClipboardManager.current
+
+    fun diagnosisFor(job: DownloadQueue.Snapshot): DownloadRepair.Diagnosis {
+        val error = job.state as? DownloadState.Error
+        return DownloadRepair.diagnose(
+            owner = job.owner,
+            url = job.url,
+            category = job.category,
+            message = error?.message,
+            details = error?.details,
+        )
+    }
+
+    // Grouped retry only enqueues jobs the Repair Center calls
+    // retryable; private/geo/removed links are never re-queued.
+    fun retryableIn(
+        group: List<DownloadQueueUx.Job>,
+    ): List<DownloadQueue.Snapshot> =
+        group.mapNotNull { wanted ->
+            failed.firstOrNull {
+                it.owner == wanted.owner && it.url == wanted.url
+            }
+        }.filter { diagnosisFor(it).retryable }
+
+    val retryableCount = failedGroups.values.sumOf { retryableIn(it).size }
 
     // Section titles / labels are read here (composable scope); the
     // local section() below runs in LazyListScope, not composable.
@@ -107,12 +138,15 @@ fun DownloadsQueueScreen(
         targets.forEach(onRetry)
     }
 
-    fun snapshotsFor(group: List<DownloadQueueUx.Job>): List<DownloadQueue.Snapshot> =
-        group.mapNotNull { wanted ->
-            failed.firstOrNull {
-                it.owner == wanted.owner && it.url == wanted.url
-            }
-        }
+    /**
+     * One Repair Center variant: the history row is dropped by the
+     * ORIGINAL owner+URL, then the same snapshot is retried with
+     * the variant URL — category and owner ride along unchanged.
+     */
+    fun retryVariant(job: DownloadQueue.Snapshot, variantUrl: String) {
+        DownloadQueue.removeHistoryForRetry(listOf(job))
+        onRetry(job.copy(url = variantUrl))
+    }
 
     // Read here (composable scope); section() below runs in
     // LazyListScope and cannot read composition locals.
@@ -397,6 +431,59 @@ fun DownloadsQueueScreen(
                                 )
                             }
                         }
+                        if (job.status == DownloadQueue.JobStatus.FAILED) {
+                            val diagnosis = diagnosisFor(job)
+                            Text(
+                                stringResource(R.string.repair_title),
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                repairCauseTitle(diagnosis.cause),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                repairCauseGuidance(diagnosis.cause),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                            diagnosis.category?.let { category ->
+                                Text(
+                                    stringResource(
+                                        R.string.repair_category_kept,
+                                        categoryLabel(category),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                                verticalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                            ) {
+                                diagnosis.variants.forEach { variant ->
+                                    Button(onClick = {
+                                        retryVariant(job, variant.url)
+                                    }) {
+                                        Text(repairVariantLabel(variant.kind))
+                                    }
+                                }
+                                OutlinedButton(onClick = {
+                                    clipboard.setText(
+                                        AnnotatedString(job.url),
+                                    )
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string.repair_copy_link,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
                         val downloading = job.state as? DownloadState.Downloading
                         if (job.status == DownloadQueue.JobStatus.ACTIVE &&
                             downloading != null
@@ -457,8 +544,8 @@ fun DownloadsQueueScreen(
                                     }
                                 }) { Text(stringResource(R.string.downloads_pause_cancel)) }
                             }
-                            if (job.status == DownloadQueue.JobStatus.FAILED ||
-                                job.status == DownloadQueue.JobStatus.CANCELLED
+                            if (job.status ==
+                                DownloadQueue.JobStatus.CANCELLED
                             ) {
                                 Button(onClick = { retrySnapshots(listOf(job)) }) {
                                     Text(stringResource(R.string.downloads_retry))
@@ -486,6 +573,7 @@ fun DownloadsQueueScreen(
                     // Grouped retry: one row per source, plus
                     // retry-all and clear-failed for the whole list.
                     failedGroups.forEach { (owner, group) ->
+                        val groupRetryable = retryableIn(group)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -498,16 +586,18 @@ fun DownloadsQueueScreen(
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
-                            OutlinedButton(onClick = {
-                                retrySnapshots(snapshotsFor(group))
-                            }) {
-                                Text(
-                                    stringResource(
-                                        R.string.downloads_retry_group,
-                                        ownerLabels[owner] ?: owner,
-                                        group.size,
-                                    ),
-                                )
+                            if (groupRetryable.isNotEmpty()) {
+                                OutlinedButton(onClick = {
+                                    retrySnapshots(groupRetryable)
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string.downloads_retry_group,
+                                            ownerLabels[owner] ?: owner,
+                                            groupRetryable.size,
+                                        ),
+                                    )
+                                }
                             }
                             TextButton(onClick = {
                                 DownloadQueue.clearFailed(owner)
@@ -527,9 +617,8 @@ fun DownloadsQueueScreen(
                         if (retryableCount > 0) {
                             Button(onClick = {
                                 retrySnapshots(
-                                    snapshotsFor(
-                                        DownloadQueueUx.retryableFailed(jobs),
-                                    ),
+                                    failedGroups.values
+                                        .flatMap { retryableIn(it) },
                                 )
                             }) {
                                 Text(
@@ -570,3 +659,82 @@ fun DownloadsQueueScreen(
         }
     }
 }
+
+/** Repair Center cause title, in the phone language. */
+@Composable
+private fun repairCauseTitle(cause: DownloadRepair.Cause): String =
+    stringResource(
+        when (cause) {
+            DownloadRepair.Cause.INVALID_LINK ->
+                R.string.repair_cause_invalid_link
+            DownloadRepair.Cause.PRIVATE_OR_LOGIN ->
+                R.string.repair_cause_private
+            DownloadRepair.Cause.GEO_RESTRICTED ->
+                R.string.repair_cause_geo
+            DownloadRepair.Cause.REMOVED ->
+                R.string.repair_cause_removed
+            DownloadRepair.Cause.FORMAT_UNAVAILABLE ->
+                R.string.repair_cause_format
+            DownloadRepair.Cause.STORAGE_FULL ->
+                R.string.repair_cause_storage
+            DownloadRepair.Cause.RATE_LIMITED ->
+                R.string.repair_cause_rate
+            DownloadRepair.Cause.NETWORK ->
+                R.string.repair_cause_network
+            DownloadRepair.Cause.UNKNOWN ->
+                R.string.repair_cause_unknown
+        },
+    )
+
+/** Repair Center fix guidance, in the phone language. */
+@Composable
+private fun repairCauseGuidance(cause: DownloadRepair.Cause): String =
+    stringResource(
+        when (cause) {
+            DownloadRepair.Cause.INVALID_LINK ->
+                R.string.repair_guide_invalid_link
+            DownloadRepair.Cause.PRIVATE_OR_LOGIN ->
+                R.string.repair_guide_private
+            DownloadRepair.Cause.GEO_RESTRICTED ->
+                R.string.repair_guide_geo
+            DownloadRepair.Cause.REMOVED ->
+                R.string.repair_guide_removed
+            DownloadRepair.Cause.FORMAT_UNAVAILABLE ->
+                R.string.repair_guide_format
+            DownloadRepair.Cause.STORAGE_FULL ->
+                R.string.repair_guide_storage
+            DownloadRepair.Cause.RATE_LIMITED ->
+                R.string.repair_guide_rate
+            DownloadRepair.Cause.NETWORK ->
+                R.string.repair_guide_network
+            DownloadRepair.Cause.UNKNOWN ->
+                R.string.repair_guide_unknown
+        },
+    )
+
+/** Safe retry variant button label, in the phone language. */
+@Composable
+private fun repairVariantLabel(kind: DownloadRepair.VariantKind): String =
+    stringResource(
+        when (kind) {
+            DownloadRepair.VariantKind.AS_IS ->
+                R.string.repair_variant_as_is
+            DownloadRepair.VariantKind.SINGLE_VIDEO ->
+                R.string.repair_variant_single
+            DownloadRepair.VariantKind.NORMALIZED_LINK ->
+                R.string.repair_variant_normalized
+            DownloadRepair.VariantKind.CLEANED_LINK ->
+                R.string.repair_variant_cleaned
+        },
+    )
+
+/** Songs / Naat / Qawwali label, in the phone language. */
+@Composable
+private fun categoryLabel(category: ContentCategory): String =
+    stringResource(
+        when (category) {
+            ContentCategory.SONGS -> R.string.auto_section_songs
+            ContentCategory.NAAT -> R.string.auto_section_naat
+            ContentCategory.QAWWALI -> R.string.auto_section_qawwali
+        },
+    )
