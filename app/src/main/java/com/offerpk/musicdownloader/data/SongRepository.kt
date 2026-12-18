@@ -79,6 +79,22 @@ class SongRepository(private val dao: SongDao) {
         dao.setCustomArtworkPath(songId, path)
     }
 
+    /**
+     * Applies edited metadata (v2.69). Callers must have written
+     * the file tag first (or confirmed a library-only edit) —
+     * see MetadataConsistency; this only moves the five columns.
+     */
+    suspend fun setMetadata(songId: Long, metadata: TrackMetadata) {
+        dao.setMetadata(
+            songId,
+            metadata.title,
+            metadata.artist,
+            metadata.album,
+            metadata.year,
+            metadata.genre,
+        )
+    }
+
     /** Applies merged backup listening stats; never lowers a count. */
     suspend fun setPlayStats(songId: Long, playCount: Int, lastPlayedAt: Long?) {
         dao.setPlayStats(songId, playCount.coerceAtLeast(0), lastPlayedAt)

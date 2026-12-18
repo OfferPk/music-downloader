@@ -207,7 +207,9 @@ class MusicApp : Application(), ImageLoaderFactory {
             combine(
                 DownloadQueue.snapshots,
                 downloadEngine.state,
-            ) { snapshots, engineState ->
+                tiktokAudioEngine.state,
+                facebookVideoEngine.state,
+            ) { snapshots, engineState, tiktokState, facebookState ->
                 val pending = snapshots
                     .filter {
                         it.status == DownloadQueue.JobStatus.ACTIVE ||
@@ -218,15 +220,29 @@ class MusicApp : Application(), ImageLoaderFactory {
                             it.owner, it.url, it.category,
                         )
                     }
-                val wifiWaiting = engineState as?
-                    DownloadState.QueuedForWifi
-                if (wifiWaiting == null) {
-                    pending
-                } else {
-                    pending + DownloadQueueUx.PendingJob(
-                        "youtube", wifiWaiting.url, wifiWaiting.category,
-                    )
+                // Wi-Fi-waiting and budget-waiting jobs (v2.67) are
+                // held outside the queue, so mirror them from the
+                // engine states; on restore each engine re-applies
+                // its own gates. Category rides along unchanged.
+                fun waitingJob(
+                    owner: String,
+                    state: DownloadState,
+                ): DownloadQueueUx.PendingJob? = when (state) {
+                    is DownloadState.QueuedForWifi ->
+                        DownloadQueueUx.PendingJob(
+                            owner, state.url, state.category,
+                        )
+                    is DownloadState.QueuedForBudget ->
+                        DownloadQueueUx.PendingJob(
+                            owner, state.url, state.category,
+                        )
+                    else -> null
                 }
+                pending + listOfNotNull(
+                    waitingJob("youtube", engineState),
+                    waitingJob("tiktok", tiktokState),
+                    waitingJob("facebook", facebookState),
+                )
             }.collect { pending ->
                 settings.pendingDownloads =
                     DownloadQueueUx.encodePending(pending)

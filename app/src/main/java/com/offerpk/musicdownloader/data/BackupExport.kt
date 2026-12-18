@@ -9,7 +9,9 @@ import org.json.JSONObject
  *
  * Format v2 exports, per song: videoId, title, uploader, favourite flag
  * (+ when it was favourited), content category (SONGS / NAAT / QAWWALI),
- * duration, quality label, listening stats (play count + last played,
+ * duration, quality label, editable album/year/genre (v2.69;
+ * absent in older backups, fill-only on import like the other
+ * metadata), listening stats (play count + last played,
  * v2.58; older app versions simply ignore the extra keys) and cached lyrics — synced and/or plain,
  * which includes lyrics the user pasted in themselves, since those live
  * in the same track_lyrics table. It also exports every custom library
@@ -86,6 +88,10 @@ data class BackupSong(
     val lastPlayedAt: Long? = null,
     /** Managed custom-cover file name only, never bytes or a path. */
     val customArtworkFileName: String? = null,
+    /** Editable metadata (v2.69); null when the backup predates it. */
+    val album: String? = null,
+    val releaseYear: Int? = null,
+    val genre: String? = null,
 )
 
 /**
@@ -129,6 +135,14 @@ data class BackupSettings(
     val wifiOnlyDownloads: Boolean? = null,
     val maxConcurrentDownloads: Int? = null,
     val autoRetryDownloads: Boolean? = null,
+    // Download data saver (v2.67) settings; the measured-usage
+    // ledger itself is device-local and never backed up.
+    val downloadGlobalSpeedLimitKbPerSec: Int? = null,
+    val downloadPerDownloadSpeedLimitKbPerSec: Int? = null,
+    val mobileDailyBudgetMb: Int? = null,
+    val mobileMonthlyBudgetMb: Int? = null,
+    val budgetAction: String? = null,
+    val wifiUnlimitedDataSaver: Boolean? = null,
     val eqEnabled: Boolean? = null,
     val eqPreset: String? = null,
     val eqCustomBands: String? = null,
@@ -347,6 +361,9 @@ object BackupFormat {
     private const val KEY_NAME = "name"
     private const val KEY_SONG_VIDEO_IDS = "songVideoIds"
     private const val KEY_CUSTOM_ARTWORK_FILE = "customArtworkFileName"
+    private const val KEY_ALBUM = "album"
+    private const val KEY_RELEASE_YEAR = "releaseYear"
+    private const val KEY_GENRE = "genre"
 
     /** Serializes [data] to pretty-printed JSON, safe to save/share. */
     fun toJson(data: BackupData): String {
@@ -367,6 +384,13 @@ object BackupFormat {
                 ?.let { obj.put(KEY_LAST_PLAYED_AT, it) }
             song.qualityLabel?.takeIf { it.isNotBlank() }
                 ?.let { obj.put(KEY_QUALITY_LABEL, it) }
+            song.album?.takeIf { it.isNotBlank() }
+                ?.let { obj.put(KEY_ALBUM, it) }
+            song.releaseYear?.takeIf {
+                it in MetadataEditor.MIN_YEAR..MetadataEditor.MAX_YEAR
+            }?.let { obj.put(KEY_RELEASE_YEAR, it) }
+            song.genre?.takeIf { it.isNotBlank() }
+                ?.let { obj.put(KEY_GENRE, it) }
             CustomArtwork.sanitizedBackupFileName(
                 song.customArtworkFileName, CustomArtwork.Owner.SONG,
             )?.let { obj.put(KEY_CUSTOM_ARTWORK_FILE, it) }
@@ -420,6 +444,22 @@ object BackupFormat {
         settings.wifiOnlyDownloads?.let { obj.put("wifiOnlyDownloads", it) }
         settings.maxConcurrentDownloads?.let { obj.put("maxConcurrentDownloads", it) }
         settings.autoRetryDownloads?.let { obj.put("autoRetryDownloads", it) }
+        settings.downloadGlobalSpeedLimitKbPerSec?.let {
+            obj.put("downloadGlobalSpeedLimitKbPerSec", it)
+        }
+        settings.downloadPerDownloadSpeedLimitKbPerSec?.let {
+            obj.put("downloadPerDownloadSpeedLimitKbPerSec", it)
+        }
+        settings.mobileDailyBudgetMb?.let {
+            obj.put("mobileDailyBudgetMb", it)
+        }
+        settings.mobileMonthlyBudgetMb?.let {
+            obj.put("mobileMonthlyBudgetMb", it)
+        }
+        settings.budgetAction?.let { obj.put("budgetAction", it) }
+        settings.wifiUnlimitedDataSaver?.let {
+            obj.put("wifiUnlimitedDataSaver", it)
+        }
         settings.eqEnabled?.let { obj.put("eqEnabled", it) }
         settings.eqPreset?.let { obj.put("eqPreset", it) }
         settings.eqCustomBands?.let { obj.put("eqCustomBands", it) }
@@ -491,6 +531,23 @@ object BackupFormat {
                     obj.optString(KEY_CUSTOM_ARTWORK_FILE),
                     CustomArtwork.Owner.SONG,
                 ),
+                // Hand-edited values are validated like editor
+                // input: over-long/control-char text and impossible
+                // years are dropped, never stored.
+                album = obj.optString(KEY_ALBUM).trim()
+                    .takeIf {
+                        it.isNotEmpty() &&
+                            it.length <= MetadataEditor.MAX_TEXT_LENGTH
+                    },
+                releaseYear = obj.optInt(KEY_RELEASE_YEAR, 0)
+                    .takeIf {
+                        it in MetadataEditor.MIN_YEAR..MetadataEditor.MAX_YEAR
+                    },
+                genre = obj.optString(KEY_GENRE).trim()
+                    .takeIf {
+                        it.isNotEmpty() &&
+                            it.length <= MetadataEditor.MAX_TEXT_LENGTH
+                    },
             )
         }
 
@@ -572,6 +629,28 @@ object BackupFormat {
             maxConcurrentDownloads = int("maxConcurrentDownloads")
                 ?.coerceIn(1, 3),
             autoRetryDownloads = bool("autoRetryDownloads"),
+            downloadGlobalSpeedLimitKbPerSec =
+                int("downloadGlobalSpeedLimitKbPerSec")?.let {
+                    com.offerpk.musicdownloader.download
+                        .DownloadDataSaver.sanitizeSpeedKbPerSec(it)
+                },
+            downloadPerDownloadSpeedLimitKbPerSec =
+                int("downloadPerDownloadSpeedLimitKbPerSec")?.let {
+                    com.offerpk.musicdownloader.download
+                        .DownloadDataSaver.sanitizeSpeedKbPerSec(it)
+                },
+            mobileDailyBudgetMb = int("mobileDailyBudgetMb")?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadDataSaver.sanitizeBudgetMb(it)
+            },
+            mobileMonthlyBudgetMb = int("mobileMonthlyBudgetMb")?.let {
+                com.offerpk.musicdownloader.download
+                    .DownloadDataSaver.sanitizeBudgetMb(it)
+            },
+            budgetAction = string("budgetAction")?.takeIf {
+                it == "WARN_ONLY" || it == "PAUSE_AT_LIMIT"
+            },
+            wifiUnlimitedDataSaver = bool("wifiUnlimitedDataSaver"),
             eqEnabled = bool("eqEnabled"),
             eqPreset = string("eqPreset")?.take(64),
             eqCustomBands = string("eqCustomBands")?.takeIf {
@@ -640,6 +719,9 @@ class BackupManager(
                 customArtworkFileName = CustomArtwork.backupFileName(
                     song.customArtworkPath, CustomArtwork.Owner.SONG,
                 ),
+                album = song.album,
+                releaseYear = song.releaseYear,
+                genre = song.genre,
             )
         }
         val libraries = libraryRepository.getLibrariesOnce().map { library ->
@@ -674,6 +756,14 @@ class BackupManager(
             wifiOnlyDownloads = store.wifiOnlyDownloads,
             maxConcurrentDownloads = store.maxConcurrentDownloads,
             autoRetryDownloads = store.autoRetryDownloads,
+            downloadGlobalSpeedLimitKbPerSec =
+                store.downloadGlobalSpeedLimitKbPerSec,
+            downloadPerDownloadSpeedLimitKbPerSec =
+                store.downloadPerDownloadSpeedLimitKbPerSec,
+            mobileDailyBudgetMb = store.mobileDailyBudgetMb,
+            mobileMonthlyBudgetMb = store.mobileMonthlyBudgetMb,
+            budgetAction = store.budgetAction,
+            wifiUnlimitedDataSaver = store.wifiUnlimitedDataSaver,
             eqEnabled = store.eqEnabled,
             eqPreset = store.eqPreset,
             eqCustomBands = store.eqCustomBands,
@@ -744,6 +834,28 @@ class BackupManager(
                 !backupSong.qualityLabel.isNullOrBlank()
             ) {
                 songRepository.setQualityLabel(existing.id, backupSong.qualityLabel)
+                metadataRestored++
+            }
+            // Album/year/genre (v2.69), fill-only like the rest:
+            // a value edited on this phone is never replaced by a
+            // backup, and title/artist stay as they are here.
+            val filledAlbum = existing.album ?: backupSong.album
+            val filledYear = existing.releaseYear ?: backupSong.releaseYear
+            val filledGenre = existing.genre ?: backupSong.genre
+            if (filledAlbum != existing.album ||
+                filledYear != existing.releaseYear ||
+                filledGenre != existing.genre
+            ) {
+                songRepository.setMetadata(
+                    existing.id,
+                    TrackMetadata(
+                        title = existing.title,
+                        artist = existing.uploader,
+                        album = filledAlbum,
+                        year = filledYear,
+                        genre = filledGenre,
+                    ),
+                )
                 metadataRestored++
             }
 
@@ -926,6 +1038,26 @@ class BackupManager(
         apply(backup.autoRetryDownloads, store.autoRetryDownloads) {
             store.autoRetryDownloads = it
         }
+        apply(
+            backup.downloadGlobalSpeedLimitKbPerSec,
+            store.downloadGlobalSpeedLimitKbPerSec,
+        ) { store.downloadGlobalSpeedLimitKbPerSec = it }
+        apply(
+            backup.downloadPerDownloadSpeedLimitKbPerSec,
+            store.downloadPerDownloadSpeedLimitKbPerSec,
+        ) { store.downloadPerDownloadSpeedLimitKbPerSec = it }
+        apply(backup.mobileDailyBudgetMb, store.mobileDailyBudgetMb) {
+            store.mobileDailyBudgetMb = it
+        }
+        apply(
+            backup.mobileMonthlyBudgetMb, store.mobileMonthlyBudgetMb,
+        ) { store.mobileMonthlyBudgetMb = it }
+        apply(backup.budgetAction, store.budgetAction) {
+            store.budgetAction = it
+        }
+        apply(
+            backup.wifiUnlimitedDataSaver, store.wifiUnlimitedDataSaver,
+        ) { store.wifiUnlimitedDataSaver = it }
         apply(backup.eqEnabled, store.eqEnabled) { store.eqEnabled = it }
         apply(backup.eqPreset, store.eqPreset) { store.eqPreset = it }
         apply(backup.eqCustomBands, store.eqCustomBands) { store.eqCustomBands = it }

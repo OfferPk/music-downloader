@@ -52,6 +52,7 @@ fun DownloadsQueueScreen(
     wifiWaiting: DownloadState.QueuedForWifi? = null,
     onDownloadNowAnyway: (String, ContentCategory?) -> Unit = { _, _ -> },
     onCancelWifiWaiting: () -> Unit = {},
+    budgetWaiting: DownloadState.QueuedForBudget? = null,
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -128,7 +129,9 @@ fun DownloadsQueueScreen(
                 modifier = Modifier.semantics { heading() },
             )
         }
-        if (snapshots.isEmpty() && wifiWaiting == null) {
+        if (snapshots.isEmpty() && wifiWaiting == null &&
+            budgetWaiting == null
+        ) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
         if (active.isNotEmpty() || queued.isNotEmpty()) {
@@ -206,6 +209,58 @@ fun DownloadsQueueScreen(
                                 onDownloadNowAnyway(
                                     wifiWaiting.url,
                                     wifiWaiting.category,
+                                )
+                            }) {
+                                Text(
+                                    stringResource(
+                                        R.string.download_now_anyway,
+                                    ),
+                                )
+                            }
+                            OutlinedButton(onClick = onCancelWifiWaiting) {
+                                Text(
+                                    stringResource(
+                                        R.string.downloads_wifi_cancel,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (budgetWaiting != null) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.queued_budget_title),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            budgetWaiting.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            stringResource(
+                                R.string.downloads_budget_waiting_body,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(onClick = {
+                                onDownloadNowAnyway(
+                                    budgetWaiting.url,
+                                    budgetWaiting.category,
                                 )
                             }) {
                                 Text(

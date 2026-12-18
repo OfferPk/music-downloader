@@ -18,6 +18,8 @@ class FacebookViewModel(
 
     fun download(url: String, category: ContentCategory? = null) =
         engine.download(url, category)
+    fun downloadNowAnyway(url: String, category: ContentCategory? = null) =
+        engine.downloadNowAnyway(url, category)
     fun cancel() = engine.cancelCurrent()
     fun clearState() = engine.reset()
     fun refreshVideos() = engine.refreshVideos()

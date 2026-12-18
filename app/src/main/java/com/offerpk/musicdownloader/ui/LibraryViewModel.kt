@@ -10,7 +10,16 @@ import com.offerpk.musicdownloader.data.CustomArtworkStore
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
 import com.offerpk.musicdownloader.data.LibraryRepository
+import com.offerpk.musicdownloader.data.BulkMetadataPlanner
 import com.offerpk.musicdownloader.data.LibraryWithCount
+import com.offerpk.musicdownloader.data.MetadataCommitDecision
+import com.offerpk.musicdownloader.data.MetadataConsistency
+import com.offerpk.musicdownloader.data.MetadataTagWriter
+import com.offerpk.musicdownloader.data.MetadataUndo
+import com.offerpk.musicdownloader.data.MetadataUndoPlanner
+import com.offerpk.musicdownloader.data.TagWriteOutcome
+import com.offerpk.musicdownloader.data.TrackMetadata
+import com.offerpk.musicdownloader.data.UndoPlan
 import com.offerpk.musicdownloader.data.PlaylistM3u
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
@@ -20,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -574,6 +584,318 @@ class LibraryViewModel(
                     context.getString(R.string.bulk_move_stopped)
             } finally {
                 _bulkRunning.value = false
+            }
+        }
+    }
+
+
+    // ---- Metadata editor (v2.69) -------------------------------
+    // Title/artist/album/year/genre. The file tag is written
+    // first and the database second; a failed tag write aborts
+    // the edit so library and file never disagree. File name,
+    // category and audio bytes are never touched (see
+    // MetadataTagWriter / MetadataConsistency).
+
+    /** Outcome of the last metadata edit, for the Library UI. */
+    private val _metadataMessage = MutableStateFlow<String?>(null)
+    val metadataMessage: StateFlow<String?> = _metadataMessage.asStateFlow()
+
+    /** True while a metadata save / bulk fix / undo is applying. */
+    private val _metadataRunning = MutableStateFlow(false)
+    val metadataRunning: StateFlow<Boolean> = _metadataRunning.asStateFlow()
+
+    /**
+     * Undo for the last applied edit (one track, or every track
+     * of the last bulk fix). In memory only: after an app
+     * restart there is simply nothing to undo.
+     */
+    private val _lastMetadataUndos =
+        MutableStateFlow<List<MetadataUndo>>(emptyList())
+    val canUndoMetadata: StateFlow<Boolean> = _lastMetadataUndos
+        .map { it.isNotEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private enum class MetadataApplyResult {
+        APPLIED_TAGGED, APPLIED_LIBRARY_ONLY, FAILED_UNCHANGED, NO_CHANGE,
+    }
+
+    /**
+     * Values to pre-fill the editor with: the library row, plus
+     * album/year/genre read from the mp3 tag when the row does
+     * not know them yet (the download embedded them). Showing
+     * them means a save can never erase a tag value unseen.
+     */
+    suspend fun loadEditorMetadata(song: Song): TrackMetadata {
+        val fresh = repository.getSongById(song.id) ?: song
+        val stored = TrackMetadata.fromSong(fresh)
+        if (stored.album != null && stored.year != null &&
+            stored.genre != null
+        ) {
+            return stored
+        }
+        val fromFile = withContext(Dispatchers.IO) {
+            MetadataTagWriter.readMp3Metadata(java.io.File(fresh.filePath))
+        } ?: return stored
+        return stored.copy(
+            album = stored.album ?: fromFile.album,
+            year = stored.year ?: fromFile.year,
+            genre = stored.genre ?: fromFile.genre,
+        )
+    }
+
+    /**
+     * Save one confirmed edit. [previous] is what the preview
+     * showed as the old values; confirming the preview is also
+     * the consent for a library-only edit when the format's tag
+     * cannot be rewritten or the file is missing.
+     */
+    fun saveMetadata(song: Song, previous: TrackMetadata, new: TrackMetadata) {
+        if (_metadataRunning.value) return
+        viewModelScope.launch {
+            _metadataRunning.value = true
+            try {
+                val (result, undo) = applyMetadata(
+                    song = song,
+                    new = new,
+                    previous = previous,
+                    libraryOnlyAccepted = true,
+                    preserveUnsetFromFile = false,
+                )
+                if (undo != null) _lastMetadataUndos.value = listOf(undo)
+                _metadataMessage.value = context.getString(
+                    when (result) {
+                        MetadataApplyResult.APPLIED_TAGGED ->
+                            R.string.metadata_saved_tagged
+                        MetadataApplyResult.APPLIED_LIBRARY_ONLY ->
+                            R.string.metadata_saved_library_only
+                        MetadataApplyResult.FAILED_UNCHANGED ->
+                            R.string.metadata_save_failed
+                        MetadataApplyResult.NO_CHANGE ->
+                            R.string.metadata_no_changes
+                    },
+                )
+            } finally {
+                _metadataRunning.value = false
+            }
+        }
+    }
+
+    /**
+     * Bulk artist/album correction on the selected tracks, one
+     * at a time. Call only after the confirmation dialog (which
+     * shows the change count and the library-only note). A track
+     * whose tag write fails is left completely unchanged and
+     * counted; the rest still apply, and the whole bulk edit is
+     * undoable as one.
+     */
+    fun bulkUpdateMetadata(
+        selected: List<Song>,
+        artist: String?,
+        album: String?,
+    ) {
+        if (selected.isEmpty() || _metadataRunning.value) return
+        viewModelScope.launch {
+            _metadataRunning.value = true
+            try {
+                // Re-plan from fresh rows so a stale selection
+                // cannot overwrite a newer edit.
+                val freshById = repository.getAllSongsOnce()
+                    .associateBy { it.id }
+                val freshSelected = selected.mapNotNull { freshById[it.id] }
+                val plan = BulkMetadataPlanner.plan(
+                    freshSelected, artist, album,
+                )
+                var tagged = 0
+                var libraryOnly = 0
+                var failed = 0
+                val undos = mutableListOf<MetadataUndo>()
+                for (change in plan.toChange) {
+                    val song = freshById[change.songId] ?: continue
+                    val (result, undo) = applyMetadata(
+                        song = song,
+                        new = change.new,
+                        previous = change.old,
+                        libraryOnlyAccepted = true,
+                        preserveUnsetFromFile = true,
+                    )
+                    when (result) {
+                        MetadataApplyResult.APPLIED_TAGGED -> tagged++
+                        MetadataApplyResult.APPLIED_LIBRARY_ONLY ->
+                            libraryOnly++
+                        MetadataApplyResult.FAILED_UNCHANGED -> failed++
+                        MetadataApplyResult.NO_CHANGE -> Unit
+                    }
+                    if (undo != null) undos += undo
+                }
+                if (undos.isNotEmpty()) _lastMetadataUndos.value = undos
+                _metadataMessage.value = context.getString(
+                    R.string.bulk_metadata_result,
+                    tagged + libraryOnly,
+                    tagged,
+                    libraryOnly,
+                    plan.unchangedCount,
+                    failed,
+                )
+            } finally {
+                _metadataRunning.value = false
+            }
+        }
+    }
+
+    /**
+     * Undo the last metadata edit. A track that changed again
+     * since (conflict) or whose tag cannot be written back is
+     * left exactly as it is and counted, never forced.
+     */
+    fun undoLastMetadata() {
+        val undos = _lastMetadataUndos.value
+        if (undos.isEmpty() || _metadataRunning.value) return
+        viewModelScope.launch {
+            _metadataRunning.value = true
+            try {
+                var restored = 0
+                var failed = 0
+                val remaining = mutableListOf<MetadataUndo>()
+                for (undo in undos) {
+                    val song = repository.getSongById(undo.songId)
+                    if (song == null) {
+                        failed++
+                        continue
+                    }
+                    when (val plan = MetadataUndoPlanner.plan(
+                        TrackMetadata.fromSong(song), undo,
+                    )) {
+                        is UndoPlan.Restore -> {
+                            val (result, _) = applyMetadata(
+                                song = song,
+                                new = plan.metadata,
+                                previous = undo.applied,
+                                libraryOnlyAccepted = true,
+                                preserveUnsetFromFile = false,
+                            )
+                            if (result ==
+                                MetadataApplyResult.FAILED_UNCHANGED
+                            ) {
+                                failed++
+                                remaining += undo
+                            } else {
+                                restored++
+                            }
+                        }
+                        UndoPlan.AlreadyUndone -> restored++
+                        UndoPlan.Conflict -> failed++
+                    }
+                }
+                _lastMetadataUndos.value = remaining
+                _metadataMessage.value = buildString {
+                    append(
+                        context.getString(
+                            R.string.metadata_undone, restored,
+                        ),
+                    )
+                    if (failed > 0) {
+                        append(" ")
+                        append(
+                            context.getString(
+                                R.string.metadata_undo_failed, failed,
+                            ),
+                        )
+                    }
+                }
+            } finally {
+                _metadataRunning.value = false
+            }
+        }
+    }
+
+    /**
+     * Apply [new] to one track with the consistency rule:
+     * tag first, database second, abort (change nothing) when
+     * the tag write fails. When [preserveUnsetFromFile] is set
+     * (bulk edits, whose plan only knows the database values),
+     * album/year/genre the row does not know are first read
+     * from the file tag so writing the tag cannot erase them.
+     * Returns the outcome and, on success, the undo record.
+     */
+    private suspend fun applyMetadata(
+        song: Song,
+        new: TrackMetadata,
+        previous: TrackMetadata,
+        libraryOnlyAccepted: Boolean,
+        preserveUnsetFromFile: Boolean,
+    ): Pair<MetadataApplyResult, MetadataUndo?> {
+        val fresh = repository.getSongById(song.id) ?: song
+        val stored = TrackMetadata.fromSong(fresh)
+        var effectiveNew = new
+        var effectivePrevious = previous
+        if (preserveUnsetFromFile &&
+            (effectiveNew.album == null || effectiveNew.year == null ||
+                effectiveNew.genre == null)
+        ) {
+            val fromFile = withContext(Dispatchers.IO) {
+                MetadataTagWriter.readMp3Metadata(
+                    java.io.File(fresh.filePath),
+                )
+            }
+            if (fromFile != null) {
+                effectiveNew = effectiveNew.copy(
+                    album = effectiveNew.album ?: fromFile.album,
+                    year = effectiveNew.year ?: fromFile.year,
+                    genre = effectiveNew.genre ?: fromFile.genre,
+                )
+                effectivePrevious = effectivePrevious.copy(
+                    album = effectivePrevious.album ?: fromFile.album,
+                    year = effectivePrevious.year ?: fromFile.year,
+                    genre = effectivePrevious.genre ?: fromFile.genre,
+                )
+            }
+        }
+        if (effectiveNew == stored) {
+            return MetadataApplyResult.NO_CHANGE to null
+        }
+        val file = java.io.File(fresh.filePath)
+        val outcome = withContext(Dispatchers.IO) {
+            when {
+                !file.isFile -> TagWriteOutcome.FILE_MISSING
+                !MetadataConsistency.tagWriteSupported(fresh.filePath) ->
+                    TagWriteOutcome.UNSUPPORTED_FORMAT
+                else -> MetadataTagWriter.writeMp3Metadata(
+                    file, effectiveNew,
+                )
+            }
+        }
+        return when (
+            MetadataConsistency.decide(outcome, libraryOnlyAccepted)
+        ) {
+            MetadataCommitDecision.ABORT_KEEP_OLD ->
+                MetadataApplyResult.FAILED_UNCHANGED to null
+            MetadataCommitDecision.COMMIT,
+            MetadataCommitDecision.COMMIT_LIBRARY_ONLY,
+            -> {
+                try {
+                    repository.setMetadata(fresh.id, effectiveNew)
+                } catch (_: Exception) {
+                    // Database refused after the tag was written:
+                    // put the old tag back so the two agree again.
+                    if (outcome == TagWriteOutcome.WRITTEN) {
+                        withContext(Dispatchers.IO) {
+                            MetadataTagWriter.writeMp3Metadata(
+                                file, effectivePrevious,
+                            )
+                        }
+                    }
+                    return MetadataApplyResult.FAILED_UNCHANGED to null
+                }
+                val result = if (outcome == TagWriteOutcome.WRITTEN) {
+                    MetadataApplyResult.APPLIED_TAGGED
+                } else {
+                    MetadataApplyResult.APPLIED_LIBRARY_ONLY
+                }
+                result to MetadataUndo(
+                    songId = fresh.id,
+                    previous = effectivePrevious,
+                    applied = effectiveNew,
+                )
             }
         }
     }

@@ -78,6 +78,26 @@ interface SongDao {
     @Query("UPDATE songs SET customArtworkPath = :path WHERE id = :id")
     suspend fun setCustomArtworkPath(id: Long, path: String?)
 
+    /**
+     * Metadata editor write (v2.69): only the five editable
+     * columns move. File path, category, favourite, stats and
+     * resume point are untouched, so an edit can never rename
+     * the file, move sections or reset listening history.
+     */
+    @Query(
+        "UPDATE songs SET title = :title, uploader = :artist, " +
+            "album = :album, releaseYear = :releaseYear, " +
+            "genre = :genre WHERE id = :id",
+    )
+    suspend fun setMetadata(
+        id: Long,
+        title: String,
+        artist: String,
+        album: String?,
+        releaseYear: Int?,
+        genre: String?,
+    )
+
     /** Restores listening stats from a backup (already merged: max wins). */
     @Query(
         "UPDATE songs SET playCount = :playCount, " +

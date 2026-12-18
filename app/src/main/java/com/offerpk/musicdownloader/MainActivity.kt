@@ -315,6 +315,12 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val bulkRunning by libraryViewModel.bulkRunning
         .collectAsStateWithLifecycle()
+    val metadataMessage by libraryViewModel.metadataMessage
+        .collectAsStateWithLifecycle()
+    val metadataRunning by libraryViewModel.metadataRunning
+        .collectAsStateWithLifecycle()
+    val canUndoMetadata by libraryViewModel.canUndoMetadata
+        .collectAsStateWithLifecycle()
     val missingFileSongIds by libraryViewModel.missingFileSongIds
         .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
@@ -794,6 +800,8 @@ private fun MainScreen(
                     },
                     wifiWaiting = downloadState as?
                         DownloadState.QueuedForWifi,
+                    budgetWaiting = downloadState as?
+                        DownloadState.QueuedForBudget,
                     onDownloadNowAnyway = { url, category ->
                         downloadViewModel.downloadNowAnyway(url, category)
                     },
@@ -1063,6 +1071,21 @@ private fun MainScreen(
                 },
                 bulkMessage = bulkMessage,
                 bulkRunning = bulkRunning,
+                onLoadEditorMetadata = { song ->
+                    libraryViewModel.loadEditorMetadata(song)
+                },
+                onSaveMetadata = { song, previous, new ->
+                    libraryViewModel.saveMetadata(song, previous, new)
+                },
+                onBulkUpdateMetadata = { selected, artist, album ->
+                    libraryViewModel.bulkUpdateMetadata(
+                        selected, artist, album,
+                    )
+                },
+                metadataMessage = metadataMessage,
+                metadataRunning = metadataRunning,
+                canUndoMetadata = canUndoMetadata,
+                onUndoMetadata = { libraryViewModel.undoLastMetadata() },
                 requestedSection = librarySectionRequest,
                 onRequestedSectionConsumed = { librarySectionRequest = null },
                 modifier = Modifier

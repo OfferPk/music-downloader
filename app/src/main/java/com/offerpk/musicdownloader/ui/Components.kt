@@ -106,6 +106,8 @@ fun SongRow(
     onTrim: ((Song) -> Unit)? = null,
     /** When set, the menu offers the custom cover manager. */
     onCustomArtwork: ((Song) -> Unit)? = null,
+    /** When set, the menu offers the metadata editor (v2.69). */
+    onEditMetadata: ((Song) -> Unit)? = null,
     onMoveCategory: ((Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit)? = null,
     /** Multi-select: long-press handler; null disables long-press. */
     onLongPress: (() -> Unit)? = null,
@@ -190,6 +192,8 @@ fun SongRow(
             )
             Text(
                 text = "${song.uploader} • ${formatDuration(song.durationSec)}" +
+                    (song.album?.takeIf { it.isNotBlank() }
+                        ?.let { " • $it" } ?: "") +
                     (song.qualityLabel?.let { " • $it" } ?: ""),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -227,7 +231,7 @@ fun SongRow(
                 )
             }
         }
-        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null)) {
+        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null || onEditMetadata != null)) {
             Box {
                 IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
                     Icon(
@@ -277,6 +281,10 @@ fun SongRow(
                     if (onCustomArtwork != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.artwork_menu)) },
                         onClick = { showMenu = false; onCustomArtwork(song) },
+                    )
+                    if (onEditMetadata != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.metadata_menu)) },
+                        onClick = { showMenu = false; onEditMetadata(song) },
                     )
                     if (onTrim != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_trim_ringtone)) },
