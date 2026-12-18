@@ -1208,4 +1208,24 @@
     <string name="storage_analyzer_cache_confirm_body">%1$d cache file(s) (%2$s) delete ho jayengi. Download shuda audio ko kabhi haath nahi lagta. Artwork baad mein dobara download ho sakta hai.</string>
     <string name="storage_analyzer_cache_confirm">Cache saaf karo</string>
     <string name="storage_analyzer_cache_done">Cache saaf ho gaya: %1$s khaali hua.</string>
+    <string name="voice_button">آواز کا حکم</string>
+    <string name="voice_listening">سن رہا ہوں… اب بولیں</string>
+    <string name="voice_hint">کہیں: چلاؤ، روکو، اگلا، نعت کھولو، پسندیدہ دکھاؤ۔ آواز سے کچھ حذف نہیں ہوتا۔</string>
+    <string name="voice_unavailable">اس فون پر آواز کا حکم دستیاب نہیں۔</string>
+    <string name="voice_permission_denied">مائیک کی اجازت بند ہے، اس لیے آواز کا حکم نہیں سن سکتا۔ سسٹم سیٹنگز سے اجازت دیں۔</string>
+    <string name="voice_error_no_match">بات سمجھ نہیں آئی۔ مائیک دبا کر دوبارہ کوشش کریں۔</string>
+    <string name="voice_error_generic">آواز کا حکم ابھی نہیں سن سکا۔ مائیک دبا کر دوبارہ کوشش کریں۔</string>
+    <string name="voice_done_play">چل رہا ہے۔</string>
+    <string name="voice_done_pause">رک گیا۔</string>
+    <string name="voice_done_next">اگلا ٹریک۔</string>
+    <string name="voice_done_previous">پچھلا ٹریک۔</string>
+    <string name="voice_done_section">%1$s سیکشن کھل گیا۔ کچھ چلایا یا بدلا نہیں گیا۔</string>
+    <string name="voice_done_favourites">پسندیدہ کھل گئے۔</string>
+    <string name="voice_done_section_favourites">%1$s کے پسندیدہ کھل گئے۔</string>
+    <string name="voice_done_favourite_added">پسندیدہ میں شامل ہو گیا۔</string>
+    <string name="voice_done_favourite_already">یہ ٹریک پہلے سے پسندیدہ ہے۔</string>
+    <string name="voice_nothing_playing">ابھی کچھ لوڈ نہیں، اس لیے کنٹرول کرنے کو کچھ نہیں۔</string>
+    <string name="voice_unknown">یہ حکم سمجھ نہیں آیا۔ چلاؤ، روکو، اگلا، سیکشن کا نام یا پسندیدہ کہیں۔</string>
+    <string name="voice_refused_destructive">آواز سے کبھی کچھ حذف یا ختم نہیں ہوتا۔ اس کے لیے بٹن استعمال کریں، تصدیق کے ساتھ۔</string>
+    <string name="voice_refused_negated">\'نہ کرو\' سنا، اس لیے کچھ نہیں کیا گیا۔</string>
 </resources>

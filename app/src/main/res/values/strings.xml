@@ -1208,4 +1208,24 @@
     <string name="storage_analyzer_cache_confirm_body">%1$d cache file(s) (%2$s) will be deleted. Downloaded audio is never touched. Artwork may download again later.</string>
     <string name="storage_analyzer_cache_confirm">Clear cache</string>
     <string name="storage_analyzer_cache_done">Cache cleared: %1$s freed.</string>
+    <string name="voice_button">Voice control</string>
+    <string name="voice_listening">Listening… speak now</string>
+    <string name="voice_hint">Say: play, pause, next, naat kholo, pasandeeda dikhao. Voice never deletes anything.</string>
+    <string name="voice_unavailable">Voice control is not available on this phone.</string>
+    <string name="voice_permission_denied">Microphone permission is off, so voice control cannot listen. You can allow it in system Settings.</string>
+    <string name="voice_error_no_match">I did not catch that. Tap the microphone and try again.</string>
+    <string name="voice_error_generic">Voice control could not listen just now. Tap the microphone and try again.</string>
+    <string name="voice_done_play">Playing.</string>
+    <string name="voice_done_pause">Paused.</string>
+    <string name="voice_done_next">Next track.</string>
+    <string name="voice_done_previous">Previous track.</string>
+    <string name="voice_done_section">%1$s section opened. Nothing was played or changed.</string>
+    <string name="voice_done_favourites">Favourites opened.</string>
+    <string name="voice_done_section_favourites">%1$s favourites opened.</string>
+    <string name="voice_done_favourite_added">Added to Favourites.</string>
+    <string name="voice_done_favourite_already">This track is already a favourite.</string>
+    <string name="voice_nothing_playing">Nothing is loaded yet, so there is nothing to control.</string>
+    <string name="voice_unknown">That command is not known. Say play, pause, next, a section name, or favourites.</string>
+    <string name="voice_refused_destructive">Voice control never deletes or removes anything. Use the buttons for that, with confirmation.</string>
+    <string name="voice_refused_negated">Heard a \'do not\', so nothing was done.</string>
 </resources>

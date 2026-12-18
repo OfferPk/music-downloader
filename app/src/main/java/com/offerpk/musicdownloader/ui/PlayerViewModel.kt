@@ -612,6 +612,12 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     }
 
     fun togglePlayPause() = controller.togglePlayPause()
+
+    /** Explicit play (voice control): never toggles to pause. */
+    fun play() = controller.play()
+
+    /** Explicit pause (voice control): never toggles to play. */
+    fun pause() = controller.pause()
     fun next() = controller.next()
     fun previous() = controller.previous()
     fun seekTo(positionMs: Long) = controller.seekTo(positionMs)

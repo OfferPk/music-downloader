@@ -76,6 +76,11 @@ import com.offerpk.musicdownloader.ui.PlayerViewModel
 import com.offerpk.musicdownloader.ui.PreviewScreen
 import com.offerpk.musicdownloader.ui.SearchScreen
 import com.offerpk.musicdownloader.ui.Tab
+import com.offerpk.musicdownloader.ui.VoiceFeedback
+import com.offerpk.musicdownloader.playback.VoiceCommand
+import com.offerpk.musicdownloader.playback.VoiceParseResult
+import com.offerpk.musicdownloader.playback.VoicePlaybackPolicy
+import com.offerpk.musicdownloader.playback.VoiceRefusal
 import com.offerpk.musicdownloader.ui.UpdateDialog
 import com.offerpk.musicdownloader.update.UpdateState
 import com.offerpk.musicdownloader.update.UpdateViewModel
@@ -436,6 +441,11 @@ private fun MainScreen(
     var librarySectionRequest by rememberSaveable {
         mutableStateOf<ContentCategory?>(null)
     }
+    // Voice control asked for the favourites list (with or
+    // without a named section); the Library consumes it once.
+    var libraryFavouritesRequest by rememberSaveable {
+        mutableStateOf(false)
+    }
     // A cold start from a shortcut must not auto-resume the last
     // track: the shortcut only navigates, and resuming could play
     // a different section than the one just opened.
@@ -668,6 +678,123 @@ private fun MainScreen(
         showNowPlaying = true
     }
 
+    // Voice control (v2.86). The parser's command set is closed
+    // and non-destructive: transport, section / favourites
+    // navigation (never auto-play, never a mixed queue), and
+    // marking the playing track favourite (set only, idempotent).
+    // Every outcome returns the confirmation the button speaks
+    // back as a toast and a TalkBack live region.
+    var voiceWasPlaying by remember { mutableStateOf(false) }
+    fun handleVoiceResult(
+        result: VoiceParseResult,
+    ): VoiceFeedback = when (result) {
+        is VoiceParseResult.Refused -> VoiceFeedback(
+            when (result.reason) {
+                VoiceRefusal.DESTRUCTIVE ->
+                    R.string.voice_refused_destructive
+                VoiceRefusal.NEGATED ->
+                    R.string.voice_refused_negated
+            },
+        )
+        VoiceParseResult.Unknown ->
+            VoiceFeedback(R.string.voice_unknown)
+        is VoiceParseResult.Command -> when (
+            val command = result.command
+        ) {
+            VoiceCommand.Play ->
+                if (currentSong == null && queue.isEmpty()) {
+                    VoiceFeedback(R.string.voice_nothing_playing)
+                } else {
+                    playerViewModel.play()
+                    VoiceFeedback(R.string.voice_done_play)
+                }
+            VoiceCommand.Pause ->
+                if (currentSong == null && queue.isEmpty()) {
+                    VoiceFeedback(R.string.voice_nothing_playing)
+                } else {
+                    playerViewModel.pause()
+                    VoiceFeedback(R.string.voice_done_pause)
+                }
+            VoiceCommand.Next ->
+                if (queue.isEmpty()) {
+                    VoiceFeedback(R.string.voice_nothing_playing)
+                } else {
+                    playerViewModel.next()
+                    VoiceFeedback(R.string.voice_done_next)
+                }
+            VoiceCommand.Previous ->
+                if (queue.isEmpty()) {
+                    VoiceFeedback(R.string.voice_nothing_playing)
+                } else {
+                    playerViewModel.previous()
+                    VoiceFeedback(R.string.voice_done_previous)
+                }
+            is VoiceCommand.OpenSection -> {
+                librarySectionRequest = command.category
+                libraryFavouritesRequest = false
+                tab = Tab.LIBRARY
+                VoiceFeedback(
+                    R.string.voice_done_section,
+                    command.category.label,
+                )
+            }
+            VoiceCommand.OpenFavourites -> {
+                libraryFavouritesRequest = true
+                tab = Tab.LIBRARY
+                VoiceFeedback(R.string.voice_done_favourites)
+            }
+            is VoiceCommand.OpenSectionFavourites -> {
+                librarySectionRequest = command.category
+                libraryFavouritesRequest = true
+                tab = Tab.LIBRARY
+                VoiceFeedback(
+                    R.string.voice_done_section_favourites,
+                    command.category.label,
+                )
+            }
+            VoiceCommand.FavouriteCurrent -> {
+                val playing = currentSong
+                if (playing == null) {
+                    VoiceFeedback(R.string.voice_nothing_playing)
+                } else {
+                    // Fresh row: the playing copy may predate a
+                    // favourite toggle elsewhere.
+                    val fresh = songs.firstOrNull {
+                        it.id == playing.id
+                    } ?: playing
+                    if (fresh.isFavourite) {
+                        VoiceFeedback(
+                            R.string.voice_done_favourite_already,
+                        )
+                    } else {
+                        libraryViewModel.toggleFavourite(fresh)
+                        VoiceFeedback(
+                            R.string.voice_done_favourite_added,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    // Duck the music while the microphone listens so the speech
+    // service hears the user, not the song; restore it after,
+    // unless the command itself was Pause.
+    val onVoiceListeningStart: () -> Unit = {
+        voiceWasPlaying = isPlaying
+        if (isPlaying) playerViewModel.pause()
+    }
+    val onVoiceListeningEnd: (VoiceParseResult?) -> Unit = { result ->
+        if (
+            VoicePlaybackPolicy.shouldResumeDucked(
+                result,
+                voiceWasPlaying,
+            )
+        ) {
+            playerViewModel.play()
+        }
+        voiceWasPlaying = false
+    }
+
     if (showCarMode) {
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -705,6 +832,9 @@ private fun MainScreen(
                 onNext = { playerViewModel.next() },
                 onPrevious = { playerViewModel.previous() },
                 onExit = { showCarMode = false },
+                onVoiceResult = { handleVoiceResult(it) },
+                onVoiceListeningStart = onVoiceListeningStart,
+                onVoiceListeningEnd = onVoiceListeningEnd,
             )
         }
         return
@@ -1312,6 +1442,13 @@ private fun MainScreen(
                 onUndoMetadata = { libraryViewModel.undoLastMetadata() },
                 requestedSection = librarySectionRequest,
                 onRequestedSectionConsumed = { librarySectionRequest = null },
+                requestedFavourites = libraryFavouritesRequest,
+                onRequestedFavouritesConsumed = {
+                    libraryFavouritesRequest = false
+                },
+                onVoiceResult = { handleVoiceResult(it) },
+                onVoiceListeningStart = onVoiceListeningStart,
+                onVoiceListeningEnd = onVoiceListeningEnd,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

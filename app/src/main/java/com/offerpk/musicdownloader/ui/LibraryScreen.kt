@@ -141,6 +141,17 @@ fun LibraryScreen(
     /** Section a launcher shortcut asked for; consumed once below. */
     requestedSection: ContentCategory? = null,
     onRequestedSectionConsumed: () -> Unit = {},
+    /** Voice control asked for this section's favourites list. */
+    requestedFavourites: Boolean = false,
+    onRequestedFavouritesConsumed: () -> Unit = {},
+    /** Voice control (v2.86): result, ducking start and end. */
+    onVoiceResult: (com.offerpk.musicdownloader.playback
+        .VoiceParseResult) -> VoiceFeedback = {
+        VoiceFeedback(R.string.voice_unknown)
+    },
+    onVoiceListeningStart: () -> Unit = {},
+    onVoiceListeningEnd: (com.offerpk.musicdownloader.playback
+        .VoiceParseResult?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -157,11 +168,21 @@ fun LibraryScreen(
     // A launcher shortcut lands on its own section's list (the All
     // filter, so the tracks themselves show), then hands control
     // back to the chips. Navigation only: nothing plays.
-    LaunchedEffect(requestedSection) {
-        val sectionRequest = requestedSection ?: return@LaunchedEffect
-        section = sectionRequest
-        filter = LibraryFilter.ALL
+    LaunchedEffect(requestedSection, requestedFavourites) {
+        if (requestedSection == null && !requestedFavourites) {
+            return@LaunchedEffect
+        }
+        // A shortcut lands on the section's All list; a voice
+        // "pasandeeda dikhao" lands on its Favourites list.
+        // Navigation only either way: nothing plays.
+        requestedSection?.let { section = it }
+        filter = if (requestedFavourites) {
+            LibraryFilter.FAVOURITES
+        } else {
+            LibraryFilter.ALL
+        }
         onRequestedSectionConsumed()
+        onRequestedFavouritesConsumed()
     }
     var showRepeatPicker by remember { mutableStateOf(false) }
     var songToAdd by remember { mutableStateOf<Song?>(null) }
@@ -254,6 +275,20 @@ fun LibraryScreen(
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
+
+        // Voice control: one big microphone button, no typing.
+        // Commands are non-destructive only (play / pause / next /
+        // section / favourites); see VoiceCommandParser.
+        VoiceCommandButton(
+            onResult = onVoiceResult,
+            onListeningStart = onVoiceListeningStart,
+            onListeningEnd = onVoiceListeningEnd,
+            modifier = Modifier.padding(
+                start = 16.dp,
+                top = 12.dp,
+                end = 16.dp,
+            ),
+        )
 
         // Search filters the song tabs by title or artist, right here in
         // the UI. The libraries tab has its own names, so the box hides

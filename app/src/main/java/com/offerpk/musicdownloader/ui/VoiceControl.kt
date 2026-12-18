@@ -1,0 +1,258 @@
+package com.offerpk.musicdownloader.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.playback.VoiceCommandParser
+import com.offerpk.musicdownloader.playback.VoiceParseResult
+import java.util.Locale
+
+/** What the user is told after a voice command (toast + TalkBack). */
+data class VoiceFeedback(
+    @StringRes val messageRes: Int,
+    val argument: String? = null,
+)
+
+/**
+ * Voice control button (v2.86): one big microphone target for the
+ * Library and Car Mode, so play / pause / next / section /
+ * favourites can be done without reading or typing — driving
+ * safe, and usable with low vision. Listening starts only from
+ * this tap and only with the microphone permission, which is
+ * asked for here and nowhere else; the app stores no audio and
+ * no transcript. Recognition itself is the phone's speech
+ * service (which may work online or offline depending on the
+ * phone); only its text guesses reach the pure parser, and the
+ * parser's closed, non-destructive command set decides what —
+ * if anything — happens. Every outcome is confirmed with a
+ * toast and a polite live-region line for TalkBack.
+ *
+ * [onListeningStart] / [onListeningEnd] let the caller duck the
+ * music while listening and restore it afterwards; the result
+ * is delivered to [onResult] before [onListeningEnd].
+ */
+@Composable
+fun VoiceCommandButton(
+    onResult: (VoiceParseResult) -> VoiceFeedback,
+    onListeningStart: () -> Unit,
+    onListeningEnd: (VoiceParseResult?) -> Unit,
+    modifier: Modifier = Modifier,
+    big: Boolean = false,
+) {
+    val context = LocalContext.current
+    var listening by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<VoiceFeedback?>(null) }
+    val latestResult by rememberUpdatedState(onResult)
+    val latestStart by rememberUpdatedState(onListeningStart)
+    val latestEnd by rememberUpdatedState(onListeningEnd)
+
+    val recognizer = remember {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } else {
+            null
+        }
+    }
+    DisposableEffect(recognizer) {
+        onDispose { recognizer?.destroy() }
+    }
+
+    fun showFeedback(feedback: VoiceFeedback) {
+        status = feedback
+        val argument = feedback.argument
+        val text = if (argument != null) {
+            context.getString(feedback.messageRes, argument)
+        } else {
+            context.getString(feedback.messageRes)
+        }
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
+
+    fun startListening() {
+        val speech = recognizer
+        if (speech == null) {
+            showFeedback(VoiceFeedback(R.string.voice_unavailable))
+            return
+        }
+        listening = true
+        status = VoiceFeedback(R.string.voice_listening)
+        latestStart()
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                )
+                // The phone's language decides what the service
+                // expects; the parser accepts English, Roman
+                // Urdu and Urdu script either way.
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    Locale.getDefault().toLanguageTag(),
+                )
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            }
+        speech.startListening(intent)
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startListening()
+        } else {
+            showFeedback(
+                VoiceFeedback(R.string.voice_permission_denied),
+            )
+        }
+    }
+
+    DisposableEffect(recognizer) {
+        recognizer?.setRecognitionListener(
+            object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partial: Bundle?) {}
+                override fun onEvent(
+                    eventType: Int,
+                    params: Bundle?,
+                ) {
+                }
+
+                override fun onResults(results: Bundle?) {
+                    listening = false
+                    val hypotheses = results
+                        ?.getStringArrayList(
+                            SpeechRecognizer.RESULTS_RECOGNITION,
+                        )
+                        .orEmpty()
+                    val result =
+                        VoiceCommandParser.parseAll(hypotheses)
+                    showFeedback(latestResult(result))
+                    latestEnd(result)
+                }
+
+                override fun onError(error: Int) {
+                    listening = false
+                    val messageRes = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        -> R.string.voice_error_no_match
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                            R.string.voice_permission_denied
+                        else -> R.string.voice_error_generic
+                    }
+                    showFeedback(VoiceFeedback(messageRes))
+                    latestEnd(null)
+                }
+            },
+        )
+        onDispose { }
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        val label = stringResource(
+            if (listening) {
+                R.string.voice_listening
+            } else {
+                R.string.voice_button
+            },
+        )
+        Button(
+            onClick = {
+                when {
+                    listening -> recognizer?.stopListening()
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO,
+                    ) == PackageManager.PERMISSION_GRANTED ->
+                        startListening()
+                    else -> permissionLauncher.launch(
+                        Manifest.permission.RECORD_AUDIO,
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (big) 88.dp else 72.dp)
+                .semantics { contentDescription = label },
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Mic,
+                contentDescription = null,
+                modifier = Modifier.size(if (big) 40.dp else 32.dp),
+            )
+            Text(
+                text = label,
+                fontSize = if (big) 24.sp else 20.sp,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+        Text(
+            text = stringResource(R.string.voice_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        status?.let { feedback ->
+            val argument = feedback.argument
+            Text(
+                text = if (argument != null) {
+                    stringResource(
+                        feedback.messageRes,
+                        argument,
+                    )
+                } else {
+                    stringResource(feedback.messageRes)
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            )
+        }
+    }
+}
