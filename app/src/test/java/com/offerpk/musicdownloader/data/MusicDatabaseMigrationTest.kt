@@ -41,4 +41,10 @@ class MusicDatabaseMigrationTest {
         assertEquals(14, MIGRATION_14_15.startVersion)
         assertEquals(15, MIGRATION_14_15.endVersion)
     }
+
+    /** v2.83 lyrics translation: four nullable alternate columns. */
+    @Test fun lyricsAlternateMigrationIs15To16() {
+        assertEquals(15, MIGRATION_15_16.startVersion)
+        assertEquals(16, MIGRATION_15_16.endVersion)
+    }
 }

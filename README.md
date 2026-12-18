@@ -99,6 +99,52 @@ always holds the newest build.
   a storage failure only advises freeing space by hand: no audio
   is ever deleted to make room.
 
+## What's new in v2.81
+
+- **Theme Studio** — in Settings: light / dark / follow-system
+  mode, six accent colours, optional dynamic colour from the
+  wallpaper on Android 12+, and a high-contrast scheme for sun or
+  low vision. Songs, Naat and Qawwali each get their own accent
+  colour on the Library section chips, with a live preview card
+  (including the text-contrast ratio) and one-tap reset. Every
+  palette pair passes the WCAG AA contrast check in unit tests,
+  choices are saved on-device only, and changing colours never
+  touches playback, the library or any audio file.
+
+## What's new in v2.82
+
+- **Smart Shuffle** — shuffled queues now spread artists instead
+  of pure random: the same artist does not play back-to-back
+  while another artist is still waiting (a repeat only happens
+  when nothing else is left), and a dominant artist is spread
+  through the queue rather than stranded in a block at the end.
+  Inside an intentional mixed playlist, Songs / Naat / Qawwali
+  also stay proportionally balanced instead of clumping.
+  Section queues are exactly as isolated as before — the section
+  filter still runs first, favourites still come first, and only
+  the order changes: the library and audio files are never
+  touched. Settings has a Smart Shuffle on/off switch (off =
+  the old plain shuffle) and a **fixed seed** option: with a seed
+  number saved, the same library and start track always shuffle
+  into the same order; off, every shuffle is fresh.
+
+## What's new in v2.83
+
+- **Lyrics translation / transliteration** — in the lyrics sheet, add
+  your own translation or Roman transliteration in your language
+  (English or Roman Urdu). It is cached offline in the same lyrics
+  row, shown under each original line (synced and plain), and can be
+  hidden without deleting it. The app never invents a translation:
+  blank text and the original pasted back are refused, and the
+  original lyrics are never changed or hidden. Each alternate is
+  bound to a checksum of the original it was written for — if the
+  original later changes (refresh or paste), the stale alternate is
+  stripped with a note instead of being shown against the wrong
+  words. It travels in the normal backup (fill-only on import, the
+  phone's own alternate wins, stale ones are stripped). Database
+  v16 adds four nullable columns (additive migration only); the
+  library and audio files are never touched.
+
 ## What's new in v2.89
 
 - **Download health score** — at the top of Diagnostics: one
@@ -118,18 +164,6 @@ always holds the newest build.
   or file path can enter. Nothing is deleted or changed by the
   score, finished audio is never touched, and Songs / Naat /
   Qawwali routing is unchanged.
-
-## What's new in v2.81
-
-- **Theme Studio** — in Settings: light / dark / follow-system
-  mode, six accent colours, optional dynamic colour from the
-  wallpaper on Android 12+, and a high-contrast scheme for sun or
-  low vision. Songs, Naat and Qawwali each get their own accent
-  colour on the Library section chips, with a live preview card
-  (including the text-contrast ratio) and one-tap reset. Every
-  palette pair passes the WCAG AA contrast check in unit tests,
-  choices are saved on-device only, and changing colours never
-  touches playback, the library or any audio file.
 
 ## What's new in v2.74
 
