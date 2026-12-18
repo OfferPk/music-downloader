@@ -68,6 +68,16 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_HINDI_URDU_ONLY, value).apply()
 
     /**
+     * Discover: refresh suggestions only on Wi-Fi (v2.78). Default:
+     * off. While on, a refresh on mobile data runs no search and
+     * shows the saved offline packs instead, labelled as saved.
+     */
+    var discoverWifiOnlyRefresh: Boolean
+        get() = prefs.getBoolean(KEY_DISCOVER_WIFI_ONLY_REFRESH, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_DISCOVER_WIFI_ONLY_REFRESH, value).apply()
+
+    /**
      * Share-to-download: start the download the moment a link is
      * shared into the app, skipping the quick-action sheet.
      * Default: off — the sheet shows the link and format first, so a
@@ -736,6 +746,8 @@ class SettingsStore(context: Context) {
         const val KEY_BT_PERMISSION_ASKED = "bluetooth_permission_asked"
         const val KEY_AUTO_RESUME = "auto_resume"
         const val KEY_HINDI_URDU_ONLY = "hindi_urdu_only"
+        const val KEY_DISCOVER_WIFI_ONLY_REFRESH =
+            "discover_wifi_only_refresh"
         const val KEY_AUTO_START_SHARE = "auto_start_share_downloads"
         const val KEY_FORMAT = "audio_format"
         const val KEY_QUALITY = "download_quality"

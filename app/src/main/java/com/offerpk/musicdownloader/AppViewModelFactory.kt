@@ -6,7 +6,9 @@ import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.FacebookViewModel
 import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.TikTokViewModel
+import com.offerpk.musicdownloader.search.DiscoverOfflineCacheStore
 import com.offerpk.musicdownloader.search.DiscoverViewModel
+import java.io.File
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.LibraryViewModel
 import com.offerpk.musicdownloader.ui.PlayerViewModel
@@ -41,7 +43,16 @@ class AppViewModelFactory(private val app: MusicApp) : ViewModelProvider.Factory
                     app.downloadEngine, app.settings,
                 ) as T
             modelClass.isAssignableFrom(DiscoverViewModel::class.java) ->
-                DiscoverViewModel(app.searchEngine, app.repository, app.settings) as T
+                DiscoverViewModel(
+                    app.searchEngine,
+                    app.repository,
+                    app.settings,
+                    // Offline packs live in the app's private folder
+                    // only — never in the music/download folders.
+                    DiscoverOfflineCacheStore(
+                        File(app.filesDir, "discover_offline_cache"),
+                    ),
+                ) as T
             modelClass.isAssignableFrom(UpdateViewModel::class.java) ->
                 UpdateViewModel(app, app.settings) as T
             else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")

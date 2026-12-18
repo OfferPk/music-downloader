@@ -50,6 +50,21 @@ always holds the newest build.
   and audio files are never touched. Rules live on the phone
   only (no account, no server).
 
+## What's new in v2.78
+
+- **Discover offline packs** — the last successful Discover
+  suggestions are saved on the phone in one pack per category
+  (Songs, Naat and Qawwali stay apart, like the library). The
+  Offline packs card on Discover shows each pack's count, size
+  and freshness; a pack a day old or more is labelled **Stale**.
+  Offline — or on mobile data with the new **Refresh only on
+  Wi-Fi** option on — no search runs at all: the saved packs are
+  shown, marked as saved with their real age, never dressed up
+  as live results. **Refresh now** updates them manually
+  whenever you choose. Packs hold only suggestion metadata in
+  the app's private folder; downloaded audio is never touched
+  and nothing is deleted.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time

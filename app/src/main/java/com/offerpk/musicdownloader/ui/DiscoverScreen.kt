@@ -49,14 +49,19 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.search.DiscoverCachePackInfo
 import com.offerpk.musicdownloader.search.DiscoverFreshness
+import com.offerpk.musicdownloader.search.DiscoverNetworkState
+import com.offerpk.musicdownloader.search.DiscoverRefreshGate
 import com.offerpk.musicdownloader.search.DiscoverSection
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SavedSearchPlanner
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.search.discoverAgeHours
 import com.offerpk.musicdownloader.search.discoverAgeMinutes
+import com.offerpk.musicdownloader.search.discoverAgeDays
 import com.offerpk.musicdownloader.search.discoverFreshness
+import com.offerpk.musicdownloader.search.formatDiscoverCacheSize
 
 /**
  * Recommendations built from the user's own library + YouTube search.
@@ -75,39 +80,46 @@ fun DiscoverScreen(
     val sections by viewModel.sections.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val hindiUrduOnly by viewModel.hindiUrduOnly.collectAsState()
+    val wifiOnlyRefresh by viewModel.wifiOnlyRefresh.collectAsState()
+    val cachePacks by viewModel.cachePacks.collectAsState()
+    val refreshGate by viewModel.refreshGate.collectAsState()
     val previewLoadingId by searchViewModel.previewLoadingId.collectAsState()
     val savedSearches by searchViewModel.savedSearches.collectAsState()
     val downloadState by downloadViewModel.state.collectAsState()
 
-    LaunchedEffect(Unit) { viewModel.loadIfNeeded() }
-
-    // Real offline state from the system connectivity service, kept
+    // Real network state from the system connectivity service, kept
     // live with a network callback while this screen is shown.
-    // ACCESS_NETWORK_STATE is already in the manifest.
+    // ACCESS_NETWORK_STATE is already in the manifest. The state is
+    // handed to every refresh so the Wi-Fi-only gate (v2.78) decides
+    // on facts, never on a guess.
     val context = LocalContext.current
-    var isOffline by remember { mutableStateOf(!hasInternet(context)) }
+    var networkState by remember {
+        mutableStateOf(discoverNetworkState(context))
+    }
+    val isOffline = networkState == DiscoverNetworkState.OFFLINE
+
+    LaunchedEffect(Unit) { viewModel.loadIfNeeded(networkState) }
+
     DisposableEffect(context) {
         val manager = context.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                isOffline = !hasInternet(context)
+                networkState = discoverNetworkState(context)
             }
 
             override fun onLost(network: Network) {
-                isOffline = !hasInternet(context)
+                networkState = discoverNetworkState(context)
             }
 
             override fun onCapabilitiesChanged(
                 network: Network,
                 capabilities: NetworkCapabilities,
             ) {
-                isOffline = !capabilities.hasCapability(
-                    NetworkCapabilities.NET_CAPABILITY_INTERNET,
-                )
+                networkState = discoverNetworkState(context)
             }
         }
         manager?.registerDefaultNetworkCallback(callback)
-        isOffline = !hasInternet(context)
+        networkState = discoverNetworkState(context)
         onDispose { manager?.unregisterNetworkCallback(callback) }
     }
 
@@ -132,7 +144,7 @@ fun DiscoverScreen(
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             IconButton(
-                onClick = { viewModel.refresh() },
+                onClick = { viewModel.refresh(networkState) },
                 enabled = !isRefreshing,
                 modifier = Modifier.size(48.dp),
             ) {
@@ -155,20 +167,24 @@ fun DiscoverScreen(
             )
         }
 
-        if (isOffline) {
+        // Blocked refresh banner: say plainly why no search ran and
+        // that what is on screen is saved, never live results.
+        val bannerText = when {
+            refreshGate == DiscoverRefreshGate.BLOCKED_WIFI_ONLY ->
+                R.string.discover_blocked_wifi
+            isOffline && sections.any { it.items.isNotEmpty() } ->
+                R.string.discover_blocked_offline
+            isOffline -> R.string.discover_offline
+            else -> null
+        }
+        if (bannerText != null) {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = stringResource(
-                        if (sections.any { it.items.isNotEmpty() }) {
-                            R.string.discover_offline_saved
-                        } else {
-                            R.string.discover_offline
-                        },
-                    ),
+                    text = stringResource(bannerText),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -205,12 +221,133 @@ fun DiscoverScreen(
             )
         }
 
-        if (allEmpty && !isRefreshing) {
+        // Offline packs (v2.78): what is saved on this phone, by
+        // category, with each pack's size and freshness. The Wi-Fi
+        // only option and the manual refresh live here too, so the
+        // whole offline story is in one honest card.
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = stringResource(
+                        R.string.discover_offline_packs_title,
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.discover_offline_packs_sub,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                if (cachePacks.isEmpty() ||
+                    cachePacks.all { it.itemCount == 0 }
+                ) {
+                    Text(
+                        text = stringResource(R.string.discover_no_packs),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    cachePacks.forEach { pack ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (pack.itemCount == 0) {
+                                    stringResource(
+                                        R.string.discover_pack_empty,
+                                        pack.category.label,
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.discover_pack_row,
+                                        pack.category.label,
+                                        pack.itemCount,
+                                        formatDiscoverCacheSize(
+                                            pack.sizeBytes,
+                                        ),
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            packFreshnessLabel(pack)?.let { label ->
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(
+                                R.string.discover_wifi_only,
+                            ),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.discover_wifi_only_sub,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                    val wifiOnlyLabel = stringResource(
+                        R.string.discover_wifi_only,
+                    )
+                    Switch(
+                        checked = wifiOnlyRefresh,
+                        onCheckedChange = {
+                            viewModel.setWifiOnlyRefresh(it)
+                        },
+                        modifier = Modifier.semantics {
+                            contentDescription = wifiOnlyLabel
+                        },
+                    )
+                }
+                Button(
+                    onClick = { viewModel.refresh(networkState) },
+                    enabled = !isRefreshing,
+                ) {
+                    Text(stringResource(R.string.discover_refresh_manual))
+                }
+            }
+        }
+
+        if ((allEmpty || (sections.isEmpty() && refreshGate != null)) &&
+            !isRefreshing
+        ) {
             EmptyState(
                 icon = Icons.Filled.Explore,
-                text = stringResource(R.string.discover_error),
+                text = stringResource(
+                    when (refreshGate) {
+                        DiscoverRefreshGate.BLOCKED_WIFI_ONLY ->
+                            R.string.discover_blocked_wifi
+                        DiscoverRefreshGate.BLOCKED_OFFLINE ->
+                            R.string.discover_no_packs
+                        else -> R.string.discover_error
+                    },
+                ),
                 actionLabel = stringResource(R.string.search_retry),
-                onAction = { viewModel.refresh() },
+                onAction = { viewModel.refresh(networkState) },
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -219,7 +356,12 @@ fun DiscoverScreen(
                 item(key = "header-${section.title}") {
                     Column(modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
                         Text(
-                            text = section.title,
+                            text = section.category?.let { category ->
+                                stringResource(
+                                    R.string.discover_pack_section_title,
+                                    category.label,
+                                )
+                            } ?: section.title,
                             style = MaterialTheme.typography.titleMedium,
                         )
                         val subtitle = when {
@@ -292,7 +434,7 @@ fun DiscoverScreen(
                                     Text(stringResource(R.string.discover_show_all))
                                 }
                             } else {
-                                Button(onClick = { viewModel.refresh() }) {
+                                Button(onClick = { viewModel.refresh(networkState) }) {
                                     Text(stringResource(R.string.search_retry))
                                 }
                             }
@@ -389,13 +531,69 @@ fun DiscoverScreen(
     }
 }
 
-/** True when the active network claims internet capability. */
-private fun hasInternet(context: Context): Boolean {
+/**
+ * The phone's network right now, for the refresh gate: offline when
+ * there is no internet-capable network, Wi-Fi on a Wi-Fi (or wired)
+ * transport, mobile/other otherwise. Read fresh at every refresh —
+ * never cached from an earlier state.
+ */
+private fun discoverNetworkState(context: Context): DiscoverNetworkState {
     val manager = context.getSystemService(ConnectivityManager::class.java)
-        ?: return false
-    val network = manager.activeNetwork ?: return false
-    val capabilities = manager.getNetworkCapabilities(network) ?: return false
-    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        ?: return DiscoverNetworkState.OFFLINE
+    val network = manager.activeNetwork
+        ?: return DiscoverNetworkState.OFFLINE
+    val capabilities = manager.getNetworkCapabilities(network)
+        ?: return DiscoverNetworkState.OFFLINE
+    if (!capabilities.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_INTERNET,
+        )
+    ) {
+        return DiscoverNetworkState.OFFLINE
+    }
+    return if (capabilities.hasTransport(
+            NetworkCapabilities.TRANSPORT_WIFI,
+        ) || capabilities.hasTransport(
+            NetworkCapabilities.TRANSPORT_ETHERNET,
+        )
+    ) {
+        DiscoverNetworkState.WIFI
+    } else {
+        DiscoverNetworkState.MOBILE_OR_OTHER
+    }
+}
+
+/**
+ * Freshness for one offline pack row: "Fresh • Saved 5 min ago" or
+ * "Stale • Saved 3 d ago". Null when nothing is saved — an empty
+ * pack has no freshness to claim.
+ */
+@Composable
+private fun packFreshnessLabel(pack: DiscoverCachePackInfo): String? {
+    val savedAt = pack.savedAtMs ?: return null
+    if (pack.itemCount == 0) return null
+    val now = System.currentTimeMillis()
+    val age = when {
+        now - savedAt >= 86_400_000L -> stringResource(
+            R.string.discover_pack_age_days,
+            discoverAgeDays(savedAt, now),
+        )
+        now - savedAt >= 3_600_000L -> stringResource(
+            R.string.discover_pack_age_hours,
+            discoverAgeHours(savedAt, now),
+        )
+        else -> stringResource(
+            R.string.discover_pack_age_minutes,
+            discoverAgeMinutes(savedAt, now),
+        )
+    }
+    val state = stringResource(
+        if (pack.stale) {
+            R.string.discover_pack_stale
+        } else {
+            R.string.discover_pack_fresh
+        },
+    )
+    return "$state • $age"
 }
 
 /**
@@ -409,11 +607,28 @@ private fun freshnessLabel(section: DiscoverSection): String? {
     if (section.loading || section.failed) return null
     val fetchedAt = section.fetchedAtMs ?: return null
     val now = System.currentTimeMillis()
+    // Saved packs say "saved" (and "stale" past a day) at every age —
+    // a pack is never labelled as if it just came off the network.
+    if (section.stale) {
+        return stringResource(
+            R.string.discover_stale_label,
+            discoverAgeDays(fetchedAt, now),
+        )
+    }
     return when (discoverFreshness(fetchedAt, now)) {
-        DiscoverFreshness.JUST_UPDATED ->
-            stringResource(R.string.discover_fresh_just_now)
+        DiscoverFreshness.JUST_UPDATED -> stringResource(
+            if (section.offlinePack) {
+                R.string.discover_saved_just_now
+            } else {
+                R.string.discover_fresh_just_now
+            },
+        )
         DiscoverFreshness.MINUTES_OLD -> stringResource(
-            R.string.discover_fresh_minutes,
+            if (section.offlinePack) {
+                R.string.discover_saved_minutes
+            } else {
+                R.string.discover_fresh_minutes
+            },
             discoverAgeMinutes(fetchedAt, now),
         )
         DiscoverFreshness.HOURS_OLD -> stringResource(

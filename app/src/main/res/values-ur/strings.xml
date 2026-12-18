@@ -1025,4 +1025,23 @@
     <string name="smart_rule_year_summary">Saal %1$s–%2$s</string>
     <string name="smart_rule_plays_summary">%1$s–%2$s dafa chala</string>
     <string name="smart_rule_any_summary">Koi ek rule: %1$s</string>
+    <string name="discover_offline_packs_title">آف لائن پیک</string>
+    <string name="discover_offline_packs_sub">اس فون پر زمرے کے حساب سے محفوظ — گانے، نعت اور قوالی الگ الگ رہتے ہیں۔ تازہ کرنے کے لیے ریفریش کریں۔</string>
+    <string name="discover_pack_row">%1$s • %2$d محفوظ • %3$s</string>
+    <string name="discover_pack_empty">%1$s • ابھی کچھ محفوظ نہیں</string>
+    <string name="discover_pack_fresh">تازہ</string>
+    <string name="discover_pack_stale">پرانا</string>
+    <string name="discover_pack_age_minutes">%1$d منٹ پہلے محفوظ ہوا</string>
+    <string name="discover_pack_age_hours">%1$d گھنٹے پہلے محفوظ ہوا</string>
+    <string name="discover_pack_age_days">%1$d دن پہلے محفوظ ہوا</string>
+    <string name="discover_pack_section_title">%1$s آف لائن پیک</string>
+    <string name="discover_stale_label">پرانا — %1$d دن پہلے محفوظ ہوا۔ جب ممکن ہو ریفریش کریں۔</string>
+    <string name="discover_saved_just_now">ابھی محفوظ ہوا</string>
+    <string name="discover_saved_minutes">محفوظ شدہ تجاویز • %1$d منٹ پرانی</string>
+    <string name="discover_wifi_only">صرف وائی فائی پر ریفریش کریں</string>
+    <string name="discover_wifi_only_sub">موبائل ڈیٹا پر تلاش کے بجائے محفوظ شدہ پیک دکھائے جاتے ہیں</string>
+    <string name="discover_refresh_manual">ابھی ریفریش کریں</string>
+    <string name="discover_blocked_wifi">صرف وائی فائی آن ہے اور آپ وائی فائی پر نہیں ہیں — محفوظ شدہ پیک دکھائے جا رہے ہیں۔ وائی فائی سے جڑ کر ریفریش کریں۔</string>
+    <string name="discover_blocked_offline">آپ آف لائن ہیں — محفوظ شدہ پیک دکھائے جا رہے ہیں۔ آن لائن ریفریش کرنے پر یہ تازہ ہو جائیں گے۔</string>
+    <string name="discover_no_packs">ابھی کوئی آف لائن پیک محفوظ نہیں۔ آن لائن ہوتے ہوئے ایک بار Discover ریفریش کریں، تجاویز یہاں زمرے کے حساب سے محفوظ ہو جائیں گی۔</string>
 </resources>
