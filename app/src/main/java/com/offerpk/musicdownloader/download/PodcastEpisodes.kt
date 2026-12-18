@@ -18,6 +18,9 @@ enum class PodcastDownloadStatus {
     NOT_DOWNLOADED,
     QUEUED,
     WAITING_WIFI,
+
+    /** Mobile-data budget used up (v2.67); waits like WAITING_WIFI. */
+    WAITING_BUDGET,
     DOWNLOADING,
     DOWNLOADED,
     FAILED,
@@ -92,6 +95,7 @@ object PodcastEpisodePlanner {
         id: String,
         wifiOnly: Boolean,
         metered: Boolean,
+        budgetPaused: Boolean = false,
     ): List<PodcastEpisode> = episodes.map { episode ->
         if (episode.id != id) {
             episode
@@ -102,10 +106,12 @@ object PodcastEpisodePlanner {
                 PodcastDownloadStatus.DOWNLOADING,
                 -> episode
                 else -> episode.copy(
-                    status = if (wifiOnly && metered) {
-                        PodcastDownloadStatus.WAITING_WIFI
-                    } else {
-                        PodcastDownloadStatus.QUEUED
+                    status = when {
+                        wifiOnly && metered ->
+                            PodcastDownloadStatus.WAITING_WIFI
+                        budgetPaused ->
+                            PodcastDownloadStatus.WAITING_BUDGET
+                        else -> PodcastDownloadStatus.QUEUED
                     },
                     progressPercent = -1,
                 )
@@ -124,6 +130,7 @@ object PodcastEpisodePlanner {
         episodes: List<PodcastEpisode>,
         wifiOnly: Boolean,
         metered: Boolean,
+        budgetPaused: Boolean = false,
     ): PodcastEpisode? {
         if (episodes.any {
                 it.status == PodcastDownloadStatus.DOWNLOADING
@@ -132,9 +139,11 @@ object PodcastEpisodePlanner {
             return null
         }
         if (wifiOnly && metered) return null
+        if (budgetPaused) return null
         return episodes.firstOrNull {
             it.status == PodcastDownloadStatus.QUEUED ||
-                it.status == PodcastDownloadStatus.WAITING_WIFI
+                it.status == PodcastDownloadStatus.WAITING_WIFI ||
+                it.status == PodcastDownloadStatus.WAITING_BUDGET
         }
     }
 
@@ -205,6 +214,7 @@ object PodcastEpisodePlanner {
         when (episode.status) {
             PodcastDownloadStatus.QUEUED,
             PodcastDownloadStatus.WAITING_WIFI,
+            PodcastDownloadStatus.WAITING_BUDGET,
             PodcastDownloadStatus.DOWNLOADING,
             -> episode.copy(
                 status = PodcastDownloadStatus.NOT_DOWNLOADED,
@@ -222,6 +232,7 @@ object PodcastEpisodePlanner {
         when (it.status) {
             PodcastDownloadStatus.QUEUED,
             PodcastDownloadStatus.WAITING_WIFI,
+            PodcastDownloadStatus.WAITING_BUDGET,
             PodcastDownloadStatus.DOWNLOADING,
             PodcastDownloadStatus.FAILED,
             -> it.copy(
@@ -394,6 +405,7 @@ object PodcastForegroundPolicy {
     fun from(
         episodes: List<PodcastEpisode>,
         wifiBlocked: Boolean,
+        budgetPaused: Boolean = false,
     ): PodcastForegroundStatus? {
         val active = episodes.firstOrNull {
             it.status == PodcastDownloadStatus.DOWNLOADING
@@ -402,13 +414,18 @@ object PodcastForegroundPolicy {
             it.status == PodcastDownloadStatus.QUEUED
         }
         val waiting = episodes.filter {
-            it.status == PodcastDownloadStatus.WAITING_WIFI
+            it.status == PodcastDownloadStatus.WAITING_WIFI ||
+                it.status == PodcastDownloadStatus.WAITING_BUDGET
         }
         // Startable work: an active download always keeps the
         // service (the Wi-Fi gate applies before an episode
         // starts, never mid-episode); queued work keeps it only
         // when it may actually start now.
-        val startable = if (wifiBlocked) 0 else queued.size + waiting.size
+        val startable = if (wifiBlocked || budgetPaused) {
+            0
+        } else {
+            queued.size + waiting.size
+        }
         if (active == null && startable == 0) return null
         val next = active ?: queued.firstOrNull() ?: waiting.firstOrNull()
         val remaining = (queued.size + waiting.size) -
