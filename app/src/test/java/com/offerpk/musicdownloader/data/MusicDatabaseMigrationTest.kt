@@ -35,4 +35,10 @@ class MusicDatabaseMigrationTest {
         assertEquals(13, MIGRATION_13_14.startVersion)
         assertEquals(14, MIGRATION_13_14.endVersion)
     }
+
+    /** v2.79 bookmarks/chapters: one new additive table. */
+    @Test fun bookmarksMigrationIs14To15() {
+        assertEquals(14, MIGRATION_14_15.startVersion)
+        assertEquals(15, MIGRATION_14_15.endVersion)
+    }
 }

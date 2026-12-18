@@ -85,7 +85,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.AbLoop
+import com.offerpk.musicdownloader.data.BookmarkKind
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.TrackBookmark
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
@@ -134,6 +137,25 @@ fun NowPlayingScreen(
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
     onSleepEndOfTrack: () -> Unit = {},
+    // Bookmarks/chapters/notes + A-B loop (v2.79); defaults keep
+    // older call sites working with an empty, inert panel.
+    bookmarks: List<TrackBookmark> = emptyList(),
+    abLoop: AbLoop? = null,
+    pendingLoopStartMs: Long? = null,
+    onAddBookmark: (
+        Long, String, String, BookmarkKind, (Boolean) -> Unit,
+    ) -> Unit = { _, _, _, _, result -> result(false) },
+    onUpdateBookmark: (
+        TrackBookmark, Long, String, String, BookmarkKind,
+    ) -> Unit = { _, _, _, _, _ -> },
+    onDeleteBookmark: (TrackBookmark) -> Unit = {},
+    onJumpToBookmark: (TrackBookmark) -> Unit = {},
+    onLoopBookmark: (TrackBookmark) -> Unit = {},
+    onPreviousChapter: () -> Unit = {},
+    onNextChapter: () -> Unit = {},
+    onSetLoopPointA: () -> Unit = {},
+    onSetLoopPointB: () -> Boolean = { false },
+    onClearLoop: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // v2.66: artwork/spacers follow the window so landscape and
@@ -443,6 +465,25 @@ fun NowPlayingScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
+
+        // Bookmarks / chapters / notes + A-B repeat (v2.79): seeks
+        // and loops stay inside this track and section only.
+        BookmarksPanel(
+            bookmarks = bookmarks,
+            positionMs = positionMs,
+            abLoop = abLoop,
+            pendingLoopStartMs = pendingLoopStartMs,
+            onAddBookmark = onAddBookmark,
+            onUpdateBookmark = onUpdateBookmark,
+            onDeleteBookmark = onDeleteBookmark,
+            onJumpToBookmark = onJumpToBookmark,
+            onLoopBookmark = onLoopBookmark,
+            onPreviousChapter = onPreviousChapter,
+            onNextChapter = onNextChapter,
+            onSetLoopPointA = onSetLoopPointA,
+            onSetLoopPointB = onSetLoopPointB,
+            onClearLoop = onClearLoop,
+        )
 
         // Sleep timer choices: pause playback after 15 / 30 / 60 minutes.
         // FlowRow (v2.66): chips wrap to a second line at large font

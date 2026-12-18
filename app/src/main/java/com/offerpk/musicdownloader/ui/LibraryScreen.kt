@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
@@ -68,6 +69,9 @@ import com.offerpk.musicdownloader.data.LibraryWithCount
 import com.offerpk.musicdownloader.data.SmartCollection
 import com.offerpk.musicdownloader.data.SmartCollectionKind
 import com.offerpk.musicdownloader.data.SmartCollections
+import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.data.SmartPlaylist
+import com.offerpk.musicdownloader.data.SmartPlaylistRules
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackMetadata
 import kotlinx.coroutines.delay
@@ -1460,6 +1464,33 @@ private fun SmartCollectionsSection(
     }
     val selected = collections.first { it.kind == selectedKind }
 
+    // Smart playlists (v2.77): only the rules are stored
+    // (SettingsStore); tracks are evaluated live from [songs]
+    // below, so the list auto-updates with the library. Manual
+    // playlists live in the database and are never touched here.
+    val context = LocalContext.current
+    val settings = remember { SettingsStore(context) }
+    var smartPlaylists by remember {
+        mutableStateOf(
+            SmartPlaylistRules.decode(settings.smartPlaylists),
+        )
+    }
+    var selectedSmartId by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    var editingSmart by remember {
+        mutableStateOf<SmartPlaylist?>(null)
+    }
+    var showSmartEditor by remember { mutableStateOf(false) }
+    var smartToDelete by remember {
+        mutableStateOf<SmartPlaylist?>(null)
+    }
+    fun persistSmartPlaylists(list: List<SmartPlaylist>) {
+        smartPlaylists = SmartPlaylistRules.sanitize(list)
+        settings.smartPlaylists =
+            SmartPlaylistRules.encode(smartPlaylists)
+    }
+
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "smart-stats", contentType = "stats") {
             Card(
@@ -1514,6 +1545,37 @@ private fun SmartCollectionsSection(
                 }
             }
         }
+        smartPlaylistItems(
+            songs = songs,
+            section = section,
+            playlists = SmartPlaylistRules.inSection(
+                smartPlaylists,
+                section,
+            ),
+            selectedId = selectedSmartId,
+            currentSongId = currentSongId,
+            onSelect = { selectedSmartId = it },
+            onNew = {
+                editingSmart = null
+                showSmartEditor = true
+            },
+            onEdit = { playlist ->
+                editingSmart = playlist
+                showSmartEditor = true
+            },
+            onDelete = { smartToDelete = it },
+            onPlayAll = onPlayAll,
+            onSongTap = onSongTap,
+            onToggleFavourite = onToggleFavourite,
+            onDeleteSong = onDelete,
+            onAddToLibrary = onAddToLibrary,
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onTrim = onTrim,
+            onMoveCategory = onMoveCategory,
+            onCustomArtwork = onCustomArtwork,
+            onEditMetadata = onEditMetadata,
+        )
         items(
             collections,
             key = { "smart-${it.kind.name}" },
@@ -1570,6 +1632,72 @@ private fun SmartCollectionsSection(
                 )
             }
         }
+    }
+
+    if (showSmartEditor) {
+        SmartPlaylistEditorDialog(
+            initial = editingSmart,
+            defaultCategory = section,
+            songs = songs,
+            onSave = { playlist ->
+                persistSmartPlaylists(
+                    SmartPlaylistRules.save(smartPlaylists, playlist),
+                )
+                selectedSmartId = playlist.id
+                showSmartEditor = false
+                editingSmart = null
+            },
+            onDismiss = {
+                showSmartEditor = false
+                editingSmart = null
+            },
+        )
+    }
+
+    smartToDelete?.let { playlist ->
+        ResponsiveAlertDialog(
+            onDismissRequest = { smartToDelete = null },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.smart_playlist_delete_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.smart_playlist_delete_body,
+                        playlist.name,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        persistSmartPlaylists(
+                            SmartPlaylistRules.delete(
+                                smartPlaylists,
+                                playlist.id,
+                            ),
+                        )
+                        if (selectedSmartId == playlist.id) {
+                            selectedSmartId = null
+                        }
+                        smartToDelete = null
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.smart_playlist_delete),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { smartToDelete = null }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
     }
 }
 
