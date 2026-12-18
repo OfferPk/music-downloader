@@ -1,0 +1,297 @@
+package com.offerpk.musicdownloader.download
+
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+/**
+ * Podcast subscriptions (v2.84): follow a YouTube channel or
+ * playlist and notice new episodes.
+ *
+ * Honest by design: there is no server and no push. A check runs
+ * when the user taps "Check now", or in the background roughly
+ * every [PodcastSubscriptionPlanner.BACKGROUND_INTERVAL_HOURS]
+ * hours when Android allows it (WorkManager periodic work — the
+ * phone decides the exact moment, battery saver may defer it).
+ * The UI says exactly that and shows the last checked time; it
+ * never claims live alerts.
+ *
+ * Everything here is pure (no Android, no network) so URL
+ * normalising, new-episode detection, auto-download Wi-Fi rules
+ * and played-cleanup safety are unit-tested without a device.
+ * Episodes stay podcast-only: a subscription can add episodes to
+ * the podcast list/queue, never a library Song, and cleanup only
+ * ever names played downloaded episode files, after explicit
+ * confirmation — Songs / Naat / Qawwali are never touched.
+ */
+data class PodcastSubscription(
+    /** Normalised channel/playlist URL — the stable identity. */
+    val url: String,
+    /** Show name once a check resolves it; blank until then. */
+    val title: String = "",
+    /** Queue new episodes for download without being asked. */
+    val autoDownload: Boolean = false,
+    /**
+     * Auto-download only on unmetered Wi-Fi: on mobile data the
+     * episode waits as WAITING_WIFI instead of downloading.
+     * (The global Download-only-on-Wi-Fi setting also applies.)
+     */
+    val autoWifiOnly: Boolean = true,
+    /** Last successful check; 0 = never checked yet. */
+    val lastCheckedMs: Long = 0L,
+    /** New episodes found by the most recent check. */
+    val lastNewCount: Int = 0,
+    /** Plain-language failure of the last check, if it failed. */
+    val lastError: String? = null,
+    /**
+     * Episode ids already seen on this channel/playlist, newest
+     * first, capped — so "new" means genuinely new, and the
+     * first check can seed a baseline instead of flooding the
+     * list (and the auto-download queue) with old episodes.
+     */
+    val seenIds: List<String> = emptyList(),
+    val addedAtMs: Long = 0L,
+)
+
+/** One entry a subscription check found on the channel/playlist. */
+data class PodcastFeedEntry(
+    val id: String,
+    val title: String,
+    val show: String = "",
+    val durationMs: Long = 0L,
+)
+
+enum class PodcastAutoDownload {
+    /** Auto-download is off: the episode is only listed. */
+    OFF,
+
+    /** Queue it; existing Wi-Fi/budget/schedule gates apply. */
+    QUEUE,
+
+    /**
+     * Queue it as Wi-Fi-waiting: this subscription's Wi-Fi-only
+     * auto rule holds it on metered data even when the global
+     * Download-only-on-Wi-Fi setting is off.
+     */
+    QUEUE_WIFI_ONLY,
+}
+
+object PodcastSubscriptionPlanner {
+
+    /** Background check cadence asked of WorkManager. */
+    const val BACKGROUND_INTERVAL_HOURS = 12L
+
+    /** Entries fetched per check (newest first). */
+    const val FETCH_LIMIT = 20
+
+    /** Seen-id memory cap per subscription. */
+    const val SEEN_CAP = 100
+
+    private val HANDLE = Regex("^@[A-Za-z0-9._-]{3,30}$")
+    private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
+    private val PLAYLIST_ID = Regex("^[A-Za-z0-9_-]{10,}$")
+
+    /**
+     * Normalise what the user pasted into a subscription URL, or
+     * null when it is not a channel/playlist: a bare @handle, a
+     * channel URL (@handle, /channel/UC…, /c/name, /user/name,
+     * with or without /videos), or a playlist link (including a
+     * watch link carrying list=). A plain video link is refused —
+     * that is an episode, not a subscription.
+     */
+    fun normalizeSubscriptionUrl(raw: String): String? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        if (HANDLE.matches(text)) {
+            return "https://www.youtube.com/$text/videos"
+        }
+        val noScheme = text
+            .removePrefix("https://").removePrefix("http://")
+            .removePrefix("www.").removePrefix("m.")
+        if (!noScheme.startsWith("youtube.com/") &&
+            !noScheme.startsWith("music.youtube.com/")
+        ) {
+            return null
+        }
+        val rest = noScheme.substringAfter("youtube.com/")
+        val path = rest.substringBefore('?').trim('/')
+        val query = rest.substringAfter('?', "")
+        val listId = query.split('&')
+            .firstOrNull { it.startsWith("list=") }
+            ?.removePrefix("list=")
+            ?.takeIf { PLAYLIST_ID.matches(it) }
+        val segments = path.split('/').filter { it.isNotBlank() }
+        return when {
+            segments.size >= 1 && HANDLE.matches(segments[0]) ->
+                "https://www.youtube.com/${segments[0]}/videos"
+            segments.size >= 2 && segments[0] == "channel" &&
+                CHANNEL_ID.matches(segments[1]) ->
+                "https://www.youtube.com/channel/${segments[1]}/videos"
+            segments.size >= 2 &&
+                (segments[0] == "c" || segments[0] == "user") ->
+                "https://www.youtube.com/${segments[0]}/${segments[1]}/videos"
+            listId != null ->
+                "https://www.youtube.com/playlist?list=$listId"
+            else -> null
+        }
+    }
+
+    /** Add a subscription; subscribing twice keeps the first. */
+    fun subscribe(
+        subscriptions: List<PodcastSubscription>,
+        url: String,
+        nowMs: Long,
+    ): List<PodcastSubscription> =
+        if (subscriptions.any { it.url == url }) {
+            subscriptions
+        } else {
+            subscriptions + PodcastSubscription(
+                url = url, addedAtMs = nowMs,
+            )
+        }
+
+    fun unsubscribe(
+        subscriptions: List<PodcastSubscription>,
+        url: String,
+    ): List<PodcastSubscription> =
+        subscriptions.filterNot { it.url == url }
+
+    /**
+     * Fold one check's fetched entries into a subscription.
+     * Returns the updated subscription and the genuinely new
+     * entries (newest first). The first successful check only
+     * seeds the baseline: everything fetched counts as seen and
+     * nothing is "new", so subscribing never floods the episode
+     * list or auto-downloads a back catalogue. An episode the
+     * user already added by hand is never re-added as new.
+     */
+    fun applyCheck(
+        subscription: PodcastSubscription,
+        fetched: List<PodcastFeedEntry>,
+        existingEpisodeIds: Set<String>,
+        nowMs: Long,
+    ): Pair<PodcastSubscription, List<PodcastFeedEntry>> {
+        val clean = fetched
+            .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+        val firstCheck = subscription.lastCheckedMs == 0L
+        val newEntries = if (firstCheck) {
+            emptyList()
+        } else {
+            clean.filter {
+                it.id !in subscription.seenIds &&
+                    it.id !in existingEpisodeIds
+            }
+        }
+        val seen = (clean.map { it.id } + subscription.seenIds)
+            .distinct()
+            .take(SEEN_CAP)
+        val title = clean.firstOrNull { it.show.isNotBlank() }
+            ?.show ?: subscription.title
+        return subscription.copy(
+            title = title,
+            lastCheckedMs = nowMs,
+            lastNewCount = newEntries.size,
+            lastError = null,
+            seenIds = seen,
+        ) to newEntries
+    }
+
+    /** A failed check keeps the baseline and says so plainly. */
+    fun applyCheckFailure(
+        subscription: PodcastSubscription,
+        message: String,
+    ): PodcastSubscription = subscription.copy(lastError = message)
+
+    /**
+     * What auto-download may do with a new episode. The Wi-Fi
+     * rule is per subscription; the global gates (Download-only-
+     * on-Wi-Fi, data budget, scheduler) still apply on top when
+     * the episode is queued.
+     */
+    fun autoDownloadDecision(
+        subscription: PodcastSubscription,
+        metered: Boolean,
+    ): PodcastAutoDownload = when {
+        !subscription.autoDownload -> PodcastAutoDownload.OFF
+        subscription.autoWifiOnly && metered ->
+            PodcastAutoDownload.QUEUE_WIFI_ONLY
+        else -> PodcastAutoDownload.QUEUE
+    }
+
+    /**
+     * Played-cleanup candidates: downloaded episodes already
+     * played, with a safe podcast-folder file name. Nothing else
+     * is ever a candidate — unplayed, queued, streaming-only and
+     * library audio are all out of reach here.
+     */
+    fun playedCleanupCandidates(
+        episodes: List<PodcastEpisode>,
+    ): List<PodcastEpisode> = episodes.filter { episode ->
+        episode.played &&
+            PodcastEpisodePlanner.deletableFileName(
+                episode, confirmed = true,
+            ) != null
+    }
+
+    fun playedCleanupBytes(episodes: List<PodcastEpisode>): Long =
+        playedCleanupCandidates(episodes)
+            .sumOf { it.sizeBytes.coerceAtLeast(0L) }
+
+    /** True when a background check is due (honest cadence). */
+    fun checkDue(lastCheckedMs: Long, nowMs: Long): Boolean =
+        lastCheckedMs == 0L ||
+            nowMs - lastCheckedMs >=
+            BACKGROUND_INTERVAL_HOURS * 60L * 60L * 1000L
+}
+
+/**
+ * Plain-text persistence for subscriptions (SharedPreferences
+ * string), same style as [PodcastEpisodeStoreCodec]: URL-encoded
+ * tab-separated fields, one subscription per line, corrupt lines
+ * skipped — no database, no migration.
+ */
+object PodcastSubscriptionStoreCodec {
+
+    fun encode(subscriptions: List<PodcastSubscription>): String =
+        subscriptions.joinToString("\n") { sub ->
+            listOf(
+                sub.url,
+                sub.title,
+                sub.autoDownload.toString(),
+                sub.autoWifiOnly.toString(),
+                sub.lastCheckedMs.toString(),
+                sub.lastNewCount.toString(),
+                sub.lastError ?: "",
+                sub.seenIds.joinToString(","),
+                sub.addedAtMs.toString(),
+            ).joinToString("\t") { field ->
+                URLEncoder.encode(field, "UTF-8")
+            }
+        }
+
+    fun decode(raw: String?): List<PodcastSubscription> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            runCatching {
+                val fields = line.split("\t").map {
+                    URLDecoder.decode(it, "UTF-8")
+                }
+                if (fields.size < 9 || fields[0].isBlank()) {
+                    return@mapNotNull null
+                }
+                PodcastSubscription(
+                    url = fields[0],
+                    title = fields[1],
+                    autoDownload = fields[2].toBoolean(),
+                    autoWifiOnly = fields[3].toBoolean(),
+                    lastCheckedMs = fields[4].toLongOrNull() ?: 0L,
+                    lastNewCount = fields[5].toIntOrNull() ?: 0,
+                    lastError = fields[6].takeIf { it.isNotBlank() },
+                    seenIds = fields[7].split(',')
+                        .filter { it.isNotBlank() },
+                    addedAtMs = fields[8].toLongOrNull() ?: 0L,
+                )
+            }.getOrNull()
+        }.toList()
+    }
+}

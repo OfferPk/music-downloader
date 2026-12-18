@@ -10,6 +10,7 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -30,6 +31,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ListeningGoals
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.R
@@ -47,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 
 /**
  * Owns the player. Media3 handles the foreground service + media
@@ -211,6 +214,86 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
+     * Listening-goal time recording (v2.87): real seconds actually
+     * playing, credited to the section stamped on the media item,
+     * so Songs / Naat / Qawwali minutes can never mix and a
+     * preview/podcast (no section) records nothing. Owned here,
+     * like play counting, so app, lock screen, car and Bluetooth
+     * listening all count the same. Only measured playing time is
+     * stored — pausing, buffering and seeking add nothing, and
+     * older play counts are never turned into invented minutes.
+     */
+    private var listeningStartedAtMs = 0L
+    private var listeningCategory: ContentCategory? = null
+    private var listeningFlushJob: Job? = null
+
+    /** Start the clock if a section track is really playing. */
+    private fun startListeningClock() {
+        if (!::player.isInitialized || !player.isPlaying) return
+        if (listeningStartedAtMs != 0L) return
+        val category = categoryOfItem(player.currentMediaItem)
+            ?: return
+        listeningCategory = category
+        listeningStartedAtMs = SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * Credit the elapsed playing seconds to the section that was
+     * playing, then optionally restart the clock for whatever is
+     * playing now (periodic flush / track transition).
+     */
+    private fun flushListeningTime(restart: Boolean) {
+        val startedAt = listeningStartedAtMs
+        val category = listeningCategory
+        listeningStartedAtMs = 0L
+        listeningCategory = null
+        if (startedAt != 0L && category != null) {
+            val seconds =
+                (SystemClock.elapsedRealtime() - startedAt) / 1000L
+            if (seconds > 0L) {
+                val now = Calendar.getInstance()
+                val today = ListeningGoals.epochDay(
+                    now.get(Calendar.YEAR),
+                    now.get(Calendar.MONTH) + 1,
+                    now.get(Calendar.DAY_OF_MONTH),
+                )
+                val settings = app.settings
+                val history = ListeningGoals.decodeHistory(
+                    settings.listeningHistory,
+                    today,
+                )
+                settings.listeningHistory =
+                    ListeningGoals.encodeHistory(
+                        ListeningGoals.record(
+                            history,
+                            category,
+                            today,
+                            seconds,
+                        ),
+                        today,
+                    )
+            }
+        }
+        if (restart) startListeningClock()
+    }
+
+    /**
+     * Flush every 20 seconds while playing, so a long track, a
+     * process kill or a midnight crossing loses at most a few
+     * seconds and minutes land on the day they were heard.
+     */
+    private fun startListeningFlushMonitor() {
+        listeningFlushJob = serviceScope.launch {
+            while (true) {
+                delay(20_000L)
+                if (::player.isInitialized && player.isPlaying) {
+                    flushListeningTime(restart = true)
+                }
+            }
+        }
+    }
+
+    /**
      * Playback session snapshot (v2.57): the last one-section queue
      * is saved so it can come back paused after process death,
      * force-stop or reboot. Saves are serialised through
@@ -291,6 +374,7 @@ class PlaybackService : MediaLibraryService() {
         publishRepeatState()
         startSessionSaver()
         startCrossfadeMonitor()
+        startListeningFlushMonitor()
         app.loudnessAnalysis.requestScan()
         currentRoute = detectRoute()
         applyEqualizer()
@@ -1093,6 +1177,9 @@ class PlaybackService : MediaLibraryService() {
         sessionSaveJob = null
         crossfadeMonitorJob?.cancel()
         crossfadeMonitorJob = null
+        flushListeningTime(restart = false)
+        listeningFlushJob?.cancel()
+        listeningFlushJob = null
         cancelCrossfade(restoreVolume = false)
         eqRampJob?.cancel()
         bassRampJob?.cancel()
@@ -1290,6 +1377,15 @@ class PlaybackService : MediaLibraryService() {
         }
         lastSavedSession = session
         app.settings.savePlaybackSession(session, synchronous = commit)
+        // Queue history (v2.88): the same one-section snapshot
+        // joins the recently played queues. A mixed queue never
+        // reaches here (session is null above and only the live
+        // session is cleared), so history can never hold — or
+        // restore — a mixed Songs/Naat/Qawwali queue.
+        app.settings.recordQueueHistory(
+            session,
+            synchronous = commit,
+        )
     }
 
     /**
@@ -1315,6 +1411,7 @@ class PlaybackService : MediaLibraryService() {
         )
         lastSavedSession = updated
         app.settings.savePlaybackSession(updated, synchronous = true)
+        app.settings.recordQueueHistory(updated, synchronous = true)
     }
 
     /** Periodic position save while playing (force-stop safety). */
@@ -1348,6 +1445,12 @@ class PlaybackService : MediaLibraryService() {
             }
             // A track that is actually sounding counts as played.
             if (isPlaying) maybeRecordPlay()
+            // Listening-goal clock follows real playing only.
+            if (isPlaying) {
+                startListeningClock()
+            } else {
+                flushListeningTime(restart = false)
+            }
             publishWidgetState()
         }
 
@@ -1504,6 +1607,9 @@ class PlaybackService : MediaLibraryService() {
             requestLoudnessScan()
             // Seamless advance: already playing, no isPlaying edge.
             maybeRecordPlay()
+            // Credit the section that was playing, then clock the
+            // new track's own section (never the old one).
+            flushListeningTime(restart = true)
             publishWidgetState()
         }
 

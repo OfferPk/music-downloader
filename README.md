@@ -99,6 +99,20 @@ always holds the newest build.
   a storage failure only advises freeing space by hand: no audio
   is ever deleted to make room.
 
+## What's new in v2.88
+
+- **Queue history** — the recently played queues (newest first,
+  up to eight) now appear under Up Next on the Now Playing
+  screen. Restoring one brings back its exact order, track and
+  position, loaded **paused** — it never starts playing by
+  itself, whatever the auto-resume setting says. Only
+  one-section queues are recorded (Songs / Naat / Qawwali never
+  mix, and an intentionally mixed custom-library queue never
+  enters history); tracks deleted, moved or moved to another
+  section since are skipped and counted on the row. Clearing
+  history asks for confirmation first and removes only the
+  list — no song or audio file is ever deleted.
+
 ## What's new in v2.81
 
 - **Theme Studio** — in Settings: light / dark / follow-system
@@ -144,6 +158,84 @@ always holds the newest build.
   phone's own alternate wins, stale ones are stripped). Database
   v16 adds four nullable columns (additive migration only); the
   library and audio files are never touched.
+
+## What's new in v2.84
+
+- **Podcast subscriptions** — in the Podcast tab, follow a YouTube
+  channel or playlist (paste its link or an @handle). "Check now"
+  looks for new episodes at once; a background check also runs
+  roughly every 12 hours when Android allows it — the phone picks
+  the exact moment and battery saver can delay it, so it is not a
+  live alert, and each subscription shows when it was last
+  checked. The first check only notes what is already there, so
+  subscribing never floods the list or auto-downloads a back
+  catalogue; after that, genuinely new episodes join the episode
+  list. Per subscription you can turn on auto-download for new
+  episodes, with a Wi-Fi-only rule (on mobile data the episode
+  waits instead of downloading; the global Download-only-on-Wi-Fi,
+  data budget and scheduler gates still apply). "Clean played
+  downloads" frees space from played episode files only after you
+  confirm — unplayed episodes and the Songs / Naat / Qawwali
+  library are never touched, and nothing is ever deleted
+  automatically.
+
+## What's new in v2.85
+
+- **Storage Analyzer** — from the Library: where the library's
+  space goes, broken down by section (Songs / Naat / Qawwali),
+  file format, age and size band, with the largest files listed
+  first. Tracks whose size cannot be measured (missing file or
+  reference import) are counted separately and never folded
+  into size totals as a guess. Cache cleanup shows an exact
+  preview (file count and size) and needs confirmation; it only
+  ever touches the app cache, never downloaded audio. Audio
+  deletes only the tracks explicitly ticked in the largest
+  list, after a confirmation stating the exact count, freed
+  size, favourites and reference imports (whose original files
+  are always kept) — unticked tracks are unreachable. All
+  grouping and planning rules are pure and unit-tested, strings
+  are English + Roman Urdu, and no library data is wiped or
+  migrated.
+
+## What's new in v2.86
+
+- **Voice control** — a big microphone button in the Library and
+  an even bigger one in Car Mode, for hands-busy and low-vision
+  use. Tap it and say, in English, Roman Urdu or Urdu script:
+  *play / chalao*, *pause / roko*, *next / agla*, *previous /
+  pichla*, a section name (*naat kholo*, *qawwali section*,
+  *gano wala hissa*), *pasandeeda dikhao* (favourites, optionally
+  per section: *naat ke pasandeeda*), or *is ko pasandeeda karo*
+  to mark the playing track. Every command is confirmed on
+  screen and to TalkBack. The command set is closed and
+  non-destructive by design: there is no voice delete, remove,
+  clear or unfavourite, asking for one is refused out loud, and
+  a negated command (*don't play*, *mat chalao*) does nothing.
+  Section and favourites commands only navigate — they never
+  start playback and never build a queue — so Songs, Naat and
+  Qawwali stay apart, and marking a favourite only ever sets it.
+  While listening, the music pauses so the phone hears you, then
+  resumes unless you said pause. The microphone permission is
+  asked for only when the button is tapped; recognition is the
+  phone's own speech service (online or offline depending on
+  the phone), and the app stores no audio and no transcript.
+
+## What's new in v2.87
+
+- **Listening goals & streaks** — in the Library Smart tab, each
+  section (Songs / Naat / Qawwali) gets its own weekly-minutes
+  goal (30–300 minutes, or off), its own progress bar, today's
+  minutes, active days this week and a day streak. Minutes are
+  real seconds actually played, recorded by the playback service
+  from this version on — older play counts are never turned into
+  invented minutes, so the first week honestly fills up as you
+  listen. Sections never mix: Naat minutes cannot fill a Songs
+  goal. The gentle reminder is strictly opt-in per section
+  (morning / afternoon / evening / night), fires at most once a
+  day per section and only while that section's goal is unmet;
+  with it off, nothing is scheduled and nothing is sent. Goals
+  and history live in on-device settings only (no database
+  migration), and the library and audio files are never touched.
 
 ## What's new in v2.89
 
@@ -849,6 +941,9 @@ installed:
 - **Bluetooth connect** — notice when the car connects, to start the
   music by itself.
 - **Wake lock** — keep the CPU awake while playing.
+- **Microphone** — voice control only, asked for when the big
+  microphone button is tapped, never at launch. Denying it
+  changes nothing else.
 
 No storage permission: downloads go to the app's own music folder
 (`Android/data/com.offerpk.musicdownloader/files/Music/MusicDownloader/`),
@@ -860,4 +955,7 @@ No account, no sync, no cloud, no analytics, no ads, no tracking. The
 app only talks to the internet to download a song you asked for, to
 check for yt-dlp updates, and to check for app updates (it fetches a
 public version number and APK link — no user data is sent). Your
-library and your settings stay on your phone.
+library and your settings stay on your phone. Voice control
+sends your spoken command to the phone's own speech service
+(which may process it online, depending on the phone); the app
+itself stores no audio and no transcript.

@@ -14,6 +14,9 @@ import com.offerpk.musicdownloader.playback.PlaybackRestorePlan
 import com.offerpk.musicdownloader.playback.PlaybackRestoreStatus
 import com.offerpk.musicdownloader.playback.PlaybackSessionPolicy
 import com.offerpk.musicdownloader.playback.PlayerController
+import com.offerpk.musicdownloader.playback.QueueHistoryEntry
+import com.offerpk.musicdownloader.playback.QueueHistoryPolicy
+import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.SleepFade
 import com.offerpk.musicdownloader.playback.buildDefaultSectionQueue
@@ -50,6 +53,16 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     val playbackSpeed: StateFlow<Float> = controller.playbackSpeed
     val durationMs: StateFlow<Long> = controller.durationMs
     val queue: StateFlow<List<Song>> = controller.queue
+
+    /**
+     * Recently played queues (v2.88), newest first, summarised
+     * against the library as it is now. Refreshed when the Now
+     * Playing screen opens and after a restore/clear.
+     */
+    private val _queueHistory =
+        MutableStateFlow<List<QueueHistorySummary>>(emptyList())
+    val queueHistory: StateFlow<List<QueueHistorySummary>> =
+        _queueHistory.asStateFlow()
     val currentIndex: StateFlow<Int> = controller.currentIndex
     val currentSong: StateFlow<Song?> = controller.currentSong
 
@@ -375,6 +388,68 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         }
     }
 
+    /** Reload the queue-history rows against today's library. */
+    fun refreshQueueHistory(songs: List<Song>) {
+        _queueHistory.value = settings
+            .queueHistory(System.currentTimeMillis())
+            .map { QueueHistoryPolicy.summarize(it, songs) }
+    }
+
+    /**
+     * Bring a recently played queue back (v2.88): exact order,
+     * track and position as left, loaded PAUSED — restoring
+     * history never starts the music by itself, whatever the
+     * auto-resume setting says; only the user's play press does.
+     * Deleted/moved/wrong-section tracks are skipped, so the
+     * queue stays its own section. An entry whose tracks are
+     * all gone is dropped from history (history only — no
+     * library row or audio is touched). Returns true when a
+     * queue was loaded.
+     */
+    fun restoreQueueHistory(
+        entry: QueueHistoryEntry,
+        songs: List<Song>,
+    ): Boolean {
+        val plan = QueueHistoryPolicy.planRestore(
+            entry = entry,
+            library = songs,
+            isPlayable = { repository.audioFileExists(it) },
+            nowMs = System.currentTimeMillis(),
+        )
+        if (plan.status != PlaybackRestoreStatus.RESTORED) {
+            settings.saveQueueHistory(
+                QueueHistoryPolicy.remove(
+                    settings.queueHistory(
+                        System.currentTimeMillis(),
+                    ),
+                    entry,
+                ),
+            )
+            refreshQueueHistory(songs)
+            return false
+        }
+        adoptRestoredModes(plan)
+        val loaded = controller.restoreQueue(
+            plan.queue,
+            plan.startIndex,
+            plan.startPositionMs,
+            autoPlay = false,
+        )
+        if (loaded) applyModes()
+        refreshQueueHistory(songs)
+        return loaded
+    }
+
+    /**
+     * Clear the queue history (the UI asks for confirmation
+     * first). Only the history list goes: songs, audio files,
+     * the playing queue and the saved session stay untouched.
+     */
+    fun clearQueueHistory(songs: List<Song>) {
+        settings.clearQueueHistory()
+        refreshQueueHistory(songs)
+    }
+
     /** Adopt a restored session's repeat/shuffle as the UI modes. */
     private fun adoptRestoredModes(plan: PlaybackRestorePlan) {
         _repeatMode.value = plan.repeatMode
@@ -612,6 +687,12 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     }
 
     fun togglePlayPause() = controller.togglePlayPause()
+
+    /** Explicit play (voice control): never toggles to pause. */
+    fun play() = controller.play()
+
+    /** Explicit pause (voice control): never toggles to play. */
+    fun pause() = controller.pause()
     fun next() = controller.next()
     fun previous() = controller.previous()
     fun seekTo(positionMs: Long) = controller.seekTo(positionMs)

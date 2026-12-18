@@ -17,6 +17,18 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
+    <!-- Voice control (v2.86): asked for only when the big
+         microphone button is tapped, never at launch. The app
+         stores no audio and no transcript. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Lets the app see the phone's speech recognition service
+         (voice control); without this, Android 11+ hides it. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:name=".MusicApp"
