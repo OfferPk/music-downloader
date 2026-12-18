@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.playback.parseSmartShuffleSeed
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.BatchIntakeResult
@@ -130,6 +131,15 @@ fun DownloadScreen(
     var autoResume by rememberSaveable { mutableStateOf(settings.autoResume) }
     var autoStartShare by rememberSaveable {
         mutableStateOf(settings.autoStartShareDownloads)
+    }
+    var smartShuffle by rememberSaveable {
+        mutableStateOf(settings.smartShuffleEnabled)
+    }
+    var smartShuffleFixedSeed by rememberSaveable {
+        mutableStateOf(settings.smartShuffleFixedSeedEnabled)
+    }
+    var smartShuffleSeedText by rememberSaveable {
+        mutableStateOf(settings.smartShuffleSeed.toString())
     }
 
     Column(
@@ -425,6 +435,62 @@ fun DownloadScreen(
             config = themeConfig,
             onConfigChange = onThemeConfigChange,
         )
+        // Smart Shuffle (v2.82): artist spread + category balance,
+        // with an optional fixed seed for a repeatable order.
+        SettingRow(
+            title = stringResource(R.string.settings_smart_shuffle),
+            description = stringResource(R.string.settings_smart_shuffle_desc),
+            checked = smartShuffle,
+            onCheckedChange = {
+                smartShuffle = it
+                settings.smartShuffleEnabled = it
+            },
+        )
+        SettingRow(
+            title = stringResource(R.string.settings_smart_shuffle_fixed_seed),
+            description = stringResource(
+                R.string.settings_smart_shuffle_fixed_seed_desc,
+            ),
+            checked = smartShuffleFixedSeed,
+            onCheckedChange = {
+                smartShuffleFixedSeed = it
+                settings.smartShuffleFixedSeedEnabled = it
+            },
+        )
+        if (smartShuffleFixedSeed) {
+            val seedValid = parseSmartShuffleSeed(smartShuffleSeedText) != null
+            OutlinedTextField(
+                value = smartShuffleSeedText,
+                onValueChange = { text ->
+                    smartShuffleSeedText = text.take(19)
+                    // Only a valid seed is saved; a half-typed one
+                    // leaves the last good seed in place.
+                    parseSmartShuffleSeed(text)?.let { seed ->
+                        settings.smartShuffleSeed = seed
+                    }
+                },
+                label = {
+                    Text(stringResource(R.string.settings_smart_shuffle_seed_label))
+                },
+                supportingText = {
+                    Text(
+                        stringResource(
+                            if (seedValid) {
+                                R.string.settings_smart_shuffle_seed_hint
+                            } else {
+                                R.string.settings_smart_shuffle_seed_invalid
+                            },
+                        ),
+                    )
+                },
+                isError = !seedValid,
+                singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         SettingRow(
             title = stringResource(R.string.settings_car_open),
             description = stringResource(R.string.settings_car_open_desc),

@@ -24,6 +24,8 @@ import com.offerpk.musicdownloader.playback.buildIntentionalListQueue
 import com.offerpk.musicdownloader.playback.buildLazyQueue
 import com.offerpk.musicdownloader.playback.buildOrderedSectionQueue
 import com.offerpk.musicdownloader.playback.sectionSongs
+import com.offerpk.musicdownloader.playback.seededShuffle
+import com.offerpk.musicdownloader.playback.smartShuffle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -261,7 +263,11 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun playSongs(songs: List<Song>) {
         if (songs.isEmpty()) return
         controller.playQueue(
-            buildIntentionalListQueue(songs, shuffle = _shuffleEnabled.value),
+            buildIntentionalListQueue(
+                songs, shuffle = _shuffleEnabled.value,
+                smartShuffleEnabled = settings.smartShuffleEnabled,
+                seed = settings.smartShuffleSeedOrNull,
+            ),
         )
         applyModes()
     }
@@ -277,6 +283,8 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         controller.playQueue(
             buildIntentionalListQueue(
                 songs, startSong = song, shuffle = _shuffleEnabled.value,
+                smartShuffleEnabled = settings.smartShuffleEnabled,
+                seed = settings.smartShuffleSeedOrNull,
             ),
         )
         applyModes()
@@ -468,7 +476,11 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         // library here, so resuming a Naat could shuffle into
         // Songs on Next. Shuffle off keeps favourites-first order.
         val queue = if (_shuffleEnabled.value) {
-            buildDefaultSectionQueue(songs, lastSongId)
+            buildDefaultSectionQueue(
+                songs, lastSongId,
+                smartShuffleEnabled = settings.smartShuffleEnabled,
+                seed = settings.smartShuffleSeedOrNull,
+            )
         } else {
             val category = com.offerpk.musicdownloader.playback
                 .defaultQueueCategory(songs, lastSongId) ?: return false
@@ -675,6 +687,12 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     }
 
     fun togglePlayPause() = controller.togglePlayPause()
+
+    /** Explicit play (voice control): never toggles to pause. */
+    fun play() = controller.play()
+
+    /** Explicit pause (voice control): never toggles to play. */
+    fun pause() = controller.pause()
     fun next() = controller.next()
     fun previous() = controller.previous()
     fun seekTo(positionMs: Long) = controller.seekTo(positionMs)
@@ -725,7 +743,18 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         }
         if (upcoming.isEmpty()) return
         val reordered = if (_shuffleEnabled.value) {
-            upcoming.shuffled()
+            // Smart Shuffle keeps the current artist from repeating
+            // straight away and balances a mixed playlist's
+            // categories; the queue's scope is already fixed above.
+            if (settings.smartShuffleEnabled) {
+                smartShuffle(
+                    upcoming,
+                    seed = settings.smartShuffleSeedOrNull,
+                    previous = current,
+                )
+            } else {
+                seededShuffle(upcoming, settings.smartShuffleSeedOrNull)
+            }
         } else {
             upcoming.sortedBy { it.title.lowercase() }
         }
@@ -873,7 +902,11 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      */
     private fun lazyQueue(songs: List<Song>, startSong: Song? = null): List<Song> =
         if (_shuffleEnabled.value) {
-            buildLazyQueue(songs, startSong)
+            buildLazyQueue(
+                songs, startSong,
+                smartShuffleEnabled = settings.smartShuffleEnabled,
+                seed = settings.smartShuffleSeedOrNull,
+            )
         } else {
             buildOrderedSectionQueue(songs, startSong)
         }

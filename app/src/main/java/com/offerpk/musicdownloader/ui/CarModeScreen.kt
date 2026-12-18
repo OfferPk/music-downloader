@@ -90,6 +90,14 @@ fun CarModeScreen(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onExit: () -> Unit,
+    /** Voice control (v2.86): result, ducking start and end. */
+    onVoiceResult: (com.offerpk.musicdownloader.playback
+        .VoiceParseResult) -> VoiceFeedback = {
+        VoiceFeedback(R.string.voice_unknown)
+    },
+    onVoiceListeningStart: () -> Unit = {},
+    onVoiceListeningEnd: (com.offerpk.musicdownloader.playback
+        .VoiceParseResult?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var sectionName by rememberSaveable {
@@ -207,6 +215,52 @@ fun CarModeScreen(
                     }
                 }
             }
+        }
+
+        item {
+            // Voice control: the biggest target on the screen.
+            // Section and favourites commands switch this
+            // dashboard's own tabs (navigation only, playback
+            // untouched, sections never mixed); transport and
+            // favourite-marking go to the caller's handler.
+            VoiceCommandButton(
+                onResult = { result ->
+                    val command = (result as?
+                        com.offerpk.musicdownloader.playback
+                            .VoiceParseResult.Command)?.command
+                    when (command) {
+                        is com.offerpk.musicdownloader.playback
+                            .VoiceCommand.OpenSection -> {
+                            sectionName = command.category.name
+                            VoiceFeedback(
+                                R.string.voice_done_section,
+                                command.category.label,
+                            )
+                        }
+                        com.offerpk.musicdownloader.playback
+                            .VoiceCommand.OpenFavourites -> {
+                            listKindName = CarListKind.FAVOURITES.name
+                            VoiceFeedback(
+                                R.string.voice_done_favourites,
+                            )
+                        }
+                        is com.offerpk.musicdownloader.playback
+                            .VoiceCommand.OpenSectionFavourites -> {
+                            sectionName = command.category.name
+                            listKindName = CarListKind.FAVOURITES.name
+                            VoiceFeedback(
+                                R.string
+                                    .voice_done_section_favourites,
+                                command.category.label,
+                            )
+                        }
+                        else -> onVoiceResult(result)
+                    }
+                },
+                onListeningStart = onVoiceListeningStart,
+                onListeningEnd = onVoiceListeningEnd,
+                big = true,
+            )
         }
 
         item {
