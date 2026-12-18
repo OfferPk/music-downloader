@@ -1,27 +1,35 @@
 package com.offerpk.musicdownloader.ui
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The app's look, in one place. Green accent in both a dark scheme
- * (the car at night) and a light scheme; by default the app follows
- * the system theme, so a phone set to light mode gets the light
- * scheme. Every screen reads its colours, shapes and type from here;
- * nothing hardcodes a radius, a weight or a colour that belongs to the
- * system (the v2.2 explicit light colours on the out-of-Scaffold
- * screens are the one exception — see PreviewScreen).
+ * The app's look, in one place. Since v2.81 the colours come from
+ * Theme Studio: the user picks light / dark / follow-system, an
+ * accent palette, optional Android 12+ dynamic (wallpaper) colour,
+ * an optional high-contrast scheme, and a separate accent for each
+ * of Songs / Naat / Qawwali. All of those rules are pure and tested
+ * in ThemeStudio.kt; this file only turns the resolved colours into
+ * a Material scheme. The defaults reproduce the old fixed green
+ * scheme, so an untouched install looks exactly as before.
  *
  * Corner-radius family:
  *  small  8dp — chips, small controls
@@ -35,51 +43,61 @@ import androidx.compose.ui.unit.sp
  *  titleMedium — section headers, e.g. "Settings", Discover sections
  *  bodyLarge / bodyMedium / bodySmall — content, meta, hints
  */
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF66BB6A),
-    onPrimary = Color(0xFF003300),
-    // Dark-green containers: the selected bottom-nav tab gets a
-    // dark-green pill with a light-green icon, clearly distinct from
-    // the unselected grey tabs (before this the pill was Material's
-    // default grey-green).
-    primaryContainer = Color(0xFF1E4D24),
-    onPrimaryContainer = Color(0xFFA5D6A7),
-    secondary = Color(0xFF81C784),
-    secondaryContainer = Color(0xFF1E4D24),
-    onSecondaryContainer = Color(0xFFA5D6A7),
-    tertiary = Color(0xFFA5D6A7),
-    background = Color(0xFF121212),
-    surface = Color(0xFF1E1E1E),
-    surfaceVariant = Color(0xFF2A2A2A),
-    onBackground = Color(0xFFEDEDED),
-    onSurface = Color(0xFFEDEDED),
-    onSurfaceVariant = Color(0xFFBDBDBD),
-)
 
-// Light counterpart of DarkColors: same green family, deepened so text
-// and icons keep contrast on a light background (the dark scheme's
-// light-green primary would wash out on white). The selected bottom-nav
-// tab gets a pale-green pill with a dark-green icon, mirroring dark.
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF2E7D32),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFC8E6C9),
-    onPrimaryContainer = Color(0xFF1B5E20),
-    secondary = Color(0xFF388E3C),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFC8E6C9),
-    onSecondaryContainer = Color(0xFF1B5E20),
-    tertiary = Color(0xFF558B2F),
-    onTertiary = Color(0xFFFFFFFF),
-    background = Color(0xFFFAFAF7),
-    surface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFFE7ECE7),
-    onBackground = Color(0xFF1A1C1A),
-    onSurface = Color(0xFF1A1C1A),
-    onSurfaceVariant = Color(0xFF444B44),
-    outline = Color(0xFF73796F),
-    outlineVariant = Color(0xFFC3C9BF),
-)
+/** The Theme Studio choices currently applied, for section accents. */
+val LocalThemeStudioConfig = compositionLocalOf {
+    ThemeStudioConfig.DEFAULT
+}
+
+/** Whether the applied scheme is the dark one (mode already resolved). */
+val LocalThemeDark = compositionLocalOf { false }
+
+private fun ResolvedThemeColors.toColorScheme(): ColorScheme {
+    val primaryColor = Color(primary)
+    val containerColor = Color(primaryContainer)
+    val onContainerColor = Color(onPrimaryContainer)
+    return if (dark) {
+        darkColorScheme(
+            primary = primaryColor,
+            onPrimary = Color(onPrimary),
+            primaryContainer = containerColor,
+            onPrimaryContainer = onContainerColor,
+            secondary = primaryColor,
+            onSecondary = Color(onPrimary),
+            secondaryContainer = containerColor,
+            onSecondaryContainer = onContainerColor,
+            tertiary = onContainerColor,
+            background = Color(background),
+            surface = Color(surface),
+            surfaceVariant = Color(surfaceVariant),
+            onBackground = Color(onBackground),
+            onSurface = Color(onSurface),
+            onSurfaceVariant = Color(onSurfaceVariant),
+            outline = Color(outline),
+            outlineVariant = Color(surfaceVariant),
+        )
+    } else {
+        lightColorScheme(
+            primary = primaryColor,
+            onPrimary = Color(onPrimary),
+            primaryContainer = containerColor,
+            onPrimaryContainer = onContainerColor,
+            secondary = primaryColor,
+            onSecondary = Color(onPrimary),
+            secondaryContainer = containerColor,
+            onSecondaryContainer = onContainerColor,
+            tertiary = onContainerColor,
+            background = Color(background),
+            surface = Color(surface),
+            surfaceVariant = Color(surfaceVariant),
+            onBackground = Color(onBackground),
+            onSurface = Color(onSurface),
+            onSurfaceVariant = Color(onSurfaceVariant),
+            outline = Color(outline),
+            outlineVariant = Color(surfaceVariant),
+        )
+    }
+}
 
 private val AppShapes = Shapes(
     small = RoundedCornerShape(8.dp),
@@ -111,13 +129,52 @@ private val AppTypography = Typography(
 
 @Composable
 fun MusicDownloaderTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    config: ThemeStudioConfig = ThemeStudioConfig.DEFAULT,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        shapes = AppShapes,
-        typography = AppTypography,
+    val systemDark = isSystemInDarkTheme()
+    val dark = config.isDark(systemDark)
+    // Dynamic colour comes from the wallpaper (Android 12+). It is
+    // skipped under high contrast, where readability outranks it;
+    // the per-section accents still apply either way.
+    val colorScheme = if (
+        ThemeStudio.useDynamicColor(config, Build.VERSION.SDK_INT)
+    ) {
+        val context = LocalContext.current
+        if (dark) {
+            dynamicDarkColorScheme(context)
+        } else {
+            dynamicLightColorScheme(context)
+        }
+    } else {
+        ThemeStudio.resolve(config, systemDark).toColorScheme()
+    }
+    CompositionLocalProvider(
+        LocalThemeStudioConfig provides config,
+        LocalThemeDark provides dark,
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            shapes = AppShapes,
+            typography = AppTypography,
+            content = content,
+        )
+    }
+}
+
+/**
+ * The pre-Theme-Studio entry point, kept for callers that only know
+ * light vs dark. New code passes a [ThemeStudioConfig].
+ */
+@Composable
+fun MusicDownloaderTheme(
+    darkTheme: Boolean,
+    content: @Composable () -> Unit,
+) {
+    MusicDownloaderTheme(
+        config = ThemeStudioConfig.DEFAULT.copy(
+            mode = if (darkTheme) ThemeMode.DARK else ThemeMode.LIGHT,
+        ),
         content = content,
     )
 }
