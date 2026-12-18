@@ -1545,6 +1545,12 @@ private fun SmartCollectionsSection(
                 }
             }
         }
+        item(key = "listening-goals", contentType = "goals") {
+            // Weekly goal + streak for THIS section only (v2.87);
+            // minutes are real played seconds, never mixed across
+            // Songs / Naat / Qawwali.
+            ListeningGoalsCard(section = section)
+        }
         smartPlaylistItems(
             songs = songs,
             section = section,

@@ -145,6 +145,23 @@ always holds the newest build.
   v16 adds four nullable columns (additive migration only); the
   library and audio files are never touched.
 
+## What's new in v2.87
+
+- **Listening goals & streaks** — in the Library Smart tab, each
+  section (Songs / Naat / Qawwali) gets its own weekly-minutes
+  goal (30–300 minutes, or off), its own progress bar, today's
+  minutes, active days this week and a day streak. Minutes are
+  real seconds actually played, recorded by the playback service
+  from this version on — older play counts are never turned into
+  invented minutes, so the first week honestly fills up as you
+  listen. Sections never mix: Naat minutes cannot fill a Songs
+  goal. The gentle reminder is strictly opt-in per section
+  (morning / afternoon / evening / night), fires at most once a
+  day per section and only while that section's goal is unmet;
+  with it off, nothing is scheduled and nothing is sent. Goals
+  and history live in on-device settings only (no database
+  migration), and the library and audio files are never touched.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time
