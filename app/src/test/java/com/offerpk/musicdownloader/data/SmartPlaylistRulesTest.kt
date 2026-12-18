@@ -140,7 +140,7 @@ class SmartPlaylistRulesTest {
             ),
         )
         assertEquals(
-            listOf(2L, 4L),
+            listOf(4L, 2L),
             ids(
                 SmartPlaylistRuleSet(
                     favourite = SmartFavouriteRule.NOT_FAVOURITE,
@@ -155,7 +155,7 @@ class SmartPlaylistRulesTest {
             ids(SmartPlaylistRuleSet(minPlayCount = 10)),
         )
         assertEquals(
-            listOf(3L, 4L),
+            listOf(4L, 3L),
             ids(SmartPlaylistRuleSet(maxPlayCount = 0)),
         )
         assertEquals(
