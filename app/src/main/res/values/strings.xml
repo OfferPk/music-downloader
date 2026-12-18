@@ -755,4 +755,7 @@
     <string name="widget_category_preview">Preview</string>
     <string name="widget_category_unknown">Now Playing</string>
     <string name="widget_summary_a11y">Now playing: %1$s, %2$s, %3$s. Tap to open the app.</string>
+    <string name="now_playing_repeat_one">Repeat one</string>
+    <string name="now_playing_repeat_off">Repeat off</string>
+    <string name="mini_player_open">Open Now Playing, %1$s</string>
 </resources>

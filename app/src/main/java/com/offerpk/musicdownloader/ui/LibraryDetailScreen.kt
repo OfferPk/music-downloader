@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -532,7 +531,7 @@ fun LibraryDetailScreen(
     }
 
     if (showRename) {
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { showRename = false },
             title = { Text(stringResource(R.string.library_rename_title)) },
             text = {
@@ -564,7 +563,7 @@ fun LibraryDetailScreen(
     }
 
     if (showDelete) {
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { showDelete = false },
             title = { Text(stringResource(R.string.library_delete_library_title)) },
             text = { Text(stringResource(R.string.library_delete_library_body, library.name)) },

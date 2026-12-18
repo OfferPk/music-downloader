@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,11 +68,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
@@ -96,6 +101,7 @@ import com.offerpk.musicdownloader.playback.queueDragStep
  * here therefore carries an explicit light colour; never rely on the
  * inherited default.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NowPlayingScreen(
     song: Song?,
@@ -130,9 +136,33 @@ fun NowPlayingScreen(
     onSleepEndOfTrack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    // v2.66: artwork/spacers follow the window so landscape and
+    // large-font keep the seek bar + transport controls on screen;
+    // on a tablet the column stops stretching at 840dp.
+    val configuration = LocalConfiguration.current
+    val fontScale = LocalDensity.current.fontScale
+    val artworkDp = ResponsiveLayout.artworkSizeDp(
+        configuration.screenWidthDp,
+        configuration.screenHeightDp,
+        fontScale,
+    )
+    val spacerDp = ResponsiveLayout.sectionSpacerDp(
+        configuration.screenHeightDp,
+    )
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
+            .widthIn(
+                max = (
+                    ResponsiveLayout.contentMaxWidthDp(
+                        configuration.screenWidthDp,
+                    ) ?: Int.MAX_VALUE
+                    ).dp,
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 16.dp),
@@ -165,7 +195,7 @@ fun NowPlayingScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(spacerDp.dp))
 
         if (song == null) {
             Box(
@@ -196,12 +226,12 @@ fun NowPlayingScreen(
         SongArtwork(
             thumbnailPath = song.effectiveArtworkPath(),
             modifier = Modifier
-                .size(280.dp)
+                .size(artworkDp.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .align(Alignment.CenterHorizontally),
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(spacerDp.dp))
 
         Text(
             text = song.title,
@@ -210,7 +240,9 @@ fun NowPlayingScreen(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { heading() },
         )
         Text(
             text = song.uploader,
@@ -222,7 +254,7 @@ fun NowPlayingScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(spacerDp.dp))
 
         var showSleepTimer by remember { mutableStateOf(false) }
 
@@ -349,10 +381,11 @@ fun NowPlayingScreen(
                         Icons.Filled.Repeat
                     },
                     contentDescription = when (repeatMode) {
-                        Player.REPEAT_MODE_ONE -> "Repeat one"
+                        Player.REPEAT_MODE_ONE ->
+                            stringResource(R.string.now_playing_repeat_one)
                         Player.REPEAT_MODE_ALL ->
                             stringResource(R.string.now_playing_repeat_all)
-                        else -> "Repeat off"
+                        else -> stringResource(R.string.now_playing_repeat_off)
                     },
                     tint = if (repeatMode != Player.REPEAT_MODE_OFF) {
                         MaterialTheme.colorScheme.primary
@@ -412,15 +445,17 @@ fun NowPlayingScreen(
         }
 
         // Sleep timer choices: pause playback after 15 / 30 / 60 minutes.
+        // FlowRow (v2.66): chips wrap to a second line at large font
+        // or in landscape instead of clipping off the edge.
         if (showSleepTimer) {
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(
                     8.dp,
                     Alignment.CenterHorizontally,
                 ),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = stringResource(R.string.sleep_label),
@@ -622,6 +657,7 @@ fun NowPlayingScreen(
                 state = queueListState,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f)
                     .drawWithContent {
                         drawContent()
                         // While dragging, tint the edge the list
@@ -847,5 +883,6 @@ fun NowPlayingScreen(
                 }
             }
         }
+    }
     }
 }

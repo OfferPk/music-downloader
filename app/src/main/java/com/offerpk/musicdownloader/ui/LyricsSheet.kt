@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -448,7 +447,7 @@ fun LyricsSheet(
     }
 
     if (showPaste) {
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { showPaste = false },
             title = { Text(stringResource(R.string.lyrics_paste_title)) },
             text = {

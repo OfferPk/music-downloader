@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -317,7 +316,7 @@ fun TikTokScreen(
 
     // Same confirm as the Library delete — file gone only after Delete.
     songToDelete?.let { song ->
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { songToDelete = null },
             title = { Text(stringResource(R.string.library_delete_title)) },
             text = {

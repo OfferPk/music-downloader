@@ -6,7 +6,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -419,7 +418,7 @@ fun NetworkBackupSection(
     }
 
     summary?.let { text ->
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { summary = null },
             title = { Text(stringResource(R.string.backup_restore_summary)) },
             text = {

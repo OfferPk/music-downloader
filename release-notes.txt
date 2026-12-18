@@ -1,4 +1,4 @@
-# version: 2.65
+# version: 2.66
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Home-screen Now Playing widget: current track, artwork and section (Songs/Naat/Qawwali) with play-pause, next and previous.
-- The widget only controls what is already playing - with nothing playing it shows an empty state and never auto-plays. Tap it to open the app.
+- Large font, landscape aur tablet layout behtar: bottom nav aur mini-player ab clip nahi hote, Now Playing ki artwork window ke hisab se chhoti/bari hoti hai taake controls hamesha screen par rahen.
+- Library aur Downloads queue tablet par 2-3 column grid mein dikhte hain, dialogs ki width mehdood hai, aur TalkBack labels/order saaf kiye gaye hain.

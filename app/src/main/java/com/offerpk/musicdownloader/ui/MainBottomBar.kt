@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -14,7 +15,12 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Song
@@ -44,12 +50,13 @@ enum class Tab { DOWNLOAD, FACEBOOK, TIKTOK, PODCAST, SEARCH, LIBRARY, DISCOVER 
  * never wrap again; colour/weight still come from the M3 item style.
  */
 @Composable
-private fun NavLabel(text: String) {
+private fun NavLabel(text: String, fontSizeSp: Float) {
     Text(
         text = text,
         maxLines = 1,
         softWrap = false,
-        fontSize = 8.sp,
+        overflow = TextOverflow.Ellipsis,
+        fontSize = fontSizeSp.sp,
         letterSpacing = 0.sp,
     )
 }
@@ -77,7 +84,22 @@ fun MainBottomBar(
                 onTap = onMiniPlayerTap,
             )
         }
+        // v2.66: label size follows the window (8sp on a 360dp
+        // phone, up to the normal 12sp on a tablet). With a large
+        // system font on a narrow phone only the selected label
+        // shows, so seven labels never clip or overlap; TalkBack
+        // still announces every tab by its content description.
+        BoxWithConstraints {
+        val navLabelSp = ResponsiveLayout.navLabelSp(
+            maxWidth.value.toInt(),
+            LocalDensity.current.fontScale,
+        )
+        val showAllLabels = ResponsiveLayout.showAllNavLabels(
+            maxWidth.value.toInt(),
+            LocalDensity.current.fontScale,
+        )
         NavigationBar {
+            val tab_downloadLabel = stringResource(R.string.tab_download)
             NavigationBarItem(
                 selected = tab == Tab.DOWNLOAD,
                 onClick = { onTabSelected(Tab.DOWNLOAD) },
@@ -87,8 +109,13 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(stringResource(R.string.tab_download)) },
+                label = { NavLabel(tab_downloadLabel, navLabelSp) },
+                alwaysShowLabel = showAllLabels,
+                modifier = Modifier.semantics {
+                    contentDescription = tab_downloadLabel
+                },
             )
+            val tab_facebookLabel = stringResource(R.string.tab_facebook)
             NavigationBarItem(
                 selected = tab == Tab.FACEBOOK,
                 onClick = { onTabSelected(Tab.FACEBOOK) },
@@ -98,8 +125,13 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(stringResource(R.string.tab_facebook)) },
+                label = { NavLabel(tab_facebookLabel, navLabelSp) },
+                alwaysShowLabel = showAllLabels,
+                modifier = Modifier.semantics {
+                    contentDescription = tab_facebookLabel
+                },
             )
+            val tab_tiktokLabel = stringResource(R.string.tab_tiktok)
             NavigationBarItem(
                 selected = tab == Tab.TIKTOK,
                 onClick = { onTabSelected(Tab.TIKTOK) },
@@ -109,8 +141,13 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(stringResource(R.string.tab_tiktok)) },
+                label = { NavLabel(tab_tiktokLabel, navLabelSp) },
+                alwaysShowLabel = showAllLabels,
+                modifier = Modifier.semantics {
+                    contentDescription = tab_tiktokLabel
+                },
             )
+            val tab_podcastLabel = stringResource(R.string.tab_podcast)
             NavigationBarItem(
                 selected = tab == Tab.PODCAST,
                 onClick = { onTabSelected(Tab.PODCAST) },
@@ -120,8 +157,13 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(stringResource(R.string.tab_podcast)) },
+                label = { NavLabel(tab_podcastLabel, navLabelSp) },
+                alwaysShowLabel = showAllLabels,
+                modifier = Modifier.semantics {
+                    contentDescription = tab_podcastLabel
+                },
             )
+            val tab_searchLabel = stringResource(R.string.tab_search)
             NavigationBarItem(
                 selected = tab == Tab.SEARCH,
                 onClick = { onTabSelected(Tab.SEARCH) },
@@ -131,8 +173,13 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(stringResource(R.string.tab_search)) },
+                label = { NavLabel(tab_searchLabel, navLabelSp) },
+                alwaysShowLabel = showAllLabels,
+                modifier = Modifier.semantics {
+                    contentDescription = tab_searchLabel
+                },
             )
+            val tab_libraryLabel = stringResource(R.string.tab_library)
             NavigationBarItem(
                 selected = tab == Tab.LIBRARY,
                 onClick = { onTabSelected(Tab.LIBRARY) },
@@ -142,8 +189,13 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(stringResource(R.string.tab_library)) },
+                label = { NavLabel(tab_libraryLabel, navLabelSp) },
+                alwaysShowLabel = showAllLabels,
+                modifier = Modifier.semantics {
+                    contentDescription = tab_libraryLabel
+                },
             )
+            val tab_discoverLabel = stringResource(R.string.tab_discover)
             NavigationBarItem(
                 selected = tab == Tab.DISCOVER,
                 onClick = { onTabSelected(Tab.DISCOVER) },
@@ -153,8 +205,13 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(stringResource(R.string.tab_discover)) },
+                label = { NavLabel(tab_discoverLabel, navLabelSp) },
+                alwaysShowLabel = showAllLabels,
+                modifier = Modifier.semantics {
+                    contentDescription = tab_discoverLabel
+                },
             )
+        }
         }
     }
 }

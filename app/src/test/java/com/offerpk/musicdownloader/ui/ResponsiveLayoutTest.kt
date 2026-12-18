@@ -1,0 +1,136 @@
+package com.offerpk.musicdownloader.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Breakpoint rules for large font / landscape / tablet (v2.66). */
+class ResponsiveLayoutTest {
+
+    @Test
+    fun windowSizeClassesFollowMaterialBreakpoints() {
+        assertEquals(
+            ResponsiveLayout.WindowSizeClass.COMPACT,
+            ResponsiveLayout.windowSizeClass(360),
+        )
+        assertEquals(
+            ResponsiveLayout.WindowSizeClass.COMPACT,
+            ResponsiveLayout.windowSizeClass(599),
+        )
+        assertEquals(
+            ResponsiveLayout.WindowSizeClass.MEDIUM,
+            ResponsiveLayout.windowSizeClass(600),
+        )
+        assertEquals(
+            ResponsiveLayout.WindowSizeClass.MEDIUM,
+            ResponsiveLayout.windowSizeClass(839),
+        )
+        assertEquals(
+            ResponsiveLayout.WindowSizeClass.EXPANDED,
+            ResponsiveLayout.windowSizeClass(840),
+        )
+        assertEquals(
+            ResponsiveLayout.WindowSizeClass.EXPANDED,
+            ResponsiveLayout.windowSizeClass(1280),
+        )
+    }
+
+    @Test
+    fun contentColumnStopsStretchingOnTablets() {
+        assertNull(ResponsiveLayout.contentMaxWidthDp(360))
+        assertEquals(720, ResponsiveLayout.contentMaxWidthDp(720))
+        assertEquals(840, ResponsiveLayout.contentMaxWidthDp(1280))
+    }
+
+    @Test
+    fun gridIsOneColumnOnPhonesAndGrowsOnTablets() {
+        assertEquals(1, ResponsiveLayout.gridColumns(360))
+        assertEquals(1, ResponsiveLayout.gridColumns(599))
+        assertEquals(2, ResponsiveLayout.gridColumns(720))
+        assertEquals(2, ResponsiveLayout.gridColumns(840))
+        assertEquals(3, ResponsiveLayout.gridColumns(1280))
+        // Even a very wide window never exceeds three columns, so
+        // TalkBack order stays a simple row-wise walk.
+        assertEquals(3, ResponsiveLayout.gridColumns(2560))
+        assertEquals(1, ResponsiveLayout.gridColumns(0))
+    }
+
+    @Test
+    fun gridRowsKeepOrderAndShortLastRow() {
+        val rows = ResponsiveLayout.gridRows((1..7).toList(), 3)
+        assertEquals(listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7)), rows)
+        assertEquals(
+            listOf(listOf(1), listOf(2)),
+            ResponsiveLayout.gridRows(listOf(1, 2), 1),
+        )
+        assertTrue(ResponsiveLayout.gridRows(emptyList<Int>(), 2).isEmpty())
+    }
+
+    @Test
+    fun navLabelGrowsWithWindowButNeverClips() {
+        // 360dp phone: the old fixed 8sp that fits "Download".
+        assertEquals(8f, ResponsiveLayout.navLabelSp(360, 1f), 0.6f)
+        // Tablet: reaches the normal 12sp label size.
+        assertEquals(12f, ResponsiveLayout.navLabelSp(840, 1f), 0.01f)
+        assertEquals(12f, ResponsiveLayout.navLabelSp(1280, 1f), 0.01f)
+        // Large font never pushes the size below the readable floor.
+        assertTrue(ResponsiveLayout.navLabelSp(360, 2f) >= 8f)
+        assertTrue(ResponsiveLayout.navLabelSp(840, 1.3f) <= 12f)
+    }
+
+    @Test
+    fun largeFontOnPhoneShowsOnlySelectedNavLabel() {
+        assertTrue(ResponsiveLayout.showAllNavLabels(360, 1f))
+        assertFalse(ResponsiveLayout.showAllNavLabels(360, 1.3f))
+        assertFalse(ResponsiveLayout.showAllNavLabels(360, 2f))
+        // A tablet has room for every label even at large font.
+        assertTrue(ResponsiveLayout.showAllNavLabels(840, 2f))
+    }
+
+    @Test
+    fun artworkShrinksForLandscapeAndLargeFont() {
+        assertEquals(280, ResponsiveLayout.artworkSizeDp(360, 800, 1f))
+        // Landscape phone: artwork must leave room for controls.
+        val landscape = ResponsiveLayout.artworkSizeDp(800, 360, 1f)
+        assertTrue("landscape artwork $landscape", landscape in 120..160)
+        // Large font trades artwork for text room.
+        assertTrue(
+            ResponsiveLayout.artworkSizeDp(360, 800, 1.5f) <
+                ResponsiveLayout.artworkSizeDp(360, 800, 1f),
+        )
+        // Never absurdly small or larger than the portrait size.
+        assertTrue(ResponsiveLayout.artworkSizeDp(320, 320, 2f) >= 120)
+        assertTrue(ResponsiveLayout.artworkSizeDp(1280, 800, 1f) <= 280)
+    }
+
+    @Test
+    fun spacersShrinkOnShortWindows() {
+        assertEquals(24, ResponsiveLayout.sectionSpacerDp(800))
+        assertEquals(16, ResponsiveLayout.sectionSpacerDp(600))
+        assertEquals(8, ResponsiveLayout.sectionSpacerDp(360))
+    }
+
+    @Test
+    fun dialogWidthIsCappedAndFloored() {
+        assertEquals(328, ResponsiveLayout.dialogMaxWidthDp(360))
+        assertEquals(560, ResponsiveLayout.dialogMaxWidthDp(1280))
+        assertEquals(280, ResponsiveLayout.dialogMaxWidthDp(300))
+    }
+
+    @Test
+    fun touchTargetsNeverBelow48dp() {
+        assertEquals(48, ResponsiveLayout.touchTargetDp(24))
+        assertEquals(48, ResponsiveLayout.touchTargetDp(48))
+        assertEquals(64, ResponsiveLayout.touchTargetDp(64))
+    }
+
+    @Test
+    fun twoPaneOnlyWhenBothDimensionsFit() {
+        assertTrue(ResponsiveLayout.useTwoPane(1280, 800))
+        assertFalse(ResponsiveLayout.useTwoPane(840, 400))
+        assertFalse(ResponsiveLayout.useTwoPane(720, 800))
+        assertFalse(ResponsiveLayout.useTwoPane(360, 800))
+    }
+}

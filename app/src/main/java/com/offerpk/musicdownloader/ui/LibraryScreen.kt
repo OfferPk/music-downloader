@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -51,7 +51,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
@@ -261,7 +263,7 @@ fun LibraryScreen(
             }
         }
         if (showRepeatPicker) {
-            AlertDialog(
+            ResponsiveAlertDialog(
                 onDismissRequest = { showRepeatPicker = false },
                 title = { Text(stringResource(R.string.library_repeat_current)) },
                 text = {
@@ -625,16 +627,31 @@ fun LibraryScreen(
                         ),
                     )
                 } else {
+                    // v2.66: responsive grid — one column on a
+                    // phone, 2-3 on a tablet/landscape. Rows are
+                    // chunked inside the same LazyColumn so paging,
+                    // selection and TalkBack order (left-to-right,
+                    // top-to-bottom) are exactly as before.
+                    val gridColumns = ResponsiveLayout.gridColumns(
+                        LocalConfiguration.current.screenWidthDp,
+                    )
+                    val songRows = ResponsiveLayout.gridRows(
+                        visibleSongs,
+                        gridColumns,
+                    )
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(
-                            visibleSongs,
-                            key = { it.id },
-                            contentType = { "song" },
-                        ) { song ->
+                            songRows,
+                            key = { row -> row.first().id },
+                            contentType = { "songRow" },
+                        ) { row ->
+                          Row(modifier = Modifier.fillMaxWidth()) {
+                           row.forEach { song ->
                             SongRow(
+                                modifier = Modifier.weight(1f),
                                 song = song,
                                 isCurrent = song.id == currentSongId,
                                 onTap = {
@@ -672,6 +689,12 @@ fun LibraryScreen(
                                 selectionMode = selectionMode,
                                 isSelected = song.id in selectedIds,
                             )
+                           }
+                           // Keep a short last row aligned to the grid.
+                           repeat(gridColumns - row.size) {
+                               Spacer(modifier = Modifier.weight(1f))
+                           }
+                          }
                         }
                         if (visibleCount < shown.size) {
                             item(key = "show-more", contentType = "footer") {
@@ -735,13 +758,28 @@ fun LibraryScreen(
                         text = stringResource(R.string.library_no_libraries),
                     )
                 } else {
+                    val libraryColumns = ResponsiveLayout.gridColumns(
+                        LocalConfiguration.current.screenWidthDp,
+                    )
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(libraries, key = { it.library.id }, contentType = { "library" }) { item ->
-                            LibraryCard(
-                                item = item,
-                                onTap = { onLibraryTap(item.library) },
-                                onPlay = { onPlayLibrary(item.library) },
-                            )
+                        items(
+                            ResponsiveLayout.gridRows(libraries, libraryColumns),
+                            key = { row -> row.first().library.id },
+                            contentType = { "libraryRow" },
+                        ) { row ->
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                row.forEach { item ->
+                                    LibraryCard(
+                                        item = item,
+                                        onTap = { onLibraryTap(item.library) },
+                                        onPlay = { onPlayLibrary(item.library) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                repeat(libraryColumns - row.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                 }
@@ -772,7 +810,7 @@ fun LibraryScreen(
         val autoSortPreview = remember(songs) {
             LibraryAutoSortPlanner.preview(songs)
         }
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { showAutoSortPreview = false },
             title = { Text(stringResource(R.string.library_autosort_title)) },
             text = {
@@ -815,7 +853,7 @@ fun LibraryScreen(
     }
 
     songToDelete?.let { song ->
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { songToDelete = null },
             title = { Text(stringResource(R.string.library_delete_title)) },
             text = {
@@ -838,7 +876,7 @@ fun LibraryScreen(
     }
 
     if (showNewLibrary) {
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { showNewLibrary = false },
             title = { Text(stringResource(R.string.library_new_library_title)) },
             text = {
@@ -917,7 +955,7 @@ fun LibraryScreen(
     }
 
     if (showBulkCategoryPicker) {
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { showBulkCategoryPicker = false },
             title = {
                 Text(
@@ -983,7 +1021,7 @@ fun LibraryScreen(
             selectedSongs,
             target,
         )
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { pendingBulkCategory = null },
             title = {
                 Text(
@@ -1066,9 +1104,10 @@ private fun LibraryCard(
     item: LibraryWithCount,
     onTap: () -> Unit,
     onPlay: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clickable(onClick = onTap),
@@ -1095,7 +1134,8 @@ private fun LibraryCard(
                 Text(
                     text = item.library.name,
                     style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = stringResource(
@@ -1138,7 +1178,7 @@ private fun AddToLibraryDialog(
     onDismiss: () -> Unit,
 ) {
     var newName by remember { mutableStateOf("") }
-    AlertDialog(
+    ResponsiveAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

@@ -2,7 +2,10 @@ package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -21,7 +24,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.data.ContentCategory
@@ -38,6 +43,7 @@ import com.offerpk.musicdownloader.download.DownloadState
  * this screen only renders and forwards taps. Retry keeps each
  * job's category chip choice via the snapshot it hands back.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DownloadsQueueScreen(
     onRetry: (DownloadQueue.Snapshot) -> Unit,
@@ -106,6 +112,11 @@ fun DownloadsQueueScreen(
             }
         }
 
+    // Read here (composable scope); section() below runs in
+    // LazyListScope and cannot read composition locals.
+    val queueColumns = ResponsiveLayout.gridColumns(
+        LocalConfiguration.current.screenWidthDp,
+    )
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -179,6 +190,7 @@ fun DownloadsQueueScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             stringResource(
@@ -186,7 +198,10 @@ fun DownloadsQueueScreen(
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Button(onClick = {
                                 onDownloadNowAnyway(
                                     wifiWaiting.url,
@@ -222,11 +237,22 @@ fun DownloadsQueueScreen(
                     Text(title, style = MaterialTheme.typography.titleMedium)
                 }
             }
+            // v2.66: queue cards form a responsive grid (1 column
+            // on a phone, 2-3 on a tablet); section order and
+            // TalkBack order are unchanged.
+            val rows = ResponsiveLayout.gridRows(sectionJobs, queueColumns)
             itemsIndexed(
-                sectionJobs,
-                key = { i, j -> "$title-$i-${j.owner}-${j.url}" },
-            ) { _, job ->
-                Card(modifier = Modifier.fillMaxWidth()) {
+                rows,
+                key = { i, row ->
+                    "$title-$i-" + row.joinToString("|") { "${it.owner}-${it.url}" }
+                },
+            ) { _, row ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+               row.forEach { job ->
+                Card(modifier = Modifier.weight(1f)) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -244,6 +270,7 @@ fun DownloadsQueueScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         (job.state as? DownloadState.Error)?.let { error ->
                             if (job.status == DownloadQueue.JobStatus.FAILED) {
@@ -299,7 +326,10 @@ fun DownloadsQueueScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             if (job.status == DownloadQueue.JobStatus.ACTIVE ||
                                 job.status == DownloadQueue.JobStatus.QUEUED
                             ) {
@@ -321,6 +351,11 @@ fun DownloadsQueueScreen(
                         }
                     }
                 }
+               }
+               repeat(queueColumns - row.size) {
+                   Spacer(modifier = Modifier.weight(1f))
+               }
+              }
             }
         }
         section(activeTitle, active)
@@ -335,7 +370,10 @@ fun DownloadsQueueScreen(
                     // Grouped retry: one row per source, plus
                     // retry-all and clear-failed for the whole list.
                     failedGroups.forEach { (owner, group) ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Text(
                                 stringResource(
                                     R.string.downloads_failed_group,
@@ -343,7 +381,6 @@ fun DownloadsQueueScreen(
                                     group.size,
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
                             )
                             OutlinedButton(onClick = {
                                 retrySnapshots(snapshotsFor(group))
@@ -367,7 +404,10 @@ fun DownloadsQueueScreen(
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         if (retryableCount > 0) {
                             Button(onClick = {
                                 retrySnapshots(

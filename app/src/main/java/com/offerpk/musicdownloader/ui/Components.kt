@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -58,6 +61,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -156,9 +161,11 @@ fun SongRow(
             Checkbox(
                 checked = isSelected,
                 onCheckedChange = { onTap() },
-                modifier = Modifier.semantics {
-                    contentDescription = checkboxLabel
-                },
+                modifier = Modifier
+                    .size(ResponsiveLayout.touchTargetDp(48).dp)
+                    .semantics {
+                        contentDescription = checkboxLabel
+                    },
             )
         }
         SongArtwork(
@@ -176,7 +183,9 @@ fun SongRow(
                 fontWeight = FontWeight.Medium,
                 color = if (isCurrent) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                // Two lines so a large system font wraps instead
+                // of clipping the title to a few characters.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -184,11 +193,11 @@ fun SongRow(
                     (song.qualityLabel?.let { " • $it" } ?: ""),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (!selectionMode) IconButton(onClick = onToggleFavourite) {
+        if (!selectionMode) IconButton(onClick = onToggleFavourite, modifier = Modifier.size(48.dp)) {
             Icon(
                 imageVector = if (song.isFavourite) Icons.Filled.Favorite
                 else Icons.Filled.FavoriteBorder,
@@ -201,7 +210,7 @@ fun SongRow(
             )
         }
         if (showDelete && !selectionMode) {
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Filled.Delete,
                     contentDescription = stringResource(R.string.content_delete),
@@ -210,7 +219,7 @@ fun SongRow(
             }
         }
         if (onRemoveFromLibrary != null && !selectionMode) {
-            IconButton(onClick = { onRemoveFromLibrary(song) }) {
+            IconButton(onClick = { onRemoveFromLibrary(song) }, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Filled.RemoveCircleOutline,
                     contentDescription = stringResource(R.string.library_remove_from_library),
@@ -220,7 +229,7 @@ fun SongRow(
         }
         if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null)) {
             Box {
-                IconButton(onClick = { showMenu = true }) {
+                IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = stringResource(R.string.content_more_options),
@@ -334,7 +343,7 @@ fun SongArtwork(
                     .diskCacheKey(cacheKey)
                     .crossfade(false)
                     .build(),
-                contentDescription = stringResource(R.string.content_thumbnail),
+                contentDescription = null, // decorative; adjacent title is the label
                 modifier = Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop,
             )
@@ -378,10 +387,12 @@ fun MiniPlayer(
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
+        val openLabel = stringResource(R.string.mini_player_open, song.title)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onTap)
+                .heightIn(min = 64.dp)
+                .clickable(onClickLabel = openLabel, onClick = onTap)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -396,7 +407,7 @@ fun MiniPlayer(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -442,7 +453,7 @@ fun RemoteArtwork(
         if (thumbnailUrl != null) {
             AsyncImage(
                 model = thumbnailUrl,
-                contentDescription = stringResource(R.string.content_thumbnail),
+                contentDescription = null, // decorative; adjacent title is the label
                 modifier = Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop,
             )
@@ -707,5 +718,35 @@ fun shareSongFile(context: android.content.Context, song: Song) {
     }
     context.startActivity(
         android.content.Intent.createChooser(intent, song.title),
+    )
+}
+
+/**
+ * AlertDialog with a responsive width cap (v2.66): on a tablet the
+ * dialog stops at [ResponsiveLayout.dialogMaxWidthDp] instead of
+ * stretching across the screen, and on a phone it keeps a margin
+ * so large-font text and buttons never touch the edges. Same
+ * slots as Material's AlertDialog; behaviour is unchanged.
+ */
+@Composable
+fun ResponsiveAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+) {
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = confirmButton,
+        modifier = modifier
+            .padding(horizontal = 16.dp)
+            .widthIn(max = ResponsiveLayout.dialogMaxWidthDp(widthDp).dp),
+        dismissButton = dismissButton,
+        title = title,
+        text = text,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     )
 }

@@ -755,4 +755,7 @@
     <string name="widget_category_preview">Preview</string>
     <string name="widget_category_unknown">Ab Chal Raha Hai</string>
     <string name="widget_summary_a11y">Ab chal raha hai: %1$s, %2$s, %3$s. App kholne ke liye tap karein.</string>
+    <string name="now_playing_repeat_one">ایک ہی دہرائیں</string>
+    <string name="now_playing_repeat_off">دہرانا بند ہے</string>
+    <string name="mini_player_open">اب چل رہا ہے کھولیں، %1$s</string>
 </resources>

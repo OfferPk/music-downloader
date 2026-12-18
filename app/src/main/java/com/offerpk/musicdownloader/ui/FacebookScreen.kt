@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -317,7 +316,7 @@ fun FacebookScreen(
 
     // Same confirm as the Library delete — file gone only after Delete.
     videoToDelete?.let { video ->
-        AlertDialog(
+        ResponsiveAlertDialog(
             onDismissRequest = { videoToDelete = null },
             // No string resource for a video yet (the Library one says
             // "song"); the body, Delete and Cancel reuse the Library's.
