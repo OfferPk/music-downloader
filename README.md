@@ -111,6 +111,24 @@ always holds the newest build.
   choices are saved on-device only, and changing colours never
   touches playback, the library or any audio file.
 
+## What's new in v2.85
+
+- **Storage Analyzer** — from the Library: where the library's
+  space goes, broken down by section (Songs / Naat / Qawwali),
+  file format, age and size band, with the largest files listed
+  first. Tracks whose size cannot be measured (missing file or
+  reference import) are counted separately and never folded
+  into size totals as a guess. Cache cleanup shows an exact
+  preview (file count and size) and needs confirmation; it only
+  ever touches the app cache, never downloaded audio. Audio
+  deletes only the tracks explicitly ticked in the largest
+  list, after a confirmation stating the exact count, freed
+  size, favourites and reference imports (whose original files
+  are always kept) — unticked tracks are unreachable. All
+  grouping and planning rules are pure and unit-tested, strings
+  are English + Roman Urdu, and no library data is wiped or
+  migrated.
+
 ## What's new in v2.74
 
 - **Download scheduler** — in Network & Backup: a start/end time
