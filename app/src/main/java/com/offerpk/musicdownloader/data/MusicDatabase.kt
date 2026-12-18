@@ -257,12 +257,36 @@ val MIGRATION_14_15: Migration = object : Migration(14, 15) {
     }
 }
 
+/** v16: track_lyrics alternate translation/transliteration columns
+ * (v2.83). Four nullable columns, additive only — existing lyrics,
+ * offsets and custom flags keep every value, and rows simply have no
+ * alternate until the user pastes one. No table rebuild, nothing
+ * deleted, no audio touched. */
+val MIGRATION_15_16: Migration = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `track_lyrics` ADD COLUMN `alternateLyrics` TEXT",
+        )
+        db.execSQL(
+            "ALTER TABLE `track_lyrics` ADD COLUMN `alternateKind` TEXT",
+        )
+        db.execSQL(
+            "ALTER TABLE `track_lyrics` " +
+                "ADD COLUMN `alternateLanguage` TEXT",
+        )
+        db.execSQL(
+            "ALTER TABLE `track_lyrics` " +
+                "ADD COLUMN `alternateOriginalChecksum` TEXT",
+        )
+    }
+}
+
 @Database(
     entities = [
         Song::class, Library::class, LibrarySong::class,
         TrackLyrics::class, TrackBookmark::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
@@ -281,7 +305,7 @@ abstract class MusicDatabase : RoomDatabase() {
                     context.applicationContext,
                     MusicDatabase::class.java,
                     "music-downloader.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
                     // No destructive fallback: if a future migration is
                     // missing or wrong, opening must fail loudly instead
                     // of deleting the user's whole library.

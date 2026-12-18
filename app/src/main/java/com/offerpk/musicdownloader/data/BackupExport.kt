@@ -49,7 +49,11 @@ import org.json.JSONObject
  *    Lyrics the user pasted themselves (custom) and their per-track
  *    timing offset travel in the backup: custom lyrics in a backup
  *    replace merely-fetched lyrics on the phone, and fetched lyrics
- *    in a backup never replace custom lyrics already on the phone;
+ *    in a backup never replace custom lyrics already on the phone.
+ *    The user's translation/transliteration (v2.83) travels the same
+ *    way: the phone's own alternate wins, the backup's only fills a
+ *    gap, and one whose checksum no longer matches the merged
+ *    original is stripped instead of restored against wrong words;
  *  - bookmarks/chapters/notes are only added, never replaced or
  *    deleted; duplicates and section mismatches are skipped, so
  *    re-importing the same backup adds zero;
@@ -75,7 +79,21 @@ data class BackupLyrics(
      * (an explicit 0 included), so the all-songs default must not
      * override it after a restore. */
     val hasOffsetProfile: Boolean = false,
-)
+    /** User's own translation/transliteration (v2.83); absent in
+     * older backups. Travels with its kind, language and the
+     * checksum of the original it was written for, so a restore can
+     * strip it if the restored original is different words. */
+    val alternateLyrics: String? = null,
+    val alternateKind: String? = null,
+    val alternateLanguage: String? = null,
+    val alternateOriginalChecksum: String? = null,
+) {
+    /** The stored alternate, or null when the backup carries none. */
+    fun alternate(): LyricsAlternate? = LyricsTranslation.fromStored(
+        alternateLyrics, alternateKind, alternateLanguage,
+        alternateOriginalChecksum,
+    )
+}
 
 /** One bookmark/chapter/note as stored in a backup (v2.79). */
 data class BackupBookmark(
@@ -248,6 +266,9 @@ data class LyricsMerge(
     val isCustom: Boolean = false,
     val offsetMs: Long = 0L,
     val hasOffsetProfile: Boolean = false,
+    /** Merged translation/transliteration (v2.83), already stripped
+     * when stale against the merged original. */
+    val alternate: LyricsAlternate? = null,
 )
 
 /**
@@ -260,11 +281,26 @@ data class LyricsMerge(
  * when the phone has none set.
  */
 fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
+    // Alternate (translation/transliteration) merge: the phone's own
+    // alternate always wins; the backup's only fills a gap, and only
+    // while its checksum still matches the merged original — a stale
+    // alternate is stripped, never shown against different words.
+    fun pickAlternate(
+        mergedSynced: String?,
+        mergedPlain: String?,
+        preferred: LyricsAlternate?,
+        fallback: LyricsAlternate?,
+    ): LyricsAlternate? {
+        val original = LyricsTranslation.originalText(mergedSynced, mergedPlain)
+        return LyricsTranslation.currentOrNull(preferred, original)
+            ?: LyricsTranslation.currentOrNull(fallback, original)
+    }
     if (backup == null) {
         return LyricsMerge(
             existing?.syncedLrc, existing?.plainLyrics, false, false,
             existing?.isCustom ?: false, existing?.offsetMs ?: 0L,
             existing?.hasOffsetProfile ?: false,
+            alternate = existing?.alternate(),
         )
     }
     if (existing == null) {
@@ -272,6 +308,10 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
             backup.syncedLrc, backup.plainLyrics, true, false,
             backup.isCustom, LyricsOffset.clamp(backup.offsetMs),
             backup.hasOffsetProfile,
+            alternate = pickAlternate(
+                backup.syncedLrc, backup.plainLyrics,
+                backup.alternate(), null,
+            ),
         )
     }
     if (existing.isCustom && !backup.isCustom) {
@@ -282,29 +322,42 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
         // Still fill a half the custom lyrics do not have.
         val synced = existing.syncedLrc ?: backup.syncedLrc
         val plain = existing.plainLyrics ?: backup.plainLyrics
+        val alternate = pickAlternate(
+            synced, plain, existing.alternate(), backup.alternate(),
+        )
         return LyricsMerge(
             synced, plain,
             changed = synced != existing.syncedLrc ||
-                plain != existing.plainLyrics,
+                plain != existing.plainLyrics ||
+                alternate != existing.alternate(),
             keptExistingConflict = differs,
             isCustom = true,
             offsetMs = existing.offsetMs,
             hasOffsetProfile = existing.hasOffsetProfile,
+            alternate = alternate,
         )
     }
     if (backup.isCustom && !existing.isCustom) {
         val synced = backup.syncedLrc ?: existing.syncedLrc
         val plain = backup.plainLyrics ?: existing.plainLyrics
+        // The backup's custom original wins, so its alternate is
+        // preferred; the phone's alternate survives only if it still
+        // matches the merged original.
+        val alternate = pickAlternate(
+            synced, plain, backup.alternate(), existing.alternate(),
+        )
         return LyricsMerge(
             synced, plain,
             changed = synced != existing.syncedLrc ||
                 plain != existing.plainLyrics || !existing.isCustom ||
                 LyricsOffset.clamp(backup.offsetMs) != existing.offsetMs ||
-                backup.hasOffsetProfile != existing.hasOffsetProfile,
+                backup.hasOffsetProfile != existing.hasOffsetProfile ||
+                alternate != existing.alternate(),
             keptExistingConflict = false,
             isCustom = true,
             offsetMs = LyricsOffset.clamp(backup.offsetMs),
             hasOffsetProfile = backup.hasOffsetProfile,
+            alternate = alternate,
         )
     }
     var changed = false
@@ -354,9 +407,13 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
     }
     val isCustom = existing.isCustom || backup.isCustom
     if (isCustom != existing.isCustom) changed = true
+    val alternate = pickAlternate(
+        synced, plain, existing.alternate(), backup.alternate(),
+    )
+    if (alternate != existing.alternate()) changed = true
     return LyricsMerge(
         synced, plain, changed, conflict, isCustom, offsetMs,
-        hasOffsetProfile,
+        hasOffsetProfile, alternate,
     )
 }
 
@@ -385,6 +442,10 @@ object BackupFormat {
     private const val KEY_LYRICS_CUSTOM = "isCustom"
     private const val KEY_LYRICS_OFFSET_MS = "offsetMs"
     private const val KEY_LYRICS_OFFSET_PROFILE = "hasOffsetProfile"
+    private const val KEY_ALTERNATE_LYRICS = "alternateLyrics"
+    private const val KEY_ALTERNATE_KIND = "alternateKind"
+    private const val KEY_ALTERNATE_LANGUAGE = "alternateLanguage"
+    private const val KEY_ALTERNATE_CHECKSUM = "alternateOriginalChecksum"
     private const val KEY_NAME = "name"
     private const val KEY_SONG_VIDEO_IDS = "songVideoIds"
     private const val KEY_CUSTOM_ARTWORK_FILE = "customArtworkFileName"
@@ -444,6 +505,20 @@ object BackupFormat {
                 }
                 if (lyrics.hasOffsetProfile) {
                     lyricsObj.put(KEY_LYRICS_OFFSET_PROFILE, true)
+                }
+                // Alternate only as a complete set (text + checksum):
+                // a partial alternate could never be trusted against
+                // an original, so it is not written at all.
+                lyrics.alternate()?.let { alternate ->
+                    lyricsObj.put(KEY_ALTERNATE_LYRICS, alternate.text)
+                    lyricsObj.put(KEY_ALTERNATE_KIND, alternate.kind.name)
+                    lyricsObj.put(
+                        KEY_ALTERNATE_LANGUAGE, alternate.language.tag,
+                    )
+                    lyricsObj.put(
+                        KEY_ALTERNATE_CHECKSUM,
+                        alternate.originalChecksum,
+                    )
                 }
                 if (lyricsObj.length() > 0) obj.put(KEY_LYRICS, lyricsObj)
             }
@@ -754,6 +829,18 @@ object BackupFormat {
                 hasOffsetProfile = obj.optBoolean(
                     KEY_LYRICS_OFFSET_PROFILE, false,
                 ) || obj.optLong(KEY_LYRICS_OFFSET_MS, 0L) != 0L,
+                // Alternate (v2.83): absent in older backups. A
+                // hand-edited partial set is dropped by alternate()
+                // rather than trusted without its checksum.
+                alternateLyrics = obj.optString(KEY_ALTERNATE_LYRICS)
+                    .takeIf { it.isNotBlank() },
+                alternateKind = obj.optString(KEY_ALTERNATE_KIND)
+                    .takeIf { it.isNotBlank() },
+                alternateLanguage = obj.optString(KEY_ALTERNATE_LANGUAGE)
+                    .takeIf { it.isNotBlank() },
+                alternateOriginalChecksum =
+                    obj.optString(KEY_ALTERNATE_CHECKSUM)
+                        .takeIf { it.isNotBlank() },
             )
         }
     }
@@ -854,6 +941,17 @@ class BackupManager(
                         isCustom = row.isCustom,
                         offsetMs = row.offsetMs,
                         hasOffsetProfile = row.hasOffsetProfile,
+                        // Only a current alternate is exported; a
+                        // stale one is stripped here, not carried
+                        // into a backup to mislabel lyrics later.
+                        alternateLyrics =
+                            row.currentAlternate()?.text,
+                        alternateKind =
+                            row.currentAlternate()?.kind?.name,
+                        alternateLanguage =
+                            row.currentAlternate()?.language?.tag,
+                        alternateOriginalChecksum =
+                            row.currentAlternate()?.originalChecksum,
                     )
                 }
             }
@@ -1104,6 +1202,11 @@ class BackupManager(
                                 isCustom = it.isCustom,
                                 offsetMs = it.offsetMs,
                                 hasOffsetProfile = it.hasOffsetProfile,
+                                alternateLyrics = it.alternateLyrics,
+                                alternateKind = it.alternateKind,
+                                alternateLanguage = it.alternateLanguage,
+                                alternateOriginalChecksum =
+                                    it.alternateOriginalChecksum,
                             )
                         }
                     }
@@ -1119,6 +1222,13 @@ class BackupManager(
                                 isCustom = merged.isCustom,
                                 offsetMs = merged.offsetMs,
                                 hasOffsetProfile = merged.hasOffsetProfile,
+                                alternateLyrics = merged.alternate?.text,
+                                alternateKind =
+                                    merged.alternate?.kind?.name,
+                                alternateLanguage =
+                                    merged.alternate?.language?.tag,
+                                alternateOriginalChecksum =
+                                    merged.alternate?.originalChecksum,
                             ),
                         )
                         lyricsRestored++

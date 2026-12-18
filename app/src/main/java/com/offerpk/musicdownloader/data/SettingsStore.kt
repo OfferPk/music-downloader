@@ -125,6 +125,31 @@ class SettingsStore(context: Context) {
             .putLong(KEY_LYRICS_GLOBAL_OFFSET_MS, LyricsOffset.clamp(value))
             .apply()
 
+    /**
+     * Language the user wants lyrics translations/transliterations
+     * in (v2.83): "en" or "ur-Latn" (Roman Urdu). Null until the user
+     * chooses, so the sheet can default from the app language instead
+     * of forcing English on a Roman Urdu user. On-device only.
+     */
+    var lyricsAlternateLanguageTag: String?
+        get() = prefs.getString(KEY_LYRICS_ALTERNATE_LANGUAGE, null)
+            ?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit()
+            .putString(KEY_LYRICS_ALTERNATE_LANGUAGE, value)
+            .apply()
+
+    /**
+     * Show the saved translation/transliteration under the original
+     * lyrics lines. Default on (it only exists where the user pasted
+     * one); turning it off hides the alternate, never deletes it and
+     * never touches the original.
+     */
+    var lyricsAlternateVisible: Boolean
+        get() = prefs.getBoolean(KEY_LYRICS_ALTERNATE_VISIBLE, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_LYRICS_ALTERNATE_VISIBLE, value)
+            .apply()
+
     var wifiOnlyDownloads: Boolean
         get() = prefs.getBoolean(KEY_WIFI_ONLY, false)
         set(value) = prefs.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
@@ -579,6 +604,39 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_SHUFFLE_ENABLED, value).apply()
 
     /**
+     * Smart Shuffle (v2.82): shuffled queues spread artists (no
+     * back-to-back repeat while another artist remains) and balance
+     * categories in mixed playlists. On by default; off restores
+     * the plain shuffle. Ordering only — library and audio files
+     * are never touched, and section isolation is unchanged.
+     */
+    var smartShuffleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMART_SHUFFLE_ENABLED, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_SMART_SHUFFLE_ENABLED, value).apply()
+
+    /**
+     * Fixed-seed option (v2.82): when on, every shuffled queue is
+     * built with [smartShuffleSeed], so the same library and start
+     * track always produce the same order. Off (default) shuffles
+     * freshly each time.
+     */
+    var smartShuffleFixedSeedEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMART_SHUFFLE_FIXED_SEED, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_SMART_SHUFFLE_FIXED_SEED, value).apply()
+
+    /** The fixed seed; matches DEFAULT_SMART_SHUFFLE_SEED initially. */
+    var smartShuffleSeed: Long
+        get() = prefs.getLong(KEY_SMART_SHUFFLE_SEED, 20261218L)
+        set(value) = prefs.edit()
+            .putLong(KEY_SMART_SHUFFLE_SEED, value).apply()
+
+    /** The seed to build queues with right now, or null for fresh. */
+    val smartShuffleSeedOrNull: Long?
+        get() = if (smartShuffleFixedSeedEnabled) smartShuffleSeed else null
+
+    /**
      * Repeat mode (off / one / all as Player.REPEAT_MODE_* ints),
      * remembered across process death (v2.57). An unknown saved
      * value reads as repeat-all, the player's default.
@@ -766,6 +824,10 @@ class SettingsStore(context: Context) {
         const val QUALITY_MP3_320 = "mp3_320"
         const val QUALITY_M4A_BEST = "m4a_best"
         const val KEY_LYRICS_GLOBAL_OFFSET_MS = "lyrics_global_offset_ms"
+        const val KEY_LYRICS_ALTERNATE_LANGUAGE =
+            "lyrics_alternate_language"
+        const val KEY_LYRICS_ALTERNATE_VISIBLE =
+            "lyrics_alternate_visible"
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_MAX_CONCURRENT = "max_concurrent"
         const val KEY_AUTO_RETRY = "auto_retry"
@@ -810,6 +872,9 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_SHUFFLE_ENABLED = "playback_shuffle_enabled"
+        const val KEY_SMART_SHUFFLE_ENABLED = "playback_smart_shuffle_enabled"
+        const val KEY_SMART_SHUFFLE_FIXED_SEED = "playback_smart_shuffle_fixed_seed"
+        const val KEY_SMART_SHUFFLE_SEED = "playback_smart_shuffle_seed"
         const val KEY_PLAYBACK_REPEAT_MODE = "playback_repeat_mode"
         const val KEY_PLAYBACK_SESSION = "playback_session"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"

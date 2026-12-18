@@ -37,6 +37,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.offerpk.musicdownloader.data.LrcParser
+import com.offerpk.musicdownloader.data.LyricsAlternateKind
+import com.offerpk.musicdownloader.data.LyricsAlternateLanguage
+import com.offerpk.musicdownloader.data.LyricsAlternateRejection
+import com.offerpk.musicdownloader.data.LyricsTranslation
+import java.util.Locale
 import com.offerpk.musicdownloader.data.LyricsDisplay
 import com.offerpk.musicdownloader.data.LyricsDisplayPolicy
 import com.offerpk.musicdownloader.data.LyricsOffset
@@ -54,6 +59,13 @@ import kotlinx.coroutines.launch
  * profile. A song without its own profile follows the all-songs
  * default offset. Unsynced lyrics fall back to plain text with no
  * timing controls (see [LyricsDisplayPolicy]).
+ *
+ * Translation/transliteration (v2.83): the user's own pasted alternate
+ * text, in their chosen language (English / Roman Urdu), cached
+ * offline in the same row and shown under each original line. The
+ * app never invents a translation and the original is never changed;
+ * an alternate whose checksum no longer matches the original is
+ * stripped with a note, not shown against the wrong words.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +92,27 @@ fun LyricsSheet(
     var syncSavedOffsetMs by remember(song.id) {
         mutableStateOf<Long?>(null)
     }
+    var showAlternateDialog by remember(song.id) { mutableStateOf(false) }
+    var alternateText by remember(song.id) { mutableStateOf("") }
+    var alternateKind by remember(song.id) {
+        mutableStateOf(LyricsAlternateKind.TRANSLATION)
+    }
+    var alternateLanguage by remember(song.id) {
+        mutableStateOf(
+            settings.lyricsAlternateLanguageTag?.let {
+                LyricsAlternateLanguage.fromTag(it)
+            } ?: LyricsAlternateLanguage.defaultForUiLanguage(
+                Locale.getDefault().language,
+            ),
+        )
+    }
+    var alternateVisible by remember(song.id) {
+        mutableStateOf(settings.lyricsAlternateVisible)
+    }
+    var alternateError by remember(song.id) {
+        mutableStateOf<LyricsAlternateRejection?>(null)
+    }
+    var staleAlternateRemoved by remember(song.id) { mutableStateOf(false) }
 
     // The player reports position twice a second; between reports the
     // highlight is projected at the current speed so a speed change
@@ -118,6 +151,18 @@ fun LyricsSheet(
     LaunchedEffect(song.id) {
         lyrics = repository.cached(song.id)
         if (lyrics == null) lyrics = repository.fetchAndCache(song)
+        // Stale alternate: the original changed since the translation
+        // was pasted, so strip it (original untouched) and say so,
+        // instead of showing it against words it does not belong to.
+        val loaded = lyrics
+        if (loaded != null && loaded.alternate() != null &&
+            loaded.currentAlternate() == null
+        ) {
+            val stripped = loaded.stripStaleAlternate()
+            lyrics = stripped
+            staleAlternateRemoved = true
+            repository.save(stripped, clearAlternate = true)
+        }
         loading = false
     }
 
@@ -175,6 +220,87 @@ fun LyricsSheet(
                 } else {
                     LyricsDisplayPolicy.decide(
                         current.syncedLrc, current.plainLyrics,
+                    )
+                }
+            }
+            val alternate = current?.currentAlternate()
+            if (!loading && current != null &&
+                display != LyricsDisplay.NONE
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (alternate != null) {
+                        FilterChip(
+                            selected = alternateVisible,
+                            onClick = {
+                                alternateVisible = !alternateVisible
+                                settings.lyricsAlternateVisible =
+                                    alternateVisible
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.lyrics_alternate_show,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    TextButton(onClick = {
+                        alternateText = alternate?.text ?: ""
+                        alternateKind = alternate?.kind
+                            ?: LyricsAlternateKind.TRANSLATION
+                        alternateLanguage = alternate?.language
+                            ?: alternateLanguage
+                        alternateError = null
+                        showAlternateDialog = true
+                    }) {
+                        Text(
+                            stringResource(
+                                if (alternate != null) {
+                                    R.string.lyrics_alternate_edit
+                                } else {
+                                    R.string.lyrics_alternate_add
+                                },
+                            ),
+                        )
+                    }
+                }
+                if (alternate != null) {
+                    Text(
+                        stringResource(
+                            R.string.lyrics_alternate_saved_note,
+                            stringResource(
+                                if (alternate.kind ==
+                                    LyricsAlternateKind.TRANSLITERATION
+                                ) {
+                                    R.string
+                                        .lyrics_alternate_kind_transliteration
+                                } else {
+                                    R.string
+                                        .lyrics_alternate_kind_translation
+                                },
+                            ),
+                            stringResource(
+                                if (alternate.language ==
+                                    LyricsAlternateLanguage.ROMAN_URDU
+                                ) {
+                                    R.string
+                                        .lyrics_alternate_language_roman_urdu
+                                } else {
+                                    R.string
+                                        .lyrics_alternate_language_english
+                                },
+                            ),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (staleAlternateRemoved) {
+                    Text(
+                        stringResource(R.string.lyrics_alternate_stale_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -372,74 +498,169 @@ fun LyricsSheet(
                                 .onSurfaceVariant,
                         )
                     }
+                    // Original lines keep their timing/tap behaviour;
+                    // the user's alternate line (when shown) sits
+                    // under its original, smaller and muted, and is
+                    // never tappable. Extra alternate lines trail at
+                    // the end instead of being dropped.
+                    val pairs = remember(lines, alternate, alternateVisible) {
+                        LyricsTranslation.pairLines(
+                            lines.map { it.text },
+                            if (alternateVisible) alternate?.text else null,
+                        )
+                    }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                     ) {
-                        itemsIndexed(lines) { index, line ->
-                            val lineLabel = stringResource(
-                                if (syncMode) {
-                                    R.string.lyrics_line_sync
-                                } else {
-                                    R.string.lyrics_line_seek
-                                },
-                                line.text,
-                            )
-                            Text(
-                                text = line.text.ifBlank { "♪" },
-                                fontSize = fontSize.sp,
-                                fontWeight = if (index == active) {
-                                    FontWeight.Bold
-                                } else {
-                                    FontWeight.Normal
-                                },
-                                color = if (index == active) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable {
+                        itemsIndexed(pairs) { index, pair ->
+                            val line = lines.getOrNull(index)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (line != null) {
+                                    val lineLabel = stringResource(
                                         if (syncMode) {
-                                            val synced =
-                                                LyricsOffset.tapToSyncOffset(
-                                                    line.timeMs,
-                                                    displayPositionMs,
-                                                )
-                                            saveSongProfile(synced)
-                                            syncSavedOffsetMs = synced
-                                            syncMode = false
+                                            R.string.lyrics_line_sync
                                         } else {
-                                            onSeek(
-                                                LyricsOffset.seekTarget(
-                                                    line.timeMs, offsetMs,
-                                                ),
-                                            )
-                                        }
-                                    }
-                                    .semantics {
-                                        contentDescription = lineLabel
-                                    }
-                                    .padding(vertical = 6.dp),
-                            )
+                                            R.string.lyrics_line_seek
+                                        },
+                                        line.text,
+                                    )
+                                    Text(
+                                        text = line.text.ifBlank { "♪" },
+                                        fontSize = fontSize.sp,
+                                        fontWeight = if (index == active) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        color = if (index == active) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme
+                                                .onSurfaceVariant
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                if (syncMode) {
+                                                    val synced = LyricsOffset
+                                                        .tapToSyncOffset(
+                                                            line.timeMs,
+                                                            displayPositionMs,
+                                                        )
+                                                    saveSongProfile(synced)
+                                                    syncSavedOffsetMs = synced
+                                                    syncMode = false
+                                                } else {
+                                                    onSeek(
+                                                        LyricsOffset
+                                                            .seekTarget(
+                                                                line.timeMs,
+                                                                offsetMs,
+                                                            ),
+                                                    )
+                                                }
+                                            }
+                                            .semantics {
+                                                contentDescription = lineLabel
+                                            }
+                                            .padding(vertical = 6.dp),
+                                    )
+                                }
+                                if (pair.alternate.isNotBlank()) {
+                                    val alternateLabel = stringResource(
+                                        R.string.lyrics_alternate_line_desc,
+                                        pair.alternate,
+                                    )
+                                    Text(
+                                        text = pair.alternate,
+                                        fontSize = (fontSize - 2).sp,
+                                        fontWeight = if (index == active) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .semantics {
+                                                contentDescription =
+                                                    alternateLabel
+                                            }
+                                            .padding(
+                                                start = 12.dp,
+                                                bottom = 6.dp,
+                                            ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
                 current != null && display == LyricsDisplay.PLAIN -> {
                     // Unsynced fallback: plain text, no timing
-                    // controls that could not work anyway.
+                    // controls that could not work anyway. With a
+                    // visible alternate, lines interleave original /
+                    // alternate; without one the plain text is shown
+                    // exactly as saved.
                     Text(
                         stringResource(R.string.lyrics_unsynced_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = current.plainLyrics.orEmpty(),
-                        fontSize = fontSize.sp,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)
-                            .verticalScroll(rememberScrollState()),
-                    )
+                    if (alternate != null && alternateVisible) {
+                        val pairs = remember(current.plainLyrics, alternate) {
+                            LyricsTranslation.pairLines(
+                                current.plainLyrics.orEmpty().lines(),
+                                alternate.text,
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            pairs.forEach { pair ->
+                                if (pair.original.isNotBlank()) {
+                                    Text(
+                                        text = pair.original,
+                                        fontSize = fontSize.sp,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .padding(vertical = 2.dp),
+                                    )
+                                }
+                                if (pair.alternate.isNotBlank()) {
+                                    val alternateLabel = stringResource(
+                                        R.string.lyrics_alternate_line_desc,
+                                        pair.alternate,
+                                    )
+                                    Text(
+                                        text = pair.alternate,
+                                        fontSize = (fontSize - 2).sp,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .semantics {
+                                                contentDescription =
+                                                    alternateLabel
+                                            }
+                                            .padding(
+                                                start = 12.dp,
+                                                bottom = 4.dp,
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = current.plainLyrics.orEmpty(),
+                            fontSize = fontSize.sp,
+                            modifier = Modifier.fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    }
                 }
                 else -> Text(stringResource(R.string.lyrics_none))
             }
@@ -477,8 +698,22 @@ fun LyricsSheet(
                                 offsetMs = lyrics?.offsetMs ?: 0L,
                                 hasOffsetProfile =
                                     lyrics?.hasOffsetProfile ?: false,
-                            )
+                                // Keep the user's translation with the
+                                // row; save() strips it only if the
+                                // pasted original is different words.
+                                alternateLyrics = lyrics?.alternateLyrics,
+                                alternateKind = lyrics?.alternateKind,
+                                alternateLanguage =
+                                    lyrics?.alternateLanguage,
+                                alternateOriginalChecksum =
+                                    lyrics?.alternateOriginalChecksum,
+                            ).stripStaleAlternate()
                             repository.save(saved)
+                            if (saved.alternate() == null &&
+                                lyrics?.alternate() != null
+                            ) {
+                                staleAlternateRemoved = true
+                            }
                             lyrics = saved
                         }
                     }
@@ -487,6 +722,189 @@ fun LyricsSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showPaste = false }) { Text(stringResource(R.string.library_cancel)) }
+            },
+        )
+    }
+
+    if (showAlternateDialog) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { showAlternateDialog = false },
+            title = {
+                Text(stringResource(R.string.lyrics_alternate_dialog_title))
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Honest limit, in the user's language: no fake
+                    // translation is generated here.
+                    Text(
+                        stringResource(R.string.lyrics_alternate_honest_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = alternateKind ==
+                                LyricsAlternateKind.TRANSLATION,
+                            onClick = {
+                                alternateKind =
+                                    LyricsAlternateKind.TRANSLATION
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .lyrics_alternate_kind_translation,
+                                    ),
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = alternateKind ==
+                                LyricsAlternateKind.TRANSLITERATION,
+                            onClick = {
+                                alternateKind =
+                                    LyricsAlternateKind.TRANSLITERATION
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .lyrics_alternate_kind_transliteration,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = alternateLanguage ==
+                                LyricsAlternateLanguage.ENGLISH,
+                            onClick = {
+                                alternateLanguage =
+                                    LyricsAlternateLanguage.ENGLISH
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .lyrics_alternate_language_english,
+                                    ),
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = alternateLanguage ==
+                                LyricsAlternateLanguage.ROMAN_URDU,
+                            onClick = {
+                                alternateLanguage =
+                                    LyricsAlternateLanguage.ROMAN_URDU
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .lyrics_alternate_language_roman_urdu,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.lyrics_alternate_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = alternateText,
+                        onValueChange = {
+                            alternateText = it
+                            alternateError = null
+                        },
+                        minLines = 6,
+                        maxLines = 12,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    alternateError?.let { error ->
+                        Text(
+                            stringResource(
+                                when (error) {
+                                    LyricsAlternateRejection.BLANK ->
+                                        R.string.lyrics_alternate_error_blank
+                                    LyricsAlternateRejection.TOO_LONG ->
+                                        R.string
+                                            .lyrics_alternate_error_too_long
+                                    LyricsAlternateRejection
+                                        .SAME_AS_ORIGINAL ->
+                                        R.string.lyrics_alternate_error_same
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (lyrics?.currentAlternate() != null) {
+                        TextButton(onClick = {
+                            // Removes only the alternate; the
+                            // original lyrics and timing stay.
+                            val currentRow = lyrics ?: return@TextButton
+                            val cleared = currentRow.withAlternate(null)
+                            lyrics = cleared
+                            scope.launch {
+                                repository.save(
+                                    cleared, clearAlternate = true,
+                                )
+                            }
+                            showAlternateDialog = false
+                        }) {
+                            Text(
+                                stringResource(
+                                    R.string.lyrics_alternate_clear,
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val currentRow = lyrics
+                    if (currentRow == null) {
+                        showAlternateDialog = false
+                        return@TextButton
+                    }
+                    val original = LyricsTranslation.originalText(
+                        currentRow.syncedLrc, currentRow.plainLyrics,
+                    )
+                    val built = LyricsTranslation.build(
+                        alternateText, alternateKind,
+                        alternateLanguage, original,
+                    )
+                    if (built == null) {
+                        // Refused (blank / too long / original pasted
+                        // back): keep the dialog open and keep any
+                        // alternate already saved.
+                        alternateError = LyricsTranslation.rejectionFor(
+                            alternateText, original,
+                        )
+                    } else {
+                        val saved = currentRow.withAlternate(built)
+                        lyrics = saved
+                        alternateVisible = true
+                        settings.lyricsAlternateVisible = true
+                        settings.lyricsAlternateLanguageTag =
+                            alternateLanguage.tag
+                        staleAlternateRemoved = false
+                        scope.launch { repository.save(saved) }
+                        showAlternateDialog = false
+                    }
+                }) { Text(stringResource(R.string.lyrics_save)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAlternateDialog = false }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
             },
         )
     }

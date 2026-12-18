@@ -16,6 +16,7 @@ import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadScheduleWork
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.PodcastDownloadManager
+import com.offerpk.musicdownloader.download.PodcastSubscriptionManager
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.ThumbnailCache
 import coil.ImageLoader
@@ -92,6 +93,12 @@ class MusicApp : Application(), ImageLoaderFactory {
         facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
         tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
         searchEngine = SearchEngine(this)
+        // Podcast subscriptions (v2.84): saved channels/playlists
+        // plus the ~12-hour background check (WorkManager; the
+        // phone picks the exact moment — no live push is claimed).
+        PodcastSubscriptionManager.init(
+            this, searchEngine, downloadEngine,
+        )
         // Sweep only week-old partials (plus week-old quarantined
         // corrupt files and day-old orphan auto-sort/trim temps)
         // from every download folder, category subfolders and the

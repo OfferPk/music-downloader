@@ -42,22 +42,54 @@ fun defaultQueueCategory(songs: List<Song>, preferredSongId: Long?): String? {
 }
 
 /**
+ * One shuffled tier of a queue. Smart Shuffle (v2.82, the default)
+ * spreads artists and balances categories (see [smartShuffle]);
+ * with it off this is the plain shuffle from before. [seed] makes
+ * either flavour deterministic. [previous] is the track playing
+ * just before this tier, so its artist is not repeated at the seam.
+ */
+private fun shuffleTier(
+    songs: List<Song>,
+    smartShuffleEnabled: Boolean,
+    seed: Long?,
+    previous: Song?,
+): List<Song> = if (smartShuffleEnabled) {
+    smartShuffle(songs, seed = seed, previous = previous)
+} else {
+    seededShuffle(songs, seed)
+}
+
+/**
  * The lazy queue: favourites first (shuffled), then everything else
  * (shuffled), repeating forever — the user never has to pick the
  * next song. Strictly one section: the scope is [startSong]'s
  * category, or the first track's category when there is no start
  * track, and every other category is dropped even if the caller
  * handed over the whole mixed library. With [startSong], that song
- * plays first and the rest of its section follows.
+ * plays first and the rest of its section follows. Shuffling is
+ * Smart Shuffle unless [smartShuffleEnabled] is off; a non-null
+ * [seed] makes the whole queue deterministic (the two tiers use
+ * derived seeds, and the seam between them avoids repeating the
+ * artist that ends the favourites tier).
  */
-fun buildLazyQueue(songs: List<Song>, startSong: Song? = null): List<Song> {
+fun buildLazyQueue(
+    songs: List<Song>,
+    startSong: Song? = null,
+    smartShuffleEnabled: Boolean = true,
+    seed: Long? = null,
+): List<Song> {
     val category = startSong?.category ?: songs.firstOrNull()?.category
         ?: return emptyList()
     val section = sectionSongs(songs, category)
-    val favourites = section.filter { it.isFavourite && it.id != startSong?.id }
-        .shuffled()
-    val rest = section.filter { !it.isFavourite && it.id != startSong?.id }
-        .shuffled()
+    val favourites = shuffleTier(
+        section.filter { it.isFavourite && it.id != startSong?.id },
+        smartShuffleEnabled, seed, previous = startSong,
+    )
+    val rest = shuffleTier(
+        section.filter { !it.isFavourite && it.id != startSong?.id },
+        smartShuffleEnabled, seed?.let { it * 31 + 17 },
+        previous = favourites.lastOrNull() ?: startSong,
+    )
     return (startSong?.let { listOf(it) } ?: emptyList()) + favourites + rest
 }
 
@@ -83,38 +115,61 @@ fun buildOrderedSectionQueue(
 fun buildDefaultSectionQueue(
     songs: List<Song>,
     preferredSongId: Long?,
+    smartShuffleEnabled: Boolean = true,
+    seed: Long? = null,
 ): List<Song> {
     val category = defaultQueueCategory(songs, preferredSongId)
         ?: return emptyList()
     val start = songs.firstOrNull {
         it.id == preferredSongId && it.category == category
     }
-    return buildLazyQueue(sectionSongs(songs, category), startSong = start)
+    return buildLazyQueue(
+        sectionSongs(songs, category), startSong = start,
+        smartShuffleEnabled = smartShuffleEnabled, seed = seed,
+    )
 }
 
 /**
  * An intentional list exactly as the user assembled/opened it (a
  * custom library, or the section favourites list): no category
  * filtering. [startSong] plays first; the remaining tracks keep
- * list order, or shuffle when [shuffle] is on. Only the tapped
- * occurrence is lifted out, so duplicate entries survive.
+ * list order, or shuffle when [shuffle] is on — Smart Shuffle by
+ * default, which is where its category balance matters: a mixed
+ * playlist's Songs / Naat / Qawwali stay proportionally spread
+ * instead of clumping, without dropping or adding any track.
+ * Only the tapped occurrence is lifted out, so duplicate entries
+ * survive. A non-null [seed] makes the shuffle deterministic.
  */
 fun buildIntentionalListQueue(
     songs: List<Song>,
     startSong: Song? = null,
     shuffle: Boolean,
+    smartShuffleEnabled: Boolean = true,
+    seed: Long? = null,
 ): List<Song> {
     if (startSong == null) {
-        return if (shuffle) songs.shuffled() else songs
+        return if (shuffle) {
+            shuffleTier(songs, smartShuffleEnabled, seed, previous = null)
+        } else {
+            songs
+        }
     }
     val startIndex = songs.indexOfFirst { it.id == startSong.id }
     if (startIndex < 0) {
-        val rest = if (shuffle) songs.shuffled() else songs
+        val rest = if (shuffle) {
+            shuffleTier(songs, smartShuffleEnabled, seed, previous = startSong)
+        } else {
+            songs
+        }
         return listOf(startSong) + rest
     }
     val rest = songs.filterIndexed { index, _ -> index != startIndex }
     return listOf(songs[startIndex]) +
-        if (shuffle) rest.shuffled() else rest
+        if (shuffle) {
+            shuffleTier(rest, smartShuffleEnabled, seed, previous = songs[startIndex])
+        } else {
+            rest
+        }
 }
 
 /**

@@ -63,6 +63,7 @@ import com.offerpk.musicdownloader.ui.PodcastScreen
 import com.offerpk.musicdownloader.ui.TikTokScreen
 import com.offerpk.musicdownloader.ui.LibraryDetailScreen
 import com.offerpk.musicdownloader.ui.LibraryHealthScreen
+import com.offerpk.musicdownloader.ui.StorageAnalyzerScreen
 import com.offerpk.musicdownloader.ui.LibraryScreen
 import com.offerpk.musicdownloader.ui.LyricsSheet
 import com.offerpk.musicdownloader.ui.CarModeScreen
@@ -420,6 +421,7 @@ private fun MainScreen(
     var showDownloads by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showLibraryHealth by rememberSaveable { mutableStateOf(false) }
+    var showStorageAnalyzer by rememberSaveable { mutableStateOf(false) }
     val repeatBadge by playerViewModel.repeatBadge.collectAsState()
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var trimSong by remember { mutableStateOf<com.offerpk.musicdownloader.data.Song?>(null) }
@@ -484,6 +486,7 @@ private fun MainScreen(
         showDownloads = false
         showDiagnostics = false
         showLibraryHealth = false
+        showStorageAnalyzer = false
         showEqualizer = false
         openLibraryId = null
         onShortcutConsumed()
@@ -499,6 +502,7 @@ private fun MainScreen(
         showDownloads = false
         showDiagnostics = false
         showLibraryHealth = false
+        showStorageAnalyzer = false
         showEqualizer = false
         openLibraryId = null
         onCarModeRequestConsumed()
@@ -1176,6 +1180,36 @@ private fun MainScreen(
         return
     }
 
+    if (showStorageAnalyzer) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.material3.TextButton(
+                    onClick = { showStorageAnalyzer = false },
+                ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
+                StorageAnalyzerScreen(
+                    songs = songs,
+                    // App cache roots only: downloaded audio is
+                    // never inside them and never a cache entry.
+                    cacheRoots = listOfNotNull(
+                        app.cacheDir, app.externalCacheDir,
+                    ),
+                    // Only the tracks ticked in the analyzer,
+                    // through the existing delete path.
+                    onDeleteSongs = { chosen ->
+                        chosen.forEach {
+                            libraryViewModel.deleteSong(it)
+                        }
+                    },
+                )
+            }
+        }
+        return
+    }
+
     Scaffold(
         bottomBar = {
             MainBottomBar(
@@ -1367,6 +1401,9 @@ private fun MainScreen(
                 autoSortResult = autoSortResult,
                 playlistMessage = playlistMessage,
                 onOpenLibraryHealth = { showLibraryHealth = true },
+                onOpenStorageAnalyzer = {
+                    showStorageAnalyzer = true
+                },
                 onOpenCarMode = { showCarMode = true },
                 onAddImportedSong = { song ->
                     libraryViewModel.addImportedSong(song)

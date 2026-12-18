@@ -111,6 +111,78 @@ always holds the newest build.
   choices are saved on-device only, and changing colours never
   touches playback, the library or any audio file.
 
+## What's new in v2.82
+
+- **Smart Shuffle** — shuffled queues now spread artists instead
+  of pure random: the same artist does not play back-to-back
+  while another artist is still waiting (a repeat only happens
+  when nothing else is left), and a dominant artist is spread
+  through the queue rather than stranded in a block at the end.
+  Inside an intentional mixed playlist, Songs / Naat / Qawwali
+  also stay proportionally balanced instead of clumping.
+  Section queues are exactly as isolated as before — the section
+  filter still runs first, favourites still come first, and only
+  the order changes: the library and audio files are never
+  touched. Settings has a Smart Shuffle on/off switch (off =
+  the old plain shuffle) and a **fixed seed** option: with a seed
+  number saved, the same library and start track always shuffle
+  into the same order; off, every shuffle is fresh.
+
+## What's new in v2.83
+
+- **Lyrics translation / transliteration** — in the lyrics sheet, add
+  your own translation or Roman transliteration in your language
+  (English or Roman Urdu). It is cached offline in the same lyrics
+  row, shown under each original line (synced and plain), and can be
+  hidden without deleting it. The app never invents a translation:
+  blank text and the original pasted back are refused, and the
+  original lyrics are never changed or hidden. Each alternate is
+  bound to a checksum of the original it was written for — if the
+  original later changes (refresh or paste), the stale alternate is
+  stripped with a note instead of being shown against the wrong
+  words. It travels in the normal backup (fill-only on import, the
+  phone's own alternate wins, stale ones are stripped). Database
+  v16 adds four nullable columns (additive migration only); the
+  library and audio files are never touched.
+
+## What's new in v2.84
+
+- **Podcast subscriptions** — in the Podcast tab, follow a YouTube
+  channel or playlist (paste its link or an @handle). "Check now"
+  looks for new episodes at once; a background check also runs
+  roughly every 12 hours when Android allows it — the phone picks
+  the exact moment and battery saver can delay it, so it is not a
+  live alert, and each subscription shows when it was last
+  checked. The first check only notes what is already there, so
+  subscribing never floods the list or auto-downloads a back
+  catalogue; after that, genuinely new episodes join the episode
+  list. Per subscription you can turn on auto-download for new
+  episodes, with a Wi-Fi-only rule (on mobile data the episode
+  waits instead of downloading; the global Download-only-on-Wi-Fi,
+  data budget and scheduler gates still apply). "Clean played
+  downloads" frees space from played episode files only after you
+  confirm — unplayed episodes and the Songs / Naat / Qawwali
+  library are never touched, and nothing is ever deleted
+  automatically.
+
+## What's new in v2.85
+
+- **Storage Analyzer** — from the Library: where the library's
+  space goes, broken down by section (Songs / Naat / Qawwali),
+  file format, age and size band, with the largest files listed
+  first. Tracks whose size cannot be measured (missing file or
+  reference import) are counted separately and never folded
+  into size totals as a guess. Cache cleanup shows an exact
+  preview (file count and size) and needs confirmation; it only
+  ever touches the app cache, never downloaded audio. Audio
+  deletes only the tracks explicitly ticked in the largest
+  list, after a confirmation stating the exact count, freed
+  size, favourites and reference imports (whose original files
+  are always kept) — unticked tracks are unreachable. All
+  grouping and planning rules are pure and unit-tested, strings
+  are English + Roman Urdu, and no library data is wiped or
+  migrated.
+
 ## What's new in v2.86
 
 - **Voice control** — a big microphone button in the Library and
