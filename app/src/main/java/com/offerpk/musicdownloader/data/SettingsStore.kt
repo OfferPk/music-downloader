@@ -68,6 +68,16 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_HINDI_URDU_ONLY, value).apply()
 
     /**
+     * Discover: refresh suggestions only on Wi-Fi (v2.78). Default:
+     * off. While on, a refresh on mobile data runs no search and
+     * shows the saved offline packs instead, labelled as saved.
+     */
+    var discoverWifiOnlyRefresh: Boolean
+        get() = prefs.getBoolean(KEY_DISCOVER_WIFI_ONLY_REFRESH, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_DISCOVER_WIFI_ONLY_REFRESH, value).apply()
+
+    /**
      * Share-to-download: start the download the moment a link is
      * shared into the app, skipping the quick-action sheet.
      * Default: off — the sheet shows the link and format first, so a
@@ -488,6 +498,18 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_SAVED_SEARCHES, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SAVED_SEARCHES, value).apply()
 
+    /**
+     * Smart playlist rules (v2.77), one per line (see
+     * [SmartPlaylistRules] for the encoding). Only the rules are
+     * stored — never song rows — so a smart playlist always
+     * reflects the live library. Manual playlists live in the
+     * database and are never touched by this. On-device only.
+     */
+    var smartPlaylists: String
+        get() = prefs.getString(KEY_SMART_PLAYLISTS, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_SMART_PLAYLISTS, value).apply()
+
     // ---- Download scheduler (v2.74) --------------------------------
     // Time window + quiet hours + Wi-Fi/charging conditions. Rules
     // live in DownloadScheduler (pure, unit-tested); this store
@@ -724,6 +746,8 @@ class SettingsStore(context: Context) {
         const val KEY_BT_PERMISSION_ASKED = "bluetooth_permission_asked"
         const val KEY_AUTO_RESUME = "auto_resume"
         const val KEY_HINDI_URDU_ONLY = "hindi_urdu_only"
+        const val KEY_DISCOVER_WIFI_ONLY_REFRESH =
+            "discover_wifi_only_refresh"
         const val KEY_AUTO_START_SHARE = "auto_start_share_downloads"
         const val KEY_FORMAT = "audio_format"
         const val KEY_QUALITY = "download_quality"
@@ -771,6 +795,7 @@ class SettingsStore(context: Context) {
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"
+        const val KEY_SMART_PLAYLISTS = "smart_playlists"
         const val KEY_LAST_SONG_ID = "last_song_id"
         const val KEY_LAST_POSITION_MS = "last_position_ms"
         const val KEY_SHUFFLE_ENABLED = "playback_shuffle_enabled"

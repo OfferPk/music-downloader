@@ -11,7 +11,10 @@ import org.json.JSONObject
  * (+ when it was favourited), content category (SONGS / NAAT / QAWWALI),
  * duration, quality label, editable album/year/genre (v2.69;
  * absent in older backups, fill-only on import like the other
- * metadata), listening stats (play count + last played,
+ * metadata), bookmarks/chapters/notes with their timestamps and
+ * section snapshot (v2.79; add-only on import, a bookmark whose
+ * section does not match the track on this phone is skipped, never
+ * imported across Songs/Naat/Qawwali), listening stats (play count + last played,
  * v2.58; older app versions simply ignore the extra keys) and cached lyrics — synced and/or plain,
  * which includes lyrics the user pasted in themselves, since those live
  * in the same track_lyrics table. It also exports every custom library
@@ -47,6 +50,9 @@ import org.json.JSONObject
  *    timing offset travel in the backup: custom lyrics in a backup
  *    replace merely-fetched lyrics on the phone, and fetched lyrics
  *    in a backup never replace custom lyrics already on the phone;
+ *  - bookmarks/chapters/notes are only added, never replaced or
+ *    deleted; duplicates and section mismatches are skipped, so
+ *    re-importing the same backup adds zero;
  *  - playlist links are added in backup order after any existing
  *    tracks; existing links and their order are untouched;
  *  - settings from the backup are applied (that is what restoring
@@ -71,6 +77,20 @@ data class BackupLyrics(
     val hasOffsetProfile: Boolean = false,
 )
 
+/** One bookmark/chapter/note as stored in a backup (v2.79). */
+data class BackupBookmark(
+    val positionMs: Long,
+    val endPositionMs: Long? = null,
+    val title: String = "",
+    val note: String = "",
+    /** BOOKMARK / CHAPTER / NOTE. */
+    val kind: String = BookmarkKind.BOOKMARK.name,
+    /** Section snapshot; import skips it if the track's section differs. */
+    val category: String = ContentCategory.SONGS.name,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
 /** One song as stored in a backup — identity and labels only, no paths. */
 data class BackupSong(
     val videoId: String,
@@ -92,6 +112,8 @@ data class BackupSong(
     val album: String? = null,
     val releaseYear: Int? = null,
     val genre: String? = null,
+    /** Bookmarks/chapters/notes (v2.79); empty in older backups. */
+    val bookmarks: List<BackupBookmark> = emptyList(),
 )
 
 /**
@@ -192,6 +214,10 @@ data class ImportResult(
     val settingsRestored: Int = 0,
     /** Tracks whose missing duration/quality/favourited-at was filled in. */
     val metadataRestored: Int = 0,
+    /** Bookmarks/chapters/notes added (add-only; duplicates skipped). */
+    val bookmarksRestored: Int = 0,
+    /** Missing songs that carry bookmarks, restored on re-import. */
+    val bookmarksForMissingSongs: Int = 0,
 )
 
 /** How a backup category merges into the category already on the phone. */
@@ -365,6 +391,13 @@ object BackupFormat {
     private const val KEY_ALBUM = "album"
     private const val KEY_RELEASE_YEAR = "releaseYear"
     private const val KEY_GENRE = "genre"
+    private const val KEY_BOOKMARKS = "bookmarks"
+    private const val KEY_POSITION_MS = "positionMs"
+    private const val KEY_END_POSITION_MS = "endPositionMs"
+    private const val KEY_NOTE = "note"
+    private const val KEY_KIND = "kind"
+    private const val KEY_CREATED_AT = "createdAt"
+    private const val KEY_UPDATED_AT = "updatedAt"
 
     /** Serializes [data] to pretty-printed JSON, safe to save/share. */
     fun toJson(data: BackupData): String {
@@ -414,6 +447,53 @@ object BackupFormat {
                 }
                 if (lyricsObj.length() > 0) obj.put(KEY_LYRICS, lyricsObj)
             }
+            // Bookmarks (v2.79): sanitised on the way out too, so a
+            // hand-built BackupData cannot write an impossible row.
+            val bookmarks = JSONArray()
+            BookmarkPolicy.sorted(
+                song.bookmarks.map { mark ->
+                    TrackBookmark(
+                        songId = 0,
+                        positionMs = mark.positionMs,
+                        endPositionMs = mark.endPositionMs,
+                        title = mark.title,
+                        note = mark.note,
+                        kind = mark.kind,
+                        category = mark.category,
+                        createdAt = mark.createdAt,
+                        updatedAt = mark.updatedAt,
+                    )
+                },
+            ).take(BookmarkPolicy.MAX_PER_TRACK).forEach { mark ->
+                val position = BookmarkPolicy.clampPosition(
+                    mark.positionMs, song.durationSec * 1000L,
+                )
+                val markObj = JSONObject()
+                    .put(KEY_POSITION_MS, position)
+                    .put(KEY_KIND, mark.bookmarkKind.name)
+                    .put(
+                        KEY_CATEGORY,
+                        ContentCategory.fromName(mark.category).name,
+                    )
+                BookmarkPolicy.sanitizeEnd(
+                    position, mark.endPositionMs,
+                    song.durationSec * 1000L,
+                )?.let { markObj.put(KEY_END_POSITION_MS, it) }
+                BookmarkPolicy.sanitizeTitle(mark.title)
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { markObj.put(KEY_TITLE, it) }
+                BookmarkPolicy.sanitizeNote(mark.note)
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { markObj.put(KEY_NOTE, it) }
+                if (mark.createdAt > 0L) {
+                    markObj.put(KEY_CREATED_AT, mark.createdAt)
+                }
+                if (mark.updatedAt > 0L) {
+                    markObj.put(KEY_UPDATED_AT, mark.updatedAt)
+                }
+                bookmarks.put(markObj)
+            }
+            if (bookmarks.length() > 0) obj.put(KEY_BOOKMARKS, bookmarks)
             songs.put(obj)
         }
         val libraries = JSONArray()
@@ -552,6 +632,11 @@ object BackupFormat {
                         it.isNotEmpty() &&
                             it.length <= MetadataEditor.MAX_TEXT_LENGTH
                     },
+                bookmarks = parseBookmarks(
+                    obj.optJSONArray(KEY_BOOKMARKS),
+                    obj.optLong(KEY_DURATION_SEC, 0L)
+                        .coerceAtLeast(0L) * 1000L,
+                ),
             )
         }
 
@@ -586,6 +671,65 @@ object BackupFormat {
             libraries = libraries,
             settings = root.optJSONObject(KEY_SETTINGS)?.let { parseSettings(it) },
         )
+    }
+
+    /**
+     * Bookmarks from a backup (v2.79), validated like editor input:
+     * positions clamp into the track, titles/notes are sanitised and
+     * capped, unknown kinds/sections normalise, duplicates inside
+     * the document collapse, and the per-track cap holds. A bad row
+     * is dropped, never fatal to the rest of the backup.
+     */
+    private fun parseBookmarks(
+        array: JSONArray?,
+        durationMs: Long,
+    ): List<BackupBookmark> {
+        if (array == null) return emptyList()
+        val parsed = mutableListOf<BackupBookmark>()
+        for (i in 0 until array.length()) {
+            if (parsed.size >= BookmarkPolicy.MAX_PER_TRACK) break
+            val obj = array.optJSONObject(i) ?: continue
+            val position = BookmarkPolicy.clampPosition(
+                obj.optLong(KEY_POSITION_MS, -1L), durationMs,
+            )
+            if (obj.optLong(KEY_POSITION_MS, -1L) < 0L) continue
+            val candidate = BackupBookmark(
+                positionMs = position,
+                endPositionMs = BookmarkPolicy.sanitizeEnd(
+                    position,
+                    obj.optLong(KEY_END_POSITION_MS, -1L)
+                        .takeIf { it >= 0L },
+                    durationMs,
+                ),
+                title = BookmarkPolicy.sanitizeTitle(
+                    obj.optString(KEY_TITLE),
+                ),
+                note = BookmarkPolicy.sanitizeNote(
+                    obj.optString(KEY_NOTE),
+                ),
+                kind = BookmarkKind.fromName(
+                    obj.optString(KEY_KIND).trim(),
+                ).name,
+                category = ContentCategory.fromName(
+                    obj.optString(KEY_CATEGORY).trim(),
+                ).name,
+                createdAt = obj.optLong(KEY_CREATED_AT, 0L)
+                    .coerceAtLeast(0L),
+                updatedAt = obj.optLong(KEY_UPDATED_AT, 0L)
+                    .coerceAtLeast(0L),
+            )
+            val duplicate = parsed.any { existing ->
+                existing.kind == candidate.kind &&
+                    existing.title.equals(
+                        candidate.title, ignoreCase = true,
+                    ) &&
+                    kotlin.math.abs(
+                        existing.positionMs - candidate.positionMs,
+                    ) <= BookmarkPolicy.DUPLICATE_WINDOW_MS
+            }
+            if (!duplicate) parsed += candidate
+        }
+        return parsed.sortedBy { it.positionMs }
     }
 
     private fun parseLyrics(obj: JSONObject?): BackupLyrics? {
@@ -688,11 +832,15 @@ class BackupManager(
     private val settings: SettingsStore? = null,
     /** App-private custom_artwork folder, for same-phone relink only. */
     private val artworkDir: java.io.File? = null,
+    /** Bookmarks/chapters/notes (v2.79); absent = not exported/restored. */
+    private val bookmarkRepository: TrackBookmarkRepository? = null,
 ) {
     /** Builds the backup JSON for everything currently in the database. */
     suspend fun exportJson(): String {
         val lyricsBySongId = lyricsRepository?.all()
             ?.associateBy { it.songId } ?: emptyMap()
+        val bookmarksBySongId = bookmarkRepository?.all()
+            ?.groupBy { it.songId } ?: emptyMap()
         val songs = songRepository.getAllSongsOnce().map { song ->
             val lyrics = lyricsBySongId[song.id]?.let { row ->
                 val synced = row.syncedLrc?.takeIf { it.isNotBlank() }
@@ -727,6 +875,19 @@ class BackupManager(
                 album = song.album,
                 releaseYear = song.releaseYear,
                 genre = song.genre,
+                bookmarks = bookmarksBySongId[song.id].orEmpty().map { mark ->
+                    BackupBookmark(
+                        positionMs = mark.positionMs,
+                        endPositionMs = mark.endPositionMs,
+                        title = mark.title,
+                        note = mark.note,
+                        kind = mark.bookmarkKind.name,
+                        category = ContentCategory
+                            .fromName(mark.category).name,
+                        createdAt = mark.createdAt,
+                        updatedAt = mark.updatedAt,
+                    )
+                },
             )
         }
         val libraries = libraryRepository.getLibrariesOnce().map { library ->
@@ -824,11 +985,16 @@ class BackupManager(
         var lyricsKeptExisting = 0
         var lyricsForMissingSongs = 0
         var metadataRestored = 0
+        var bookmarksRestored = 0
+        var bookmarksForMissingSongs = 0
         backup.songs.forEach { backupSong ->
             val existing = songRepository.getSongByVideoId(backupSong.videoId)
             if (existing == null) {
                 missingByVideoId[backupSong.videoId] = backupSong
                 if (backupSong.lyrics != null) lyricsForMissingSongs++
+                if (backupSong.bookmarks.isNotEmpty()) {
+                    bookmarksForMissingSongs++
+                }
                 return@forEach
             }
             presentByVideoId[backupSong.videoId] = existing
@@ -960,6 +1126,53 @@ class BackupManager(
                     if (merged.keptExistingConflict) lyricsKeptExisting++
                 }
             }
+
+            // Bookmarks/chapters/notes (v2.79): add-only merge. The
+            // repository skips duplicates and any bookmark whose
+            // section snapshot does not match this track's section,
+            // so a backup can never drag marks across sections and
+            // re-importing adds zero. Nothing is deleted.
+            if (backupSong.bookmarks.isNotEmpty()) {
+                val repo = bookmarkRepository
+                if (repo != null) {
+                    // A category this same import just restored counts:
+                    // the in-memory row still says SONGS, but the
+                    // track's section is now the backup's.
+                    val effectiveSong = if (
+                        categoryMerge(
+                            existing.category, backupSong.category,
+                        ) == CategoryMerge.APPLY
+                    ) {
+                        existing.copy(category = backupSong.category!!)
+                    } else {
+                        existing
+                    }
+                    bookmarksRestored += repo.importForSong(
+                        song = effectiveSong,
+                        incoming = backupSong.bookmarks.map { mark ->
+                            TrackBookmark(
+                                songId = existing.id,
+                                positionMs = mark.positionMs,
+                                endPositionMs = mark.endPositionMs,
+                                title = mark.title,
+                                note = mark.note,
+                                kind = mark.kind,
+                                category = mark.category,
+                                createdAt = mark.createdAt
+                                    .takeIf { it > 0L }
+                                    ?: System.currentTimeMillis(),
+                                updatedAt = mark.updatedAt
+                                    .takeIf { it > 0L }
+                                    ?: System.currentTimeMillis(),
+                            )
+                        },
+                        durationMs = maxOf(
+                            existing.durationSec,
+                            backupSong.durationSec,
+                        ) * 1000L,
+                    )
+                }
+            }
         }
 
         // Re-link libraries, matching existing ones by name. New links
@@ -1031,6 +1244,8 @@ class BackupManager(
             lyricsForMissingSongs = lyricsForMissingSongs,
             settingsRestored = settingsRestored,
             metadataRestored = metadataRestored,
+            bookmarksRestored = bookmarksRestored,
+            bookmarksForMissingSongs = bookmarksForMissingSongs,
         )
     }
 

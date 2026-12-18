@@ -4,7 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.data.AbLoop
+import com.offerpk.musicdownloader.data.AbLoopAction
+import com.offerpk.musicdownloader.data.BookmarkKind
+import com.offerpk.musicdownloader.data.BookmarkPolicy
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.TrackBookmark
 import com.offerpk.musicdownloader.playback.PlaybackRestorePlan
 import com.offerpk.musicdownloader.playback.PlaybackRestoreStatus
 import com.offerpk.musicdownloader.playback.PlaybackSessionPolicy
@@ -129,10 +134,83 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     private val _repeatBadge = MutableStateFlow("Repeat: Off")
     val repeatBadge: StateFlow<String> = _repeatBadge.asStateFlow()
 
+    /**
+     * Bookmarks/chapters/notes of the track playing now (v2.79),
+     * live from the database. Empty when nothing local is playing —
+     * previews/podcasts have no library row to pin marks to.
+     */
+    private val _bookmarks =
+        MutableStateFlow<List<TrackBookmark>>(emptyList())
+    val bookmarks: StateFlow<List<TrackBookmark>> =
+        _bookmarks.asStateFlow()
+    private var bookmarksJob: Job? = null
+
+    /** Armed A-B loop for the current track, or null. */
+    private val _abLoop = MutableStateFlow<AbLoop?>(null)
+    val abLoop: StateFlow<AbLoop?> = _abLoop.asStateFlow()
+
+    /** A point chosen, waiting for B, or null. */
+    private val _pendingLoopStartMs = MutableStateFlow<Long?>(null)
+    val pendingLoopStartMs: StateFlow<Long?> =
+        _pendingLoopStartMs.asStateFlow()
+
+    /** Previous position tick, so the loop only restarts on a real
+     * crossing of B from inside the segment (see BookmarkPolicy). */
+    private var lastLoopPositionMs = 0L
+
     init {
         controller.connect()
         viewModelScope.launch {
             controller.repeatState.collect { _repeatBadge.value = it.badge }
+        }
+        // Follow the playing track's bookmarks; a track change also
+        // drops any A-B loop, so a loop can never seek inside a
+        // different track or section.
+        viewModelScope.launch {
+            controller.currentSong.collect { song ->
+                bookmarksJob?.cancel()
+                _bookmarks.value = emptyList()
+                val loop = _abLoop.value
+                if (loop != null &&
+                    (song == null || !loop.isFor(song.id, song.category))
+                ) {
+                    _abLoop.value = null
+                    _pendingLoopStartMs.value = null
+                }
+                if (song != null) {
+                    bookmarksJob = viewModelScope.launch {
+                        appRef.bookmarkRepository
+                            .observeForSong(song.id)
+                            .collect { _bookmarks.value = it }
+                    }
+                }
+            }
+        }
+        // A-B loop watcher: on crossing B from inside the segment,
+        // seek back to A of the SAME track. Nothing here queues,
+        // skips or touches another section.
+        viewModelScope.launch {
+            controller.positionMs.collect { position ->
+                val song = controller.currentSong.value
+                when (
+                    BookmarkPolicy.loopAction(
+                        loop = _abLoop.value,
+                        songId = song?.id,
+                        category = song?.category,
+                        previousPositionMs = lastLoopPositionMs,
+                        positionMs = position,
+                    )
+                ) {
+                    AbLoopAction.RESTART ->
+                        _abLoop.value?.let { controller.seekTo(it.startMs) }
+                    AbLoopAction.CLEAR -> {
+                        _abLoop.value = null
+                        _pendingLoopStartMs.value = null
+                    }
+                    AbLoopAction.NONE -> Unit
+                }
+                lastLoopPositionMs = position
+            }
         }
     }
 
@@ -359,6 +437,167 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun removeQueueItem(index: Int) = controller.removeQueueItem(index)
     fun clearUpcoming() = controller.clearUpcoming()
     fun jumpToQueueIndex(index: Int) = controller.jumpToQueueIndex(index)
+
+    /**
+     * Add a bookmark/chapter/note to the playing track. Returns via
+     * [onResult] false when there is no local track, it duplicates
+     * one already there, or the track is at the cap. Only a bookmark
+     * row is written — audio and queue are untouched.
+     */
+    fun addBookmark(
+        positionMs: Long,
+        title: String,
+        note: String,
+        kind: BookmarkKind,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        val song = controller.currentSong.value
+        if (song == null) {
+            onResult(false)
+            return
+        }
+        viewModelScope.launch {
+            val added = appRef.bookmarkRepository.add(
+                song = song,
+                positionMs = positionMs,
+                title = title,
+                note = note,
+                kind = kind,
+                durationMs = controller.durationMs.value,
+            )
+            onResult(added != null)
+        }
+    }
+
+    /** Edit one bookmark of the playing track (row only). */
+    fun updateBookmark(
+        bookmark: TrackBookmark,
+        positionMs: Long,
+        title: String,
+        note: String,
+        kind: BookmarkKind,
+    ) {
+        val song = controller.currentSong.value ?: return
+        if (!BookmarkPolicy.canUse(bookmark, song.id, song.category)) return
+        viewModelScope.launch {
+            appRef.bookmarkRepository.update(
+                bookmark, positionMs, title, note, kind,
+                controller.durationMs.value,
+            )
+        }
+    }
+
+    /** Delete one bookmark row only — never the song or its audio. */
+    fun deleteBookmark(bookmark: TrackBookmark) {
+        val song = controller.currentSong.value ?: return
+        if (bookmark.songId != song.id) return
+        viewModelScope.launch {
+            appRef.bookmarkRepository.delete(bookmark)
+        }
+    }
+
+    /**
+     * Jump to a bookmark: a seek inside the track already playing.
+     * Refused (false) for another track/section, so a stale mark can
+     * never drag playback across Songs/Naat/Qawwali.
+     */
+    fun jumpToBookmark(bookmark: TrackBookmark): Boolean {
+        val song = controller.currentSong.value ?: return false
+        if (!BookmarkPolicy.canUse(bookmark, song.id, song.category)) {
+            return false
+        }
+        controller.seekTo(bookmark.positionMs)
+        return true
+    }
+
+    /** Seek to the next chapter of the playing track, if any. */
+    fun nextChapter(): Boolean {
+        val target = BookmarkPolicy.nextChapter(
+            _bookmarks.value, controller.positionMs.value,
+        ) ?: return false
+        return jumpToBookmark(target)
+    }
+
+    /** Seek to the previous chapter (or this chapter's start). */
+    fun previousChapter() {
+        val song = controller.currentSong.value ?: return
+        if (_bookmarks.value.none {
+                BookmarkPolicy.canUse(it, song.id, song.category)
+            }
+        ) {
+            return
+        }
+        controller.seekTo(
+            BookmarkPolicy.previousChapterTarget(
+                _bookmarks.value, controller.positionMs.value,
+            ),
+        )
+    }
+
+    /** Remember the current position as loop point A. */
+    fun setLoopPointA() {
+        val song = controller.currentSong.value ?: return
+        _pendingLoopStartMs.value = BookmarkPolicy.clampPosition(
+            controller.positionMs.value, controller.durationMs.value,
+        )
+        // A fresh A replaces any armed loop for this track.
+        if (_abLoop.value?.isFor(song.id, song.category) == true) {
+            _abLoop.value = null
+        }
+    }
+
+    /**
+     * Arm the A-B loop from the remembered A to the current
+     * position. False when A was not set or B is not after A — the
+     * points are never swapped silently.
+     */
+    fun setLoopPointB(): Boolean {
+        val song = controller.currentSong.value ?: return false
+        val start = _pendingLoopStartMs.value ?: return false
+        val loop = BookmarkPolicy.makeLoop(
+            songId = song.id,
+            category = song.category,
+            startMs = start,
+            endMs = controller.positionMs.value,
+            durationMs = controller.durationMs.value,
+        ) ?: return false
+        _abLoop.value = loop
+        _pendingLoopStartMs.value = null
+        lastLoopPositionMs = controller.positionMs.value
+        return true
+    }
+
+    /**
+     * Loop one bookmark/chapter segment: from its start to its own
+     * end, the next chapter, or the track end. False when no usable
+     * end is known yet or the mark is not for this track/section.
+     */
+    fun loopBookmark(bookmark: TrackBookmark): Boolean {
+        val song = controller.currentSong.value ?: return false
+        if (!BookmarkPolicy.canUse(bookmark, song.id, song.category)) {
+            return false
+        }
+        val end = BookmarkPolicy.segmentEnd(
+            bookmark, _bookmarks.value, controller.durationMs.value,
+        ) ?: return false
+        val loop = BookmarkPolicy.makeLoop(
+            songId = song.id,
+            category = song.category,
+            startMs = bookmark.positionMs,
+            endMs = end,
+            durationMs = controller.durationMs.value,
+        ) ?: return false
+        _abLoop.value = loop
+        _pendingLoopStartMs.value = null
+        controller.seekTo(loop.startMs)
+        lastLoopPositionMs = loop.startMs
+        return true
+    }
+
+    fun clearLoop() {
+        _abLoop.value = null
+        _pendingLoopStartMs.value = null
+    }
 
     fun togglePlayPause() = controller.togglePlayPause()
     fun next() = controller.next()

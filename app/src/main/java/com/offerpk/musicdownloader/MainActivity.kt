@@ -368,6 +368,10 @@ private fun MainScreen(
     val sleepTimerMinutes by playerViewModel.sleepTimerMinutes.collectAsStateWithLifecycle()
     val sleepRemainingMs by playerViewModel.sleepRemainingMs.collectAsStateWithLifecycle()
     val sleepEndOfTrack by playerViewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
+    val bookmarks by playerViewModel.bookmarks.collectAsStateWithLifecycle()
+    val abLoop by playerViewModel.abLoop.collectAsStateWithLifecycle()
+    val pendingLoopStartMs by playerViewModel.pendingLoopStartMs
+        .collectAsStateWithLifecycle()
     val isConnected by playerViewModel.isConnected.collectAsState()
     val preview by playerViewModel.preview.collectAsStateWithLifecycle()
     val podcast by playerViewModel.podcast.collectAsState()
@@ -759,6 +763,25 @@ private fun MainScreen(
                 onShowLyrics = { showLyrics = true },
                 onSetSleepTimer = { playerViewModel.setSleepTimer(it) },
                 onSleepEndOfTrack = { playerViewModel.setSleepEndOfTrack() },
+                bookmarks = bookmarks,
+                abLoop = abLoop,
+                pendingLoopStartMs = pendingLoopStartMs,
+                onAddBookmark = { pos, title, note, kind, result ->
+                    playerViewModel.addBookmark(pos, title, note, kind, result)
+                },
+                onUpdateBookmark = { mark, pos, title, note, kind ->
+                    playerViewModel.updateBookmark(
+                        mark, pos, title, note, kind,
+                    )
+                },
+                onDeleteBookmark = { playerViewModel.deleteBookmark(it) },
+                onJumpToBookmark = { playerViewModel.jumpToBookmark(it) },
+                onLoopBookmark = { playerViewModel.loopBookmark(it) },
+                onPreviousChapter = { playerViewModel.previousChapter() },
+                onNextChapter = { playerViewModel.nextChapter() },
+                onSetLoopPointA = { playerViewModel.setLoopPointA() },
+                onSetLoopPointB = { playerViewModel.setLoopPointB() },
+                onClearLoop = { playerViewModel.clearLoop() },
                 onBack = { showNowPlaying = false },
             )
             val lyricsSong = currentSong
@@ -1048,6 +1071,7 @@ private fun MainScreen(
                     app.settings,
                     com.offerpk.musicdownloader.data.CustomArtworkStore
                         .directory(app),
+                    app.bookmarkRepository,
                 ),
                 onBatchDownload = { intake ->
                     // Only READY links queue: intake already extracted

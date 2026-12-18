@@ -231,6 +231,10 @@ fun NetworkBackupSection(
                 result.lyricsKeptExisting,
             ),
             context.getString(
+                R.string.backup_summary_bookmarks,
+                result.bookmarksRestored,
+            ),
+            context.getString(
                 R.string.backup_summary_settings,
                 result.settingsRestored,
             ),
