@@ -9,7 +9,9 @@ import org.json.JSONObject
  *
  * Format v2 exports, per song: videoId, title, uploader, favourite flag
  * (+ when it was favourited), content category (SONGS / NAAT / QAWWALI),
- * duration, quality label, listening stats (play count + last played,
+ * duration, quality label, editable album/year/genre (v2.69;
+ * absent in older backups, fill-only on import like the other
+ * metadata), listening stats (play count + last played,
  * v2.58; older app versions simply ignore the extra keys) and cached lyrics — synced and/or plain,
  * which includes lyrics the user pasted in themselves, since those live
  * in the same track_lyrics table. It also exports every custom library
@@ -86,6 +88,10 @@ data class BackupSong(
     val lastPlayedAt: Long? = null,
     /** Managed custom-cover file name only, never bytes or a path. */
     val customArtworkFileName: String? = null,
+    /** Editable metadata (v2.69); null when the backup predates it. */
+    val album: String? = null,
+    val releaseYear: Int? = null,
+    val genre: String? = null,
 )
 
 /**
@@ -347,6 +353,9 @@ object BackupFormat {
     private const val KEY_NAME = "name"
     private const val KEY_SONG_VIDEO_IDS = "songVideoIds"
     private const val KEY_CUSTOM_ARTWORK_FILE = "customArtworkFileName"
+    private const val KEY_ALBUM = "album"
+    private const val KEY_RELEASE_YEAR = "releaseYear"
+    private const val KEY_GENRE = "genre"
 
     /** Serializes [data] to pretty-printed JSON, safe to save/share. */
     fun toJson(data: BackupData): String {
@@ -367,6 +376,13 @@ object BackupFormat {
                 ?.let { obj.put(KEY_LAST_PLAYED_AT, it) }
             song.qualityLabel?.takeIf { it.isNotBlank() }
                 ?.let { obj.put(KEY_QUALITY_LABEL, it) }
+            song.album?.takeIf { it.isNotBlank() }
+                ?.let { obj.put(KEY_ALBUM, it) }
+            song.releaseYear?.takeIf {
+                it in MetadataEditor.MIN_YEAR..MetadataEditor.MAX_YEAR
+            }?.let { obj.put(KEY_RELEASE_YEAR, it) }
+            song.genre?.takeIf { it.isNotBlank() }
+                ?.let { obj.put(KEY_GENRE, it) }
             CustomArtwork.sanitizedBackupFileName(
                 song.customArtworkFileName, CustomArtwork.Owner.SONG,
             )?.let { obj.put(KEY_CUSTOM_ARTWORK_FILE, it) }
@@ -491,6 +507,23 @@ object BackupFormat {
                     obj.optString(KEY_CUSTOM_ARTWORK_FILE),
                     CustomArtwork.Owner.SONG,
                 ),
+                // Hand-edited values are validated like editor
+                // input: over-long/control-char text and impossible
+                // years are dropped, never stored.
+                album = obj.optString(KEY_ALBUM).trim()
+                    .takeIf {
+                        it.isNotEmpty() &&
+                            it.length <= MetadataEditor.MAX_TEXT_LENGTH
+                    },
+                releaseYear = obj.optInt(KEY_RELEASE_YEAR, 0)
+                    .takeIf {
+                        it in MetadataEditor.MIN_YEAR..MetadataEditor.MAX_YEAR
+                    },
+                genre = obj.optString(KEY_GENRE).trim()
+                    .takeIf {
+                        it.isNotEmpty() &&
+                            it.length <= MetadataEditor.MAX_TEXT_LENGTH
+                    },
             )
         }
 
@@ -640,6 +673,9 @@ class BackupManager(
                 customArtworkFileName = CustomArtwork.backupFileName(
                     song.customArtworkPath, CustomArtwork.Owner.SONG,
                 ),
+                album = song.album,
+                releaseYear = song.releaseYear,
+                genre = song.genre,
             )
         }
         val libraries = libraryRepository.getLibrariesOnce().map { library ->
@@ -744,6 +780,28 @@ class BackupManager(
                 !backupSong.qualityLabel.isNullOrBlank()
             ) {
                 songRepository.setQualityLabel(existing.id, backupSong.qualityLabel)
+                metadataRestored++
+            }
+            // Album/year/genre (v2.69), fill-only like the rest:
+            // a value edited on this phone is never replaced by a
+            // backup, and title/artist stay as they are here.
+            val filledAlbum = existing.album ?: backupSong.album
+            val filledYear = existing.releaseYear ?: backupSong.releaseYear
+            val filledGenre = existing.genre ?: backupSong.genre
+            if (filledAlbum != existing.album ||
+                filledYear != existing.releaseYear ||
+                filledGenre != existing.genre
+            ) {
+                songRepository.setMetadata(
+                    existing.id,
+                    TrackMetadata(
+                        title = existing.title,
+                        artist = existing.uploader,
+                        album = filledAlbum,
+                        year = filledYear,
+                        genre = filledGenre,
+                    ),
+                )
                 metadataRestored++
             }
 

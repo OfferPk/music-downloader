@@ -1,4 +1,4 @@
-# version: 2.66
+# version: 2.69
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Large font, landscape aur tablet layout behtar: bottom nav aur mini-player ab clip nahi hote, Now Playing ki artwork window ke hisab se chhoti/bari hoti hai taake controls hamesha screen par rahen.
-- Library aur Downloads queue tablet par 2-3 column grid mein dikhte hain, dialogs ki width mehdood hai, aur TalkBack labels/order saaf kiye gaye hain.
+- Library mein metadata editor: kisi track ka naam, artist, album, saal aur genre theek karein; pehle tabdeeli ka preview dikhta hai, phir save hota hai, aur aakhri tabdeeli undo bhi ho sakti hai.
+- Mp3 par values file tag mein bhi likhi jati hain; tag fail ho jaye to kuch change nahi hota. Chune hue tracks ka artist/album ek saath bhi theek ho sakta hai.

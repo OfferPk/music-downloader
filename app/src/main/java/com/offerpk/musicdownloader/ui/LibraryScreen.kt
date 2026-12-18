@@ -65,6 +65,7 @@ import com.offerpk.musicdownloader.data.SmartCollection
 import com.offerpk.musicdownloader.data.SmartCollectionKind
 import com.offerpk.musicdownloader.data.SmartCollections
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.TrackMetadata
 import kotlinx.coroutines.delay
 
 private enum class LibraryFilter { ALL, FAVOURITES, SMART, LIBRARIES }
@@ -112,6 +113,17 @@ fun LibraryScreen(
         { _, _ -> false },
     bulkMessage: String? = null,
     bulkRunning: Boolean = false,
+    /** Metadata editor (v2.69): load pre-fill, save, bulk fix, undo. */
+    onLoadEditorMetadata: suspend (Song) -> TrackMetadata =
+        { TrackMetadata.fromSong(it) },
+    onSaveMetadata: (Song, TrackMetadata, TrackMetadata) -> Unit =
+        { _, _, _ -> },
+    onBulkUpdateMetadata: (List<Song>, String?, String?) -> Unit =
+        { _, _, _ -> },
+    metadataMessage: String? = null,
+    metadataRunning: Boolean = false,
+    canUndoMetadata: Boolean = false,
+    onUndoMetadata: () -> Unit = {},
     /** Section a launcher shortcut asked for; consumed once below. */
     requestedSection: ContentCategory? = null,
     onRequestedSectionConsumed: () -> Unit = {},
@@ -122,6 +134,9 @@ fun LibraryScreen(
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
     var songForArtwork by remember { mutableStateOf<Song?>(null) }
+    var songForMetadata by remember { mutableStateOf<Song?>(null) }
+    var metadataInitial by remember { mutableStateOf<TrackMetadata?>(null) }
+    var showBulkMetadata by remember { mutableStateOf(false) }
     var section by rememberSaveable {
         mutableStateOf(com.offerpk.musicdownloader.data.ContentCategory.SONGS)
     }
@@ -342,6 +357,30 @@ fun LibraryScreen(
             )
         }
 
+        metadataMessage?.let { message ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (canUndoMetadata) {
+                    TextButton(
+                        onClick = onUndoMetadata,
+                        enabled = !metadataRunning,
+                    ) {
+                        Text(stringResource(R.string.metadata_undo))
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
@@ -495,6 +534,17 @@ fun LibraryScreen(
                             Text(
                                 stringResource(
                                     R.string.bulk_add_to_playlist,
+                                ),
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showBulkMetadata = true },
+                            enabled = selectedSongs.isNotEmpty() &&
+                                !bulkRunning && !metadataRunning,
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.bulk_metadata_button,
                                 ),
                             )
                         }
@@ -678,6 +728,7 @@ fun LibraryScreen(
                                 onTrim = onTrim,
                                 onMoveCategory = onMoveCategory,
                                 onCustomArtwork = { songForArtwork = it },
+                                onEditMetadata = { songForMetadata = it },
                                 onLongPress = {
                                     selectionMode = true
                                     selectedIds =
@@ -737,6 +788,7 @@ fun LibraryScreen(
                     onTrim = onTrim,
                     onMoveCategory = onMoveCategory,
                     onCustomArtwork = { songForArtwork = it },
+                    onEditMetadata = { songForMetadata = it },
                 )
             }
             LibraryFilter.LIBRARIES -> {
@@ -800,6 +852,41 @@ fun LibraryScreen(
             hasCustomArtwork = !liveSong.customArtworkPath.isNullOrBlank(),
             onApply = { uri -> onApplySongArtwork(liveSong, uri) },
             onDismiss = { songForArtwork = null },
+        )
+    }
+
+    // Metadata editor: pre-fill loads from the row + mp3 tag
+    // first, so the dialog never shows a blank album the file
+    // actually carries (saving could otherwise erase it).
+    LaunchedEffect(songForMetadata) {
+        val song = songForMetadata
+        metadataInitial = if (song == null) {
+            null
+        } else {
+            onLoadEditorMetadata(song)
+        }
+    }
+    songForMetadata?.let { song ->
+        metadataInitial?.let { initial ->
+            MetadataEditorDialog(
+                song = song,
+                initial = initial,
+                onSave = { previous, new ->
+                    onSaveMetadata(song, previous, new)
+                },
+                onDismiss = { songForMetadata = null },
+            )
+        }
+    }
+    if (showBulkMetadata) {
+        BulkMetadataDialog(
+            selected = selectedSongs,
+            onConfirm = { artist, album ->
+                onBulkUpdateMetadata(selectedSongs, artist, album)
+                selectionMode = false
+                selectedIds = emptySet()
+            },
+            onDismiss = { showBulkMetadata = false },
         )
     }
 
@@ -1298,6 +1385,7 @@ private fun SmartCollectionsSection(
     onTrim: (Song) -> Unit,
     onMoveCategory: (Song, ContentCategory) -> Unit,
     onCustomArtwork: (Song) -> Unit = {},
+    onEditMetadata: (Song) -> Unit = {},
 ) {
     val stats = remember(songs, section) {
         SmartCollections.stats(songs, section)
@@ -1416,6 +1504,7 @@ private fun SmartCollectionsSection(
                     onTrim = onTrim,
                     onMoveCategory = onMoveCategory,
                     onCustomArtwork = onCustomArtwork,
+                    onEditMetadata = onEditMetadata,
                 )
             }
         }
