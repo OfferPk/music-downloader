@@ -196,6 +196,7 @@ object PodcastDownloadManager {
     fun queueEpisodeDownload(
         id: String,
         manualOverride: Boolean = false,
+        forceWifiOnly: Boolean = false,
     ) {
         val eng = engine ?: return
         // Data saver: WARN toasts and starts; PAUSE waits as
@@ -213,10 +214,14 @@ object PodcastDownloadManager {
         saveEpisodes(
             PodcastEpisodePlanner.enqueue(
                 _episodes.value, id,
-                wifiOnly = eng.wifiOnlyEnabled(),
+                // A subscription's Wi-Fi-only auto rule (v2.84)
+                // holds its episodes on metered data even when
+                // the global setting is off.
+                wifiOnly = eng.wifiOnlyEnabled() || forceWifiOnly,
                 metered = eng.isMetered(),
                 budgetPaused = budgetPaused,
                 scheduleBlocked = scheduleBlocked,
+                forceWifiOnly = forceWifiOnly,
             ),
         )
         if (scheduleBlocked) {

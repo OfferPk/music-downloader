@@ -51,6 +51,71 @@ class SearchEngine(private val context: Context) {
         return Result.failure(lastError ?: IllegalStateException(SEARCH_FAILED))
     }
 
+    /**
+     * Newest entries of a channel/playlist for a podcast
+     * subscription check (v2.84): the same flat-playlist dump as
+     * search, pointed at the subscription URL and capped with
+     * --playlist-end so a huge channel costs one small listing.
+     * Metadata only — nothing is downloaded here.
+     */
+    suspend fun listSubscriptionEntries(
+        url: String,
+        maxResults: Int = 20,
+    ): Result<List<SearchResult>> {
+        var lastError: Throwable? = null
+        for (client in YoutubeClients.ORDERED) {
+            val result = listWithClient(url, maxResults, client)
+            if (result.isSuccess) return result
+            val error = result.exceptionOrNull() ?: return result
+            lastError = error
+            if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
+        }
+        return Result.failure(lastError ?: IllegalStateException(SEARCH_FAILED))
+    }
+
+    private suspend fun listWithClient(
+        url: String,
+        maxResults: Int,
+        client: String?,
+    ): Result<List<SearchResult>> {
+        return suspendCancellableCoroutine { cont ->
+            val request = YoutubeDLRequest(url)
+                .addOption("--dump-json")
+                .addOption("--flat-playlist")
+                .addOption("--ignore-errors")
+                .addOption("--playlist-end", maxResults.toString())
+                .apply {
+                    YoutubeClients.extractorArgs(client)?.let { args ->
+                        addOption("--extractor-args", args)
+                    }
+                }
+            val job = YoutubeDL.download(
+                request = request,
+                onEndProcess = { response ->
+                    if (cont.isActive) {
+                        val parsed = parseResults(response.out)
+                        val results = parsed.getOrNull() ?: emptyList()
+                        if (results.isEmpty() && response.exitCode != 0) {
+                            cont.resume(
+                                Result.failure(
+                                    IllegalStateException(
+                                        response.err.ifBlank { SEARCH_FAILED },
+                                    ),
+                                ),
+                            )
+                        } else {
+                            cont.resume(parsed)
+                        }
+                    }
+                },
+                onError = { error ->
+                    if (cont.isActive) cont.resume(Result.failure(error))
+                },
+            )
+            cont.invokeOnCancellation { job.cancel() }
+        }
+    }
+
     private suspend fun searchWithClient(
         query: String,
         maxResults: Int,
