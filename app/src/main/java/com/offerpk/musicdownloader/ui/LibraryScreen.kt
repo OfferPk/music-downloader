@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -255,6 +257,18 @@ fun LibraryScreen(
                 .semantics { heading() },
         )
 
+        // v2.93 (babar's screenshot): the controls above the
+        // filter chips used to be a fixed stack taller than the
+        // screen, so buttons below Library Health Check were
+        // cut in half and unreachable. They now scroll in the
+        // space left over (weight, fill = false): every button
+        // is reachable whole, and the filter chips + song list
+        // below always keep their own visible space at 360px.
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+        ) {
         // Car Mode: big section tabs and transport for driving,
         // no typing. Opening it never starts playback.
         val carModeLabel = stringResource(R.string.car_open)
@@ -322,7 +336,9 @@ fun LibraryScreen(
         }
 
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Each section chip carries its Theme Studio accent
@@ -354,7 +370,9 @@ fun LibraryScreen(
         }
         if (section != com.offerpk.musicdownloader.data.ContentCategory.SONGS) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(onClick = { onRepeatTarget(0) }) {
@@ -390,28 +408,44 @@ fun LibraryScreen(
             )
         }
 
-        OutlinedButton(
-            onClick = { showAutoSortPreview = true },
-            enabled = songs.isNotEmpty() && !autoSortRunning,
+        // Four tools in two rows of two (v2.93): half the
+        // height of four full-width buttons, labels wrap to
+        // two centred lines instead of clipping at 360px.
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, top = 12.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                if (autoSortRunning) {
-                    stringResource(R.string.library_autosort_running)
-                } else {
-                    stringResource(R.string.library_autosort)
-                },
-            )
-        }
-        OutlinedButton(
-            onClick = { showImportFolder = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 8.dp, end = 16.dp),
-        ) {
-            Text(stringResource(R.string.import_open))
+            OutlinedButton(
+                onClick = { showAutoSortPreview = true },
+                enabled = songs.isNotEmpty() && !autoSortRunning,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = if (autoSortRunning) {
+                        stringResource(
+                            R.string.library_autosort_running,
+                        )
+                    } else {
+                        stringResource(R.string.library_autosort)
+                    },
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            OutlinedButton(
+                onClick = { showImportFolder = true },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = stringResource(R.string.import_open),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (showImportFolder) {
             LibraryImportDialog(
@@ -420,21 +454,36 @@ fun LibraryScreen(
                 onDismiss = { showImportFolder = false },
             )
         }
-        OutlinedButton(
-            onClick = onOpenLibraryHealth,
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, top = 8.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(R.string.health_open))
-        }
-        OutlinedButton(
-            onClick = onOpenStorageAnalyzer,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 8.dp, end = 16.dp),
-        ) {
-            Text(stringResource(R.string.storage_analyzer_open))
+            OutlinedButton(
+                onClick = onOpenLibraryHealth,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = stringResource(R.string.health_open),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenStorageAnalyzer,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.storage_analyzer_open,
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         autoSortResult?.let { result ->
             Text(
@@ -490,6 +539,8 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+
         }
 
         Row(
