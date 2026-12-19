@@ -317,15 +317,16 @@ fun PreviewScreen(
                 Text(stringResource(R.string.preview_download_button))
             }
             when (val s = downloadState) {
-                is DownloadState.Downloading -> Text(
-                    text = "${stringResource(R.string.search_downloading)} ${s.title} " +
-                        "(${if (s.percent >= 0) "${s.percent.toInt()}%" else "…"})",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
+                // In the pinned bottom area, in normal flow:
+                // percent + bar under the Download button, so
+                // the play/pause controls above stay fully
+                // visible and tappable while downloading.
+                is DownloadState.Downloading -> DownloadProgressBar(
+                    title = "${stringResource(
+                        R.string.search_downloading,
+                    )} ${s.title}",
+                    percent = s.percent,
+                    modifier = Modifier.padding(top = 12.dp),
                 )
                 is DownloadState.Done -> Text(
                     text = stringResource(R.string.download_done),

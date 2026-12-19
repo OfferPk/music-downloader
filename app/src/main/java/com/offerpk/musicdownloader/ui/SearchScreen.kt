@@ -372,12 +372,14 @@ fun SearchScreen(
         // Download progress, shared with the Download tab (one download
         // at a time, whichever tab started it).
         when (val s = downloadState) {
-            is DownloadState.Downloading -> Text(
-                text = "${stringResource(R.string.search_downloading)} ${s.title} " +
-                    "(${if (s.percent >= 0) "${s.percent.toInt()}%" else "…"})",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            is DownloadState.Downloading -> DownloadProgressBar(
+                title = "${stringResource(
+                    R.string.search_downloading,
+                )} ${s.title}",
+                percent = s.percent,
+                modifier = Modifier.padding(
+                    horizontal = 16.dp, vertical = 8.dp,
+                ),
             )
             is DownloadState.Done -> Text(
                 text = "${stringResource(R.string.download_done)}\n${s.title}",

@@ -282,25 +282,10 @@ fun DownloadScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = s.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = if (s.percent >= 0) "${s.percent.toInt()}%" else "…",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        if (s.percent >= 0) {
-                            LinearProgressIndicator(
-                                progress = { s.percent / 100f },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
+                        DownloadProgressBar(
+                            title = s.title,
+                            percent = s.percent,
+                        )
                         OutlinedButton(onClick = { viewModel.cancel() }) {
                             Text(stringResource(R.string.download_cancel))
                         }

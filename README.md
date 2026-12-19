@@ -31,6 +31,21 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.92
+
+- **Download percent and bar, clear and in their own place**
+  — from babar's Preview screenshot, where the bar covered
+  the play button and no percent could be seen. Preview,
+  Search and the Download tab now share one progress block:
+  the percent is big and bold on its own side, the title is a
+  single ellipsised line that can never push it off a 360px
+  screen, and a thick rounded bar below fills to exactly
+  that percent. It sits in normal layout flow under the
+  Download button — never an overlay — so play/pause stays
+  fully visible and tappable while a download runs. While
+  the percent is still unknown the bar is indeterminate with
+  "…", never a made-up number.
+
 ## What's new in v2.91
 
 - **Download failures retry properly and say the real reason**

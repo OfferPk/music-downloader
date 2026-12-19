@@ -1,4 +1,4 @@
-# version: 2.91
+# version: 2.92
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Download fail ho to ab app khud doosray tareeqay se dobara koshish karti hai, aur aakhri koshish mein cover/tags wala marhala chhor kar gana seedha library mein laati hai.
-- Ghalat error theek: net theek ho to connection ka ilzaam nahi lagta. Asal wajah saaf likhi aati hai, masalan YouTube bot check, 403, format na milna ya aakhri marhala fail.
+- Download ke dauraan percent ab bara aur saaf dikhta hai, aur bar usi percent ke hisaab se bharti hai. Preview, Search aur Download teeno jagah ek jaisa.
+- Bar ab play/pause ko nahi dhakti, apni jagah par rehti hai. 360px par percent ya title kuch nahi kat-ta.
