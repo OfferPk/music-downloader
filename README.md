@@ -31,6 +31,23 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.96
+
+- **Download queue safety** — three queue flaws fixed. (1) An idle
+  worker leaving the queue no longer drops the foreground-service
+  protection while another download is still running (or a job is
+  waiting out auto-retry backoff), so Android cannot kill the
+  running download when the app is left. (2) A second download
+  from the same source no longer looks instantly complete: the
+  queue ignores the previous task's leftover Done/Error/Idle on
+  the shared engine state until the new task shows its own
+  progress, and YouTube/shared-audio starts now set FetchingInfo
+  synchronously like Facebook/TikTok already did. (3) Cancelling
+  a still-queued job no longer marks the running download
+  cancelled: queued removal is owner-scoped and only resets the
+  engine state when no other job of that engine is active or
+  queued.
+
 ## What's new in v2.95
 
 - **Queue and held-link protection** — a link arriving while its

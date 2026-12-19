@@ -194,17 +194,27 @@ object DownloadQueue {
         return removed
     }
 
-    /** Remove one queued job by URL (queue screen Cancel/Pause). */
-    fun removeQueued(url: String): Boolean {
+    /**
+     * Remove one queued job by owner + URL (queue screen
+     * Cancel/Pause). Owner-scoped (v2.96): the same URL can be
+     * queued in two engines, and cancelling one engine's queued
+     * job must never touch the other's — or the running job
+     * that shares its engine state (see onRemovedFromQueue).
+     */
+    fun removeQueued(owner: String, url: String): Boolean {
         var removed: Task? = null
         synchronized(lock) {
-            val task = pending.firstOrNull { it.url == url }
+            val task = pending.firstOrNull {
+                it.owner == owner && it.url == url
+            }
             if (task != null) { pending.remove(task); removed = task }
             if (removed == null) {
                 // A job in auto-retry backoff is queued too
                 // (v2.95): cancelling it stops the retry; the
                 // failed row stays in history for manual retry.
-                val waiting = retryWaiting.firstOrNull { it.url == url }
+                val waiting = retryWaiting.firstOrNull {
+                    it.owner == owner && it.url == url
+                }
                 if (waiting != null) {
                     retryWaiting.remove(waiting)
                     retryCancelled.add("${waiting.owner}|${waiting.url}")
@@ -316,19 +326,30 @@ object DownloadQueue {
                 break
             }
             publishStatus()
+            // Terminal guard (v2.96): engines share one state flow,
+            // so a leftover Done/Error/Idle from the previous task
+            // of the same engine must not finish this task before
+            // it even starts (the second same-source download used
+            // to look instantly complete while really running
+            // orphaned). The watcher only accepts a terminal state
+            // after this task has shown a non-terminal state, or a
+            // brand-new terminal instance.
+            val watcher = DownloadQueueGuard.TerminalWatcher(
+                task.state.value,
+            )
+            var startFailed = false
             try {
                 task.start()
             } catch (_: Exception) {
                 // Never leave the queue stuck on a task that failed to
                 // start: cancelling puts its state to Idle, which the
                 // wait below reads as finished.
+                startFailed = true
                 task.cancelActive()
             }
             val terminal = task.state.first { state ->
                 publishStatus()
-                state is DownloadState.Done ||
-                    state is DownloadState.Error ||
-                    state is DownloadState.Idle
+                watcher.accept(state, force = startFailed)
             }
             synchronized(lock) {
                 history.add(
@@ -429,12 +450,25 @@ object DownloadQueue {
             }
             publishStatus()
         }
-        _status.value = null
+        // Foreground protection (v2.96): an idle worker leaving
+        // must not null the status while another worker is still
+        // downloading (or a job waits in retry backoff) — the
+        // service reads null as "stop foreground", which left
+        // the running download unprotected. publishStatus only
+        // reports null when nothing is active, queued or waiting.
+        publishStatus()
     }
 
     private fun publishStatus() {
-        val (act, next, queued) = synchronized(lock) {
-            Triple(activeTasks.firstOrNull(), pending.firstOrNull(), pending.size)
+        val act: Task?
+        val next: Task?
+        val queued: Int
+        val waiting: Int
+        synchronized(lock) {
+            act = activeTasks.firstOrNull()
+            next = pending.firstOrNull() ?: retryWaiting.firstOrNull()
+            queued = pending.size
+            waiting = retryWaiting.size
         }
         _snapshots.value = synchronized(lock) {
             activeTasks.map {
@@ -454,10 +488,21 @@ object DownloadQueue {
                 )
             } + history.toList()
         }
-        _status.value = when {
-            act != null -> Status(act.label, act.state.value, queued)
-            next != null -> Status(next.label, next.state.value, queued)
-            else -> null
+        // Null only when truly idle (v2.96): a job in auto-retry
+        // backoff is still queue work, so the foreground service
+        // stays up through the wait instead of dropping and
+        // re-raising (or being killed) between attempts.
+        val shown = act ?: next
+        _status.value = if (
+            shown != null && DownloadQueueGuard.keepForeground(
+                active = if (act != null) 1 else 0,
+                queued = queued,
+                retryWaiting = waiting,
+            )
+        ) {
+            Status(shown.label, shown.state.value, queued + waiting)
+        } else {
+            null
         }
         persistFailedHistory()
     }

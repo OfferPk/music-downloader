@@ -248,7 +248,20 @@ context.getString(R.string.err_not_facebook_link),
                 cleanupDirs = videoDirs(),
                 start = { beginDownload(url, category) },
                 cancelActive = { cancelActiveDownload() },
-                onRemovedFromQueue = { _state.value = DownloadState.Idle },
+                onRemovedFromQueue = {
+                    // Queued-cancel isolation (v2.96): only
+                    // reset the shared engine state when no
+                    // other job of this engine is running or
+                    // queued — an unconditional Idle here was
+                    // read by the queue as the RUNNING download
+                    // being cancelled.
+                    if (DownloadQueueGuard.shouldResetEngineState(
+                            DownloadQueue.isBusy(OWNER),
+                        )
+                    ) {
+                        _state.value = DownloadState.Idle
+                    }
+                },
                 url = url,
                 category = category,
             ),
