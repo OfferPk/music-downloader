@@ -478,6 +478,72 @@ fun RemoteArtwork(
 }
 
 /**
+ * Download progress that cannot hide (v2.92, babar's Preview
+ * screenshot): the percent is big and always on its own side,
+ * the title is one ellipsised line that can never push the
+ * percent off a 360px screen, and the bar below fills to
+ * exactly that percent. It lives in normal layout flow —
+ * never an overlay — so it cannot cover play/pause. Unknown
+ * percent (-1, still fetching) shows an indeterminate bar
+ * and "…" instead of a made-up number.
+ */
+@Composable
+fun DownloadProgressBar(
+    title: String,
+    percent: Float,
+    modifier: Modifier = Modifier,
+) {
+    val known = percent >= 0f
+    val clamped = percent.coerceIn(0f, 100f)
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.size(12.dp))
+            Text(
+                text = if (known) "${clamped.toInt()}%" else "…",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        if (known) {
+            LinearProgressIndicator(
+                progress = { clamped / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme
+                    .surfaceVariant,
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme
+                    .surfaceVariant,
+            )
+        }
+    }
+}
+
+/**
  * One YouTube search / recommendation result: thumbnail, title, artist +
  * length, a preview (listen) button and a download button. A song that
  * is already downloaded shows a checkmark instead — tap the row to play
