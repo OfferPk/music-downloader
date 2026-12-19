@@ -25,7 +25,16 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE videoId = :videoId LIMIT 1")
     suspend fun getSongByVideoId(videoId: String): Song?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * New rows only (id 0). Never REPLACE: SQLite deletes the
+     * conflicting row first, and the ON DELETE CASCADE foreign
+     * keys from library_songs / track_bookmarks would silently
+     * wipe playlist membership and bookmarks on a re-download
+     * (v2.94). Existing rows go through [update] — see
+     * [SongRepository.addSong]. ABORT makes any accidental
+     * duplicate-id insert fail loudly instead of losing data.
+     */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(song: Song): Long
 
     @Update

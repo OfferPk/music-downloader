@@ -31,6 +31,20 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.94
+
+- **Re-download protection** — downloading a song already in the
+  library used to save it with an INSERT-OR-REPLACE, whose cascade
+  delete silently removed the song from every playlist and erased
+  its bookmarks/chapters/notes, and reset play count, favourite
+  time, custom cover and edited metadata. The fresh copy now
+  merges into the existing row and updates it in place: playlist
+  membership, bookmarks, lyrics, favourite, play count, resume
+  point, custom cover and edited title/artist/album/year/genre all
+  survive; only the file, quality, duration and a fresh thumbnail
+  move. Re-downloading after the audio file was deleted outside
+  the app likewise keeps the row instead of deleting it first.
+
 ## What's new in v2.93
 
 - **Library buttons and filters no longer cut off** — from

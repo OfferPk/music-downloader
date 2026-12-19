@@ -24,7 +24,22 @@ class SongRepository(private val dao: SongDao) {
     suspend fun getSongById(id: Long): Song? = dao.getSongById(id)
     suspend fun getSongByVideoId(videoId: String): Song? = dao.getSongByVideoId(videoId)
 
-    suspend fun addSong(song: Song): Long = dao.insert(song)
+    /**
+     * Saves a downloaded/imported song. A song that already has
+     * a row (re-download, id != 0) is UPDATED in place — never
+     * re-inserted — so playlist membership, bookmarks/chapters/
+     * notes and lyrics that reference the row survive exactly
+     * (v2.94; a REPLACE insert cascade-deleted them). Callers
+     * merging a re-download into the existing row use
+     * [RedownloadProtection.merge] so user state is preserved.
+     */
+    suspend fun addSong(song: Song): Long =
+        if (song.id != 0L) {
+            dao.update(song)
+            song.id
+        } else {
+            dao.insert(song)
+        }
 
     suspend fun updateSong(song: Song) = dao.update(song)
 

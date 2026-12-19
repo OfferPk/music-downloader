@@ -1,4 +1,4 @@
-# version: 2.93
+# version: 2.94
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Library page theek: Library Health Check ke neechay walay button aur filter ab aadhe katay nahi dikhte. Upar walay button scroll par pooray dikhte hain aur filter hamesha saaf nazar aate hain.
-- Auto-Sort, Import, Health Check aur Storage button ab do do ki qataar mein hain, 360px par kuch nahi kat-ta.
+- Wohi gana dobara download karne par ab kuch nahi mit-ta: playlist, bookmarks/chapters/notes, lyrics, favourite, play-count, apni cover photo aur edit ki hui maloomat sab mehfooz rehti hain.
+- Agar gana ki file phone se mit gayi ho aur dobara download karo to bhi purani entry aur us ki saari maloomat bach jati hai, sirf file wapas aa jati hai.

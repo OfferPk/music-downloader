@@ -13,8 +13,8 @@ import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SettingsStore
-import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -509,10 +509,13 @@ class DownloadEngine(
                             existing.title, existing.id, url, category,
                         )
                     else -> {
-                        // Row-only: the file is already gone, and
-                        // this path has no delete confirmation, so
-                        // it must never remove user audio.
-                        repository.deleteMissingEntry(existing)
+                        // The file is gone but the row stays
+                        // (v2.94): deleting it here cascade-wiped
+                        // playlist membership and bookmarks, and
+                        // the re-download then created a fresh row
+                        // with favourite/play-count/cover reset.
+                        // finishDownload merges into this row and
+                        // points it at the new file instead.
                         enqueueDownload(url, category)
                     }
                 }
@@ -1590,24 +1593,29 @@ context.getString(R.string.err_file_missing_song),
                 title = title, artist = uploader, subfolder = category.folder,
             )
         }
-        val song = Song(
-            id = existing?.id ?: 0,
-            videoId = videoId,
-            title = title,
-            uploader = uploader,
-            // Source duration first; the verified file's own
-            // duration when the source reported none.
-            durationSec = info.duration.toLong().takeIf { it > 0L }
-                ?: integrity.durationSec,
-            filePath = (published ?: finalAudio).absolutePath,
-            thumbnailPath = thumb?.absolutePath,
-            isFavourite = existing?.isFavourite ?: false,
-            dateAdded = existing?.dateAdded ?: System.currentTimeMillis(),
-            // Re-download must not lose the resume point.
-            lastPositionMs = existing?.lastPositionMs ?: 0L,
-            qualityLabel = qualityLabel(),
-            sourceHash = sourceHashFor(videoId),
-            category = category.name,
+        // Re-download protection (v2.94): merge into the existing
+        // row instead of replacing it, so playlist membership,
+        // bookmarks/chapters/notes, lyrics, favourite, play
+        // count, custom cover and edited metadata all survive.
+        // addSong updates an existing row in place (no REPLACE
+        // insert, whose cascade delete wiped those references).
+        val song = RedownloadProtection.merge(
+            existing = existing,
+            fresh = RedownloadProtection.Downloaded(
+                videoId = videoId,
+                title = title,
+                uploader = uploader,
+                // Source duration first; the verified file's own
+                // duration when the source reported none.
+                durationSec = info.duration.toLong().takeIf { it > 0L }
+                    ?: integrity.durationSec,
+                filePath = (published ?: finalAudio).absolutePath,
+                thumbnailPath = thumb?.absolutePath,
+                qualityLabel = qualityLabel(),
+                sourceHash = sourceHashFor(videoId),
+                category = category.name,
+            ),
+            now = System.currentTimeMillis(),
         )
         // Cancelled while finishing: do not add the song or flip
         // the state over whatever the queue started next.
