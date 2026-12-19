@@ -338,6 +338,32 @@ fun TikTokScreen(
         }
     }
 
+    // Wi-Fi Only hold (v2.97): same Download Now Anyway choice
+    // the YouTube screen offers; strings already existed.
+    (state as? DownloadState.QueuedForWifi)?.let { queued ->
+        ResponsiveAlertDialog(
+            onDismissRequest = { viewModel.clearState() },
+            title = { Text(stringResource(R.string.queued_wifi_title)) },
+            text = {
+                Text(stringResource(R.string.queued_wifi_body))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.downloadNowAnyway(
+                            queued.url, queued.category,
+                        )
+                    },
+                ) { Text(stringResource(R.string.download_now_anyway)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.clearState() },
+                ) { Text(stringResource(R.string.library_cancel)) }
+            },
+        )
+    }
+
     (state as? DownloadState.QueuedForBudget)?.let { queued ->
         ResponsiveAlertDialog(
             onDismissRequest = { viewModel.clearState() },

@@ -25,6 +25,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.offerpk.musicdownloader.download.FacebookVideoEngine
 import com.offerpk.musicdownloader.download.TikTokAudioEngine
+import com.offerpk.musicdownloader.download.WifiOnlyGate
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
 import com.offerpk.musicdownloader.playback.LoudnessAnalysisManager
 import com.offerpk.musicdownloader.search.SearchEngine
@@ -227,9 +228,26 @@ class MusicApp : Application(), ImageLoaderFactory {
                     "tiktok" -> tiktokAudioEngine.download(
                         pending.url, pending.category,
                     )
-                    else -> downloadEngine.download(
-                        pending.url, category = pending.category,
-                    )
+                    // Instagram/web links ride the youtube
+                    // owner (v2.97 Wi-Fi hold): route them back
+                    // to the shared-audio path, which re-applies
+                    // the Wi-Fi gate or starts on Wi-Fi.
+                    else -> if (
+                        WifiOnlyGate.isSharedAudioUrl(pending.url)
+                    ) {
+                        downloadEngine.downloadSharedAudio(
+                            pending.url,
+                            WifiOnlyGate.sharedSourceLabel(
+                                pending.url,
+                            ),
+                            pending.category,
+                        )
+                    } else {
+                        downloadEngine.download(
+                            pending.url,
+                            category = pending.category,
+                        )
+                    }
                 }
             }
             DownloadQueueUx.decodePending(saved).forEach(::submitRestored)

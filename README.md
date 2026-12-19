@@ -31,6 +31,19 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.97
+
+- **Wi-Fi Only on every source** — the Wi-Fi Only gate used to
+  apply only to YouTube: Facebook, TikTok, Instagram and generic
+  web links spent mobile data even with it on. All of them now
+  hold exactly like YouTube (no data spent, auto-start when
+  unmetered Wi-Fi arrives, Download Now Anyway override,
+  overflow links saved, category kept, restore after process
+  death routes Instagram/web links back to the shared-audio
+  path). Facebook/TikTok screens gained the same Wi-Fi waiting
+  dialog. One pure `WifiOnlyGate` decision shared by all
+  engines, with unit tests.
+
 ## What's new in v2.96
 
 - **Download queue safety** — three queue flaws fixed. (1) An idle

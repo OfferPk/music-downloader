@@ -1,4 +1,4 @@
-# version: 2.96
+# version: 2.97
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,6 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Download queue ki teen khamiyan theek: doosra download chaltay hue pehla khatam honay par hifazat (foreground) nahi girti.
-- Aik hi source ka doosra download ab ghalti se mukammal nahi lagta, asal mein chalta hai.
-- Queue mein khara download cancel karne se chal raha download cancel nahi hota.
+- Wi-Fi Only ab har source par lagta hai: TikTok, Facebook, Instagram aur web link bhi mobile data par ruk kar Wi-Fi ka intezaar karte hain.
+- Ruka hua download Wi-Fi aatay hi khud shuru ho jata hai, ya Download Now Anyway se mobile data par bhi chala sakte ho.
