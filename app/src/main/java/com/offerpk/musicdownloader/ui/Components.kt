@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +76,7 @@ import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.search.SearchResult
+import com.offerpk.musicdownloader.search.SearchResultStats
 import java.io.File
 
 /**
@@ -494,6 +496,10 @@ fun SearchResultRow(
     /** Discover's trending rows show the view count ("350M views");
      *  the Search tab keeps the default false — visually untouched. */
     showViews: Boolean = false,
+    /** Search rows (v2.90): total views, likes and upload age
+     *  + date under the subtitle, each only when YouTube
+     *  actually reported it. */
+    showStats: Boolean = false,
     /** Small pill labels under the subtitle (Discover passes
      *  Downloaded / category badges); empty = no badge row, so
      *  other callers are visually untouched. */
@@ -543,6 +549,76 @@ fun SearchResultRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (showStats) {
+                // "1.2M views • 45K likes" then "6 months old •
+                // 19 Jun 2026". Unknown numbers are left out
+                // entirely; lines wrap instead of clipping at
+                // 360px.
+                val counts = buildList {
+                    result.viewCount?.let {
+                        add(
+                            stringResource(
+                                R.string.search_stats_views,
+                                formatViews(it),
+                            ),
+                        )
+                    }
+                    result.likeCount?.let {
+                        add(
+                            stringResource(
+                                R.string.search_stats_likes,
+                                formatViews(it),
+                            ),
+                        )
+                    }
+                }
+                if (counts.isNotEmpty()) {
+                    Text(
+                        text = counts.joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                result.uploadDateMs?.let { uploadedMs ->
+                    val age = SearchResultStats.age(
+                        uploadedMs,
+                        System.currentTimeMillis(),
+                    )
+                    val ageText = when (age.unit) {
+                        SearchResultStats.AgeUnit.TODAY ->
+                            stringResource(R.string.search_age_today)
+                        SearchResultStats.AgeUnit.DAYS ->
+                            pluralStringResource(
+                                R.plurals.search_age_days,
+                                age.count, age.count,
+                            )
+                        SearchResultStats.AgeUnit.MONTHS ->
+                            pluralStringResource(
+                                R.plurals.search_age_months,
+                                age.count, age.count,
+                            )
+                        SearchResultStats.AgeUnit.YEARS ->
+                            pluralStringResource(
+                                R.plurals.search_age_years,
+                                age.count, age.count,
+                            )
+                    }
+                    val dateText = java.text.DateFormat
+                        .getDateInstance(java.text.DateFormat.MEDIUM)
+                        .format(java.util.Date(uploadedMs))
+                    Text(
+                        text = "$ageText • $dateText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (badges.isNotEmpty()) {
                 Row(
                     modifier = Modifier.padding(top = 4.dp),

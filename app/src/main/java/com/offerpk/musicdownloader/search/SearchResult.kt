@@ -18,6 +18,12 @@ data class SearchResult(
      *  not report one (unknown — never 0). Used by Discover's
      *  "New & trending" to show only songs people actually watch. */
     val viewCount: Long? = null,
+    /** Like count fetched after search, or null when YouTube did
+     *  not report one (unknown — never guessed, never 0). */
+    val likeCount: Long? = null,
+    /** Upload instant (epoch millis) fetched after search, or
+     *  null when YouTube did not report one. */
+    val uploadDateMs: Long? = null,
 ) {
     /** The video page, for downloading or resolving a preview stream. */
     val watchUrl: String

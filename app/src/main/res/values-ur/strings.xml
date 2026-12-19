@@ -162,6 +162,21 @@
     <string name="search_field_hint">گانے کا نام یا گلوکار</string>
     <string name="search_button">تلاش کریں</string>
     <string name="search_loading">یوٹیوب پر تلاش ہو رہی ہے…</string>
+    <string name="search_stats_views">%1$s ویوز</string>
+    <string name="search_stats_likes">%1$s لائکس</string>
+    <string name="search_age_today">آج اپ لوڈ ہوا</string>
+    <plurals name="search_age_days">
+        <item quantity="one">%1$d دن پرانا</item>
+        <item quantity="other">%1$d دن پرانا</item>
+    </plurals>
+    <plurals name="search_age_months">
+        <item quantity="one">%1$d مہینہ پرانا</item>
+        <item quantity="other">%1$d مہینے پرانا</item>
+    </plurals>
+    <plurals name="search_age_years">
+        <item quantity="one">%1$d سال پرانا</item>
+        <item quantity="other">%1$d سال پرانا</item>
+    </plurals>
     <string name="search_empty">اوپر گانے کا نام لکھیں اور ”تلاش کریں“ دبائیں۔\nنتائج یوٹیوب سے آتے ہیں — اکاؤنٹ کی ضرورت نہیں۔</string>
     <string name="search_retry">دوبارہ کوشش کریں</string>
     <string name="search_preview">جھلک سنیں</string>

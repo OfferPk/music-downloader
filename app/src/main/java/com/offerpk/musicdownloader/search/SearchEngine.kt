@@ -162,6 +162,99 @@ class SearchEngine(private val context: Context) {
         }
     }
 
+    /**
+     * Real views / likes / upload date for [videoIds] (v2.90),
+     * fetched AFTER the search list is already on screen, in
+     * small batches, so searching itself never waits for this.
+     * One yt-dlp process per batch prints only the five needed
+     * fields per video (--print implies no download); a video
+     * that fails or reports nothing is simply absent from the
+     * map and its row keeps whatever it already had.
+     */
+    suspend fun fetchStats(
+        videoIds: List<String>,
+        onBatch: (Map<String, SearchResultStats.VideoStats>) -> Unit,
+    ) {
+        val ids = videoIds.filter { it.isNotBlank() }.distinct()
+        for (batch in ids.chunked(STATS_BATCH_SIZE)) {
+            var stats: Map<String, SearchResultStats.VideoStats> =
+                emptyMap()
+            for (client in YoutubeClients.ORDERED) {
+                val result = fetchStatsBatch(batch, client)
+                stats = result.getOrDefault(emptyMap())
+                if (stats.isNotEmpty()) break
+                val error = result.exceptionOrNull() ?: break
+                if (!YoutubeClients.isClientRelatedError(
+                        error.message ?: "",
+                    )
+                ) {
+                    break
+                }
+                // Else: a player-client failure — next client.
+            }
+            if (stats.isNotEmpty()) onBatch(stats)
+        }
+    }
+
+    private suspend fun fetchStatsBatch(
+        videoIds: List<String>,
+        client: String?,
+    ): Result<Map<String, SearchResultStats.VideoStats>> {
+        return suspendCancellableCoroutine { cont ->
+            val request = YoutubeDLRequest(
+                videoIds.map {
+                    "https://www.youtube.com/watch?v=$it"
+                },
+            )
+                .addOption("--ignore-errors")
+                .addOption("--no-playlist")
+                .addOption("--no-warnings")
+                .addOption(
+                    "--print",
+                    "%(id)s\t%(view_count)s\t%(like_count)s" +
+                        "\t%(upload_date)s\t%(timestamp)s",
+                )
+                .apply {
+                    YoutubeClients.extractorArgs(client)?.let { args ->
+                        addOption("--extractor-args", args)
+                    }
+                }
+            val job = YoutubeDL.download(
+                request = request,
+                onEndProcess = { response ->
+                    if (cont.isActive) {
+                        val stats = response.out.lineSequence()
+                            .mapNotNull {
+                                SearchResultStats.parseStatsLine(it)
+                            }
+                            .toMap()
+                        if (stats.isEmpty() &&
+                            response.exitCode != 0
+                        ) {
+                            cont.resume(
+                                Result.failure(
+                                    IllegalStateException(
+                                        response.err.ifBlank {
+                                            SEARCH_FAILED
+                                        },
+                                    ),
+                                ),
+                            )
+                        } else {
+                            cont.resume(Result.success(stats))
+                        }
+                    }
+                },
+                onError = { error ->
+                    if (cont.isActive) {
+                        cont.resume(Result.failure(error))
+                    }
+                },
+            )
+            cont.invokeOnCancellation { job.cancel() }
+        }
+    }
+
     /** The direct audio stream URL for one video, for preview playback. */
     suspend fun resolveStreamUrl(videoId: String): Result<String> {
         var lastError: Throwable? = null
@@ -307,6 +400,19 @@ IllegalStateException(NO_AUDIO_STREAM),
                 // (absent) means unknown, never 0.
                 val viewCount = json.optLong("view_count", -1L)
                     .let { if (it < 0) null else it }
+                // Flat listings do not normally carry these; if
+                // one ever does, keep the real values. The usual
+                // path is fetchStats() after the search.
+                val likeCount = json.optLong("like_count", -1L)
+                    .let { if (it < 0) null else it }
+                val uploadDateMs = SearchResultStats.uploadDateMs(
+                    json.optString("upload_date"),
+                    if (json.has("timestamp")) {
+                        json.optLong("timestamp", 0L).toString()
+                    } else {
+                        ""
+                    },
+                )
                 results.add(
                     SearchResult(
                         videoId = id,
@@ -315,6 +421,8 @@ IllegalStateException(NO_AUDIO_STREAM),
                         durationSec = duration,
                         thumbnailUrl = pickThumbnail(json.optJSONArray("thumbnails")),
                         viewCount = viewCount,
+                        likeCount = likeCount,
+                        uploadDateMs = uploadDateMs,
                     ),
                 )
             } catch (_: JSONException) {
@@ -363,5 +471,8 @@ IllegalStateException(NO_AUDIO_STREAM),
          */
         const val NO_AUDIO_STREAM = "no-audio-stream"
         const val SEARCH_FAILED = "search-failed"
+
+        /** Videos per stats batch: top rows fill in first. */
+        private const val STATS_BATCH_SIZE = 5
     }
 }

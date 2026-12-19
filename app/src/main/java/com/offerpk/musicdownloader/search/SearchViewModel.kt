@@ -187,11 +187,15 @@ class SearchViewModel(
             engine.search(query, MAX_RESULTS)
                 .onSuccess { rawResults ->
                     // The same song can come back twice (repeated
-                    // id, or re-listed under a new id); show it once.
-                    val results = SearchResultsPolicy.dedupe(rawResults)
+                    // id, or re-listed under a new id); show it
+                    // once, most-viewed first (unknown views last).
+                    val results = SearchResultStats.sortedByViews(
+                        SearchResultsPolicy.dedupe(rawResults),
+                    )
                     // A saved-search re-run refreshes its offline
                     // cache + timestamp with these fresh results.
-                    pendingSavedId?.let { id ->
+                    val savedId = pendingSavedId
+                    savedId?.let { id ->
                         _savedSearches.value =
                             SavedSearchPlanner.recordRun(
                                 _savedSearches.value, id,
@@ -209,6 +213,9 @@ class SearchViewModel(
                     } else {
                         SearchUiState.Results(results)
                     }
+                    if (results.isNotEmpty()) {
+                        enrichStats(results, savedId)
+                    }
                 }
                 .onFailure { error ->
                     // Keep the old cache untouched: the screen
@@ -217,6 +224,36 @@ class SearchViewModel(
                     pendingSavedId = null
                     _state.value = SearchUiState.Error(engine.friendlyError(error))
                 }
+        }
+    }
+
+    /**
+     * Fetch likes + upload date (and fresher views) for the
+     * results already on screen, batch by batch. Runs inside
+     * the search job, so a new search or clearing cancels it;
+     * each batch merges in and re-sorts by views at once. A
+     * failed batch changes nothing — unknown stays unknown.
+     */
+    private suspend fun enrichStats(
+        initial: List<SearchResult>,
+        savedId: String?,
+    ) {
+        var current = initial
+        engine.fetchStats(initial.map { it.videoId }) { stats ->
+            current = SearchResultStats.merge(current, stats)
+            val shown = _state.value as? SearchUiState.Results
+            if (shown != null) {
+                _state.value = SearchUiState.Results(current)
+            }
+        }
+        // Keep a saved search's offline cache as fresh as the
+        // screen: same enriched, views-sorted results.
+        if (savedId != null && current != initial) {
+            _savedSearches.value = SavedSearchPlanner.recordRun(
+                _savedSearches.value, savedId,
+                System.currentTimeMillis(), current,
+            )
+            persistSavedSearches()
         }
     }
 
