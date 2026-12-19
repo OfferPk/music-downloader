@@ -602,10 +602,43 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
-    /** Pending download jobs "owner|url" lines, restored on launch. */
+    /**
+     * Pending download jobs "owner|CATEGORY|url" lines, restored
+     * on launch. Written with commit() (v2.95), not apply():
+     * these lines are the only record of queued/held links, and
+     * an async apply() could still be unwritten when the process
+     * dies right after enqueue — losing the link silently.
+     */
     var pendingDownloads: String
         get() = prefs.getString(KEY_PENDING_DOWNLOADS, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_PENDING_DOWNLOADS, value).apply()
+        set(value) {
+            prefs.edit().putString(KEY_PENDING_DOWNLOADS, value).commit()
+        }
+
+    /**
+     * Gate-held overflow links (v2.95): links that arrived while
+     * their engine already held one job (or was busy) and would
+     * previously have been silently dropped. Same line format
+     * as [pendingDownloads]; drained when the gates open and
+     * restored on launch. commit() for the same reason.
+     */
+    var heldDownloads: String
+        get() = prefs.getString(KEY_HELD_DOWNLOADS, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_HELD_DOWNLOADS, value).commit()
+        }
+
+    /**
+     * Failed download jobs (v2.95), so a failed link can still
+     * be retried after the app/process restarts instead of the
+     * history vanishing with the process. Format lives in
+     * DownloadQueueUx. commit() for the same reason.
+     */
+    var failedDownloads: String
+        get() = prefs.getString(KEY_FAILED_DOWNLOADS, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_FAILED_DOWNLOADS, value).commit()
+        }
 
     /** Last played song, for resume + Bluetooth auto-play. -1 = none yet. */
     var lastSongId: Long
@@ -944,6 +977,8 @@ class SettingsStore(context: Context) {
         const val KEY_SCHED_REQUIRE_CHARGING = "sched_require_charging"
         const val KEY_SCHED_SCOPE = "sched_scope"
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
+        const val KEY_HELD_DOWNLOADS = "held_downloads"
+        const val KEY_FAILED_DOWNLOADS = "failed_downloads"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"
         const val KEY_SMART_PLAYLISTS = "smart_playlists"

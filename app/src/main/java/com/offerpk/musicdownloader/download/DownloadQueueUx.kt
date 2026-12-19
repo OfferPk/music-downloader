@@ -135,16 +135,34 @@ object DownloadQueueUx {
      * one line, so a job can never restore twice.
      */
     fun encodePending(jobs: List<PendingJob>): String {
-        val seen = mutableSetOf<Pair<String, String>>()
-        return jobs.filter { it.url.isNotBlank() && seen.add(it.owner to it.url) }
-            .joinToString("\n") {
-                "${it.owner}|${it.category?.name.orEmpty()}|${it.url}"
+        // Owner+URL duplicates collapse to one line so a job can
+        // never restore twice — but an explicit Songs/Naat/
+        // Qawwali choice must never be the copy that is dropped
+        // (v2.95): when duplicates disagree, the line carrying a
+        // category wins over the auto-classify one.
+        val byKey = linkedMapOf<Pair<String, String>, PendingJob>()
+        for (job in jobs) {
+            if (job.url.isBlank() || job.owner.isBlank()) continue
+            val key = job.owner to job.url
+            val kept = byKey[key]
+            if (kept == null ||
+                (kept.category == null && job.category != null)
+            ) {
+                byKey[key] = job
             }
+        }
+        return byKey.values.joinToString("\n") {
+            "${it.owner}|${it.category?.name.orEmpty()}|${it.url}"
+        }
     }
 
     fun decodePending(saved: String): List<PendingJob> =
         saved.lineSequence().mapNotNull { line ->
             val parts = line.split("|", limit = 3)
+            // A line with no owner is corrupt; restoring it as a
+            // YouTube job (the old else-branch) could download
+            // the wrong thing. Drop only that line (v2.95).
+            if (parts[0].isBlank()) return@mapNotNull null
             when {
                 parts.size == 3 &&
                     (parts[1].isEmpty() ||
@@ -161,4 +179,82 @@ object DownloadQueueUx {
                 else -> null
             }
         }.toList()
+
+    // ---- Held-links overflow store (v2.95) ----
+    // Each engine's state can hold only ONE gate-held job
+    // (Wi-Fi / budget / schedule). A second link arriving while
+    // one is held — or while the engine is busy — used to be
+    // silently dropped. Overflow links are appended here (same
+    // line format as pending) and drained through the engine
+    // when its gates open, or restored on next launch.
+
+    /** Saved held lines with [job] added; duplicates collapse. */
+    fun addHeld(saved: String, job: PendingJob): String =
+        encodePending(decodePending(saved) + job)
+
+    /**
+     * Split saved held lines into [owner]'s jobs (to submit now)
+     * and the remaining saved text for the other engines.
+     */
+    fun takeHeld(
+        saved: String,
+        owner: String,
+    ): Pair<List<PendingJob>, String> {
+        val all = decodePending(saved)
+        return all.filter { it.owner == owner } to
+            encodePending(all.filter { it.owner != owner })
+    }
+
+    // ---- Failed-jobs persistence (v2.95) ----
+    // Failed history used to live only in memory: process death
+    // erased every failed link, so there was nothing left to
+    // retry after a restart. Failed jobs now persist (owner,
+    // category, url, plain message) and restore into history.
+    // Format: "owner|CATEGORY|message|url" — the message is
+    // flattened (no pipes/newlines) and capped, it is display
+    // text only, and the url stays last so a url containing a
+    // pipe still round-trips; retry needs owner+url+category.
+
+    data class FailedJob(
+        val owner: String,
+        val url: String,
+        val category: ContentCategory? = null,
+        val message: String = "",
+    )
+
+    fun encodeFailed(jobs: List<FailedJob>): String {
+        val seen = mutableSetOf<Pair<String, String>>()
+        return jobs.filter {
+            it.url.isNotBlank() && it.owner.isNotBlank() &&
+                seen.add(it.owner to it.url)
+        }.take(MAX_FAILED_PERSISTED).joinToString("\n") { job ->
+            val message = job.message
+                .replace('|', '/')
+                .replace('\n', ' ')
+                .replace('\r', ' ')
+                .take(MAX_FAILED_MESSAGE_CHARS)
+            "${job.owner}|${job.category?.name.orEmpty()}|" +
+                "$message|${job.url}"
+        }
+    }
+
+    fun decodeFailed(saved: String): List<FailedJob> =
+        saved.lineSequence().mapNotNull { line ->
+            val parts = line.split("|", limit = 4)
+            if (parts.size < 4 || parts[0].isBlank() ||
+                parts[3].isBlank()
+            ) {
+                return@mapNotNull null
+            }
+            FailedJob(
+                owner = parts[0],
+                url = parts[3],
+                category = ContentCategory.entries
+                    .firstOrNull { it.name == parts[1] },
+                message = parts[2],
+            )
+        }.toList()
+
+    const val MAX_FAILED_PERSISTED = 50
+    private const val MAX_FAILED_MESSAGE_CHARS = 200
 }

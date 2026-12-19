@@ -425,6 +425,48 @@ class DownloadEngine(
      * old behaviour: legacy chip override, existing row, then
      * auto-classify from the real title.
      */
+    /**
+     * Held-links overflow store (v2.95): this engine's state can
+     * hold only one gate-held job. A link that arrives while
+     * one is already held — or while a download is running —
+     * used to be silently dropped by the gates below. It is
+     * saved here instead and drained through [download] when
+     * the gates open, or restored on next launch (MusicApp).
+     * Facebook/TikTok share the same store via these helpers.
+     */
+    internal fun saveHeldLink(
+        owner: String,
+        url: String,
+        category: ContentCategory?,
+    ) {
+        synchronized(this) {
+            settings.heldDownloads = DownloadQueueUx.addHeld(
+                settings.heldDownloads,
+                DownloadQueueUx.PendingJob(owner, url, category),
+            )
+        }
+    }
+
+    /** Remove and return [owner]'s saved held links. */
+    internal fun takeHeldLinks(
+        owner: String,
+    ): List<DownloadQueueUx.PendingJob> = synchronized(this) {
+        val (mine, rest) = DownloadQueueUx.takeHeld(
+            settings.heldDownloads, owner,
+        )
+        if (mine.isNotEmpty()) settings.heldDownloads = rest
+        mine
+    }
+
+    /** True while this engine already holds a different link. */
+    private fun holdsOtherLink(url: String): Boolean =
+        when (val state = _state.value) {
+            is DownloadState.QueuedForWifi -> state.url != url
+            is DownloadState.QueuedForBudget -> state.url != url
+            is DownloadState.QueuedForSchedule -> state.url != url
+            else -> false
+        }
+
     fun download(
         rawUrl: String,
         ignoreWifiGate: Boolean = false,
@@ -458,16 +500,22 @@ class DownloadEngine(
         if (!ignoreScheduleGate) {
             val schedule = scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
-                if (!DownloadQueue.isBusy(OWNER)) {
+                if (!DownloadQueue.isBusy(OWNER) &&
+                    !holdsOtherLink(url)
+                ) {
                     _state.value = DownloadState.QueuedForSchedule(
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     )
-                    watchForUnmeteredNetwork()
-                    runCatching {
-                        DownloadScheduleWork.sync(context)
-                    }
+                } else {
+                    // Never drop the link (v2.95): another job
+                    // holds the waiting slot or is running.
+                    saveHeldLink(OWNER, url, category)
+                }
+                watchForUnmeteredNetwork()
+                runCatching {
+                    DownloadScheduleWork.sync(context)
                 }
                 return
             }
@@ -476,10 +524,14 @@ class DownloadEngine(
         // let the UI offer "Download Now Anyway" instead of silently
         // spending mobile data.
         if (!ignoreWifiGate && settings.wifiOnlyDownloads && isMeteredConnection()) {
-            if (!DownloadQueue.isBusy(OWNER)) {
+            if (!DownloadQueue.isBusy(OWNER) &&
+                !holdsOtherLink(url)
+            ) {
                 _state.value = DownloadState.QueuedForWifi(url, category)
-                watchForUnmeteredNetwork()
+            } else {
+                saveHeldLink(OWNER, url, category)
             }
+            watchForUnmeteredNetwork()
             return
         }
         // Data saver: the mobile-data budget is used up and the
@@ -489,10 +541,14 @@ class DownloadEngine(
         if (!ignoreBudgetGate &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE
         ) {
-            if (!DownloadQueue.isBusy(OWNER)) {
+            if (!DownloadQueue.isBusy(OWNER) &&
+                !holdsOtherLink(url)
+            ) {
                 _state.value = DownloadState.QueuedForBudget(url, category)
-                watchForUnmeteredNetwork()
+            } else {
+                saveHeldLink(OWNER, url, category)
             }
+            watchForUnmeteredNetwork()
             return
         }
         // Duplicate check first (single songs; playlists already
@@ -651,7 +707,13 @@ class DownloadEngine(
                 waitingUrl = s.url
                 waitingCategory = s.category
             }
-            else -> return
+            else -> {
+                // No job in the waiting slot, but overflow links
+                // may be saved (v2.95) — release them if every
+                // gate is open now.
+                drainHeldLinks()
+                return
+            }
         }
         // Scheduler (v2.74): no held job starts while the
         // window/quiet/Wi-Fi/charging rules say wait — including
@@ -698,6 +760,36 @@ class DownloadEngine(
                 // Scheduler rules were checked above too (for a
                 // schedule-held job); Wi-Fi/budget-held jobs keep
                 // their old release behaviour.
+                ignoreScheduleGate = true,
+            )
+        }
+        // The waiting slot is free and gates are open: release
+        // any overflow links saved behind this job (v2.95).
+        drainHeldLinks()
+    }
+
+    /**
+     * Submit saved overflow links (v2.95) once every gate —
+     * scheduler, Wi-Fi-only, data-saver budget — allows it.
+     * While any gate still waits, the links stay saved; the
+     * network watcher / scheduler wake calls back here.
+     */
+    private fun drainHeldLinks() {
+        if (scheduleStatus(ScheduleKind.SONG).decision ==
+            ScheduleDecision.WAIT
+        ) {
+            return
+        }
+        if (settings.wifiOnlyDownloads && isMeteredConnection()) {
+            return
+        }
+        if (budgetStatus().decision == BudgetDecision.PAUSE) return
+        takeHeldLinks(OWNER).forEach { held ->
+            download(
+                held.url,
+                ignoreWifiGate = true,
+                category = held.category,
+                ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
             )
         }

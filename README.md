@@ -31,6 +31,21 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.95
+
+- **Queue and held-link protection** — a link arriving while its
+  engine already held one job for Wi-Fi / data-saver budget /
+  scheduler (or was busy downloading) used to be silently dropped;
+  overflow links are now saved and drain through the engine when
+  the gates open, or restore on next launch. Failed downloads
+  persist across process death and stay retryable from the queue
+  screen after a restart. Auto-retry backoff jobs stay visible
+  and persisted (and cancellable) instead of vanishing during
+  the wait. Pending/held/failed link records are written with
+  commit() so a process death right after enqueue cannot lose
+  them, and pending dedupe never drops an explicit
+  Songs/Naat/Qawwali choice.
+
 ## What's new in v2.94
 
 - **Re-download protection** — downloading a song already in the
