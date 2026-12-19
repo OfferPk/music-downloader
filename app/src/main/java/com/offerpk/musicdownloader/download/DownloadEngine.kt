@@ -828,7 +828,20 @@ class DownloadEngine(
                 cleanupDirs = downloadDirs(),
                 start = { beginDownload(url, category) },
                 cancelActive = { cancelActiveDownload() },
-                onRemovedFromQueue = { _state.value = DownloadState.Idle },
+                onRemovedFromQueue = {
+                    // Queued-cancel isolation (v2.96): only
+                    // reset the shared engine state when no
+                    // other job of this engine is running or
+                    // queued — an unconditional Idle here was
+                    // read by the queue as the RUNNING download
+                    // being cancelled.
+                    if (DownloadQueueGuard.shouldResetEngineState(
+                            DownloadQueue.isBusy(OWNER),
+                        )
+                    ) {
+                        _state.value = DownloadState.Idle
+                    }
+                },
                 url = url,
                 category = category,
             ),
@@ -1046,7 +1059,20 @@ class DownloadEngine(
                 cleanupDirs = downloadDirs(),
                 start = { beginSharedAudioDownload(url, sourceLabel, category) },
                 cancelActive = { cancelActiveDownload() },
-                onRemovedFromQueue = { _state.value = DownloadState.Idle },
+                onRemovedFromQueue = {
+                    // Queued-cancel isolation (v2.96): only
+                    // reset the shared engine state when no
+                    // other job of this engine is running or
+                    // queued — an unconditional Idle here was
+                    // read by the queue as the RUNNING download
+                    // being cancelled.
+                    if (DownloadQueueGuard.shouldResetEngineState(
+                            DownloadQueue.isBusy(OWNER),
+                        )
+                    ) {
+                        _state.value = DownloadState.Idle
+                    }
+                },
                 url = url,
                 category = category,
             ),
@@ -1059,8 +1085,11 @@ class DownloadEngine(
         category: ContentCategory?,
     ) {
         val gen = ++generation
+        // Synchronous (v2.96), like Facebook/TikTok: the queue
+        // must see a non-terminal state the moment this task
+        // starts, never the previous task's leftover Done.
+        _state.value = DownloadState.FetchingInfo(url)
         activeJob = scope.launch {
-            _state.value = DownloadState.FetchingInfo(url)
             try {
                 val info = fetchInfo(
                     YoutubeDLRequest(url).addOption("--no-playlist"),
@@ -1118,6 +1147,12 @@ context.getString(R.string.err_link_unreadable),
 
     private fun beginDownload(url: String, category: ContentCategory?) {
         val gen = ++generation
+        // Synchronous (v2.96), like Facebook/TikTok: set before
+        // the coroutine launches so the queue never mistakes the
+        // previous same-engine task's Done/Error/Idle for this
+        // task finishing. The playlist path overwrites this with
+        // its own FetchingInfo right after.
+        _state.value = DownloadState.FetchingInfo(url)
         // A link carrying list= is a playlist: download all of it.
         // The whole playlist is one queue task, so other engines
         // wait for it and Cancel stops it between songs.
