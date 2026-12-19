@@ -162,6 +162,21 @@
     <string name="search_field_hint">Song name or artist</string>
     <string name="search_button">Search</string>
     <string name="search_loading">Searching YouTube…</string>
+    <string name="search_stats_views">%1$s views</string>
+    <string name="search_stats_likes">%1$s likes</string>
+    <string name="search_age_today">Uploaded today</string>
+    <plurals name="search_age_days">
+        <item quantity="one">%1$d day old</item>
+        <item quantity="other">%1$d days old</item>
+    </plurals>
+    <plurals name="search_age_months">
+        <item quantity="one">%1$d month old</item>
+        <item quantity="other">%1$d months old</item>
+    </plurals>
+    <plurals name="search_age_years">
+        <item quantity="one">%1$d year old</item>
+        <item quantity="other">%1$d years old</item>
+    </plurals>
     <string name="search_empty">Type a song name above and tap Search.\nResults come from YouTube — no account needed.</string>
     <string name="search_retry">Try again</string>
     <string name="search_preview">Listen to a preview</string>

@@ -231,6 +231,12 @@ internal fun encodeDiscoverCachePack(pack: DiscoverCachePack): String {
         if (item.viewCount != null) {
             obj.put("viewCount", item.viewCount)
         }
+        if (item.likeCount != null) {
+            obj.put("likeCount", item.likeCount)
+        }
+        if (item.uploadDateMs != null) {
+            obj.put("uploadDateMs", item.uploadDateMs)
+        }
         items.put(obj)
     }
     val root = JSONObject()
@@ -286,6 +292,21 @@ internal fun decodeDiscoverCachePack(
                         !obj.isNull("viewCount")
                     ) {
                         obj.optLong("viewCount").coerceAtLeast(0L)
+                    } else {
+                        null
+                    },
+                    likeCount = if (obj.has("likeCount") &&
+                        !obj.isNull("likeCount")
+                    ) {
+                        obj.optLong("likeCount").coerceAtLeast(0L)
+                    } else {
+                        null
+                    },
+                    uploadDateMs = if (obj.has("uploadDateMs") &&
+                        !obj.isNull("uploadDateMs")
+                    ) {
+                        obj.optLong("uploadDateMs")
+                            .takeIf { it > 0L }
                     } else {
                         null
                     },

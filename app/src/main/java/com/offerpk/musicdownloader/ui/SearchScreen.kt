@@ -479,6 +479,7 @@ fun SearchScreen(
                             Column {
                             SearchResultRow(
                                 result = result,
+                                showStats = true,
                                 isDownloaded = downloaded,
                                 isDownloading =
                                     downloadState is DownloadState.Downloading ||
@@ -641,6 +642,7 @@ fun SearchScreen(
                                     result.videoId in downloadedVideoIds
                                 SearchResultRow(
                                     result = result,
+                                    showStats = true,
                                     isDownloaded = downloaded,
                                     isDownloading =
                                         downloadState is

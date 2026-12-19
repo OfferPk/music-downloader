@@ -69,28 +69,57 @@ data class SearchFilters(
 object SearchResultsPolicy {
 
     /**
-     * Drop duplicate results, keeping the first occurrence (search
-     * order is relevance order). A result is a duplicate when its
+     * Drop duplicate results. A result is a duplicate when its
      * video id repeats, or when title + artist + duration all match
      * an earlier result (the same upload re-listed under a new id).
      * Blank video ids are unusable (no preview/download target)
      * and are dropped.
      */
     fun dedupe(results: List<SearchResult>): List<SearchResult> {
-        val seenIds = mutableSetOf<String>()
-        val seenSongs = mutableSetOf<String>()
-        return results.filter { result ->
+        val kept = mutableListOf<SearchResult>()
+        val indexById = mutableMapOf<String, Int>()
+        val indexBySong = mutableMapOf<String, Int>()
+        for (result in results) {
             val id = result.videoId.trim()
-            if (id.isEmpty() || !seenIds.add(id)) return@filter false
+            if (id.isEmpty()) continue
             val songKey = listOf(
                 result.title.trim().lowercase(),
                 result.artist.trim().lowercase(),
                 result.durationSec.toString(),
             ).joinToString("|")
-            // Unknown duration (0) is too weak a signal to call two
-            // same-titled results duplicates.
-            result.durationSec <= 0 || seenSongs.add(songKey)
+            // Unknown duration (0) is too weak a signal to call
+            // two same-titled results duplicates.
+            val songIndex = if (result.durationSec > 0) {
+                indexBySong[songKey]
+            } else {
+                null
+            }
+            val existingIndex = indexById[id] ?: songIndex
+            if (existingIndex == null) {
+                indexById[id] = kept.size
+                if (result.durationSec > 0) {
+                    indexBySong[songKey] = kept.size
+                }
+                kept.add(result)
+            } else {
+                // The same song listed twice: keep the listing
+                // with more views (unknown counts as least), so
+                // the top-views copy is the one shown. Ties keep
+                // the first occurrence.
+                val existing = kept[existingIndex]
+                if ((result.viewCount ?: -1L) >
+                    (existing.viewCount ?: -1L)
+                ) {
+                    kept[existingIndex] = result
+                    indexById.remove(existing.videoId.trim())
+                    indexById[id] = existingIndex
+                    if (result.durationSec > 0) {
+                        indexBySong[songKey] = existingIndex
+                    }
+                }
+            }
         }
+        return kept
     }
 
     /** Category a result belongs to, for its badge and the filter. */

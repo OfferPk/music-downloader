@@ -1,4 +1,4 @@
-# version: 2.89
+# version: 2.90
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Download Health Score Diagnostics mein: engine, network, storage aur queue ke asal signals se score, har kamzori ke saath wazeh next step.
-- Jo check maloom na ho woh score mein shamil nahi hota; koi fake number nahi, aur report mein sirf counts/codes jate hain — link, title ya file path nahi. Audio delete nahi hota.
+- Search results ab views ke hisaab se tartib mein aate hain, sab se zyada views wala gana sab se upar; views na mile to woh neechay rehta hai, andaza nahi lagta.
+- Har result ke saath total views, likes, upload ki umar (1 month old, 6 months old) aur upload date dikhti hai. Jo number YouTube na de woh khaali rehta hai. Search slow nahi hoti: list pehle aati hai, likes/date peeche se bharte hain.

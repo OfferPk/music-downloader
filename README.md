@@ -31,6 +31,25 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.90
+
+- **Search results show views, likes and upload age, sorted by
+  views** — YouTube search results now come most-viewed first,
+  with the top-views song on top; a result whose views YouTube
+  does not report stays below every counted one (unknown is
+  never treated as 0 or guessed). Under each result: total
+  views, likes, how old the upload is ("1 month old",
+  "6 months old") and its upload date, in English and Urdu.
+  Searching stays fast: the list appears from the same quick
+  flat search as before (which already carries views), and
+  likes + upload date are fetched afterwards in small batches,
+  filling each row in as its real numbers arrive and re-sorting
+  if a fresher count moves a song up. Anything YouTube does not
+  report is simply left out. Saved-search offline results keep
+  the numbers too, and older saved data still reads back.
+  Songs / Naat / Qawwali separation, the library and audio
+  files are untouched.
+
 ## What's new in v2.77
 
 - **Smart playlist rules** — in the Library Smart tab, make a
