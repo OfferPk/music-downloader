@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -98,6 +99,51 @@ object DownloadQueue {
     /** Null when nothing is downloading or queued. The service watches this. */
     val status: StateFlow<Status?> = _status.asStateFlow()
 
+    /**
+     * Jobs in auto-retry backoff (v2.95): failed, waiting out
+     * their delay before requeueing. They stay visible as
+     * QUEUED snapshots so the pending mirror persists them —
+     * process death during the backoff used to lose the retry
+     * (and the failed link with it).
+     */
+    private val retryWaiting = mutableListOf<Task>()
+    /** owner|url keys whose backoff retry the user cancelled. */
+    private val retryCancelled = mutableSetOf<String>()
+
+    /** Settings for failed-history persistence (v2.95). */
+    @Volatile
+    private var settings: SettingsStore? = null
+    private var lastPersistedFailed: String? = null
+
+    /**
+     * Restore persisted failed jobs into history (v2.95) so
+     * they can be retried after a restart, and mirror future
+     * failed-history changes back to prefs. Safe to call once
+     * at app start; a second call never duplicates rows.
+     */
+    fun initPersistence(settings: SettingsStore) {
+        this.settings = settings
+        val restored = DownloadQueueUx.decodeFailed(
+            settings.failedDownloads,
+        )
+        synchronized(lock) {
+            val known = history.map { it.owner to it.url }.toSet()
+            restored.filter { (it.owner to it.url) !in known }
+                .forEach { job ->
+                    history.add(
+                        Snapshot(
+                            job.owner, job.owner, job.url,
+                            JobStatus.FAILED,
+                            DownloadState.Error(job.message),
+                            job.category,
+                        ),
+                    )
+                }
+            while (history.size > 50) history.removeLast()
+        }
+        publishStatus()
+    }
+
     private val _snapshots = MutableStateFlow<List<Snapshot>>(emptyList())
     /** Active + queued + finished jobs, for the Downloads screen. */
     val snapshots: StateFlow<List<Snapshot>> = _snapshots.asStateFlow()
@@ -154,6 +200,17 @@ object DownloadQueue {
         synchronized(lock) {
             val task = pending.firstOrNull { it.url == url }
             if (task != null) { pending.remove(task); removed = task }
+            if (removed == null) {
+                // A job in auto-retry backoff is queued too
+                // (v2.95): cancelling it stops the retry; the
+                // failed row stays in history for manual retry.
+                val waiting = retryWaiting.firstOrNull { it.url == url }
+                if (waiting != null) {
+                    retryWaiting.remove(waiting)
+                    retryCancelled.add("${waiting.owner}|${waiting.url}")
+                    removed = waiting
+                }
+            }
         }
         removed?.onRemovedFromQueue()
         publishStatus()
@@ -182,7 +239,9 @@ object DownloadQueue {
 
     /** True while [owner] has a running or queued download. */
     fun isBusy(owner: String): Boolean = synchronized(lock) {
-        activeTasks.any { it.owner == owner } || pending.any { it.owner == owner }
+        activeTasks.any { it.owner == owner } ||
+            pending.any { it.owner == owner } ||
+            retryWaiting.any { it.owner == owner }
     }
 
     /**
@@ -201,7 +260,13 @@ object DownloadQueue {
                     iterator.remove()
                 }
             }
-toCancel = activeTasks.firstOrNull { it.owner == owner }
+            toCancel = activeTasks.firstOrNull { it.owner == owner }
+            val waiting = retryWaiting.filter { it.owner == owner }
+            waiting.forEach {
+                retryWaiting.remove(it)
+                retryCancelled.add("${it.owner}|${it.url}")
+                removed.add(it)
+            }
         }
         removed.forEach { it.onRemovedFromQueue() }
         toCancel?.cancelActive()
@@ -214,7 +279,11 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
         val removed: List<Task>
         val toCancel: Task?
         synchronized(lock) {
-            removed = pending.toList()
+            removed = pending.toList() + retryWaiting.toList()
+            retryWaiting.forEach {
+                retryCancelled.add("${it.owner}|${it.url}")
+            }
+            retryWaiting.clear()
             pending.clear()
             toCancel = activeTasks.firstOrNull()
             activeTasks.drop(1).forEach { it.cancelActive() }
@@ -339,8 +408,23 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
                     next
                 }
                 if (count <= 3) {
+                    // Visible + persisted during the backoff
+                    // (v2.95), and cancellable: a user cancel in
+                    // the window stops the retry instead of the
+                    // job resurrecting seconds later.
+                    synchronized(lock) { retryWaiting.add(task) }
+                    publishStatus()
                     delay(count * 5_000L)
-                    synchronized(lock) { pending.addLast(task) }
+                    val cancelled = synchronized(lock) {
+                        retryWaiting.remove(task)
+                        retryCancelled.remove(
+                            "${task.owner}|${task.url}",
+                        )
+                    }
+                    if (!cancelled) {
+                        synchronized(lock) { pending.addLast(task) }
+                    }
+                    publishStatus()
                 }
             }
             publishStatus()
@@ -363,12 +447,46 @@ toCancel = activeTasks.firstOrNull { it.owner == owner }
                     it.owner, it.label, it.url, JobStatus.QUEUED,
                     it.state.value, it.category,
                 )
+            } + retryWaiting.map {
+                Snapshot(
+                    it.owner, it.label, it.url, JobStatus.QUEUED,
+                    it.state.value, it.category,
+                )
             } + history.toList()
         }
         _status.value = when {
             act != null -> Status(act.label, act.state.value, queued)
             next != null -> Status(next.label, next.state.value, queued)
             else -> null
+        }
+        persistFailedHistory()
+    }
+
+    /**
+     * Mirror failed history to prefs (v2.95) whenever it
+     * changes, so failed links survive process death and stay
+     * retryable. Only FAILED rows persist; done jobs are in
+     * the library and cancelled ones were the user's choice.
+     */
+    private fun persistFailedHistory() {
+        val store = settings ?: return
+        val encoded = synchronized(lock) {
+            DownloadQueueUx.encodeFailed(
+                history.filter { it.status == JobStatus.FAILED }
+                    .map {
+                        DownloadQueueUx.FailedJob(
+                            owner = it.owner,
+                            url = it.url,
+                            category = it.category,
+                            message = (it.state as?
+                                DownloadState.Error)?.message ?: "",
+                        )
+                    },
+            )
+        }
+        if (encoded != lastPersistedFailed) {
+            lastPersistedFailed = encoded
+            store.failedDownloads = encoded
         }
     }
 
