@@ -31,6 +31,19 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.93
+
+- **Library buttons and filters no longer cut off** — from
+  babar's screenshot, where the buttons below Library Health
+  Check were half-clipped. The controls above the filter
+  chips were a fixed stack taller than the screen; they now
+  scroll in the leftover space, so every button is reachable
+  whole while the filter chips and song list below always
+  keep their own visible space. Auto-Sort, Import, Library
+  Health Check and Storage Analyzer now sit two to a row
+  with wrapping centred labels, and the section/repeat chip
+  rows scroll sideways — nothing clips at 360px.
+
 ## What's new in v2.92
 
 - **Download percent and bar, clear and in their own place**
