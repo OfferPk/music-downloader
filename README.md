@@ -31,6 +31,25 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.91
+
+- **Download failures retry properly and say the real reason**
+  — from a real phone report: preview played, the net was
+  fine, yet a download failed with "check your connection".
+  The old retry only tried the next YouTube player client for
+  a narrow list of format errors, and every unrecognised
+  failure blamed the connection. Now a bot check, a 403, a
+  missing format or a failed finishing step (cover/tags)
+  retries on the next client, and the last attempt is plain:
+  explicit best-audio format, no thumbnail/metadata embedding,
+  so a song whose finishing step breaks still lands in the
+  library. Private, removed, age-restricted and rate-limited
+  videos still stop at once. Error messages name the actual
+  cause (bot check, 403, no downloadable format, finishing
+  step, or a genuinely dropped connection) in English and
+  Urdu; only a real network failure mentions the connection.
+  Library, categories and signing are untouched.
+
 ## What's new in v2.90
 
 - **Search results show views, likes and upload age, sorted by
