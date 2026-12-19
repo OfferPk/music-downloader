@@ -1296,10 +1296,32 @@ context.getString(R.string.err_link_unreadable),
             } catch (e: DownloadFailure) {
                 lastFailure = e
                 val raw = e.details ?: e.message ?: ""
+                // v2.91: not only the narrow player-client list
+                // retries — a bot check, a 403 or a format the
+                // first client cannot serve often works on the
+                // next client. Only a cause that fails the same
+                // way everywhere stops here (see shouldRetryDownload).
                 val canRetry = clientIndex + 1 < YoutubeClients.ORDERED.size &&
-                    YoutubeClients.isClientRelatedError(raw)
+                    shouldRetryDownload(raw)
                 if (!canRetry) throw e
             }
+        }
+        // Last resort, plain attempt: explicit best-audio format
+        // and NO thumbnail/metadata embedding. If embedding or
+        // converting the cover was what broke the download
+        // (preview fine, net fine, generic error), the song
+        // still lands in the library; finishDownload adds the
+        // title/artist/cover from the info it already has.
+        val lastRaw = lastFailure?.details ?: lastFailure?.message ?: ""
+        if (shouldRetryDownload(lastRaw)) {
+            return attemptDownload(
+                url,
+                YoutubeClients.ORDERED.lastIndex,
+                progressPrefix,
+                gen,
+                category,
+                plain = true,
+            )
         }
         throw lastFailure ?: DownloadFailure(
             context.getString(R.string.err_download_failed_connection),
@@ -1313,6 +1335,7 @@ context.getString(R.string.err_link_unreadable),
         progressPrefix: String?,
         gen: Int,
         category: ContentCategory?,
+        plain: Boolean = false,
     ): String {
         val client = YoutubeClients.ORDERED[clientIndex]
         val infoRequest = YoutubeDLRequest(url)
@@ -1338,14 +1361,28 @@ context.getString(R.string.err_link_unreadable),
                     addOption("--extractor-args", args)
                 }
             }
+            // Explicit best-audio format: never leave yt-dlp to
+            // pick a video+audio merge for a song download.
+            .addOption(
+                "-f",
+                if (format.lowercase() == "m4a") {
+                    "bestaudio[ext=m4a]/bestaudio/best"
+                } else {
+                    "bestaudio/best"
+                },
+            )
             .addOption("-x")
             // Resume a kept .part from a failed/crashed attempt
             // instead of restarting from zero (see DownloadQueue).
             .addOption("--continue")
             .addOption("--audio-format", format)
             .addOption("--audio-quality", qualityBitrate())
-            .addOption("--write-thumbnail")
-            .addOption("--convert-thumbnails", "jpg")
+            .apply {
+                if (!plain) {
+                    addOption("--write-thumbnail")
+                    addOption("--convert-thumbnails", "jpg")
+                }
+            }
             .apply {
                 // Naam/artist aur tasveer file ke ANDAR bhi embed karo,
                 // taake doosre player mein khulay to wahan bhi dikhay —
@@ -1362,7 +1399,9 @@ context.getString(R.string.err_link_unreadable),
                 // aur format aa jaye to bina tag ke download ho jaye,
                 // fail na ho.
                 // Embed only for a single song, not playlist songs.
-                if (format.lowercase() in setOf("mp3", "m4a")) {
+                if (!plain &&
+                    format.lowercase() in setOf("mp3", "m4a")
+                ) {
                     addOption("--embed-metadata")
                     addOption("--embed-thumbnail")
                     // Strip "[Official Video]"-style clutter from the
@@ -1706,28 +1745,40 @@ context.getString(R.string.err_file_missing_song),
         friendlyErrorMessage(error.message ?: "")
 
     private fun friendlyErrorMessage(raw: String): String {
-        val lower = raw.lowercase()
-        return when {
-            "age" in lower && ("confirm" in lower || "sign in" in lower) ->
-                context.getString(R.string.err_age_restricted_download)
-            "playlist does not exist" in lower ||
-                ("playlist" in lower && "private" in lower) ->
-                context.getString(R.string.err_playlist_private)
-            "private video" in lower ->
-                context.getString(R.string.err_video_private)
-            "video unavailable" in lower ->
-                context.getString(R.string.err_video_unavailable)
-            "429" in raw ->
-                context.getString(R.string.err_yt_rate_limit_download)
-            "unable to download" in lower ->
-                context.getString(R.string.err_could_not_download_video)
-            raw.isBlank() ->
-                context.getString(R.string.err_download_failed_connection)
-            // Generic failure: one short line in the user's own words.
-            // The raw yt-dlp log rides in Error.details, behind a
-            // "Details" toggle — never as the main message.
-            else -> context.getString(R.string.err_download_generic)
+        // The real cause in plain words (v2.91): only a genuine
+        // network failure mentions the connection. The raw
+        // yt-dlp log rides in Error.details, behind "Details".
+        if (raw.isBlank()) {
+            return context.getString(
+                R.string.err_download_failed_connection,
+            )
         }
+        return context.getString(
+            when (classifyDownloadError(raw)) {
+                DownloadErrorKind.AGE_RESTRICTED ->
+                    R.string.err_age_restricted_download
+                DownloadErrorKind.PLAYLIST_PRIVATE ->
+                    R.string.err_playlist_private
+                DownloadErrorKind.PRIVATE_VIDEO ->
+                    R.string.err_video_private
+                DownloadErrorKind.VIDEO_UNAVAILABLE ->
+                    R.string.err_video_unavailable
+                DownloadErrorKind.RATE_LIMITED ->
+                    R.string.err_yt_rate_limit_download
+                DownloadErrorKind.BOT_CHECK ->
+                    R.string.err_yt_bot_download
+                DownloadErrorKind.FORBIDDEN ->
+                    R.string.err_download_forbidden
+                DownloadErrorKind.FORMAT_UNAVAILABLE ->
+                    R.string.err_download_format
+                DownloadErrorKind.POSTPROCESSING ->
+                    R.string.err_download_postprocess
+                DownloadErrorKind.NETWORK ->
+                    R.string.err_download_network
+                DownloadErrorKind.GENERIC ->
+                    R.string.err_download_generic
+            },
+        )
     }
 
     companion object {

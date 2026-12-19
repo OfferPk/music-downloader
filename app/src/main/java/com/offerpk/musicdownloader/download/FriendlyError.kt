@@ -37,3 +37,88 @@ internal fun friendlyDownloadErrorMessage(
         else -> fallbackMessage
     }
 }
+
+/**
+ * What actually stopped a YouTube download (v2.91), read from
+ * yt-dlp's own words. Babar's phone report: preview played and
+ * the net was fine, yet the error blamed the connection — the
+ * old mapping had one generic "check your connection" line for
+ * everything it did not recognise. Now each real cause gets
+ * its own plain message, and only a genuine network failure
+ * mentions the connection.
+ */
+internal enum class DownloadErrorKind {
+    AGE_RESTRICTED,
+    PLAYLIST_PRIVATE,
+    PRIVATE_VIDEO,
+    VIDEO_UNAVAILABLE,
+    RATE_LIMITED,
+    BOT_CHECK,
+    FORBIDDEN,
+    FORMAT_UNAVAILABLE,
+    POSTPROCESSING,
+    NETWORK,
+    GENERIC,
+}
+
+internal fun classifyDownloadError(raw: String): DownloadErrorKind {
+    val lower = raw.lowercase()
+    return when {
+        "age" in lower &&
+            ("confirm" in lower || "sign in" in lower) ->
+            DownloadErrorKind.AGE_RESTRICTED
+        "playlist does not exist" in lower ||
+            ("playlist" in lower && "private" in lower) ->
+            DownloadErrorKind.PLAYLIST_PRIVATE
+        "private video" in lower ->
+            DownloadErrorKind.PRIVATE_VIDEO
+        "video unavailable" in lower ||
+            "this video is not available" in lower ||
+            "removed by the uploader" in lower ->
+            DownloadErrorKind.VIDEO_UNAVAILABLE
+        "429" in raw || "too many requests" in lower ->
+            DownloadErrorKind.RATE_LIMITED
+        "not a bot" in lower ||
+            ("sign in" in lower && "confirm" in lower) ->
+            DownloadErrorKind.BOT_CHECK
+        "403" in raw || "forbidden" in lower ->
+            DownloadErrorKind.FORBIDDEN
+        "requested format is not available" in lower ||
+            "no video formats found" in lower ||
+            "format is not available" in lower ||
+            "sabr" in lower ->
+            DownloadErrorKind.FORMAT_UNAVAILABLE
+        "postprocessing" in lower || "ffmpeg" in lower ||
+            "conversion failed" in lower ||
+            "atomicparsley" in lower || "mutagen" in lower ->
+            DownloadErrorKind.POSTPROCESSING
+        // Only these words are a real connection problem.
+        "timed out" in lower || "timeout" in lower ||
+            "connection" in lower || "network" in lower ||
+            "name resolution" in lower ||
+            "temporary failure" in lower ||
+            "unable to download webpage" in lower ||
+            "eof occurred" in lower || "ssl" in lower ->
+            DownloadErrorKind.NETWORK
+        else -> DownloadErrorKind.GENERIC
+    }
+}
+
+/**
+ * True when trying the next YouTube player client (or the
+ * plain no-embed attempt) could still succeed. A private,
+ * removed or age-restricted video and a rate limit fail the
+ * same way on every client, and a dead connection is not a
+ * client problem — those stop at once with their real reason.
+ */
+internal fun shouldRetryDownload(raw: String): Boolean =
+    when (classifyDownloadError(raw)) {
+        DownloadErrorKind.AGE_RESTRICTED,
+        DownloadErrorKind.PLAYLIST_PRIVATE,
+        DownloadErrorKind.PRIVATE_VIDEO,
+        DownloadErrorKind.VIDEO_UNAVAILABLE,
+        DownloadErrorKind.RATE_LIMITED,
+        DownloadErrorKind.NETWORK,
+        -> false
+        else -> raw.isNotBlank()
+    }
