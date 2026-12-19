@@ -152,6 +152,9 @@ class MusicApp : Application(), ImageLoaderFactory {
         }
         DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
         DownloadQueue.autoRetry = settings.autoRetryDownloads
+        // Failed links survive process death (v2.95): restore
+        // them into queue history so they stay retryable.
+        DownloadQueue.initPersistence(settings)
         // Keep the auto-backup schedule matching Settings (also
         // re-arms it after an app update). A scheduling failure must
         // never stop the app opening; manual backup still works.
@@ -216,7 +219,7 @@ class MusicApp : Application(), ImageLoaderFactory {
             // both restore, so an upgrade loses no queued job. A
             // Wi-Fi-waiting job restores through download(), which
             // re-applies the Wi-Fi gate or starts it on Wi-Fi.
-            DownloadQueueUx.decodePending(saved).forEach { pending ->
+            fun submitRestored(pending: DownloadQueueUx.PendingJob) {
                 when (pending.owner) {
                     "facebook" -> facebookVideoEngine.download(
                         pending.url, pending.category,
@@ -228,6 +231,19 @@ class MusicApp : Application(), ImageLoaderFactory {
                         pending.url, category = pending.category,
                     )
                 }
+            }
+            DownloadQueueUx.decodePending(saved).forEach(::submitRestored)
+            // Held overflow links (v2.95): saved behind another
+            // held/running job. Clear-then-submit: each link
+            // re-enters through its engine's gates, and one
+            // that still cannot run is saved again by the
+            // overflow path — never silently dropped.
+            val held = DownloadQueueUx.decodePending(
+                settings.heldDownloads,
+            )
+            if (held.isNotEmpty()) {
+                settings.heldDownloads = ""
+                held.forEach(::submitRestored)
             }
             // Mirror active/queued jobs AND a Wi-Fi-waiting job to
             // prefs. Combining both flows matters: a snapshots-only

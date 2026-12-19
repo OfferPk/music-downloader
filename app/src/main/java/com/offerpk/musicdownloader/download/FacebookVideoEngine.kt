@@ -156,6 +156,14 @@ class FacebookVideoEngine(
      * Movies/MusicDownloader/<Category> publicly. Null keeps the
      * legacy folder/root.
      */
+    /** True while this engine already holds a different link. */
+    private fun holdsOtherLink(url: String): Boolean =
+        when (val state = _state.value) {
+            is DownloadState.QueuedForBudget -> state.url != url
+            is DownloadState.QueuedForSchedule -> state.url != url
+            else -> false
+        }
+
     fun download(
         rawUrl: String,
         category: ContentCategory? = null,
@@ -186,16 +194,22 @@ context.getString(R.string.err_not_facebook_link),
             val schedule =
                 downloadEngine.scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
-                if (!DownloadQueue.isBusy(OWNER)) {
+                if (!DownloadQueue.isBusy(OWNER) &&
+                    !holdsOtherLink(url)
+                ) {
                     _state.value = DownloadState.QueuedForSchedule(
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     )
-                    watchForBudgetRelease()
-                    runCatching {
-                        DownloadScheduleWork.sync(context)
-                    }
+                } else {
+                    // Never drop the link (v2.95): another job
+                    // holds the waiting slot or is running.
+                    downloadEngine.saveHeldLink(OWNER, url, category)
+                }
+                watchForBudgetRelease()
+                runCatching {
+                    DownloadScheduleWork.sync(context)
                 }
                 return
             }
@@ -208,10 +222,14 @@ context.getString(R.string.err_not_facebook_link),
             downloadEngine.budgetDecisionOrWarn() ==
             BudgetDecision.PAUSE
         ) {
-            if (!DownloadQueue.isBusy(OWNER)) {
+            if (!DownloadQueue.isBusy(OWNER) &&
+                !holdsOtherLink(url)
+            ) {
                 _state.value = DownloadState.QueuedForBudget(url, category)
-                watchForBudgetRelease()
+            } else {
+                downloadEngine.saveHeldLink(OWNER, url, category)
             }
+            watchForBudgetRelease()
             return
         }
         downloadEngine.resetUsageTracker(OWNER)
@@ -283,7 +301,10 @@ context.getString(R.string.err_not_facebook_link),
                 waitingUrl = s.url
                 waitingCategory = s.category
             }
-            else -> return
+            else -> {
+                drainHeldLinks()
+                return
+            }
         }
         // Scheduler first (v2.74): no held job starts while the
         // window/quiet/Wi-Fi/charging rules say wait.
@@ -316,6 +337,33 @@ context.getString(R.string.err_not_facebook_link),
                 waitingUrl, waitingCategory,
                 ignoreBudgetGate = true,
                 // Scheduler rules were checked just above.
+                ignoreScheduleGate = true,
+            )
+        }
+        // Release overflow links saved behind this job (v2.95).
+        drainHeldLinks()
+    }
+
+    /**
+     * Submit saved overflow links (v2.95) once the scheduler
+     * and budget gates allow it; while either still waits, the
+     * links stay saved for the next wake.
+     */
+    private fun drainHeldLinks() {
+        if (downloadEngine.scheduleStatus(ScheduleKind.SONG)
+                .decision == ScheduleDecision.WAIT
+        ) {
+            return
+        }
+        if (downloadEngine.budgetStatus().decision ==
+            BudgetDecision.PAUSE
+        ) {
+            return
+        }
+        downloadEngine.takeHeldLinks(OWNER).forEach { held ->
+            download(
+                held.url, held.category,
+                ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
             )
         }

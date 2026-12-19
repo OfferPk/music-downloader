@@ -119,4 +119,122 @@ class DownloadQueueUxTest {
         assertNull(decoded[0].category)
         assertEquals("https://f/1|x", decoded[1].url)
     }
+
+    @Test
+    fun pendingDuplicateKeepsExplicitCategory() {
+        // Same link queued twice, once auto-classify and once
+        // with a chip choice: the category must not be the copy
+        // that dedupe drops (v2.95), in either order.
+        val autoFirst = DownloadQueueUx.encodePending(
+            listOf(
+                DownloadQueueUx.PendingJob("youtube", "https://y/1"),
+                DownloadQueueUx.PendingJob(
+                    "youtube", "https://y/1", ContentCategory.QAWWALI,
+                ),
+            ),
+        )
+        assertEquals("youtube|QAWWALI|https://y/1", autoFirst)
+        val chipFirst = DownloadQueueUx.encodePending(
+            listOf(
+                DownloadQueueUx.PendingJob(
+                    "youtube", "https://y/1", ContentCategory.QAWWALI,
+                ),
+                DownloadQueueUx.PendingJob("youtube", "https://y/1"),
+            ),
+        )
+        assertEquals("youtube|QAWWALI|https://y/1", chipFirst)
+    }
+
+    @Test
+    fun pendingDecodeDropsBlankOwnerLinesOnly() {
+        val decoded = DownloadQueueUx.decodePending(
+            "|NAAT|https://y/orphan\nyoutube|SONGS|https://y/1",
+        )
+        assertEquals(1, decoded.size)
+        assertEquals("https://y/1", decoded[0].url)
+    }
+
+    @Test
+    fun heldOverflowAccumulatesAndDedupes() {
+        var saved = ""
+        saved = DownloadQueueUx.addHeld(
+            saved,
+            DownloadQueueUx.PendingJob(
+                "youtube", "https://y/1", ContentCategory.NAAT,
+            ),
+        )
+        saved = DownloadQueueUx.addHeld(
+            saved,
+            DownloadQueueUx.PendingJob("youtube", "https://y/2"),
+        )
+        // Same link again: still one line, category kept.
+        saved = DownloadQueueUx.addHeld(
+            saved,
+            DownloadQueueUx.PendingJob("youtube", "https://y/1"),
+        )
+        val decoded = DownloadQueueUx.decodePending(saved)
+        assertEquals(2, decoded.size)
+        assertEquals(ContentCategory.NAAT, decoded[0].category)
+    }
+
+    @Test
+    fun takeHeldSplitsByOwnerAndKeepsTheRest() {
+        val saved = DownloadQueueUx.encodePending(
+            listOf(
+                DownloadQueueUx.PendingJob("youtube", "https://y/1"),
+                DownloadQueueUx.PendingJob(
+                    "tiktok", "https://t/1", ContentCategory.SONGS,
+                ),
+                DownloadQueueUx.PendingJob("youtube", "https://y/2"),
+            ),
+        )
+        val (mine, rest) = DownloadQueueUx.takeHeld(saved, "youtube")
+        assertEquals(
+            listOf("https://y/1", "https://y/2"),
+            mine.map { it.url },
+        )
+        val remaining = DownloadQueueUx.decodePending(rest)
+        assertEquals(1, remaining.size)
+        assertEquals("tiktok", remaining[0].owner)
+        assertEquals(ContentCategory.SONGS, remaining[0].category)
+        // Taking an owner with nothing saved changes nothing.
+        val (none, unchanged) =
+            DownloadQueueUx.takeHeld(saved, "facebook")
+        assertEquals(0, none.size)
+        assertEquals(saved, unchanged)
+    }
+
+    @Test
+    fun failedRoundTripKeepsOwnerCategoryUrlAndMessage() {
+        val encoded = DownloadQueueUx.encodeFailed(
+            listOf(
+                DownloadQueueUx.FailedJob(
+                    "youtube", "https://y/1|pipe",
+                    ContentCategory.NAAT, "Net band | dobara try\nkaro",
+                ),
+                DownloadQueueUx.FailedJob("tiktok", "https://t/1"),
+                // Duplicate and blank rows never persist twice.
+                DownloadQueueUx.FailedJob("tiktok", "https://t/1"),
+                DownloadQueueUx.FailedJob("facebook", ""),
+            ),
+        )
+        val decoded = DownloadQueueUx.decodeFailed(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("youtube", decoded[0].owner)
+        assertEquals("https://y/1|pipe", decoded[0].url)
+        assertEquals(ContentCategory.NAAT, decoded[0].category)
+        assertEquals("Net band / dobara try karo", decoded[0].message)
+        assertNull(decoded[1].category)
+        assertEquals("", decoded[1].message)
+    }
+
+    @Test
+    fun failedDecodeDropsCorruptLinesOnly() {
+        val decoded = DownloadQueueUx.decodeFailed(
+            "broken\n|SONGS|msg|https://y/orphan\n" +
+                "youtube|SONGS|msg|https://y/1",
+        )
+        assertEquals(1, decoded.size)
+        assertEquals("https://y/1", decoded[0].url)
+    }
 }
