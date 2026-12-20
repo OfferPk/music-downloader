@@ -44,10 +44,12 @@
     <string name="tt_title">Download a TikTok song</string>
     <string name="tt_hint">Paste a TikTok link</string>
     <string name="tt_play">Play song</string>
-    <string name="tt_audio_only_note">Only the song downloads — as an MP3 at TikTok’s own quality (128 kbps), ready for the car. The video itself is not downloaded. Only public TikTok videos download — a private video needs login, so it will not download in this version. Works with tiktok.com video links and vt.tiktok.com / vm.tiktok.com short links.</string>
+    <string name="tt_audio_only_note">Only the song downloads — as an MP3 at TikTok’s own quality (128 kbps), ready for the car. The video itself is not downloaded. The song also goes into your main Library, in its Songs, Naat or Qawwali section, so you can favourite it, add it to playlists and play it in the car. Only public TikTok videos download — a private video needs login, so it will not download in this version. Works with tiktok.com video links and vt.tiktok.com / vm.tiktok.com short links.</string>
     <string name="tt_downloaded_title">Downloaded songs</string>
     <string name="tt_empty">No songs yet.\nPaste a TikTok link above and its song will appear here.</string>
-    <string name="tt_done">Downloaded — find it in the list below.</string>
+    <string name="tt_done">Downloaded — find it in the list below and in your main Library.</string>
+    <string name="tt_delete_body">This song moves to the 30-day trash (Library Health) and can be restored exactly — favourite, playlists and bookmarks included. Permanent deletion only happens from trash, with your confirmation.</string>
+    <string name="tt_library_failed">The song downloaded, but it could not be added to your main Library. It is safe in the TikTok list below — download it again to add it to the Library.</string>
 
     <string name="pc_title">Podcast — listen in the background</string>
     <string name="pc_hint">Paste a YouTube link</string>

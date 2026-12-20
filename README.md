@@ -31,6 +31,31 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.12
+
+- **TikTok songs join the main library** — a TikTok download
+  used to live only as a file in the TikTok folder: no library
+  row, so no favourite, playlist, bookmarks, lyrics, resume
+  point, play count or Android Auto, and the main Library
+  never showed it. Now every TikTok download also gets a
+  library row in its Songs, Naat or Qawwali section (explicit
+  share-sheet choice first, else an existing row's
+  Naat/Qawwali section is kept on re-download, else the
+  title/uploader classifier decides), with the private file
+  kept in that section folder and the public copy published
+  there too. Re-downloading merges into the existing row, so
+  favourite, playlists, bookmarks and stats survive exactly
+  (the v2.94 protection). Songs downloaded before v3.12 are
+  backfilled once from the TikTok folder — section from
+  their subfolder or title, dated by the file's own modified
+  time — and a song the library already knows, live or in
+  trash, is never duplicated or resurrected. Deleting from
+  the TikTok list now moves the song to the 30-day trash
+  like a Library delete; permanent deletion stays in trash
+  behind its own confirmation. Quality stays honest: 128k
+  MP3, TikTok's own audio. Signing, database schema and
+  existing library data are untouched.
+
 ## What's new in v3.11
 
 - **Public folder file names carry the title** — a YouTube

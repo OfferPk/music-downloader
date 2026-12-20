@@ -1,4 +1,4 @@
-# version: 3.11
+# version: 3.12
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Naye download public MusicDownloader folder mein \u201cTitle [id]\u201d naam se save honge, taake folder/car USB mein gaana pehchana jaye, sirf id na dikhe.
-- Purani public files ke naam Library Health se tasdeeq ke baad title par badle ja sakte hain. Haath se badla naam kabhi nahi chhua jata.
+- TikTok ke gaane ab asal Library mein bhi aayenge, apne Songs, Naat ya Qawwali hisse mein: pasandeeda, playlist, bookmark aur gaari mein chalana, sab YouTube gaano ki tarah.
+- Pehle se download shuda TikTok gaane bhi ek dafa khud Library mein shamil ho jayenge. TikTok list se delete karne par gaana 30 din wale trash mein jayega, seedha hamesha ke liye nahi mitega.
