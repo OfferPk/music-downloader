@@ -1250,7 +1250,13 @@ class PlaybackService : MediaLibraryService() {
                 lastSavedSession = null
             }
             val queue = buildDefaultSectionQueue(
-                all,
+                // Car resumption / Bluetooth autoplay must not
+                // start on a track whose file is gone (the saved
+                // session plan above already checks playability;
+                // the default fallback now does too).
+                playableCarSongs(all) {
+                    app.repository.audioFileExists(it)
+                },
                 app.settings.lastSongId,
                 smartShuffleEnabled = app.settings.smartShuffleEnabled,
                 seed = app.settings.smartShuffleSeedOrNull,
@@ -1767,13 +1773,27 @@ class PlaybackService : MediaLibraryService() {
     private fun rootItem(): MediaItem =
         browsableNode(ROOT_ID, getString(R.string.app_name))
 
+    /**
+     * Every library track whose audio is really on the phone, for
+     * car browse/search/queue building (v3.02): missing-file rows
+     * stay in the library for the phone UI to mark and repair, but
+     * never reach a car list, count, search result or queue.
+     * File checks run off the main thread.
+     */
+    private suspend fun carPlayableSongs(): List<Song> =
+        withContext(Dispatchers.IO) {
+            playableCarSongs(app.repository.getAllSongsOnce()) {
+                app.repository.audioFileExists(it)
+            }
+        }
+
     private suspend fun rootChildren(): List<MediaItem> {
         // Sections first, strictly separated; then the user's own
         // custom libraries (intentional lists — the only car
         // queues that may mix categories, because the user
         // assembled them). There is deliberately no mixed
         // "All songs" / mixed "Favourites" node any more.
-        val all = app.repository.getAllSongsOnce()
+        val all = carPlayableSongs()
         val nodes = ContentCategory.entries.map { category ->
             browsableNode(
                 sectionNodeId(category),
@@ -1795,7 +1815,7 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun sectionChildren(
         category: ContentCategory,
     ): List<MediaItem> {
-        val all = app.repository.getAllSongsOnce()
+        val all = carPlayableSongs()
         val label = sectionLabel(category)
         return listOf(
             browsableNode(
@@ -1825,37 +1845,41 @@ class PlaybackService : MediaLibraryService() {
         parentId == NODE_ALL ->
             // Legacy cached node: Songs only, never the mixed list.
             sectionSongs(
-                app.repository.getAllSongsOnce(),
+                carPlayableSongs(),
                 ContentCategory.SONGS.name,
             )
         parentId == NODE_FAVOURITES ->
             favouriteSectionSongs(
-                app.repository.getAllSongsOnce(),
+                carPlayableSongs(),
                 ContentCategory.SONGS.name,
             )
         parentId.startsWith(SECTION_ALL_PREFIX) -> {
             val category = categoryOf(parentId, SECTION_ALL_PREFIX)
             if (category == null) emptyList()
-            else sectionSongs(app.repository.getAllSongsOnce(), category.name)
+            else sectionSongs(carPlayableSongs(), category.name)
         }
         parentId.startsWith(SECTION_RECENT_PREFIX) -> {
             val category = categoryOf(parentId, SECTION_RECENT_PREFIX)
             if (category == null) emptyList()
             else recentSectionSongs(
-                app.repository.getAllSongsOnce(), category.name,
+                carPlayableSongs(), category.name,
             )
         }
         parentId.startsWith(SECTION_FAVOURITES_PREFIX) -> {
             val category = categoryOf(parentId, SECTION_FAVOURITES_PREFIX)
             if (category == null) emptyList()
             else favouriteSectionSongs(
-                app.repository.getAllSongsOnce(), category.name,
+                carPlayableSongs(), category.name,
             )
         }
         parentId.startsWith(LIBRARY_PREFIX) -> {
             val id = parentId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
             if (id == null) emptyList()
-            else app.libraryRepository.getLibrarySongsOnce(id)
+            else withContext(Dispatchers.IO) {
+                playableCarSongs(
+                    app.libraryRepository.getLibrarySongsOnce(id),
+                ) { app.repository.audioFileExists(it) }
+            }
         }
         else -> emptyList()
     }
@@ -1933,7 +1957,16 @@ class PlaybackService : MediaLibraryService() {
                 }
         }
         else -> mediaId.toLongOrNull()
-            ?.let { app.repository.getSongById(it)?.toMediaItem() }
+            ?.let { id ->
+                // A missing-file track is not a playable car item;
+                // the head unit gets a clean not-found instead of
+                // an item that only errors when tapped.
+                withContext(Dispatchers.IO) {
+                    app.repository.getSongById(id)
+                        ?.takeIf { app.repository.audioFileExists(it) }
+                        ?.toMediaItem()
+                }
+            }
     }
 
     /**
@@ -1947,7 +1980,7 @@ class PlaybackService : MediaLibraryService() {
      * section (see resolveExternalQueue).
      */
     private suspend fun searchSongs(query: String): List<Song> =
-        searchCarSongs(app.repository.getAllSongsOnce(), query)
+        searchCarSongs(carPlayableSongs(), query)
 
     /**
      * Resolve a queue an external controller (Android Auto, a
@@ -1970,7 +2003,7 @@ class PlaybackService : MediaLibraryService() {
         mediaItems: List<MediaItem>,
         startIndex: Int,
     ): Pair<List<Song>, Int> {
-        val all = app.repository.getAllSongsOnce()
+        val all = carPlayableSongs()
         val byId = all.associateBy { it.id }
         val resolved = mediaItems.mapNotNull { item ->
             item.mediaId.toLongOrNull()?.let { byId[it] }
@@ -2003,9 +2036,14 @@ class PlaybackService : MediaLibraryService() {
             return nodeSongs to 0
         }
         val scoped = scopeExternalQueue(resolved, startIndex, intentional)
-        val startSong = resolved.getOrNull(startIndex)
-        val newStart = scoped.indexOfFirst { it.id == startSong?.id }
-            .takeIf { it >= 0 } ?: 0
+        // The requested start may itself be a missing file (or a
+        // dropped other-section track): start at the next
+        // survivor after it instead of a shifted index.
+        val newStart = carQueueStartIndex(
+            mediaItems.map { it.mediaId.toLongOrNull() },
+            startIndex,
+            scoped.map { it.id },
+        )
         return scoped to newStart
     }
 
@@ -2164,6 +2202,11 @@ class PlaybackService : MediaLibraryService() {
             serviceScope.launch {
                 val all = app.repository.getAllSongsOnce()
                 val byId = all.associateBy { it.id }
+                val playableIds = withContext(Dispatchers.IO) {
+                    playableCarSongs(all) {
+                        app.repository.audioFileExists(it)
+                    }.map { it.id }.toSet()
+                }
                 val currentCategories = (0 until player.mediaItemCount)
                     .mapNotNull { index ->
                         player.getMediaItemAt(index).mediaId
@@ -2173,9 +2216,11 @@ class PlaybackService : MediaLibraryService() {
                 val kept = mediaItems.filter { item ->
                     val song = item.mediaId.toLongOrNull()
                         ?.let { byId[it] } ?: return@filter false
-                    currentCategories.isEmpty() ||
+                    // Never queue a track whose file is gone.
+                    song.id in playableIds &&
+                        (currentCategories.isEmpty() ||
                         currentCategories.size > 1 ||
-                        song.category in currentCategories
+                        song.category in currentCategories)
                 }.mapNotNull { item ->
                     item.mediaId.toLongOrNull()?.let { byId[it] }
                         ?.toMediaItem()

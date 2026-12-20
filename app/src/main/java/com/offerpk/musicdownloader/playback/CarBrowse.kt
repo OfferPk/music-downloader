@@ -18,6 +18,66 @@ import java.text.Normalizer
 const val CAR_RECENT_LIMIT = 25
 const val CAR_SEARCH_LIMIT = 50
 
+/**
+ * Only tracks whose audio is really on the phone (v3.02). A row
+ * whose file was deleted outside the app, zeroed, or left behind
+ * by cleared storage used to appear in every car list, search
+ * result and track count, and tapping it in the car only produced
+ * a playback error. The phone UI marks such rows instead of
+ * hiding them (the user may re-download or remove the entry), but
+ * a car screen has no such repair path, so browse/search/queue
+ * building filters them out BEFORE section, recent-limit, ranking
+ * and count logic — a missing newest track must not eat a Recent
+ * slot or inflate a count. Rows are never deleted here: the file
+ * may only be temporarily unavailable (card unmounted, sync), and
+ * the entry returns by itself when the file does. Reference
+ * (content://) imports count as present through the caller's
+ * [isPlayable] check, exactly as on the phone.
+ */
+fun playableCarSongs(
+    songs: List<Song>,
+    isPlayable: (Song) -> Boolean,
+): List<Song> = songs.filter(isPlayable)
+
+/**
+ * Start index in a playable-filtered car queue for the item the
+ * head unit asked to start at. [requestedIds] is the list as sent
+ * (null for a non-song item), [queueIds] the queue after missing
+ * files and other sections were dropped. The exact requested
+ * occurrence wins (duplicate entries in a custom library keep
+ * their own place); when the requested track itself is gone, the
+ * next surviving track after it starts — the same skip-forward a
+ * playback error would do — wrapping to the first survivor when
+ * nothing after it survives. An empty queue starts at 0.
+ */
+fun carQueueStartIndex(
+    requestedIds: List<Long?>,
+    startIndex: Int,
+    queueIds: List<Long>,
+): Int {
+    if (queueIds.isEmpty() || requestedIds.isEmpty()) return 0
+    val start = startIndex.coerceIn(0, requestedIds.lastIndex)
+    // Occurrence-aware lookup: the n-th requested copy of an id
+    // maps to the n-th surviving copy, never the first copy.
+    fun nthIndexOf(id: Long, occurrence: Int): Int {
+        var seen = 0
+        for ((index, queueId) in queueIds.withIndex()) {
+            if (queueId == id) {
+                if (seen == occurrence) return index
+                seen++
+            }
+        }
+        return -1
+    }
+    for (i in start..requestedIds.lastIndex) {
+        val id = requestedIds[i] ?: continue
+        val occurrence = (0 until i).count { requestedIds[it] == id }
+        val index = nthIndexOf(id, occurrence)
+        if (index >= 0) return index
+    }
+    return 0
+}
+
 /** Newest tracks of one section only, newest first. */
 fun recentSectionSongs(
     songs: List<Song>,

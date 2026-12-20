@@ -73,6 +73,105 @@ class CarBrowseTest {
         )
     }
 
+    // ---- v3.02: missing files never reach the car ----
+
+    @Test fun playableFilterKeepsOrderAndSections() {
+        val present = setOf(1L, 3L, 5L)
+        val kept = playableCarSongs(mixed) { it.id in present }
+        assertEquals(listOf(1L, 3L, 5L), kept.map { it.id })
+        assertEquals(
+            listOf("SONGS", "QAWWALI", "NAAT"),
+            kept.map { it.category },
+        )
+    }
+
+    @Test fun missingNewestDoesNotEatRecentSlot() {
+        val many = (1L..30L).map { song(it, "SONGS") }
+        val present = (1L..29L).toSet() // newest (30) file gone
+        val recent = recentSectionSongs(
+            playableCarSongs(many) { it.id in present }, "SONGS",
+        )
+        assertEquals(CAR_RECENT_LIMIT, recent.size)
+        assertEquals(29L, recent.first().id)
+    }
+
+    @Test fun missingFavouriteDropsFromFavouritesOnly() {
+        val songs = listOf(
+            song(1, "NAAT", favourite = true, favoritedAt = 300),
+            song(2, "NAAT", favourite = true, favoritedAt = 200),
+            song(3, "SONGS", favourite = true, favoritedAt = 400),
+        )
+        val kept = playableCarSongs(songs) { it.id != 1L }
+        assertEquals(
+            listOf(2L),
+            favouriteSectionSongs(kept, "NAAT").map { it.id },
+        )
+        assertEquals(
+            listOf(3L),
+            favouriteSectionSongs(kept, "SONGS").map { it.id },
+        )
+    }
+
+    @Test fun searchSkipsMissingAndSectionHintStillScopes() {
+        val present = setOf(2L, 5L, 6L)
+        val kept = playableCarSongs(mixed) { it.id in present }
+        // Exact title match (1) is missing: no result, not an error.
+        assertTrue(searchCarSongs(kept, "play Dil Diyan Gallan").isEmpty())
+        assertEquals(
+            listOf(5L),
+            searchCarSongs(kept, "play naat Ya Nabi").map { it.id },
+        )
+    }
+
+    @Test fun allMissingMeansEmptyCarLists() {
+        val kept = playableCarSongs(mixed) { false }
+        assertTrue(kept.isEmpty())
+        assertTrue(recentSectionSongs(kept, "SONGS").isEmpty())
+        assertTrue(searchCarSongs(kept, "play naat").isEmpty())
+    }
+
+    @Test fun queueStartExactOccurrenceWins() {
+        // Duplicate library entries keep their own place.
+        assertEquals(
+            2,
+            carQueueStartIndex(
+                listOf(7L, 8L, 7L), 2, listOf(7L, 8L, 7L),
+            ),
+        )
+        assertEquals(
+            1,
+            carQueueStartIndex(listOf(1L, 2L, 3L), 1, listOf(1L, 2L, 3L)),
+        )
+    }
+
+    @Test fun queueStartMissingTrackSkipsForward() {
+        // Requested 2 is gone: 3 starts, not a shifted index.
+        assertEquals(
+            1,
+            carQueueStartIndex(listOf(1L, 2L, 3L), 1, listOf(1L, 3L)),
+        )
+        // Non-song items in the request are skipped the same way.
+        assertEquals(
+            0,
+            carQueueStartIndex(listOf(null, 9L), 0, listOf(9L)),
+        )
+    }
+
+    @Test fun queueStartWrapsAndHandlesEmpty() {
+        // Nothing after the missing last track survives: wrap.
+        assertEquals(
+            0,
+            carQueueStartIndex(listOf(1L, 2L), 1, listOf(1L)),
+        )
+        assertEquals(0, carQueueStartIndex(listOf(1L), 0, emptyList()))
+        assertEquals(0, carQueueStartIndex(emptyList(), 0, listOf(1L)))
+        // Out-of-range start from a head unit never crashes.
+        assertEquals(
+            0,
+            carQueueStartIndex(listOf(1L, 2L), 99, listOf(2L)),
+        )
+    }
+
     @Test fun voiceFillerIsStripped() {
         assertEquals(
             listOf(1L),
