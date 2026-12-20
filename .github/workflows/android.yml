@@ -96,6 +96,34 @@ jobs:
           done
           echo "all three APKs share signer $signer"
 
+      # v3.35: the unused aria2c bundle must be gone from every
+      # APK, and the exact sizes are printed so the saving is
+      # measured from the artifact bytes, never estimated.
+      - name: Verify aria2c excluded and record sizes
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          for apk in ("music-downloader-debug.apk",
+                      "music-downloader-arm64-v8a.apk",
+                      "music-downloader-armeabi-v7a.apk"):
+              with zipfile.ZipFile(apk) as z:
+                  names = z.namelist()
+              aria = [n for n in names if "libaria2c" in n]
+              assert not aria, f"{apk} still carries {aria}"
+              import os
+              print(apk, os.path.getsize(apk), "bytes, aria2c entries 0")
+          PY
+
+      # The instrumented proof test APK is built HERE (x86_64):
+      # AAPT2 ships x86_64-only and cannot run on the ARM proof
+      # runner (CI run 50656964960). The proof job only installs
+      # APKs on the emulator; it builds nothing.
+      - name: Build instrumented test APK
+        run: |
+          ./gradlew assembleDebugAndroidTest --stacktrace
+          cp app/build/outputs/apk/androidTest/debug/*.apk update-proof-test.apk
+          ls -la update-proof-test.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -104,6 +132,7 @@ jobs:
             music-downloader-debug.apk
             music-downloader-arm64-v8a.apk
             music-downloader-armeabi-v7a.apk
+            update-proof-test.apk
 
   # Rolling release so the APK is one tap away on the phone — no login,
   # no expiring artifact link. The landing page points at this asset.
@@ -333,3 +362,100 @@ jobs:
           done
           echo "::error::Could not push version.json update after 3 attempts."
           exit 1
+
+  # v3.35 proof: real download + update-save on an ARM emulator.
+  # The app ships arm64-v8a/armeabi-v7a native libs only, so an
+  # The app ships ARM native libs only, and every ARM-emulator
+  # route is closed on this account: macos-14 unsupported (CI
+  # 50654686773 cancelled, no runner), no emulator binary for
+  # ARM Linux hosts (CI 50657889914), and QEMU2 refuses an arm64
+  # guest on x86_64 hosts (CI 50659048783 FATAL). Remaining
+  # route: x86_64 google_apis image, whose ARM native bridge
+  # (libndk_translation) runs the arm64 APK's native code.
+  # Phases:
+  # install published v3.34 -> seed dummy library/playlist/
+  # bookmark -> install candidate OVER it (install -r, same
+  # signer, like the in-app update) -> verify every row/file
+  # survived and categories stayed separate -> real yt-dlp
+  # download + ffmpeg conversion with aria2c absent. Any phase
+  # failing fails the job; merge requires this green on the
+  # exact head.
+  update-proof:
+    needs: build
+    # x86_64 emulator with ARM native bridge. macOS/arm64
+    # runners are not supported on this account (CI 50694858648:
+    # macos-14-arm64-us-default unsupported), and ARM Linux has
+    # no emulator binary, so this is the only hosted option.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download candidate APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: music-downloader-debug
+
+      # The published build the candidate must update over. Its
+      # size + SHA-256 are pinned by version.json in this repo;
+      # a mismatch (main already moved on) fails loudly instead
+      # of silently proving against the wrong base.
+      - name: Fetch published v3.34 arm64 APK
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, hashlib
+          v = json.load(open("version.json"))
+          assert v["versionCode"] == 137, v["versionCode"]
+          info = v["apks"]["arm64-v8a"]
+          urllib.request.urlretrieve(info["apkUrl"], "v334-arm64.apk")
+          data = open("v334-arm64.apk", "rb").read()
+          assert len(data) == info["apkSize"], (len(data), info["apkSize"])
+          assert hashlib.sha256(data).hexdigest() == info["apkSha256"]
+          print("v3.34 arm64 pinned OK", len(data))
+          PY
+          ls -la music-downloader-arm64-v8a.apk v334-arm64.apk
+          ls -la update-proof-test.apk
+
+      # Without KVM the x86_64 emulator never boots on the
+      # runner (CI 50663644802 boot timeout).
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: ARM emulator update-save and download proof
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-boot-timeout: 600
+          script: |
+            set -e
+            adb install -r v334-arm64.apk
+            adb install -r update-proof-test.apk
+            timeout 900 adb shell am instrument -w -r -e class com.offerpk.musicdownloader.UpdateSaveProofTest#seedDummyLibrary com.offerpk.musicdownloader.test/com.offerpk.musicdownloader.ProofRunner | tee seed.log
+            cat seed.log
+            adb logcat -d -t 400 | grep -E "FATAL EXCEPTION|AndroidRuntime|Caused by" | tail -40 || true
+            grep -q "OK (1 test)" seed.log
+            adb install -r music-downloader-arm64-v8a.apk
+            timeout 900 adb shell am instrument -w -r -e class com.offerpk.musicdownloader.UpdateSaveProofTest#verifyLibrarySurvivedUpdate com.offerpk.musicdownloader.test/com.offerpk.musicdownloader.ProofRunner | tee verify.log
+            cat verify.log
+            adb logcat -d -t 400 | grep -E "FATAL EXCEPTION|AndroidRuntime|Caused by" | tail -40 || true
+            grep -q "OK (1 test)" verify.log
+            timeout 900 adb shell am instrument -w -r -e class com.offerpk.musicdownloader.UpdateSaveProofTest#realDownloadWithoutAria2c com.offerpk.musicdownloader.test/com.offerpk.musicdownloader.ProofRunner | tee download.log
+            cat download.log
+            adb logcat -d -t 400 | grep -E "FATAL EXCEPTION|AndroidRuntime|Caused by" | tail -40 || true
+            grep -q "OK (1 test)" download.log
+            echo "PROOF ALL PHASES OK"

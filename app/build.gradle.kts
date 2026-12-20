@@ -14,12 +14,21 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 137
-        versionName = "3.34"
+        versionCode = 138
+        versionName = "3.35"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.
         resConfigs("en", "ur")
+        // Update-save / real-download proof harness (v3.35):
+        // androidTest only, nothing ships in the APK.
+        // Custom runner on purpose: AndroidJUnitRunner (1.5.2
+        // and 1.6.x alike) calls androidx.tracing.Trace
+        // .endSection(), which the R8-shrunk release APK does
+        // not carry — seeding against published v3.34 crashed
+        // before any test ran (CI 50667155971 / 50674183476).
+        testInstrumentationRunner =
+            "com.offerpk.musicdownloader.ProofRunner"
     }
 
     // All debug builds share ONE signature, so a new version installs
@@ -90,10 +99,26 @@ android {
 
     packaging {
         jniLibs {
-            // Required by youtubedl-boom: the Python / aria2c bundles are zip
-            // files named .so and must be extracted at install time.
+            // Required by youtubedl-boom: the Python bundle is a zip
+            // file named .so and must be extracted at install time.
             useLegacyPackaging = true
             keepDebugSymbols += "**/*.zip.so"
+            // v3.35: aria2c is never started (DownloadEngine inits
+            // with withAria2c = false and no request passes an
+            // external downloader), yet its bundle cost 9,846,414
+            // compressed bytes in the v3.34 universal APK
+            // (5,181,017 arm64-v8a / 4,665,397 armeabi-v7a) — about
+            // a sixth of every update download. Excluding the two
+            // unused files is packaging only: no feature, data,
+            // database or signing change, and nothing the user
+            // saved is deleted. CI proves the exclusion is safe:
+            // the proof job installs v3.34, seeds a dummy
+            // library/playlist/bookmark, updates over it with this
+            // build, verifies every row and file survived, then
+            // runs a real yt-dlp download + ffmpeg conversion on
+            // an ARM emulator with these files absent.
+            excludes += "**/libaria2c.so"
+            excludes += "**/libaria2c.zip.so"
         }
     }
 
@@ -166,4 +191,8 @@ dependencies {
     // seeded like a v1 library, instead of only asserting version
     // numbers. Test-only; nothing of it ships in the APK.
     testImplementation("org.xerial:sqlite-jdbc:3.45.3.0")
+    // Instrumented proof harness (v3.35), test APK only.
+    // JUnit assertions only; the runner is our own ProofRunner
+    // (see testInstrumentationRunner note above).
+    androidTestImplementation("junit:junit:4.13.2")
 }

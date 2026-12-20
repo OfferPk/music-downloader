@@ -31,6 +31,22 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.35
+
+- **Smaller update, same app** — the bundled aria2c downloader
+  was never started (downloads have always used yt-dlp's own
+  engine), yet it cost about 9.4 MiB of the universal APK and
+  about 5 MiB of each split. It is no longer packaged, so every
+  update download is that much smaller. Nothing else changes:
+  same signing identity (installs over the old app), same
+  database, library, playlists, bookmarks and categories —
+  nothing is deleted. Safety is proven in CI on an ARM
+  emulator before merge: v3.34 is installed, a dummy
+  library/playlist/bookmark is seeded across
+  Songs/Naat/Qawwali, this build is installed over it, every
+  row and audio file is verified unchanged, and a real yt-dlp
+  download with ffmpeg conversion runs with aria2c absent.
+
 ## What's new in v3.34
 
 - **Playback / category-queue regression batch** — car voice
