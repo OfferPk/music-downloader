@@ -2340,7 +2340,15 @@ class PlaybackService : MediaLibraryService() {
                 ?.let { songsOf(it.mediaId) }.orEmpty()
             return nodeSongs to 0
         }
-        val scoped = scopeExternalQueue(resolved, startIndex, intentional)
+        // startIndex indexes the requested list, not the
+        // resolved one: items that dropped out before it must
+        // not shift the section the queue is scoped to.
+        val scoped = scopeExternalQueueForRequest(
+            resolved,
+            mediaItems.map { it.mediaId.toLongOrNull() },
+            startIndex,
+            intentional,
+        )
         // The requested start may itself be a missing file (or a
         // dropped other-section track): start at the next
         // survivor after it instead of a shifted index.

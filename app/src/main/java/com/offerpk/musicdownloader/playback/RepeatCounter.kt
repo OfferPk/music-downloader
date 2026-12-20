@@ -69,7 +69,10 @@ enum class RepeatModeAction {
  * free of Android/Media3 types and is unit-testable on the JVM. A
  * fallback of REPEAT_MODE_ONE is coerced to REPEAT_MODE_ALL: restoring
  * repeat-one after N plays would silently repeat forever and break
- * the exact count.
+ * the exact count. Any other unknown mode value (a corrupt saved
+ * setting or a foreign controller's extras) is sanitized to
+ * REPEAT_MODE_ALL too, never handed to the player as-is; OFF and
+ * ALL are kept exactly.
  */
 class RepeatCounter {
     var target: Int = 0
@@ -190,6 +193,16 @@ class RepeatCounter {
             reset()
             return RepeatModeAction.RESTORE_FALLBACK
         }
+        if (!isFinalPlay) {
+            // The queue advanced before the final counted play:
+            // repeat-one was overridden somewhere (an error skip,
+            // another controller). The owed plays never happened,
+            // so claiming them completed would be a false badge —
+            // the count is stale, stop it and restore the normal
+            // mode for the track now playing.
+            reset()
+            return RepeatModeAction.RESTORE_FALLBACK
+        }
         // The final counted play ended (the fallback was restored
         // during it, so the queue advanced normally).
         completed = target
@@ -246,12 +259,25 @@ class RepeatCounter {
     /** Playback reached the end of the queue and stopped. */
     fun onPlaybackEnded(): RepeatModeAction {
         if (!isActive) return RepeatModeAction.NONE
-        if (target > 0) {
+        if (target > 0 && trackId != null && isFinalPlay) {
+            // Only the final counted play ending here completes
+            // the count. Ending earlier (the counted track was
+            // removed, an error stopped the queue) or while the
+            // target was still pending means the owed plays never
+            // happened — never badge them as completed.
             completed = target
             finished = true
             return RepeatModeAction.RESTORE_FALLBACK
         }
-        // Infinite repeat ending means the item went away; stop.
+        if (target > 0 && trackId != null) {
+            // Stale count on a stopped queue: clear it and put the
+            // normal mode back for whatever plays next.
+            reset()
+            return RepeatModeAction.RESTORE_FALLBACK
+        }
+        // Pending target (nothing was ever adopted) or infinite
+        // repeat ending: the item went away; stop without
+        // touching the player's repeat mode.
         reset()
         return RepeatModeAction.NONE
     }
@@ -284,8 +310,13 @@ class RepeatCounter {
             RepeatModeAction.RESTORE_FALLBACK
         }
 
-    private fun coerceFallback(mode: Int): Int =
-        if (mode == MODE_ONE) MODE_ALL else mode
+    private fun coerceFallback(mode: Int): Int = when (mode) {
+        MODE_OFF, MODE_ALL -> mode
+        // MODE_ONE would repeat forever after the count; every
+        // unknown value is corrupt/foreign. Both read as ALL,
+        // the app's normal repeat mode.
+        else -> MODE_ALL
+    }
 
     companion object {
         // Values match Player.REPEAT_MODE_OFF / _ONE / _ALL.

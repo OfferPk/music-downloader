@@ -194,6 +194,61 @@ class RepeatCounterTest {
         assertEquals(RepeatCounter.MODE_ALL, counter.fallbackRepeatMode)
     }
 
+    @Test fun unknownFallbackModeSanitizesToRepeatAll() {
+        // A corrupt/foreign mode value must never reach the
+        // player as-is; OFF and ALL are kept exactly, ONE and
+        // everything unknown read as ALL (v3.34).
+        val counter = RepeatCounter()
+        counter.setTarget(3, 1L, 99)
+        assertEquals(RepeatCounter.MODE_ALL, counter.fallbackRepeatMode)
+        counter.updateFallback(-7)
+        assertEquals(RepeatCounter.MODE_ALL, counter.fallbackRepeatMode)
+        counter.updateFallback(RepeatCounter.MODE_OFF)
+        assertEquals(RepeatCounter.MODE_OFF, counter.fallbackRepeatMode)
+        counter.updateFallback(RepeatCounter.MODE_ALL)
+        assertEquals(RepeatCounter.MODE_ALL, counter.fallbackRepeatMode)
+    }
+
+    @Test fun endedBeforeFinalPlayNeverBadgesCompleted() {
+        // Queue stops during play 1 of 5 (track removed, error):
+        // the owed plays never happened, so no completed badge.
+        val counter = RepeatCounter()
+        counter.setTarget(5, 7L, RepeatCounter.MODE_OFF)
+        assertEquals(
+            RepeatModeAction.RESTORE_FALLBACK,
+            counter.onPlaybackEnded(),
+        )
+        assertFalse(counter.finished)
+        assertFalse(counter.isActive)
+        assertEquals("Repeat: Off", counter.badge())
+    }
+
+    @Test fun endedWhilePendingNeverBadgesCompleted() {
+        val counter = RepeatCounter()
+        counter.setTarget(1, null, RepeatCounter.MODE_ALL)
+        assertEquals(
+            RepeatModeAction.NONE,
+            counter.onPlaybackEnded(),
+        )
+        assertFalse(counter.finished)
+        assertEquals("Repeat: Off", counter.badge())
+    }
+
+    @Test fun autoAdvanceBeforeFinalPlayNeverBadgesCompleted() {
+        // Repeat-one overridden mid-count and the queue moved on
+        // by itself: stale count, not a completed one.
+        val counter = RepeatCounter()
+        counter.setTarget(5, 7L, RepeatCounter.MODE_ALL)
+        counter.onRepeatTransition(7L)
+        assertEquals(
+            RepeatModeAction.RESTORE_FALLBACK,
+            counter.onAutoTransition(8L),
+        )
+        assertFalse(counter.finished)
+        assertFalse(counter.isActive)
+        assertEquals("Repeat: Off", counter.badge())
+    }
+
     @Test fun invalidTargetTurnsCountingOff() {
         val counter = RepeatCounter()
         counter.setTarget(3, 1L, RepeatCounter.MODE_ALL)

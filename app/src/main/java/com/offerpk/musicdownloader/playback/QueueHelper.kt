@@ -80,17 +80,39 @@ fun buildLazyQueue(
 ): List<Song> {
     val category = startSong?.category ?: songs.firstOrNull()?.category
         ?: return emptyList()
-    val section = sectionSongs(songs, category)
+    val section = withoutStartOccurrence(
+        sectionSongs(songs, category), startSong,
+    )
     val favourites = shuffleTier(
-        section.filter { it.isFavourite && it.id != startSong?.id },
+        section.filter { it.isFavourite },
         smartShuffleEnabled, seed, previous = startSong,
     )
     val rest = shuffleTier(
-        section.filter { !it.isFavourite && it.id != startSong?.id },
+        section.filter { !it.isFavourite },
         smartShuffleEnabled, seed?.let { it * 31 + 17 },
         previous = favourites.lastOrNull() ?: startSong,
     )
     return (startSong?.let { listOf(it) } ?: emptyList()) + favourites + rest
+}
+
+/**
+ * [section] with only the start track's own occurrence removed.
+ * Duplicate entries of the same song keep their other copies in
+ * the queue (the old id filter dropped every copy, so a queue
+ * built from a list holding the start song twice silently lost
+ * a track). The exact object wins when present; otherwise the
+ * first entry with the start id is the occurrence replaced by
+ * [startSong] at the front. A null start removes nothing.
+ */
+private fun withoutStartOccurrence(
+    section: List<Song>,
+    startSong: Song?,
+): List<Song> {
+    if (startSong == null) return section
+    var index = section.indexOfFirst { it === startSong }
+    if (index < 0) index = section.indexOfFirst { it.id == startSong.id }
+    if (index < 0) return section
+    return section.filterIndexed { i, _ -> i != index }
 }
 
 /** [buildLazyQueue] without shuffle: favourites first, library order. */
@@ -100,9 +122,11 @@ fun buildOrderedSectionQueue(
 ): List<Song> {
     val category = startSong?.category ?: songs.firstOrNull()?.category
         ?: return emptyList()
-    val section = sectionSongs(songs, category)
-    val favourites = section.filter { it.isFavourite && it.id != startSong?.id }
-    val rest = section.filter { !it.isFavourite && it.id != startSong?.id }
+    val section = withoutStartOccurrence(
+        sectionSongs(songs, category), startSong,
+    )
+    val favourites = section.filter { it.isFavourite }
+    val rest = section.filter { !it.isFavourite }
     return (startSong?.let { listOf(it) } ?: emptyList()) + favourites + rest
 }
 
@@ -154,7 +178,13 @@ fun buildIntentionalListQueue(
             songs
         }
     }
-    val startIndex = songs.indexOfFirst { it.id == startSong.id }
+    // The exact tapped occurrence wins over an earlier copy of
+    // the same song; id matching is the fallback when the start
+    // object came from elsewhere (a fresh library read).
+    var startIndex = songs.indexOfFirst { it === startSong }
+    if (startIndex < 0) {
+        startIndex = songs.indexOfFirst { it.id == startSong.id }
+    }
     if (startIndex < 0) {
         val rest = if (shuffle) {
             shuffleTier(songs, smartShuffleEnabled, seed, previous = startSong)
@@ -190,7 +220,11 @@ fun canInsertIntoQueue(queue: List<Song>, song: Song): Boolean {
  * Scope an externally supplied queue (Android Auto / another
  * controller) to the start track's section, unless it is tagged
  * intentional (a custom library the user opened in the car).
- * Returns the kept tracks; the start track is always kept.
+ * Returns the kept tracks; the start track is always kept. An
+ * out-of-range [startIndex] from a head unit clamps to the
+ * nearest end — the same clamp [carQueueStartIndex] applies —
+ * instead of silently scoping to the first track's section
+ * while the start index lands in another.
  */
 fun scopeExternalQueue(
     songs: List<Song>,
@@ -198,6 +232,41 @@ fun scopeExternalQueue(
     intentional: Boolean,
 ): List<Song> {
     if (intentional || songs.isEmpty()) return songs
-    val start = songs.getOrNull(startIndex) ?: songs.first()
+    val start = songs[startIndex.coerceIn(0, songs.lastIndex)]
     return sectionSongs(songs, start.category)
+}
+
+/**
+ * [scopeExternalQueue] for a request whose items did not all
+ * resolve: [requestedIds] is the list as sent (null for a
+ * non-song item, an id that no longer resolves for a deleted
+ * track), [resolved] only the tracks that survived, and
+ * [startIndex] indexes the REQUESTED list. Indexing the
+ * resolved list with it scoped the queue to the wrong section
+ * whenever an item before the start track had dropped out.
+ * The section is the requested start track's; when that track
+ * itself is gone, the next surviving requested track decides
+ * (the same skip-forward the start index then takes), wrapping
+ * to the first survivor. Intentional lists pass through.
+ */
+fun scopeExternalQueueForRequest(
+    resolved: List<Song>,
+    requestedIds: List<Long?>,
+    startIndex: Int,
+    intentional: Boolean,
+): List<Song> {
+    if (intentional || resolved.isEmpty()) return resolved
+    if (requestedIds.isEmpty()) {
+        return scopeExternalQueue(resolved, startIndex, intentional)
+    }
+    val resolvedIds = resolved.map { it.id }.toSet()
+    val start = startIndex.coerceIn(0, requestedIds.lastIndex)
+    val decidingId = (start..requestedIds.lastIndex)
+        .firstNotNullOfOrNull { requestedIds[it]?.takeIf { id ->
+            id in resolvedIds
+        } }
+        ?: requestedIds.firstOrNull { it != null && it in resolvedIds }
+    val deciding = resolved.firstOrNull { it.id == decidingId }
+        ?: resolved.first()
+    return sectionSongs(resolved, deciding.category)
 }

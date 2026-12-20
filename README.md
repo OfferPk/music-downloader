@@ -31,6 +31,26 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.34
+
+- **Playback / category-queue regression batch** — car voice
+  search now understands "play songs" / "gaane chalao" /
+  "گانے چلاؤ" and lists recent Songs, exactly like "play
+  naat"; a title spoken after the generic word still searches
+  every section. End-of-track sleep now stops on a repeat-one
+  / N-times wrap and when the queue ends on the same track
+  (both were invisible to the old song-id check), adopts the
+  first track when armed with nothing playing, and never
+  pauses a preview/podcast started meanwhile. The repeat
+  counter sanitizes unknown fallback modes and only badges
+  "Completed plays" when the final counted play really ended.
+  Section queues keep duplicate copies of the start song, an
+  external (car) queue is scoped by the requested list even
+  when earlier items dropped out, and queue-history rows count
+  only tracks whose files can still play. No database,
+  signing or library change; Songs/Naat/Qawwali isolation is
+  unchanged and nothing is deleted.
+
 ## What's new in v3.33
 
 - **Audio focus ducking choice (Gemini P6)** — when another
