@@ -959,6 +959,18 @@ private fun MainScreen(
                 onClearQueueHistory = {
                     playerViewModel.clearQueueHistory(songs)
                 },
+                libraries = libraries,
+                playlistMessage = playlistMessage,
+                onSaveQueueAsNewPlaylist = { name, queueSongs ->
+                    libraryViewModel.createLibraryWithSongs(
+                        name, queueSongs,
+                    )
+                },
+                onAddQueueToPlaylist = { libraryId, queueSongs ->
+                    libraryViewModel.addSongsToLibrary(
+                        libraryId, queueSongs,
+                    )
+                },
                 onBack = { showNowPlaying = false },
             )
             val lyricsSong = currentSong

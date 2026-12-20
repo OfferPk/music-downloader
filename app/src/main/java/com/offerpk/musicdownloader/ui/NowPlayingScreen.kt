@@ -35,7 +35,10 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -91,10 +94,13 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.AbLoop
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.BookmarkKind
+import com.offerpk.musicdownloader.data.LibraryWithCount
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackBookmark
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.playback.QueueHistoryEntry
+import com.offerpk.musicdownloader.playback.QueuePlaylistPlanner
+import com.offerpk.musicdownloader.playback.SeekSkipPolicy
 import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
@@ -167,6 +173,15 @@ fun NowPlayingScreen(
     queueHistory: List<QueueHistorySummary> = emptyList(),
     onRestoreQueueHistory: (QueueHistoryEntry) -> Unit = {},
     onClearQueueHistory: () -> Unit = {},
+    // Save queue as playlist (v3.20): existing playlists to
+    // add to, the outcome line, and the two save paths.
+    // Defaults keep older call sites inert.
+    libraries: List<LibraryWithCount> = emptyList(),
+    playlistMessage: String? = null,
+    onSaveQueueAsNewPlaylist: (String, List<Song>) -> Unit =
+        { _, _ -> },
+    onAddQueueToPlaylist: (Long, List<Song>) -> Unit =
+        { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     // v2.66: artwork/spacers follow the window so landscape and
@@ -290,6 +305,8 @@ fun NowPlayingScreen(
         Spacer(modifier = Modifier.height(spacerDp.dp))
 
         var showSleepTimer by remember { mutableStateOf(false) }
+        var showSaveQueue by remember { mutableStateOf(false) }
+        var newPlaylistName by remember { mutableStateOf("") }
 
         // Seek bar.
         var sliderPosition by remember { mutableStateOf<Float?>(null) }
@@ -309,12 +326,57 @@ fun NowPlayingScreen(
                 contentDescription = seekLabel
             },
         )
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = formatDurationMillis(positionMs),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(modifier = Modifier.weight(1f))
+            // Ten seconds back / forward (v3.20), clamped to
+            // the track by SeekSkipPolicy; big enough to hit
+            // without looking, labelled for screen readers.
+            IconButton(
+                onClick = {
+                    onSeek(
+                        SeekSkipPolicy.back(positionMs, durationMs),
+                    )
+                },
+                enabled = durationMs > 0,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Replay10,
+                    contentDescription = stringResource(
+                        R.string.now_playing_skip_back_10,
+                    ),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+            IconButton(
+                onClick = {
+                    onSeek(
+                        SeekSkipPolicy.forward(
+                            positionMs, durationMs,
+                        ),
+                    )
+                },
+                enabled = durationMs > 0,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Forward10,
+                    contentDescription = stringResource(
+                        R.string.now_playing_skip_forward_10,
+                    ),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
             Spacer(modifier = Modifier.weight(1f))
             Text(
                 text = formatDurationMillis(durationMs),
@@ -599,9 +661,160 @@ fun NowPlayingScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
+                androidx.compose.material3.TextButton(
+                    onClick = { showSaveQueue = true },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.QueueMusic,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text(
+                        stringResource(
+                            R.string.queue_save_playlist,
+                        ),
+                    )
+                }
                 androidx.compose.material3.TextButton(onClick = onClearUpcoming) {
                     Text(stringResource(R.string.queue_clear))
                 }
+            }
+            playlistMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+            if (showSaveQueue) {
+                // The songs that would be saved: current plus
+                // upcoming, in order, repeats once
+                // (QueuePlaylistPlanner). Recomputed at open
+                // time from the live queue, so what the dialog
+                // counts is what gets saved.
+                val saveIds = QueuePlaylistPlanner.songIds(
+                    queue.map { it.id }, currentIndex,
+                )
+                val byId = queue.associateBy { it.id }
+                val saveSongs = saveIds.mapNotNull { byId[it] }
+                AlertDialog(
+                    onDismissRequest = { showSaveQueue = false },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.queue_save_playlist,
+                            ),
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier.verticalScroll(
+                                rememberScrollState(),
+                            ),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.queue_save_body,
+                                    saveSongs.size,
+                                ),
+                                style = MaterialTheme
+                                    .typography.bodyMedium,
+                            )
+                            Spacer(
+                                modifier = Modifier.height(12.dp),
+                            )
+                            androidx.compose.material3
+                                .OutlinedTextField(
+                                    value = newPlaylistName,
+                                    onValueChange = {
+                                        newPlaylistName = it
+                                    },
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                R.string
+                                                    .library_new_library_name_hint,
+                                            ),
+                                        )
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            if (libraries.isNotEmpty()) {
+                                Spacer(
+                                    modifier = Modifier.height(12.dp),
+                                )
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .queue_save_existing,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography.titleSmall,
+                                )
+                                libraries.forEach { item ->
+                                    androidx.compose.material3
+                                        .TextButton(
+                                            onClick = {
+                                                showSaveQueue = false
+                                                onAddQueueToPlaylist(
+                                                    item.library.id,
+                                                    saveSongs,
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(
+                                                    R.string
+                                                        .queue_save_to,
+                                                    item.library.name,
+                                                    item.songCount,
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth(),
+                                            )
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                showSaveQueue = false
+                                onSaveQueueAsNewPlaylist(
+                                    newPlaylistName.trim(),
+                                    saveSongs,
+                                )
+                                newPlaylistName = ""
+                            },
+                            enabled = newPlaylistName.isNotBlank() &&
+                                saveSongs.isNotEmpty(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.queue_save_new,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showSaveQueue = false },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.library_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
             }
             // Drag-to-reorder (v2.21): drag the handle on the right of
             // a row; each swap goes through onMoveQueueItem, the same
