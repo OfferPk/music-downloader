@@ -31,6 +31,28 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.07
+
+- **Search, download and podcast waits are bounded** — no
+  yt-dlp request set a socket timeout and no metadata call
+  had a hard cap, so a connection that stalls without
+  dropping (weak signal, captive portal, a server that
+  accepts then goes quiet) hung the search spinner, the
+  preview/podcast resolve, or the single download slot
+  effectively forever, with yt-dlp's retry defaults
+  multiplying the stall and the queue behind it never
+  moving. Now every request carries a socket-inactivity
+  timeout (20s metadata, 30s download) with bounded
+  extractor/download/fragment retries, applied at the
+  shared choke points so song, podcast episode, Facebook
+  and TikTok downloads are all covered; metadata calls
+  (search, subscription listing, stats batches, stream
+  resolve, info fetch, playlist listing) also get a hard
+  wall-clock cap and fail with plain timed-out wording
+  instead of spinning. Downloads get no total cap: a
+  slow-but-moving file may take as long as it flows, and
+  a stalled one fails so --continue can resume it.
+
 ## What's new in v3.06
 
 - **A failed downloader self-update no longer locks you out

@@ -34,6 +34,7 @@ import org.json.JSONObject
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** SHA-256 hex of a normalised source id/URL (duplicate detection). */
 fun sourceHashFor(normalised: String): String =
@@ -1393,7 +1394,16 @@ context.getString(R.string.err_link_unreadable),
         var lastFailure: DownloadFailure? = null
         for (client in YoutubeClients.ORDERED) {
             try {
-                return fetchPlaylistEntriesWithClient(playlistUrl, client)
+                return withTimeoutOrNull(
+                    NetworkTimeouts.PLAYLIST_CAP_MS,
+                ) {
+                    fetchPlaylistEntriesWithClient(playlistUrl, client)
+                } ?: throw DownloadFailure(
+                    context.getString(
+                        R.string.err_timed_out_try_again,
+                    ),
+                    NetworkTimeouts.TIMEOUT_MARKER,
+                )
             } catch (e: DownloadFailure) {
                 lastFailure = e
                 if (!YoutubeClients.isClientRelatedError(e.details ?: e.message ?: "")) {
@@ -1416,6 +1426,7 @@ context.getString(R.string.err_link_unreadable),
             .addOption("--flat-playlist")
             .addOption("--ignore-errors")
             .apply {
+                withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
                 YoutubeClients.extractorArgs(client)?.let { args ->
                     addOption("--extractor-args", args)
                 }
@@ -1619,7 +1630,25 @@ context.getString(R.string.err_link_unreadable),
         return finishDownload(videoId, info, format, gen, category)
     }
 
-    private suspend fun fetchInfo(request: YoutubeDLRequest): VideoInfo =
+    private suspend fun fetchInfo(request: YoutubeDLRequest): VideoInfo {
+        // Bounded waits (v3.07): socket timeout on the request
+        // plus a hard cap, so a stalled info fetch fails with
+        // timed-out wording instead of holding the download
+        // slot (song or podcast episode) forever. getInfo has
+        // no process handle; a late callback is dropped by
+        // the isActive guard below.
+        request.withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
+        return withTimeoutOrNull(NetworkTimeouts.INFO_CAP_MS) {
+            fetchInfoUnbounded(request)
+        } ?: throw DownloadFailure(
+            context.getString(R.string.err_timed_out_try_again),
+            NetworkTimeouts.TIMEOUT_MARKER,
+        )
+    }
+
+    private suspend fun fetchInfoUnbounded(
+        request: YoutubeDLRequest,
+    ): VideoInfo =
         suspendCancellableCoroutine { cont ->
             // getInfo hands back no process handle to cancel; the
             // isActive guard drops a late callback, and a cancelled
@@ -1648,6 +1677,11 @@ context.getString(R.string.err_link_unreadable),
         onProgress: ((Float) -> Unit)? = null,
         usageOwner: String = OWNER,
     ): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+        // Socket-inactivity timeout + bounded retries (v3.07),
+        // no total cap: a slow-but-moving download (song or
+        // podcast episode) may take as long as it flows, a
+        // stalled one fails and --continue resumes it.
+        request.withNetworkTimeouts(NetworkTimeouts.Kind.DOWNLOAD)
         val job = YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->

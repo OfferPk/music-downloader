@@ -5,9 +5,12 @@ import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.download.NetworkTimeouts
 import com.offerpk.musicdownloader.download.YoutubeClients
+import com.offerpk.musicdownloader.download.withNetworkTimeouts
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -41,7 +44,10 @@ class SearchEngine(private val context: Context) {
         if (trimmed.isEmpty()) return Result.success(emptyList())
         var lastError: Throwable? = null
         for (client in YoutubeClients.ORDERED) {
-            val result = searchWithClient(trimmed, maxResults, client)
+            val result = withTimeoutOrNull(
+                NetworkTimeouts.SEARCH_ATTEMPT_CAP_MS,
+            ) { searchWithClient(trimmed, maxResults, client) }
+                ?: timeoutFailure()
             if (result.isSuccess) return result
             val error = result.exceptionOrNull() ?: return result
             lastError = error
@@ -64,7 +70,10 @@ class SearchEngine(private val context: Context) {
     ): Result<List<SearchResult>> {
         var lastError: Throwable? = null
         for (client in YoutubeClients.ORDERED) {
-            val result = listWithClient(url, maxResults, client)
+            val result = withTimeoutOrNull(
+                NetworkTimeouts.SEARCH_ATTEMPT_CAP_MS,
+            ) { listWithClient(url, maxResults, client) }
+                ?: timeoutFailure()
             if (result.isSuccess) return result
             val error = result.exceptionOrNull() ?: return result
             lastError = error
@@ -85,6 +94,9 @@ class SearchEngine(private val context: Context) {
                 .addOption("--ignore-errors")
                 .addOption("--playlist-end", maxResults.toString())
                 .apply {
+                    withNetworkTimeouts(
+                        NetworkTimeouts.Kind.METADATA,
+                    )
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
@@ -127,6 +139,9 @@ class SearchEngine(private val context: Context) {
                 .addOption("--flat-playlist")
                 .addOption("--ignore-errors")
                 .apply {
+                    withNetworkTimeouts(
+                        NetworkTimeouts.Kind.METADATA,
+                    )
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
@@ -180,7 +195,10 @@ class SearchEngine(private val context: Context) {
             var stats: Map<String, SearchResultStats.VideoStats> =
                 emptyMap()
             for (client in YoutubeClients.ORDERED) {
-                val result = fetchStatsBatch(batch, client)
+                val result = withTimeoutOrNull(
+                    NetworkTimeouts.STATS_BATCH_CAP_MS,
+                ) { fetchStatsBatch(batch, client) }
+                    ?: timeoutFailure()
                 stats = result.getOrDefault(emptyMap())
                 if (stats.isNotEmpty()) break
                 val error = result.exceptionOrNull() ?: break
@@ -215,6 +233,9 @@ class SearchEngine(private val context: Context) {
                         "\t%(upload_date)s\t%(timestamp)s",
                 )
                 .apply {
+                    withNetworkTimeouts(
+                        NetworkTimeouts.Kind.METADATA,
+                    )
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
@@ -259,7 +280,10 @@ class SearchEngine(private val context: Context) {
     suspend fun resolveStreamUrl(videoId: String): Result<String> {
         var lastError: Throwable? = null
         for (client in YoutubeClients.ORDERED) {
-            val result = resolveWithClient(videoId, client)
+            val result = withTimeoutOrNull(
+                NetworkTimeouts.RESOLVE_CAP_MS,
+            ) { resolveWithClient(videoId, client) }
+                ?: timeoutFailure()
             if (result.isSuccess) return result
             val error = result.exceptionOrNull() ?: return result
             lastError = error
@@ -283,7 +307,10 @@ class SearchEngine(private val context: Context) {
     suspend fun resolveTrack(videoId: String): Result<PreviewTrack> {
         var lastError: Throwable? = null
         for (client in YoutubeClients.ORDERED) {
-            val result = trackWithClient(videoId, client)
+            val result = withTimeoutOrNull(
+                NetworkTimeouts.RESOLVE_CAP_MS,
+            ) { trackWithClient(videoId, client) }
+                ?: timeoutFailure()
             if (result.isSuccess) return result
             val error = result.exceptionOrNull() ?: return result
             lastError = error
@@ -303,6 +330,9 @@ class SearchEngine(private val context: Context) {
             val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId")
                 .addOption("-f", "bestaudio[ext=m4a]/bestaudio")
                 .apply {
+                    withNetworkTimeouts(
+                        NetworkTimeouts.Kind.METADATA,
+                    )
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
@@ -354,6 +384,9 @@ IllegalStateException(NO_AUDIO_STREAM),
             val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId")
                 .addOption("-f", "bestaudio[ext=m4a]/bestaudio")
                 .apply {
+                    withNetworkTimeouts(
+                        NetworkTimeouts.Kind.METADATA,
+                    )
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
@@ -450,11 +483,24 @@ IllegalStateException(NO_AUDIO_STREAM),
         return fallback
     }
 
+    /**
+     * A metadata attempt that hit its hard cap (v3.07). The
+     * marker carries "timeout" so every friendly-error mapper
+     * (search, preview, podcast) shows its timed-out wording,
+     * and it is not a client-related error, so the client
+     * loop stops instead of multiplying the wait by three.
+     */
+    private fun <T> timeoutFailure(): Result<T> = Result.failure(
+        IllegalStateException(NetworkTimeouts.TIMEOUT_MARKER),
+    )
+
     /** Plain words for the errors a search can hit, in the phone language. */
     fun friendlyError(error: Throwable): String {
         val raw = (error.message ?: "").lowercase()
         return context.getString(
             when {
+                "timeout" in raw || "timed out" in raw ->
+                    R.string.err_timed_out_try_again
                 "429" in raw -> R.string.err_yt_rate_limit_search
                 "sign in" in raw && "bot" in raw -> R.string.err_yt_bot_search
                 else -> R.string.err_search_failed

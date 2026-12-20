@@ -481,7 +481,9 @@ context.getString(R.string.err_not_tiktok_link),
     private fun beginDownload(url: String, category: ContentCategory?) {
         val gen = gate.begin()
         _state.value = DownloadState.FetchingInfo(url)
-        val infoRequest = YoutubeDLRequest(url).addOption("--no-playlist")
+        val infoRequest = YoutubeDLRequest(url)
+            .addOption("--no-playlist")
+            .withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
         YoutubeDL.getInfo(
             request = infoRequest,
             onSuccess = { info ->
@@ -535,6 +537,7 @@ context.getString(R.string.err_not_tiktok_link),
             .addOption("--convert-thumbnails", "jpg")
             // Deterministic name: <title>-<videoId>.mp3 — the list shows the title.
             .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
+        request.withNetworkTimeouts(NetworkTimeouts.Kind.DOWNLOAD)
         downloadEngine.applyDataSaverSpeedLimit(request)
         val job = YoutubeDL.download(
             request = request,

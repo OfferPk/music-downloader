@@ -1,4 +1,4 @@
-# version: 3.06
+# version: 3.07
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Downloader (yt-dlp) update fail ho jaye to ab 24 ghantay intezaar nahi: aglay ghantay ke baad khud dobara koshish hogi.
-- Download screen par "Update downloader now" button aa gaya hai — kabhi bhi ek tap se downloader taza karein, haalat wahin nazar aayegi.
+- Search, download aur podcast ab atki hui connection par latkay nahi rehte: waqt muqarrar hai, phir saaf paighaam ke saath ruk kar dobara koshish ka mauqa milta hai.
+- Aahista magar chalti download ko koi kul waqt ki pabandi nahi — sirf ruki hui connection band hoti hai, aur download wahin se aagay barhti hai.
