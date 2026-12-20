@@ -31,6 +31,23 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.18
+
+- **Artist / album / genre browsing** — the Library gains a
+  Browse tab grouping the open section's songs by artist,
+  album or genre, with song count, total time and favourite
+  count per group. Spelling variants that normalise alike
+  (case, airaab, Arabic/Urdu letter forms) merge into one
+  group under their most common spelling; songs with no
+  album/genre sit in an honest Unknown group (with a hint
+  that metadata editing fills it in), never guessed. The
+  search box narrows group names and then songs inside a
+  group, groups open to their own song list with the usual
+  sort, Play All, selection and row actions, and switching
+  section closes the group — a browse queue can never mix
+  Songs with Naat or Qawwali. Signing, database schema and
+  library data are untouched.
+
 ## What's new in v3.17
 
 - **Urdu-script library search** — library search used to be a

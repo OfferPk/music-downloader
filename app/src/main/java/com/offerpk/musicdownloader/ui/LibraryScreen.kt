@@ -18,10 +18,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
@@ -78,7 +82,9 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackMetadata
 import kotlinx.coroutines.delay
 
-private enum class LibraryFilter { ALL, FAVOURITES, SMART, LIBRARIES }
+private enum class LibraryFilter {
+    ALL, FAVOURITES, BROWSE, SMART, LIBRARIES,
+}
 
 @Composable
 fun LibraryScreen(
@@ -159,6 +165,15 @@ fun LibraryScreen(
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
+    // Browse (v3.18): dimension + open group. Switching section
+    // closes the group so a queue can never leave its section.
+    var browseDimension by rememberSaveable {
+        mutableStateOf(LibraryBrowseDimension.ARTIST)
+    }
+    var browseGroupKey by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    var browseGroupLabel by rememberSaveable { mutableStateOf("") }
     var songToDelete by remember { mutableStateOf<Song?>(null) }
     var songForArtwork by remember { mutableStateOf<Song?>(null) }
     var songForMetadata by remember { mutableStateOf<Song?>(null) }
@@ -355,7 +370,10 @@ fun LibraryScreen(
                     )
                 FilterChip(
                     selected = section == cat,
-                    onClick = { section = cat },
+                    onClick = {
+                        section = cat
+                        browseGroupKey = null
+                    },
                     label = {
                         Text("${cat.label} (${categoryCounts[cat.name] ?: 0})")
                     },
@@ -568,6 +586,11 @@ fun LibraryScreen(
                             "${favouriteCounts[section.name] ?: 0})",
                     )
                 },
+            )
+            FilterChip(
+                selected = filter == LibraryFilter.BROWSE,
+                onClick = { filter = LibraryFilter.BROWSE },
+                label = { Text(stringResource(R.string.library_browse)) },
             )
             FilterChip(
                 selected = filter == LibraryFilter.SMART,
@@ -927,6 +950,301 @@ fun LibraryScreen(
                                             "${shown.size} shown)",
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            LibraryFilter.BROWSE -> {
+                // Artist / album / genre browsing (v3.18), inside
+                // this section only: base is already section-scoped,
+                // so groups and their Play All queues can never mix
+                // Songs with Naat or Qawwali. The search box narrows
+                // group names here, and songs inside a group.
+                val browseGroups = remember(base, browseDimension) {
+                    LibraryBrowseLogic.groups(base, browseDimension)
+                }
+                val visibleGroups = remember(browseGroups, debouncedQuery) {
+                    LibraryBrowseLogic.filterGroups(
+                        browseGroups, debouncedQuery,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = browseDimension ==
+                            LibraryBrowseDimension.ARTIST,
+                        onClick = {
+                            browseDimension = LibraryBrowseDimension.ARTIST
+                            browseGroupKey = null
+                        },
+                        label = {
+                            Text(stringResource(R.string.browse_artist))
+                        },
+                    )
+                    FilterChip(
+                        selected = browseDimension ==
+                            LibraryBrowseDimension.ALBUM,
+                        onClick = {
+                            browseDimension = LibraryBrowseDimension.ALBUM
+                            browseGroupKey = null
+                        },
+                        label = {
+                            Text(stringResource(R.string.browse_album))
+                        },
+                    )
+                    FilterChip(
+                        selected = browseDimension ==
+                            LibraryBrowseDimension.GENRE,
+                        onClick = {
+                            browseDimension = LibraryBrowseDimension.GENRE
+                            browseGroupKey = null
+                        },
+                        label = {
+                            Text(stringResource(R.string.browse_genre))
+                        },
+                    )
+                }
+                val groupKey = browseGroupKey
+                if (groupKey == null) {
+                    if (base.isEmpty()) {
+                        EmptyState(
+                            icon = Icons.Filled.MusicNote,
+                            text = stringResource(R.string.library_empty),
+                        )
+                    } else if (visibleGroups.isEmpty()) {
+                        EmptyState(
+                            icon = Icons.Filled.Search,
+                            text = stringResource(
+                                R.string.library_no_match,
+                                debouncedQuery.trim(),
+                            ),
+                            actionLabel = stringResource(
+                                R.string.content_clear_search,
+                            ),
+                            onAction = { searchQuery = "" },
+                        )
+                    } else {
+                        if (
+                            browseDimension !=
+                                LibraryBrowseDimension.ARTIST &&
+                            browseGroups.all { it.isUnknown }
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.browse_no_metadata_hint,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                modifier = Modifier.padding(
+                                    start = 16.dp, end = 16.dp, bottom = 8.dp,
+                                ),
+                            )
+                        }
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(
+                                visibleGroups,
+                                key = { it.key },
+                                contentType = { "browseGroup" },
+                            ) { group ->
+                                BrowseGroupCard(
+                                    group = group,
+                                    dimension = browseDimension,
+                                    onTap = {
+                                        browseGroupKey = group.key
+                                        browseGroupLabel = group.label
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val groupSongs = remember(
+                        base, browseDimension, groupKey,
+                        debouncedQuery, sort,
+                    ) {
+                        LibraryBrowseLogic.songsInGroup(
+                            base, browseDimension, groupKey,
+                            debouncedQuery, sort,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = { browseGroupKey = null }) {
+                            Icon(
+                                imageVector = Icons.Filled.ArrowBack,
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = stringResource(R.string.content_back),
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                        Text(
+                            text = browseGroupLabel.ifEmpty {
+                                stringResource(
+                                    when (browseDimension) {
+                                        LibraryBrowseDimension.ARTIST ->
+                                            R.string.library_unknown_artist
+                                        LibraryBrowseDimension.ALBUM ->
+                                            R.string.browse_unknown_album
+                                        LibraryBrowseDimension.GENRE ->
+                                            R.string.browse_unknown_genre
+                                    },
+                                )
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 8.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(
+                                start = 16.dp, end = 16.dp, bottom = 12.dp,
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = sort == LibrarySort.NEWEST,
+                            onClick = { sort = LibrarySort.NEWEST },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.library_sort_newest,
+                                    ),
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = sort == LibrarySort.TITLE,
+                            onClick = { sort = LibrarySort.TITLE },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.library_sort_title,
+                                    ),
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = sort == LibrarySort.ARTIST,
+                            onClick = { sort = LibrarySort.ARTIST },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.library_sort_artist,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            // Exactly this group in this section.
+                            onClick = { onPlayAll(groupSongs) },
+                            enabled = groupSongs.isNotEmpty() &&
+                                !selectionMode,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.library_play_all,
+                                ),
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                        if (!selectionMode) {
+                            OutlinedButton(
+                                onClick = { selectionMode = true },
+                                enabled = groupSongs.isNotEmpty(),
+                            ) {
+                                Text(stringResource(R.string.bulk_select))
+                            }
+                        }
+                    }
+                    if (groupSongs.isEmpty()) {
+                        EmptyState(
+                            icon = Icons.Filled.Search,
+                            text = stringResource(
+                                R.string.library_no_match,
+                                debouncedQuery.trim(),
+                            ),
+                            actionLabel = stringResource(
+                                R.string.content_clear_search,
+                            ),
+                            onAction = { searchQuery = "" },
+                        )
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(
+                                groupSongs,
+                                key = { it.id },
+                                contentType = { "songRow" },
+                            ) { song ->
+                                SongRow(
+                                    song = song,
+                                    isCurrent = song.id == currentSongId,
+                                    onTap = {
+                                        if (selectionMode) {
+                                            selectedIds =
+                                                LibraryBulkSelection.toggle(
+                                                    selectedIds,
+                                                    song.id,
+                                                )
+                                        } else {
+                                            onSongTap(song, groupSongs, false)
+                                        }
+                                    },
+                                    onToggleFavourite = {
+                                        onToggleFavourite(song)
+                                    },
+                                    onDelete = { songToDelete = song },
+                                    onAddToLibrary = { songToAdd = it },
+                                    onPlayNext = onPlayNext,
+                                    onAddToQueue = onAddToQueue,
+                                    onTrim = onTrim,
+                                    onMoveCategory = onMoveCategory,
+                                    onCustomArtwork = {
+                                        songForArtwork = it
+                                    },
+                                    onEditMetadata = {
+                                        songForMetadata = it
+                                    },
+                                    onLongPress = {
+                                        selectionMode = true
+                                        selectedIds =
+                                            LibraryBulkSelection.toggle(
+                                                selectedIds,
+                                                song.id,
+                                            )
+                                    },
+                                    selectionMode = selectionMode,
+                                    isSelected = song.id in selectedIds,
+                                )
                             }
                         }
                     }
@@ -1344,6 +1662,78 @@ fun LibraryScreen(
                 }
             },
         )
+    }
+}
+
+/** One artist / album / genre group row in Browse (v3.18). */
+@Composable
+private fun BrowseGroupCard(
+    group: LibraryBrowseGroup,
+    dimension: LibraryBrowseDimension,
+    onTap: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clickable(onClick = onTap),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = when (dimension) {
+                    LibraryBrowseDimension.ARTIST -> Icons.Filled.Person
+                    LibraryBrowseDimension.ALBUM -> Icons.Filled.Album
+                    LibraryBrowseDimension.GENRE -> Icons.Filled.Category
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(32.dp),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp),
+            ) {
+                Text(
+                    text = group.label.ifEmpty {
+                        stringResource(
+                            when (dimension) {
+                                LibraryBrowseDimension.ARTIST ->
+                                    R.string.library_unknown_artist
+                                LibraryBrowseDimension.ALBUM ->
+                                    R.string.browse_unknown_album
+                                LibraryBrowseDimension.GENRE ->
+                                    R.string.browse_unknown_genre
+                            },
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.library_card_count_duration,
+                        group.songCount,
+                        formatTotalDuration(group.totalDurationSec),
+                    ) + if (group.favouriteCount > 0) {
+                        " \u2022 " + stringResource(
+                            R.string.browse_group_favourites,
+                            group.favouriteCount,
+                        )
+                    } else {
+                        ""
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
