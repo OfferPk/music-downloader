@@ -76,6 +76,8 @@ import com.offerpk.musicdownloader.ui.PlayerViewModel
 import com.offerpk.musicdownloader.ui.PreviewScreen
 import com.offerpk.musicdownloader.ui.SearchScreen
 import com.offerpk.musicdownloader.ui.Tab
+import com.offerpk.musicdownloader.ui.ToolsDestination
+import com.offerpk.musicdownloader.ui.ToolsStudioScreen
 import com.offerpk.musicdownloader.ui.VoiceFeedback
 import com.offerpk.musicdownloader.playback.VoiceCommand
 import com.offerpk.musicdownloader.playback.VoiceParseResult
@@ -438,6 +440,9 @@ private fun MainScreen(
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showLibraryHealth by rememberSaveable { mutableStateOf(false) }
     var showStorageAnalyzer by rememberSaveable { mutableStateOf(false) }
+    // Tools & Studio hub (v3.32): one more door to the
+    // existing tools/settings; nothing moves or is removed.
+    var showToolsHub by rememberSaveable { mutableStateOf(false) }
     val repeatBadge by playerViewModel.repeatBadge.collectAsState()
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var trimSong by remember { mutableStateOf<com.offerpk.musicdownloader.data.Song?>(null) }
@@ -504,6 +509,7 @@ private fun MainScreen(
         showLibraryHealth = false
         showStorageAnalyzer = false
         showEqualizer = false
+        showToolsHub = false
         openLibraryId = null
         onShortcutConsumed()
     }
@@ -520,6 +526,7 @@ private fun MainScreen(
         showLibraryHealth = false
         showStorageAnalyzer = false
         showEqualizer = false
+        showToolsHub = false
         openLibraryId = null
         onCarModeRequestConsumed()
     }
@@ -1293,6 +1300,53 @@ private fun MainScreen(
         return
     }
 
+    if (showToolsHub) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.material3.TextButton(
+                    onClick = { showToolsHub = false },
+                ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
+                ToolsStudioScreen(
+                    onOpen = { destination ->
+                        // Navigation only: playback is never
+                        // started, stopped or switched, so
+                        // Songs / Naat / Qawwali stay isolated.
+                        showToolsHub = false
+                        when (destination) {
+                            ToolsDestination.EQUALIZER ->
+                                showEqualizer = true
+                            ToolsDestination.DOWNLOADS_QUEUE ->
+                                showDownloads = true
+                            ToolsDestination.DIAGNOSTICS ->
+                                showDiagnostics = true
+                            ToolsDestination.LIBRARY_HEALTH ->
+                                showLibraryHealth = true
+                            ToolsDestination.STORAGE_ANALYZER ->
+                                showStorageAnalyzer = true
+                            ToolsDestination.CAR_MODE ->
+                                showCarMode = true
+                            ToolsDestination.DOWNLOAD_TAB ->
+                                tab = Tab.DOWNLOAD
+                            ToolsDestination.LIBRARY_TAB ->
+                                tab = Tab.LIBRARY
+                            ToolsDestination.NOW_PLAYING_OR_LIBRARY ->
+                                if (currentSong != null) {
+                                    showNowPlaying = true
+                                } else {
+                                    tab = Tab.LIBRARY
+                                }
+                        }
+                    },
+                )
+            }
+        }
+        return
+    }
+
     Scaffold(
         bottomBar = {
             MainBottomBar(
@@ -1327,6 +1381,7 @@ private fun MainScreen(
                 onCleanupBroken = { libraryViewModel.cleanupBrokenEntries() },
                 onOpenDownloads = { showDownloads = true },
                 onOpenDiagnostics = { showDiagnostics = true },
+                onOpenToolsHub = { showToolsHub = true },
                 backupManager = com.offerpk.musicdownloader.data.BackupManager(
                     app.repository, app.libraryRepository,
                     com.offerpk.musicdownloader.data.LyricsRepository(
@@ -1488,6 +1543,7 @@ private fun MainScreen(
                     showStorageAnalyzer = true
                 },
                 onOpenCarMode = { showCarMode = true },
+                onOpenToolsHub = { showToolsHub = true },
                 onAddImportedSong = { song ->
                     libraryViewModel.addImportedSong(song)
                 },

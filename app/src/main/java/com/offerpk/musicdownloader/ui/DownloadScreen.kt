@@ -81,6 +81,7 @@ fun DownloadScreen(
     onCleanupBroken: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
+    onOpenToolsHub: () -> Unit = {},
     onBatchDownload: (BatchIntakeResult) -> Unit = {},
     backupManager: com.offerpk.musicdownloader.data.BackupManager? = null,
     themeConfig: ThemeStudioConfig = ThemeStudioConfig.DEFAULT,
@@ -177,6 +178,14 @@ fun DownloadScreen(
             )
             OutlinedButton(onClick = onOpenDownloads) { Text(stringResource(R.string.downloads_title)) }
         }
+
+        // Tools & Studio hub (v3.32): one searchable door to
+        // every tool and setting. Additive only — every card
+        // below stays exactly where it was.
+        OutlinedButton(
+            onClick = onOpenToolsHub,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.tools_hub_button)) }
 
         OutlinedTextField(
             value = url,

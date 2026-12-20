@@ -31,6 +31,19 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.32
+
+- **Tools & Studio hub + Settings search (Gemini P5)** — one
+  searchable door to every tool and setting, grouped Studio /
+  Tools / Settings, opened from the Download and Library tabs.
+  Search matches English, Roman Urdu and Urdu script (same
+  normalization as library search), so "wifi", "وائی فائی" and
+  "data budget" all find their setting. Zero deletion: no
+  card, button or screen moved or was removed — each hub row
+  only opens the existing screen, and routing never starts,
+  stops or switches playback, so Songs / Naat / Qawwali stay
+  isolated. No database, signing or library change.
+
 ## What's new in v3.31
 
 - **Anti-block update engine + retry (YouTube / TikTok /
