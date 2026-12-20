@@ -7,6 +7,8 @@ import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.RedownloadProtection
+import com.offerpk.musicdownloader.data.SongRepository
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +51,14 @@ data class DownloadedVideo(
  * ever fails, one retry downloads the best single-file mp4 instead,
  * which needs no merging.
  *
+ * Audio-only + quality (v3.13, see [FacebookDownloadOptions]):
+ * the user picks Video (Best/720p/480p, H.264 first at every
+ * cap) or Audio only — best audio extracted to MP3 at
+ * Facebook's own ~128 kbps, added to the main library in its
+ * Songs/Naat/Qawwali section like a TikTok song (v3.12). The
+ * choice is remembered and also applies to shares, batch and
+ * held/queued retries, which carry no choice of their own.
+ *
  * Public videos only: a video that needs login (private, friends-only,
  * or a short share link that hits Facebook's login wall) fails with a
  * plain message — there is no cookie import in v2.6. A short fb.watch
@@ -58,6 +68,7 @@ data class DownloadedVideo(
 class FacebookVideoEngine(
     private val context: Context,
     private val downloadEngine: DownloadEngine,
+    private val repository: SongRepository,
 ) {
     private val _state = MutableStateFlow<DownloadState>(DownloadState.Idle)
     val state: StateFlow<DownloadState> = _state.asStateFlow()
@@ -68,6 +79,41 @@ class FacebookVideoEngine(
 
     private val _videos = MutableStateFlow<List<DownloadedVideo>>(emptyList())
     val videos: StateFlow<List<DownloadedVideo>> = _videos.asStateFlow()
+
+    private val prefs
+        get() = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** Remembered download choice (v3.13). */
+    private val _mode = MutableStateFlow(
+        FacebookDownloadOptions.modeFromName(
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_MODE, null),
+        ),
+    )
+    val mode: StateFlow<FacebookDownloadOptions.Mode> =
+        _mode.asStateFlow()
+
+    private val _videoQuality = MutableStateFlow(
+        FacebookDownloadOptions.qualityFromName(
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_QUALITY, null),
+        ),
+    )
+    val videoQuality:
+        StateFlow<FacebookDownloadOptions.VideoQuality> =
+        _videoQuality.asStateFlow()
+
+    fun setMode(mode: FacebookDownloadOptions.Mode) {
+        _mode.value = mode
+        prefs.edit().putString(KEY_MODE, mode.name).apply()
+    }
+
+    fun setVideoQuality(
+        quality: FacebookDownloadOptions.VideoQuality,
+    ) {
+        _videoQuality.value = quality
+        prefs.edit().putString(KEY_QUALITY, quality.name).apply()
+    }
 
     @Volatile
     private var currentJob: Job? = null
@@ -94,6 +140,28 @@ class FacebookVideoEngine(
     private fun videoDirs(): List<File> =
         listOf(videoDir) + ContentCategory.entries.map {
             File(videoDir, it.folder)
+        }
+
+    /**
+     * Audio-only downloads live with the music, in their own
+     * Facebook folder plus section subfolders (v3.13) — the
+     * library row points at the section file, exactly like a
+     * TikTok song.
+     */
+    val audioDir: File
+        get() = File(
+            File(
+                context.getExternalFilesDir(
+                    Environment.DIRECTORY_MUSIC,
+                ),
+                "MusicDownloader",
+            ),
+            "Facebook",
+        ).apply { if (!exists()) mkdirs() }
+
+    private fun audioDirs(): List<File> =
+        listOf(audioDir) + ContentCategory.entries.map {
+            File(audioDir, it.folder)
         }
 
     /** Re-scan the Movies folder — the list is the folder, no new table. */
@@ -147,7 +215,9 @@ class FacebookVideoEngine(
             _state.value = DownloadState.Idle
             // Explicit cancel: partials go at once (a failure would
             // keep them for resume — see DownloadQueue).
-            DownloadQueue.cleanStalePartFiles(videoDirs(), maxAgeMs = 0L)
+            DownloadQueue.cleanStalePartFiles(
+                videoDirs() + audioDirs(), maxAgeMs = 0L,
+            )
         }
     }
 
@@ -280,7 +350,7 @@ context.getString(R.string.err_not_facebook_link),
                 owner = OWNER,
                 label = "Facebook download",
                 state = _state,
-                cleanupDirs = videoDirs(),
+                cleanupDirs = videoDirs() + audioDirs(),
                 start = { beginDownload(url, category) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = {
@@ -433,6 +503,12 @@ context.getString(R.string.err_not_facebook_link),
 
     private fun beginDownload(url: String, category: ContentCategory?) {
         val gen = gate.begin()
+        // The remembered choice at the moment this job starts
+        // (v3.13): shares, batch items and held/queued
+        // retries carry no choice of their own, so they use
+        // exactly what the user last picked in the tab.
+        val mode = _mode.value
+        val quality = _videoQuality.value
         _state.value = DownloadState.FetchingInfo(url)
         val infoRequest = YoutubeDLRequest(url)
             .addOption("--no-playlist")
@@ -441,7 +517,11 @@ context.getString(R.string.err_not_facebook_link),
             request = infoRequest,
             onSuccess = { info ->
                 if (gate.isCurrent(gen)) {
-                    startDownload(url, info, merged = true, gen = gen, category = category)
+                    startDownload(
+                        url, info, merged = true, gen = gen,
+                        category = category, mode = mode,
+                        quality = quality,
+                    )
                 }
             },
             onError = { error ->
@@ -461,21 +541,58 @@ context.getString(R.string.err_not_facebook_link),
         merged: Boolean,
         gen: Int,
         category: ContentCategory?,
+        mode: FacebookDownloadOptions.Mode,
+        quality: FacebookDownloadOptions.VideoQuality,
     ) {
+        val audioOnly =
+            mode == FacebookDownloadOptions.Mode.AUDIO
+        val baseDir = if (audioOnly) audioDir else videoDir
         val targetDir = category
-            ?.let { File(videoDir, it.folder).apply { mkdirs() } }
-            ?: videoDir
-        val title = info.fulltitle ?: info.title ?: "Facebook video"
+            ?.let { File(baseDir, it.folder).apply { mkdirs() } }
+            ?: baseDir
+        val title = info.fulltitle ?: info.title
+            ?: if (audioOnly) "Facebook song" else "Facebook video"
         val request = YoutubeDLRequest(url)
             .addOption("--no-playlist")
             // Resume a kept .part from a failed/crashed attempt
             // instead of restarting from zero (see DownloadQueue).
             .addOption("--continue")
-            .addOption("-f", if (merged) MERGED_FORMAT else PROGRESSIVE_FORMAT)
             .apply {
-                if (merged) addOption("--merge-output-format", "mp4")
+                if (audioOnly) {
+                    // Best audio only, no video downloaded:
+                    // extracted to MP3 at Facebook's own
+                    // ~128 kbps (never upconverted), name and
+                    // cover embedded like a TikTok song.
+                    addOption(
+                        "-f",
+                        FacebookDownloadOptions.AUDIO_FORMAT,
+                    )
+                    addOption("-x")
+                    addOption("--audio-format", "mp3")
+                    addOption(
+                        "--audio-quality",
+                        FacebookDownloadOptions.AUDIO_BITRATE,
+                    )
+                    addOption("--embed-metadata")
+                    addOption("--embed-thumbnail")
+                    addOption("--convert-thumbnails", "jpg")
+                } else {
+                    addOption(
+                        "-f",
+                        if (merged) {
+                            FacebookDownloadOptions
+                                .mergedFormat(quality)
+                        } else {
+                            FacebookDownloadOptions
+                                .progressiveFormat(quality)
+                        },
+                    )
+                    if (merged) {
+                        addOption("--merge-output-format", "mp4")
+                    }
+                }
             }
-            // Deterministic name: <title>-<videoId>.mp4 — the list shows the title.
+            // Deterministic name: <title>-<videoId>.<ext>.
             .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
         request.withNetworkTimeouts(NetworkTimeouts.Kind.DOWNLOAD)
         downloadEngine.applyDataSaverSpeedLimit(request)
@@ -500,12 +617,12 @@ context.getString(R.string.err_not_facebook_link),
                         // downloads fresh; the corrupt file is
                         // quarantined, never deleted), never a Done
                         // over a broken video in the list.
-                        val file = findDownloaded(info.id)
+                        val file = findDownloaded(info.id, mode)
                         val integrity = file?.let {
                             DownloadIntegrity.verify(
                                 it,
                                 expectedDurationSec = info.duration.toLong(),
-                                isVideo = true,
+                                isVideo = !audioOnly,
                             )
                         }
                         when {
@@ -514,7 +631,13 @@ context.getString(R.string.err_not_facebook_link),
                                 if (gate.isCurrent(gen)) {
                                     _state.value = DownloadState.Error(
 message = context.getString(
-                                            R.string.err_file_missing_video,
+                                            if (audioOnly) {
+                                                R.string
+                                                    .err_file_missing_song
+                                            } else {
+                                                R.string
+                                                    .err_file_missing_video
+                                            },
                                         ),
                                         details = "integrity=MISSING",
                                     )
@@ -526,13 +649,33 @@ message = context.getString(
                                 if (gate.isCurrent(gen)) {
                                     _state.value = DownloadState.Error(
                                         message = context.getString(
-                                            integrity.userMessageRes(isVideo = true),
+                                            integrity.userMessageRes(
+                                                isVideo = !audioOnly,
+                                            ),
                                         ),
                                         details = integrity.details(),
                                     )
                                 }
                             }
                             else -> {
+                                // Audio-only (v3.13): section
+                                // folder, public copy there,
+                                // main-library row — then Done
+                                // says Library, not the video
+                                // list. A library failure is
+                                // said plainly, never a Done
+                                // over a song the Library
+                                // cannot see.
+                                val libraryError = if (audioOnly) {
+                                    finishAudio(
+                                        file, title, info,
+                                        category, gen,
+                                        integrity.durationSec,
+                                    )
+                                } else {
+                                    null
+                                }
+                                if (!audioOnly) {
                                 // Publish a copy to public
                                 // Movies/MusicDownloader so other
                                 // players see the video and
@@ -590,19 +733,48 @@ message = context.getString(
                                             keepPath = null,
                                         )
                                 }
+                                }
                                 refreshVideos()
                                 if (gate.isCurrent(gen)) {
-                                    _state.value = DownloadState.Done(title)
+                                    _state.value = if (
+                                        libraryError == null
+                                    ) {
+                                        DownloadState.Done(
+                                            title,
+                                            audioOnly = audioOnly,
+                                        )
+                                    } else {
+                                        DownloadState.Error(
+                                            message = context
+                                                .getString(
+                                                    R.string
+                                                        .fb_library_failed,
+                                                ),
+                                            details =
+                                                "library=" +
+                                                    (libraryError
+                                                        .message ?: "")
+                                                        .take(
+                                                            DETAILS_MAX_CHARS,
+                                                        ),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 } else {
                     val raw = response.err ?: ""
-                    if (merged && isMergeRelatedError(raw)) {
+                    if (!audioOnly && merged &&
+                        isMergeRelatedError(raw)
+                    ) {
                         // The merge step failed — one retry with the best
                         // single-file mp4, which needs no merging.
-                        startDownload(url, info, merged = false, gen = gen, category = category)
+                        startDownload(
+                            url, info, merged = false, gen = gen,
+                            category = category, mode = mode,
+                            quality = quality,
+                        )
                     } else {
                         _state.value = DownloadState.Error(
                             message = friendlyErrorMessage(raw),
@@ -614,8 +786,14 @@ message = context.getString(
             onError = { error ->
                 if (!gate.isCurrent(gen)) return@download
                 val raw = error.message ?: ""
-                if (merged && isMergeRelatedError(raw)) {
-                    startDownload(url, info, merged = false, gen = gen, category = category)
+                if (!audioOnly && merged &&
+                    isMergeRelatedError(raw)
+                ) {
+                    startDownload(
+                        url, info, merged = false, gen = gen,
+                        category = category, mode = mode,
+                        quality = quality,
+                    )
                 } else {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
@@ -638,13 +816,21 @@ message = context.getString(
      * the public video library. Best-effort only: any failure leaves
      * the private file as the one this tab lists and plays.
      */
-    /** The just-downloaded mp4, named <title>-<videoId>.mp4. */
-    private fun findDownloaded(videoId: String?): File? {
+    /** The just-downloaded file, named <title>-<videoId>.<ext>. */
+    private fun findDownloaded(
+        videoId: String?,
+        mode: FacebookDownloadOptions.Mode,
+    ): File? {
         if (videoId.isNullOrBlank()) return null
-        return videoDirs()
+        val audioOnly =
+            mode == FacebookDownloadOptions.Mode.AUDIO
+        val dirs = if (audioOnly) audioDirs() else videoDirs()
+        val extension = if (audioOnly) "mp3" else "mp4"
+        return dirs
             .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
             .filter {
-                it.isFile && it.extension.lowercase() == "mp4" &&
+                it.isFile &&
+                    it.extension.lowercase() == extension &&
                     it.nameWithoutExtension.endsWith("-$videoId")
             }
             // Newest wins: a re-download in another category folder
@@ -661,6 +847,116 @@ message = context.getString(
             context, file, isVideo = true, title = title,
             subfolder = category?.folder,
         )
+    }
+
+    /**
+     * Finish an audio-only download (v3.13): resolve the
+     * section (explicit chip, else the existing row's
+     * Naat/Qawwali, else classify — the v3.12 rules), keep
+     * the private mp3 in that section folder, publish the
+     * public copy there, move stale wrong-section copies to
+     * MovedDuplicates (never delete), and merge the
+     * main-library row so favourite/playlists/bookmarks/
+     * stats survive a re-download. Returns the library
+     * failure, or null when the row is in (or the job was
+     * cancelled meanwhile and nothing was claimed).
+     */
+    private suspend fun finishAudio(
+        file: File,
+        title: String,
+        info: VideoInfo,
+        category: ContentCategory?,
+        gen: Int,
+        integrityDurationSec: Long,
+    ): Throwable? {
+        val facebookId = info.id?.takeIf { it.isNotBlank() }
+            ?: return null
+        val libraryId =
+            FacebookDownloadOptions.libraryVideoId(facebookId)
+        val existing = repository.getSongByVideoId(libraryId)
+        val resolvedCategory = TikTokLibrary.resolveCategory(
+            explicit = category,
+            existingCategoryName = existing?.category,
+            title = title,
+            uploader = info.uploader ?: "",
+        )
+        val sectionDir = File(audioDir, resolvedCategory.folder)
+            .apply { mkdirs() }
+        val finalFile = moveToFolder(file, sectionDir)
+        MediaStorePublisher.publish(
+            context, finalFile, isVideo = false, title = title,
+            subfolder = resolvedCategory.folder,
+        )
+        CategoryCopyGuard.relocatePrivateCopies(
+            categoryDirs = ContentCategory.entries.map {
+                File(audioDir, it.folder)
+            },
+            correctDir = sectionDir,
+            quarantineDir = File(
+                audioDir, CategoryCopyGuard.QUARANTINE_FOLDER,
+            ),
+            idToken = facebookId,
+            keepPath = finalFile.absolutePath,
+        )
+        MediaStorePublisher.relocateStaleCategoryCopies(
+            context = context,
+            isVideo = false,
+            idToken = facebookId,
+            correctSubfolder = resolvedCategory.folder,
+            categoryFolders =
+                ContentCategory.entries.map { it.folder },
+            keepPath = null,
+        )
+        if (!gate.isCurrent(gen)) return null
+        return runCatching {
+            repository.addSong(
+                RedownloadProtection.merge(
+                    existing = existing,
+                    fresh = RedownloadProtection.Downloaded(
+                        videoId = libraryId,
+                        title = MetadataCleaner.cleanTitle(title),
+                        uploader = info.uploader
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { MetadataCleaner.cleanArtist(it) }
+                            ?: "Facebook",
+                        durationSec = info.duration.toLong()
+                            .takeIf { it > 0L }
+                            ?: integrityDurationSec,
+                        filePath = finalFile.absolutePath,
+                        thumbnailPath = null,
+                        qualityLabel =
+                            FacebookDownloadOptions
+                                .AUDIO_QUALITY_LABEL,
+                        sourceHash =
+                            sourceHashFor("facebook:$facebookId"),
+                        category = resolvedCategory.name,
+                    ),
+                    now = System.currentTimeMillis(),
+                ),
+            )
+        }.exceptionOrNull()
+    }
+
+    /**
+     * Copy-verify-delete move into [dir]; a failed copy keeps
+     * the verified original, so the song is never lost to a
+     * half-finished move.
+     */
+    private fun moveToFolder(file: File, dir: File): File {
+        if (file.parentFile == dir) return file
+        val target = File(dir, file.name)
+        val moved = runCatching {
+            file.copyTo(target, overwrite = true)
+            check(target.length() == file.length()) {
+                "category copy size mismatch"
+            }
+            file.delete()
+        }.isSuccess
+        if (moved) return target
+        if (target.isFile && target.length() != file.length()) {
+            target.delete()
+        }
+        return file
     }
 
     private fun isMergeRelatedError(raw: String): Boolean {
@@ -691,15 +987,10 @@ unsupportedUrlMessage = context.getString(R.string.err_fb_unsupported),
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
 
-        /** H.264 video + AAC audio, merged to one mp4 — H.264 first so
-         * the file plays on every phone (Facebook's best mp4 is often
-         * AV1, which many phones cannot decode). Best mp4 only as the
-         * last fallback. */
-        private const val MERGED_FORMAT =
-            "bv*[vcodec^=avc1][ext=mp4]+ba[ext=m4a]/b[vcodec^=avc1][ext=mp4]/b[ext=mp4]/best"
-
-        /** Best single-file H.264 mp4 — no merging needed. */
-        private const val PROGRESSIVE_FORMAT = "b[vcodec^=avc1][ext=mp4]/b[ext=mp4]/best"
+        /** Remembered mode/quality choice (v3.13). */
+        private const val PREFS = "facebook_download"
+        private const val KEY_MODE = "mode"
+        private const val KEY_QUALITY = "video_quality"
     }
 }
 

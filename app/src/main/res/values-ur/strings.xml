@@ -40,6 +40,12 @@
     <string name="fb_downloaded_title">ڈاؤن لوڈ شدہ ویڈیوز</string>
     <string name="fb_empty">ابھی کوئی ویڈیو نہیں۔\nاوپر فیس بک ویڈیو کا لنک چسپاں کریں، وہ یہاں نظر آئے گی۔</string>
     <string name="fb_done">ڈاؤن لوڈ ہو گئی — یہ نیچے والی فہرست میں ملے گی۔</string>
+    <string name="fb_mode_video">ویڈیو</string>
+    <string name="fb_mode_audio">صرف آواز (MP3)</string>
+    <string name="fb_quality_best">بہترین کوالٹی</string>
+    <string name="fb_audio_note">صرف گانا ڈاؤن لوڈ ہوتا ہے، فیس بک کی اپنی کوالٹی (تقریباً 128 kbps) میں MP3 کے طور پر، اور آپ کی اصل لائبریری میں اپنے گانوں، نعت یا قوالی والے حصے میں شامل ہو جاتا ہے۔ ویڈیو خود ڈاؤن لوڈ نہیں ہوتی۔</string>
+    <string name="fb_audio_done">ڈاؤن لوڈ ہو گیا — گانا آپ کی اصل لائبریری میں ملے گا۔</string>
+    <string name="fb_library_failed">گانا ڈاؤن لوڈ ہو گیا، مگر اصل لائبریری میں شامل نہیں ہو سکا۔ لائبریری میں شامل کرنے کے لیے اسے دوبارہ ڈاؤن لوڈ کریں۔</string>
 
     <string name="tt_title">ٹک ٹاک کا گانا ڈاؤن لوڈ کریں</string>
     <string name="tt_hint">ٹک ٹاک کا لنک چسپاں کریں</string>

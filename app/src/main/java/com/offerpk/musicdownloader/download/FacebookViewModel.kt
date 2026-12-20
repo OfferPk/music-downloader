@@ -11,6 +11,16 @@ class FacebookViewModel(
     val engineReady: StateFlow<Boolean> = engine.engineReady
     val ytdlpVersion: StateFlow<String?> = engine.ytdlpVersion
     val videos: StateFlow<List<DownloadedVideo>> = engine.videos
+    val mode: StateFlow<FacebookDownloadOptions.Mode> = engine.mode
+    val videoQuality:
+        StateFlow<FacebookDownloadOptions.VideoQuality> =
+        engine.videoQuality
+
+    fun setMode(mode: FacebookDownloadOptions.Mode) =
+        engine.setMode(mode)
+    fun setVideoQuality(
+        quality: FacebookDownloadOptions.VideoQuality,
+    ) = engine.setVideoQuality(quality)
 
     init {
         engine.refreshVideos()

@@ -1,4 +1,4 @@
-# version: 3.12
+# version: 3.13
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- TikTok ke gaane ab asal Library mein bhi aayenge, apne Songs, Naat ya Qawwali hisse mein: pasandeeda, playlist, bookmark aur gaari mein chalana, sab YouTube gaano ki tarah.
-- Pehle se download shuda TikTok gaane bhi ek dafa khud Library mein shamil ho jayenge. TikTok list se delete karne par gaana 30 din wale trash mein jayega, seedha hamesha ke liye nahi mitega.
+- Facebook se ab sirf gaana bhi download ho sakta hai: Audio only (MP3) chunein, gaana asal Library mein apne Songs, Naat ya Qawwali hisse mein aayega. Video khud download nahi hogi.
+- Video quality bhi chun sakte hain: Best, 720p ya 480p, taake mobile data bache. Intekhab yaad rehta hai aur share se aaye link par bhi wahi lagta hai.
