@@ -44,6 +44,15 @@ interface SongDao {
     )
     suspend fun getTrashedSongsOnce(): List<Song>
 
+    /**
+     * Every row including trashed (v3.26): shared-file checks
+     * before a trash move or permanent delete must see the
+     * trashed copy too, or deleting it could take the live
+     * copy's shared thumbnail/audio with it.
+     */
+    @Query("SELECT * FROM songs")
+    suspend fun getAllSongsIncludingTrashedOnce(): List<Song>
+
     /** Move to trash: stamp + (possibly moved) file path. */
     @Query(
         "UPDATE songs SET trashedAt = :trashedAt, " +

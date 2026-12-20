@@ -260,7 +260,24 @@ class SongRepository(private val dao: SongDao) {
         _deletedSongIds.tryEmit(current.id)
         var newPath = current.filePath
         var originalPath: String? = null
-        if (trashDir != null &&
+        // v3.26: another row (live or trashed) pointing at the
+        // same audio must not lose its file to this trash
+        // move — stamp the row only, file stays exactly put.
+        val audioShared = SharedFileGuard.isShared(
+            canonicalOrSelf(current.filePath),
+            current.id,
+            dao.getAllSongsIncludingTrashedOnce()
+                .map { other ->
+                    other.copy(
+                        filePath = canonicalOrSelf(other.filePath),
+                        thumbnailPath = other.thumbnailPath
+                            ?.let { canonicalOrSelf(it) },
+                        customArtworkPath = other.customArtworkPath
+                            ?.let { canonicalOrSelf(it) },
+                    )
+                },
+        )
+        if (trashDir != null && !audioShared &&
             !LibraryImportPlanner.isReferencePath(current.filePath)
         ) {
             val source = File(current.filePath)
@@ -420,25 +437,57 @@ class SongRepository(private val dao: SongDao) {
         }
     }
 
-    /** Deletes the record and the audio + thumbnail files from the phone. */
+    /** Canonical spelling of [path], or itself when unknown. */
+    private fun canonicalOrSelf(path: String): String =
+        runCatching { File(path).canonicalPath }.getOrDefault(path)
+
+    /**
+     * Deletes the record and the audio + thumbnail files from
+     * the phone. A file another row still points at (v3.26 —
+     * the re-downloaded live copy sharing this trashed copy's
+     * thumbnail, duplicate rows sharing one audio) is never
+     * deleted: only this row goes.
+     */
     suspend fun deleteSong(song: Song) {
         // Tell the player first, so it drops the song from the queue
         // (and moves on if it was playing) before the file disappears.
         // tryEmit never blocks the delete on the player.
         _deletedSongIds.tryEmit(song.id)
+        val others = dao.getAllSongsIncludingTrashedOnce()
+            .filter { it.id != song.id }
+            .map { other ->
+                other.copy(
+                    filePath = canonicalOrSelf(other.filePath),
+                    thumbnailPath = other.thumbnailPath
+                        ?.let { canonicalOrSelf(it) },
+                    customArtworkPath = other.customArtworkPath
+                        ?.let { canonicalOrSelf(it) },
+                )
+            }
+        fun shared(path: String?): Boolean =
+            path != null && SharedFileGuard.isShared(
+                canonicalOrSelf(path), song.id, others,
+            )
         dao.delete(song)
         withContext(Dispatchers.IO) {
             // A reference-imported track's path is the user's own
             // original file (v2.76): deleting the library entry
             // must never delete that original.
-            if (!LibraryImportPlanner.isReferencePath(song.filePath)) {
+            if (!LibraryImportPlanner.isReferencePath(song.filePath) &&
+                !shared(song.filePath)
+            ) {
                 File(song.filePath).takeIf { it.exists() }?.delete()
             }
             song.thumbnailPath?.let { path ->
-                File(path).takeIf { it.exists() }?.delete()
+                if (!shared(path)) {
+                    File(path).takeIf { it.exists() }?.delete()
+                }
             }
-            // Only the managed custom-cover copy, never anything else.
-            CustomArtwork.deleteManaged(song.customArtworkPath)
+            // Only the managed custom-cover copy, never anything
+            // else — and never one another row still uses.
+            if (!shared(song.customArtworkPath)) {
+                CustomArtwork.deleteManaged(song.customArtworkPath)
+            }
         }
     }
 }
