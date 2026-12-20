@@ -1,13 +1,18 @@
 package com.offerpk.musicdownloader.download
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.os.Environment
 import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.RedownloadProtection
+import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.SongRepository
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,7 +36,11 @@ data class DownloadedSong(
  * No server, no account: the phone does the work, the mp3 lands in the
  * app's own MusicDownloader/TikTok folder, a copy is published to the
  * public Music/MusicDownloader folder (see [MediaStorePublisher]), and
- * the TikTok tab lists the private file. The sub-folder matters:
+ * the TikTok tab lists the private file. Since v3.12 the song also
+ * gets a main-library row (see [TikTokLibrary]) in its
+ * Songs/Naat/Qawwali section, so it favourites, playlists, resumes
+ * and plays in the car like a YouTube download; songs downloaded
+ * before v3.12 are backfilled once. The sub-folder matters:
  * YouTube downloads live directly in MusicDownloader, so listing that
  * shared folder by ".mp3" alone put YouTube songs in the TikTok list.
  * Tapping a song opens it in the phone's audio player. The video itself
@@ -62,6 +71,7 @@ data class DownloadedSong(
 class TikTokAudioEngine(
     private val context: Context,
     private val downloadEngine: DownloadEngine,
+    private val repository: SongRepository,
 ) {
     private val _state = MutableStateFlow<DownloadState>(DownloadState.Idle)
     val state: StateFlow<DownloadState> = _state.asStateFlow()
@@ -86,6 +96,13 @@ class TikTokAudioEngine(
 
     /** For the MediaStore publish copy after a download (IO work). */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        // Scan once at app start (off the main thread) so the
+        // one-time v3.12 library backfill runs even if the
+        // user never opens the TikTok tab.
+        scope.launch { refreshSongs() }
+    }
 
     /**
      * The shared MusicDownloader folder. YouTube downloads still live
@@ -156,20 +173,130 @@ class TikTokAudioEngine(
                 modifiedAt = it.lastModified(),
             )
         }
+        maybeBackfillLibrary(files)
+    }
+
+    /** One backfill at a time; the prefs flag makes it once ever. */
+    private val backfillRunning = AtomicBoolean(false)
+
+    /**
+     * One-time backfill (v3.12): TikTok songs downloaded
+     * before this version get their main-library row, in the
+     * section their folder (or title) says, dated by the
+     * file's own modified time. Rows the library already
+     * knows — live or trashed — are never duplicated or
+     * resurrected (see [TikTokLibrary.planBackfill]), and the
+     * done flag is written only after every planned row is
+     * in, so a failure simply retries on the next refresh.
+     * Fresh downloads always insert their own row, so once
+     * is enough: a song the user later removes from the
+     * library is never silently re-added from its file.
+     */
+    private fun maybeBackfillLibrary(files: List<File>) {
+        val prefs = context.getSharedPreferences(
+            LIBRARY_PREFS, Context.MODE_PRIVATE,
+        )
+        if (prefs.getBoolean(KEY_BACKFILL_DONE, false)) return
+        if (!backfillRunning.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                val known = repository.getAllSongsOnce() +
+                    repository.getTrashedSongsOnce()
+                val plan = TikTokLibrary.planBackfill(
+                    entries = files.map { file ->
+                        TikTokLibrary.Entry(
+                            path = file.absolutePath,
+                            fileName = file.name,
+                            parentFolder =
+                                file.parentFile?.name ?: "",
+                            sizeBytes = file.length(),
+                            modifiedAt = file.lastModified(),
+                        )
+                    },
+                    knownVideoIds = known.map { it.videoId }
+                        .toSet(),
+                    knownPaths = known.map { it.filePath }
+                        .toSet(),
+                )
+                plan.forEach { planned ->
+                    repository.addSong(
+                        Song(
+                            videoId = planned.videoId,
+                            title = MetadataCleaner.cleanTitle(
+                                planned.title,
+                            ),
+                            uploader =
+                                TikTokLibrary.UPLOADER_FALLBACK,
+                            durationSec = probeDurationSec(
+                                planned.entry.path,
+                            ),
+                            filePath = planned.entry.path,
+                            thumbnailPath = null,
+                            dateAdded = planned.entry.modifiedAt
+                                .takeIf { it > 0L }
+                                ?: System.currentTimeMillis(),
+                            qualityLabel =
+                                TikTokLibrary.QUALITY_LABEL,
+                            sourceHash = sourceHashFor(
+                                "tiktok:${planned.videoId}",
+                            ),
+                            category = planned.category.name,
+                        ),
+                    )
+                }
+                prefs.edit()
+                    .putBoolean(KEY_BACKFILL_DONE, true)
+                    .apply()
+            } catch (_: Exception) {
+                // Flag stays unset: next refresh retries, and
+                // rows already inserted are skipped as known.
+            } finally {
+                backfillRunning.set(false)
+            }
+        }
+    }
+
+    /** File's own duration in seconds; 0 when unreadable. */
+    private fun probeDurationSec(path: String): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(path)
+            retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION,
+            )?.toLongOrNull()?.div(1000L) ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     /**
-     * Delete one downloaded song's file and refresh the list. The
-     * file is deleted by its own path, whatever folder it sits in —
-     * the path is never rebuilt from [musicDir], so this keeps
-     * working if the download folder ever moves. A file that is
-     * already gone counts as deleted; the refresh drops it from the
-     * list either way.
+     * Delete one downloaded song (v3.12): when a main-library
+     * row points at this file, the song moves to the 30-day
+     * trash exactly like a Library delete — favourite,
+     * playlists and bookmarks restorable, permanent deletion
+     * only from trash with confirmation. Only a file with no
+     * library row (backfill not run yet, or a name carrying
+     * no TikTok id) is removed directly, by its own path.
+     * The caller has already shown the confirmation.
      */
-    fun deleteSong(song: DownloadedSong): Boolean {
-        val deleted = deleteDownloadedFile(song.file)
-        refreshSongs()
-        return deleted
+    fun deleteSong(song: DownloadedSong) {
+        scope.launch {
+            val row = repository.getAllSongsOnce()
+                .firstOrNull {
+                    it.filePath == song.file.absolutePath
+                }
+            if (row != null) {
+                repository.trashSong(
+                    row,
+                    File(context.filesDir, "trash"),
+                )
+            } else {
+                deleteDownloadedFile(song.file)
+            }
+            refreshSongs()
+        }
     }
 
     fun reset() {
@@ -592,65 +719,187 @@ message = context.getString(
                                 }
                             }
                             else -> {
+                                // Main library (v3.12): resolve
+                                // the section (explicit chip,
+                                // else the existing row's
+                                // Naat/Qawwali, else classify —
+                                // see TikTokLibrary), keep the
+                                // private file in that section
+                                // folder, publish the public
+                                // copy there too, then merge
+                                // the library row so favourite,
+                                // playlists, bookmarks and
+                                // stats survive a re-download
+                                // (v2.94 protection).
+                                val videoId = info.id
+                                    ?.takeIf { it.isNotBlank() }
+                                val existing = videoId?.let {
+                                    repository.getSongByVideoId(it)
+                                }
+                                val resolvedCategory =
+                                    TikTokLibrary.resolveCategory(
+                                        explicit = category,
+                                        existingCategoryName =
+                                            existing?.category,
+                                        title = title,
+                                        uploader = info.uploader
+                                            ?: "",
+                                    )
+                                val finalFile =
+                                    moveToCategoryFolder(
+                                        file,
+                                        resolvedCategory,
+                                    )
                                 // Publish a copy to public
-                                // Music/MusicDownloader so other
-                                // players see the song and uninstalling
-                                // does not delete it. The private file
-                                // stays: this tab's tap-to-play opens
-                                // it through the FileProvider, whose
-                                // configured roots cover only the app
-                                // folder (res/xml/file_paths.xml) —
-                                // moving the file would crash that
-                                // tap. Publish failure changes nothing:
-                                // the private song is listed and plays
-                                // as before.
-                                publishDownloaded(file, title, category)
+                                // Music/MusicDownloader/<section>
+                                // so other players see the song
+                                // in its section and
+                                // uninstalling does not delete
+                                // it. The private file stays:
+                                // this tab's tap-to-play and
+                                // the library row open it
+                                // through the app folder.
+                                // Publish failure changes
+                                // nothing: the private song is
+                                // listed and plays as before.
+                                publishDownloaded(
+                                    finalFile,
+                                    title,
+                                    resolvedCategory,
+                                )
                                 // Stale wrong-category copies
-                                // (v2.99): move (never delete) an
-                                // earlier copy from another
+                                // (v2.99): move (never delete)
+                                // an earlier copy from another
                                 // category folder to
                                 // MovedDuplicates so section
-                                // folders never mix. Only when
-                                // this download had a category.
-                                if (category != null) {
-                                    CategoryCopyGuard
-                                        .relocatePrivateCopies(
-                                            categoryDirs =
-                                                ContentCategory.entries
-                                                    .map {
-                                                        File(
-                                                            musicDir,
-                                                            it.folder,
-                                                        )
-                                                    },
-                                            correctDir = File(
-                                                musicDir,
-                                                category.folder,
-                                            ),
-                                            quarantineDir = File(
-                                                musicDir,
-                                                CategoryCopyGuard
-                                                    .QUARANTINE_FOLDER,
-                                            ),
-                                            idToken = info.id ?: "",
-                                            keepPath = file.absolutePath,
+                                // folders never mix.
+                                CategoryCopyGuard
+                                    .relocatePrivateCopies(
+                                        categoryDirs =
+                                            ContentCategory.entries
+                                                .map {
+                                                    File(
+                                                        musicDir,
+                                                        it.folder,
+                                                    )
+                                                },
+                                        correctDir = File(
+                                            musicDir,
+                                            resolvedCategory.folder,
+                                        ),
+                                        quarantineDir = File(
+                                            musicDir,
+                                            CategoryCopyGuard
+                                                .QUARANTINE_FOLDER,
+                                        ),
+                                        idToken = info.id ?: "",
+                                        keepPath =
+                                            finalFile.absolutePath,
+                                    )
+                                MediaStorePublisher
+                                    .relocateStaleCategoryCopies(
+                                        context = context,
+                                        isVideo = false,
+                                        idToken = info.id ?: "",
+                                        correctSubfolder =
+                                            resolvedCategory.folder,
+                                        categoryFolders =
+                                            ContentCategory.entries
+                                                .map { it.folder },
+                                        keepPath = null,
+                                    )
+                                // The library row itself. A
+                                // failure here is said plainly
+                                // — never a Done over a song
+                                // the main Library cannot see;
+                                // the file stays in the TikTok
+                                // list and a retry merges.
+                                val libraryError = if (
+                                    videoId != null &&
+                                    gate.isCurrent(gen)
+                                ) {
+                                    runCatching {
+                                        repository.addSong(
+                                            RedownloadProtection
+                                                .merge(
+                                                    existing = existing,
+                                                    fresh =
+                                                        RedownloadProtection
+                                                            .Downloaded(
+                                                                videoId =
+                                                                    videoId,
+                                                                title =
+                                                                    MetadataCleaner
+                                                                        .cleanTitle(
+                                                                            title,
+                                                                        ),
+                                                                uploader =
+                                                                    info.uploader
+                                                                        ?.takeIf {
+                                                                            it.isNotBlank()
+                                                                        }
+                                                                        ?.let {
+                                                                            MetadataCleaner
+                                                                                .cleanArtist(
+                                                                                    it,
+                                                                                )
+                                                                        }
+                                                                        ?: TikTokLibrary
+                                                                            .UPLOADER_FALLBACK,
+                                                                durationSec =
+                                                                    info.duration
+                                                                        .toLong()
+                                                                        .takeIf {
+                                                                            it > 0L
+                                                                        }
+                                                                        ?: integrity
+                                                                            .durationSec,
+                                                                filePath =
+                                                                    finalFile
+                                                                        .absolutePath,
+                                                                thumbnailPath =
+                                                                    null,
+                                                                qualityLabel =
+                                                                    TikTokLibrary
+                                                                        .QUALITY_LABEL,
+                                                                sourceHash =
+                                                                    sourceHashFor(
+                                                                        "tiktok:$videoId",
+                                                                    ),
+                                                                category =
+                                                                    resolvedCategory
+                                                                        .name,
+                                                            ),
+                                                    now = System
+                                                        .currentTimeMillis(),
+                                                ),
                                         )
-                                    MediaStorePublisher
-                                        .relocateStaleCategoryCopies(
-                                            context = context,
-                                            isVideo = false,
-                                            idToken = info.id ?: "",
-                                            correctSubfolder =
-                                                category.folder,
-                                            categoryFolders =
-                                                ContentCategory.entries
-                                                    .map { it.folder },
-                                            keepPath = null,
-                                        )
+                                    }.exceptionOrNull()
+                                } else {
+                                    null
                                 }
                                 refreshSongs()
                                 if (gate.isCurrent(gen)) {
-                                    _state.value = DownloadState.Done(title)
+                                    _state.value = if (
+                                        libraryError == null
+                                    ) {
+                                        DownloadState.Done(title)
+                                    } else {
+                                        DownloadState.Error(
+                                            message = context
+                                                .getString(
+                                                    R.string
+                                                        .tt_library_failed,
+                                                ),
+                                            details =
+                                                "library=" +
+                                                    (libraryError
+                                                        .message ?: "")
+                                                        .take(
+                                                            DETAILS_MAX_CHARS,
+                                                        ),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -711,6 +960,38 @@ message = context.getString(
         )
     }
 
+    /**
+     * Keep the private file in its section folder (v3.12) so
+     * the TikTok list, the library row and folder browsers
+     * all agree on the section. Copy, verify the copy is
+     * byte-complete, only then remove the source — a failed
+     * copy keeps the verified original and the row points at
+     * it, so the song is never lost to a half-finished move.
+     * Replacing an older same-name copy is the re-download
+     * itself (same TikTok id in the name).
+     */
+    private fun moveToCategoryFolder(
+        file: File,
+        category: ContentCategory,
+    ): File {
+        val dir = File(musicDir, category.folder)
+            .apply { mkdirs() }
+        if (file.parentFile == dir) return file
+        val target = File(dir, file.name)
+        val moved = runCatching {
+            file.copyTo(target, overwrite = true)
+            check(target.length() == file.length()) {
+                "category copy size mismatch"
+            }
+            file.delete()
+        }.isSuccess
+        if (moved) return target
+        if (target.isFile && target.length() != file.length()) {
+            target.delete()
+        }
+        return file
+    }
+
     private fun friendlyError(error: Throwable): String =
         friendlyErrorMessage(error.message ?: "")
 
@@ -730,6 +1011,10 @@ unsupportedUrlMessage = context.getString(R.string.err_tt_unsupported),
     companion object {
         private const val OWNER = "tiktok"
 
+        /** One-time v3.12 library backfill flag. */
+        private const val LIBRARY_PREFS = "tiktok_library"
+        private const val KEY_BACKFILL_DONE = "backfill_v312_done"
+
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
 
@@ -746,16 +1031,3 @@ private fun displayNameFor(file: File): String =
 /** Delete [file] by its own path; already-gone counts as deleted. */
 private fun deleteDownloadedFile(file: File): Boolean =
     !file.exists() || file.delete()
-
-/**
- * Delete one downloaded song and refresh the list, for the TikTok
- * tab. TikTokViewModel does not expose the engine's delete yet, so
- * this bridge lives with the engine and uses only the ViewModel's
- * public refresh — the file is removed by its own path, whatever
- * folder it is in, so a future folder move cannot break delete.
- */
-fun TikTokViewModel.deleteSong(song: DownloadedSong): Boolean {
-    val deleted = deleteDownloadedFile(song.file)
-    refreshSongs()
-    return deleted
-}

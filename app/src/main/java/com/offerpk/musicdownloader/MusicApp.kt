@@ -92,7 +92,8 @@ class MusicApp : Application(), ImageLoaderFactory {
         // having to open the Podcast tab.
         PodcastDownloadManager.init(this, downloadEngine)
         facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
-        tiktokAudioEngine = TikTokAudioEngine(this, downloadEngine)
+        tiktokAudioEngine =
+            TikTokAudioEngine(this, downloadEngine, repository)
         searchEngine = SearchEngine(this)
         // Podcast subscriptions (v2.84): saved channels/playlists
         // plus the ~12-hour background check (WorkManager; the

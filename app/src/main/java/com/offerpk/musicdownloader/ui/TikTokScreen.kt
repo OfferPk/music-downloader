@@ -48,7 +48,6 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadedSong
 import com.offerpk.musicdownloader.download.TikTokViewModel
-import com.offerpk.musicdownloader.download.deleteSong
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -434,14 +433,15 @@ fun TikTokScreen(
         )
     }
 
-    // Same confirm as the Library delete — file gone only after Delete.
+    // Same confirm as the Library delete: the song moves to
+    // the 30-day trash (v3.12), never straight to permanent.
     songToDelete?.let { song ->
         ResponsiveAlertDialog(
             onDismissRequest = { songToDelete = null },
-            title = { Text(stringResource(R.string.library_delete_title)) },
+            title = { Text(stringResource(R.string.trash_move_title)) },
             text = {
                 Text(
-                    "${stringResource(R.string.library_delete_body)}\n" +
+                    "${stringResource(R.string.tt_delete_body)}\n" +
                         "${song.displayName} (${formatFileSize(song.sizeBytes)})",
                 )
             },
@@ -449,7 +449,7 @@ fun TikTokScreen(
                 TextButton(onClick = {
                     viewModel.deleteSong(song)
                     songToDelete = null
-                }) { Text(stringResource(R.string.library_delete_confirm)) }
+                }) { Text(stringResource(R.string.trash_move_confirm)) }
             },
             dismissButton = {
                 TextButton(onClick = { songToDelete = null }) {
