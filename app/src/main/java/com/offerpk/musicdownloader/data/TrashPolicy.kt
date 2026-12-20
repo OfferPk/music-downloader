@@ -43,6 +43,62 @@ object TrashPolicy {
     fun isExpired(trashedAt: Long, now: Long): Boolean =
         now >= expiresAt(trashedAt)
 
+    /**
+     * A name in a folder that nothing already uses (v3.25).
+     * Trash/restore moves must never overwrite or delete an
+     * existing file to make room: the old trash move deleted
+     * its target first, and when a restored song still lived
+     * in the trash folder (its original spot was taken by a
+     * re-download) source and target were the same file — it
+     * deleted its own audio. Free names end that whole class.
+     */
+    fun freeFileName(
+        desired: String,
+        existingNames: Set<String>,
+    ): String {
+        if (desired !in existingNames) return desired
+        val dot = desired.lastIndexOf('.')
+        val base = if (dot > 0) desired.substring(0, dot) else desired
+        val ext = if (dot > 0) desired.substring(dot) else ""
+        var n = 1
+        while (true) {
+            val candidate = "$base ($n)$ext"
+            if (candidate !in existingNames) return candidate
+            n++
+        }
+    }
+
+    /**
+     * Name a restored song takes in its original folder
+     * (v3.25): the original name when free; when a
+     * re-downloaded copy now lives there, "<name> (restored)"
+     * beside it (then "(restored 2)", ...) so both copies
+     * stay in the public category folder and neither is
+     * overwritten. Before this the restored song was left in
+     * the app-private trash folder forever.
+     */
+    fun restoredFileName(
+        originalName: String,
+        existingNames: Set<String>,
+    ): String {
+        if (originalName !in existingNames) return originalName
+        val dot = originalName.lastIndexOf('.')
+        val base = if (dot > 0) {
+            originalName.substring(0, dot)
+        } else {
+            originalName
+        }
+        val ext = if (dot > 0) originalName.substring(dot) else ""
+        val first = "$base (restored)$ext"
+        if (first !in existingNames) return first
+        var n = 2
+        while (true) {
+            val candidate = "$base (restored $n)$ext"
+            if (candidate !in existingNames) return candidate
+            n++
+        }
+    }
+
     /** Expired subset of [trashed], for the explicit purge button. */
     fun expired(songs: List<Song>, now: Long): List<Song> =
         songs.filter { song ->
