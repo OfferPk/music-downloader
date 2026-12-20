@@ -22,7 +22,7 @@ package com.offerpk.musicdownloader.download
  * the same way everywhere (private/removed/storage), and
  * delays are capped so a queue slot is never held hostage.
  */
-object AntiBlockPolicy {
+internal object AntiBlockPolicy {
 
     /** Extra attempts after the first, per failure kind. */
     fun maxRetries(kind: DownloadErrorKind): Int = when (kind) {
