@@ -31,6 +31,23 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.20
+
+- **Save the queue as a playlist** — the Up Next list gains
+  a Save as playlist button: the playing song plus
+  everything still coming, in queue order, goes into a new
+  playlist (name it in the dialog) or one you already have.
+  Songs already played are not saved, repeats inside the
+  queue are kept once, songs already in the chosen playlist
+  are skipped with an honest added/skipped count, and
+  nothing is moved or deleted.
+- **10-second skip** — back/forward buttons beside the seek
+  bar jump ten seconds inside the track, clamped at both
+  ends, with screen-reader labels.
+
+Signing, the database schema, library data and the Songs /
+Naat / Qawwali separation are untouched.
+
 ## What's new in v3.19
 
 - **Favourite from the notification and the car** — while a

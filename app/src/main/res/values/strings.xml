@@ -273,6 +273,13 @@
     <string name="share_file_failed">This file could not be opened for sharing.</string>
     <string name="queue_remove">Remove</string>
     <string name="queue_clear">Clear queue</string>
+    <string name="now_playing_skip_back_10">Back 10 seconds</string>
+    <string name="now_playing_skip_forward_10">Forward 10 seconds</string>
+    <string name="queue_save_playlist">Save as playlist</string>
+    <string name="queue_save_body">%1$d song(s) will be saved in this order: the playing song first, then the ones still coming. Songs already played are not included, and nothing is moved or deleted.</string>
+    <string name="queue_save_existing">Or add to a playlist you already have:</string>
+    <string name="queue_save_to">%1$s (%2$d songs)</string>
+    <string name="queue_save_new">Create playlist</string>
     <string name="queue_hint">Tap to play · drag the handle (hold at the edge to scroll) or use arrows to reorder</string>
     <string name="queue_drag_handle">Drag to reorder %1$s</string>
     <string name="queue_move_up">Move %1$s up</string>

@@ -271,6 +271,13 @@
     <string name="share_file_failed">Ye file share karne ke liye khul nahi saki.</string>
     <string name="queue_remove">Nikalo</string>
     <string name="queue_clear">Queue saaf karo</string>
+    <string name="now_playing_skip_back_10">10 سیکنڈ پیچھے</string>
+    <string name="now_playing_skip_forward_10">10 سیکنڈ آگے</string>
+    <string name="queue_save_playlist">پلے لسٹ میں محفوظ کریں</string>
+    <string name="queue_save_body">کل %1$d گانے اسی ترتیب سے محفوظ ہوں گے: پہلے چلتا گانا، پھر آگے آنے والے۔ جو گانے چل چکے ہیں وہ شامل نہیں ہوں گے، اور کچھ بھی منتقل یا حذف نہیں ہوگا۔</string>
+    <string name="queue_save_existing">یا اپنی کسی موجودہ پلے لسٹ میں شامل کریں:</string>
+    <string name="queue_save_to">%1$s (%2$d گانے)</string>
+    <string name="queue_save_new">پلے لسٹ بنائیں</string>
     <string name="queue_hint">Chalane ke liye tap karein · handle drag karein (kinare par rokein, list khud chalegi) ya teer se order badlein</string>
     <string name="queue_drag_handle">%1$s ko drag karke order badlein</string>
     <string name="queue_move_up">%1$s ko upar karein</string>
