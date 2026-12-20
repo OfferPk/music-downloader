@@ -89,6 +89,7 @@ object PodcastSubscriptionPlanner {
     private val HANDLE = Regex("^@[A-Za-z0-9._-]{3,30}$")
     private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
     private val PLAYLIST_ID = Regex("^[A-Za-z0-9_-]{10,}$")
+    private val CUSTOM_NAME = Regex("^[A-Za-z0-9._-]{1,60}$")
 
     /**
      * Normalise what the user pasted into a subscription URL, or
@@ -127,7 +128,9 @@ object PodcastSubscriptionPlanner {
                 CHANNEL_ID.matches(segments[1]) ->
                 "https://www.youtube.com/channel/${segments[1]}/videos"
             segments.size >= 2 &&
-                (segments[0] == "c" || segments[0] == "user") ->
+                (segments[0] == "c" || segments[0] == "user") &&
+                CUSTOM_NAME.matches(segments[1]) &&
+                segments[1] != "." && segments[1] != ".." ->
                 "https://www.youtube.com/${segments[0]}/${segments[1]}/videos"
             listId != null ->
                 "https://www.youtube.com/playlist?list=$listId"
@@ -173,7 +176,13 @@ object PodcastSubscriptionPlanner {
         val clean = fetched
             .filter { it.id.isNotBlank() }
             .distinctBy { it.id }
-        val firstCheck = subscription.lastCheckedMs == 0L
+        // Baseline seed (v3.15): also when a previous check
+        // found nothing at all (empty channel), so lastCheckedMs
+        // was set with an empty seen list — the next check must
+        // seed, not flood the list/auto-download with the whole
+        // back catalogue as "new".
+        val firstCheck = subscription.lastCheckedMs == 0L ||
+            subscription.seenIds.isEmpty()
         val newEntries = if (firstCheck) {
             emptyList()
         } else {
@@ -292,6 +301,20 @@ object PodcastSubscriptionStoreCodec {
                     addedAtMs = fields[8].toLongOrNull() ?: 0L,
                 )
             }.getOrNull()
-        }.toList()
+        }
+            // One row per subscription, sane numbers, capped
+            // seen memory (v3.15): duplicate/corrupt saved lines
+            // used to check (and auto-download) twice.
+            .distinctBy { it.url }
+            .map { sub ->
+                sub.copy(
+                    lastCheckedMs = sub.lastCheckedMs.coerceAtLeast(0L),
+                    lastNewCount = sub.lastNewCount.coerceAtLeast(0),
+                    seenIds = sub.seenIds.distinct()
+                        .take(PodcastSubscriptionPlanner.SEEN_CAP),
+                    addedAtMs = sub.addedAtMs.coerceAtLeast(0L),
+                )
+            }
+            .toList()
     }
 }

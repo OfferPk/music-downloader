@@ -53,7 +53,8 @@ object PodcastDownloadManager {
     private var engine: DownloadEngine? = null
 
     private var initialised = false
-    private var activeDownloadId: String? = null
+    private val downloadGate = PodcastDownloadGate()
+    private var lastPositionSavedId: String? = null
     private var lastPositionSavedMs: Long = -1L
 
     private val _episodes = MutableStateFlow<List<PodcastEpisode>>(emptyList())
@@ -250,7 +251,7 @@ object PodcastDownloadManager {
         manualOverrideId: String? = null,
     ) {
         val eng = engine ?: return
-        if (activeDownloadId != null) {
+        if (downloadGate.active() != null) {
             ensureForegroundService()
             return
         }
@@ -277,7 +278,7 @@ object PodcastDownloadManager {
             publishStatus()
             return
         }
-        activeDownloadId = next.id
+        val token = downloadGate.begin(next.id)
         saveEpisodes(
             PodcastEpisodePlanner.markDownloading(_episodes.value, next.id),
         )
@@ -285,7 +286,7 @@ object PodcastDownloadManager {
         eng.downloadPodcastEpisode(
             url = next.url,
             onProgress = { percent ->
-                if (activeDownloadId == next.id) {
+                if (downloadGate.isCurrent(next.id, token)) {
                     // Progress is display-only: update state without
                     // rewriting prefs on every tick.
                     _episodes.value = PodcastEpisodePlanner.markProgress(
@@ -295,8 +296,8 @@ object PodcastDownloadManager {
                 }
             },
             onDone = { result ->
-                if (activeDownloadId == next.id) {
-                    activeDownloadId = null
+                if (downloadGate.isCurrent(next.id, token)) {
+                    downloadGate.invalidate()
                     saveEpisodes(
                         PodcastEpisodePlanner.markDownloaded(
                             _episodes.value, next.id,
@@ -311,8 +312,8 @@ object PodcastDownloadManager {
                 }
             },
             onError = { message ->
-                if (activeDownloadId == next.id) {
-                    activeDownloadId = null
+                if (downloadGate.isCurrent(next.id, token)) {
+                    downloadGate.invalidate()
                     _episodeError.value = message
                     saveEpisodes(
                         PodcastEpisodePlanner.markFailed(
@@ -330,8 +331,10 @@ object PodcastDownloadManager {
      * The partial file is kept, so downloading again resumes it.
      */
     fun cancelEpisodeDownload(id: String) {
-        if (activeDownloadId == id) {
-            activeDownloadId = null
+        if (downloadGate.active() == id) {
+            // Invalidate first (v3.15): the cancelled attempt's
+            // late callbacks can never land on a re-queue.
+            downloadGate.invalidate()
             engine?.cancelPodcastDownload()
         }
         saveEpisodes(PodcastEpisodePlanner.dequeue(_episodes.value, id))
@@ -346,8 +349,8 @@ object PodcastDownloadManager {
      * foreground service stops itself if the song queue is idle.
      */
     fun cancelAllPodcastDownloads() {
-        if (activeDownloadId != null) {
-            activeDownloadId = null
+        if (downloadGate.active() != null) {
+            downloadGate.invalidate()
             engine?.cancelPodcastDownload()
         }
         saveEpisodes(PodcastEpisodePlanner.cancelAllQueued(_episodes.value))
@@ -359,27 +362,36 @@ object PodcastDownloadManager {
      * the planner names — a library song can never be deleted here.
      * The episode entry, resume point and played state stay.
      */
-    fun deleteDownloadedEpisode(id: String, confirmed: Boolean) {
-        val eng = engine ?: return
-        val episode = _episodes.value.firstOrNull { it.id == id } ?: return
+    /**
+     * Returns true only when the download is actually gone
+     * (v3.15), so cleanup counts stay honest.
+     */
+    fun deleteDownloadedEpisode(
+        id: String,
+        confirmed: Boolean,
+    ): Boolean {
+        val eng = engine ?: return false
+        val episode = _episodes.value.firstOrNull { it.id == id }
+            ?: return false
         val fileName = PodcastEpisodePlanner.deletableFileName(
             episode, confirmed,
-        ) ?: return
+        ) ?: return false
         val file = File(eng.podcastDir, fileName)
         // Belt and braces: the file must sit directly inside the
         // podcast folder, whatever the stored name says.
         if (file.parentFile?.canonicalPath != eng.podcastDir.canonicalPath) {
-            return
+            return false
         }
         if (file.exists() && !file.delete()) {
             _episodeError.value = appContext?.getString(
                 R.string.pc_episode_delete_failed,
             )
-            return
+            return false
         }
         saveEpisodes(
             PodcastEpisodePlanner.markDownloadDeleted(_episodes.value, id),
         )
+        return true
     }
 
     fun setEpisodePlayed(id: String, played: Boolean) {
@@ -397,12 +409,18 @@ object PodcastDownloadManager {
         val episode = _episodes.value.firstOrNull { it.id == id } ?: return
         val finished = durationMs > 0 &&
             positionMs >= durationMs - PodcastEpisodePlanner.FINISHED_MARGIN_MS
-        if (!finished &&
-            kotlin.math.abs(positionMs - lastPositionSavedMs) < 5_000L &&
-            episode.positionMs != 0L
+        if (!PodcastPositionSavePolicy.shouldSave(
+                episodeId = id,
+                lastSavedEpisodeId = lastPositionSavedId,
+                lastSavedPositionMs = lastPositionSavedMs,
+                positionMs = positionMs,
+                finished = finished,
+                storedPositionMs = episode.positionMs,
+            )
         ) {
             return
         }
+        lastPositionSavedId = id
         lastPositionSavedMs = positionMs
         saveEpisodes(
             PodcastEpisodePlanner.updatePosition(

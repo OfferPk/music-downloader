@@ -31,6 +31,31 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.15
+
+- **Podcast fixes** — an audit of the podcast queue,
+  subscriptions and saved state found real faults, now fixed:
+  the resume-point throttle remembered only a position number
+  shared across episodes, so switching episodes near the same
+  timestamp saved nothing and the resume point stayed stale
+  (now per episode); cancelling an episode and quickly
+  re-queueing it let the old attempt's late done/error land on
+  the new attempt (now a generation gate, and the planner only
+  lets a downloading episode land as downloaded/failed); a
+  first subscription check that found an empty channel set the
+  checked time with no baseline, so the next check flooded the
+  list/auto-download with the back catalogue as "new" (now it
+  seeds the baseline); played cleanup reported every candidate
+  as deleted even when a delete failed (now the honest count);
+  manual + background subscription checks could race and run
+  twice (now an atomic guard); and corrupt saved state could
+  stick an episode as DOWNLOADED with no safe file name —
+  unplayable and undeletable — or duplicate rows/subscriptions
+  (now decoded state is sanitised and de-duplicated, deleting
+  nothing). Signing, database schema and library data are
+  untouched; podcast files are still deleted only after
+  explicit confirmation.
+
 ## What's new in v3.14
 
 - **Separate Naat/Qawwali suggestions in Search & Discover** —

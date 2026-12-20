@@ -181,10 +181,20 @@ object PodcastEpisodePlanner {
         episodes: List<PodcastEpisode>,
         id: String,
     ): List<PodcastEpisode> = update(episodes, id) {
-        it.copy(
-            status = PodcastDownloadStatus.DOWNLOADING,
-            progressPercent = -1,
-        )
+        // Only queued/waiting work may start (v3.15): a stale
+        // start must never resurrect a downloaded, failed or
+        // cancelled episode into DOWNLOADING.
+        when (it.status) {
+            PodcastDownloadStatus.QUEUED,
+            PodcastDownloadStatus.WAITING_WIFI,
+            PodcastDownloadStatus.WAITING_BUDGET,
+            PodcastDownloadStatus.WAITING_SCHEDULE,
+            -> it.copy(
+                status = PodcastDownloadStatus.DOWNLOADING,
+                progressPercent = -1,
+            )
+            else -> it
+        }
     }
 
     fun markProgress(
@@ -208,6 +218,12 @@ object PodcastEpisodePlanner {
         show: String = "",
         durationMs: Long = 0L,
     ): List<PodcastEpisode> = update(episodes, id) {
+        // Only the episode actually downloading may land as
+        // downloaded (v3.15): a late callback from a cancelled
+        // attempt must not resurrect it.
+        if (it.status != PodcastDownloadStatus.DOWNLOADING) {
+            return@update it
+        }
         it.copy(
             status = PodcastDownloadStatus.DOWNLOADED,
             fileName = fileName,
@@ -223,10 +239,17 @@ object PodcastEpisodePlanner {
         episodes: List<PodcastEpisode>,
         id: String,
     ): List<PodcastEpisode> = update(episodes, id) {
-        it.copy(
-            status = PodcastDownloadStatus.FAILED,
-            progressPercent = -1,
-        )
+        // Same guard as markDownloaded (v3.15): a cancelled
+        // attempt's late error must not fail a re-queued or
+        // already downloaded episode.
+        if (it.status != PodcastDownloadStatus.DOWNLOADING) {
+            it
+        } else {
+            it.copy(
+                status = PodcastDownloadStatus.FAILED,
+                progressPercent = -1,
+            )
+        }
     }
 
     /**
@@ -550,6 +573,120 @@ object PodcastEpisodeStoreCodec {
                         ?: false,
                 )
             }.getOrNull()
-        }.toList()
+        }
+            // One row per episode id (v3.15): duplicate saved
+            // lines used to show, queue and download twice.
+            .distinctBy { it.id }
+            .map { sanitizeDecodedEpisode(it) }
+            .toList()
     }
+}
+
+
+/**
+ * Clean one decoded episode (v3.15). A hand-edited or half-written
+ * save could otherwise resurrect impossible state: negative
+ * times/sizes, a resume point past the end, or DOWNLOADED with no
+ * safe podcast file name — which showed as downloaded, could not
+ * play, and could not even be deleted (the delete guard needs a
+ * safe name), so it was stuck forever. Such a row goes back to
+ * NOT_DOWNLOADED and can simply be downloaded again; nothing is
+ * deleted here.
+ */
+internal fun sanitizeDecodedEpisode(
+    episode: PodcastEpisode,
+): PodcastEpisode {
+    val duration = episode.durationMs.coerceAtLeast(0L)
+    val safeName = episode.fileName?.takeIf {
+        PodcastEpisodePlanner.isSafePodcastFileName(it)
+    }
+    val downloaded = episode.status ==
+        PodcastDownloadStatus.DOWNLOADED && safeName != null
+    return episode.copy(
+        durationMs = duration,
+        positionMs = episode.positionMs.coerceAtLeast(0L).let {
+            if (duration > 0) it.coerceAtMost(duration) else it
+        },
+        status = if (
+            episode.status == PodcastDownloadStatus.DOWNLOADED &&
+            !downloaded
+        ) {
+            PodcastDownloadStatus.NOT_DOWNLOADED
+        } else {
+            episode.status
+        },
+        fileName = safeName,
+        sizeBytes = if (downloaded) {
+            episode.sizeBytes.coerceAtLeast(0L)
+        } else {
+            0L
+        },
+        progressPercent = -1,
+        addedAtMs = episode.addedAtMs.coerceAtLeast(0L),
+    )
+}
+
+/**
+ * When a listening position is worth writing to prefs (v3.15).
+ * The throttle used to remember only the last saved position
+ * number, shared across episodes: switching from episode A at
+ * 600s to episode B at 598s saved nothing (within 5s), so B's
+ * resume point stayed stale. Now the throttle is per episode.
+ */
+object PodcastPositionSavePolicy {
+
+    const val MIN_MOVEMENT_MS = 5_000L
+
+    fun shouldSave(
+        episodeId: String,
+        lastSavedEpisodeId: String?,
+        lastSavedPositionMs: Long,
+        positionMs: Long,
+        finished: Boolean,
+        storedPositionMs: Long,
+    ): Boolean = when {
+        finished -> true
+        episodeId != lastSavedEpisodeId -> true
+        storedPositionMs == 0L -> true
+        else -> kotlin.math.abs(
+            positionMs - lastSavedPositionMs,
+        ) >= MIN_MOVEMENT_MS
+    }
+}
+
+/**
+ * Generation gate for podcast download callbacks (v3.15). The
+ * manager used to accept a callback whenever the episode id
+ * still matched the active one — so cancelling an episode and
+ * quickly re-queueing the same episode let the OLD attempt's
+ * late done/error land on the NEW attempt. Every start and
+ * every cancel moves the generation on; only the current
+ * generation's callbacks may change state.
+ */
+class PodcastDownloadGate {
+    private var generation = 0L
+    private var activeId: String? = null
+
+    /** Begin an attempt; returns its generation token. */
+    @Synchronized
+    fun begin(id: String): Long {
+        generation++
+        activeId = id
+        return generation
+    }
+
+    /** True only for the current attempt of [id]. */
+    @Synchronized
+    fun isCurrent(id: String, token: Long): Boolean =
+        activeId == id && generation == token
+
+    /** End the current attempt (done, error or cancel). */
+    @Synchronized
+    fun invalidate() {
+        generation++
+        activeId = null
+    }
+
+    @Synchronized
+    fun active(): String? = activeId
 }
