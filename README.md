@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.99
+
+- **Stale wrong-category copies moved, never deleted** — a
+  re-download into the correct category used to leave the
+  earlier copy in the wrong category folder: a Naat first
+  downloaded as Songs kept a copy in
+  Music/MusicDownloader/Songs even after the library row
+  pointed at the new Naat copy, so car USB and folder
+  browsers still mixed it into Songs. Now, after a successful
+  download, a proven same-download copy (deterministic id in
+  the file name, app-owned MediaStore row) in another
+  category folder — private or published, YouTube, Facebook
+  and TikTok — is moved with its bytes preserved and never
+  overwritten into a separate `MovedDuplicates` folder that
+  is none of the Songs/Naat/Qawwali sections. No audio is
+  deleted and the copy the library points at is never
+  touched. Pure guard logic with unit tests.
+
 ## What's new in v2.98
 
 - **Cancel/reset race safety** — three shared-state races fixed.
