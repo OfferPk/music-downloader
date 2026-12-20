@@ -51,6 +51,75 @@ class UpdateDownloadPolicyTest {
         )
     }
 
+    @Test fun oversizedPart416RestartsInsteadOfTrapping() {
+        // v3.24: this used to be RETRY — the same impossible
+        // Range resent until attempts ran out.
+        assertEquals(
+            UpdateDownloadPolicy.ResumeAction.RESTART,
+            UpdateDownloadPolicy.resumeAction(total + 1, total, 416, null),
+        )
+        assertEquals(
+            UpdateDownloadPolicy.ResumeAction.RESTART,
+            UpdateDownloadPolicy.resumeAction(total + 1, total, 206, 0L),
+        )
+        assertEquals(
+            UpdateDownloadPolicy.ResumeAction.FAIL_SERVER,
+            UpdateDownloadPolicy.resumeAction(total + 1, total, 404, null),
+        )
+    }
+
+    @Test fun rangeInvalid416RestartsFromZero() {
+        assertEquals(
+            UpdateDownloadPolicy.ResumeAction.RESTART,
+            UpdateDownloadPolicy.resumeAction(at56, total, 416, null),
+        )
+    }
+
+    @Test fun restartBodyOnlyUsableOn200() {
+        val restart = UpdateDownloadPolicy.ResumeAction.RESTART
+        assertFalse(
+            UpdateDownloadPolicy.restartNeedsFreshRequest(restart, 200),
+        )
+        assertTrue(
+            UpdateDownloadPolicy.restartNeedsFreshRequest(restart, 206),
+        )
+        assertTrue(
+            UpdateDownloadPolicy.restartNeedsFreshRequest(restart, 416),
+        )
+        assertFalse(
+            UpdateDownloadPolicy.restartNeedsFreshRequest(
+                UpdateDownloadPolicy.ResumeAction.APPEND, 206,
+            ),
+        )
+    }
+
+    @Test fun writesNeverPassPublishedSize() {
+        assertEquals(
+            100,
+            UpdateDownloadPolicy.bytesToWrite(total - 100, total, 100),
+        )
+        assertEquals(
+            100,
+            UpdateDownloadPolicy.bytesToWrite(total - 100, total, 4096),
+        )
+        assertEquals(
+            0,
+            UpdateDownloadPolicy.bytesToWrite(total, total, 4096),
+        )
+        assertEquals(
+            0,
+            UpdateDownloadPolicy.bytesToWrite(total + 5, total, 4096),
+        )
+        assertEquals(
+            4096,
+            UpdateDownloadPolicy.bytesToWrite(0L, 0L, 4096),
+        )
+        assertEquals(
+            0,
+            UpdateDownloadPolicy.bytesToWrite(0L, total, 0),
+        )
+    }
+
     @Test fun transientStatusesRetryRefusalsFail() {
         for (code in listOf(408, 429, 500, 502, 503)) {
             assertEquals(
