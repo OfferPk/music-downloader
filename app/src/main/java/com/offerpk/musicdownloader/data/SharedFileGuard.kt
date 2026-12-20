@@ -38,6 +38,21 @@ object SharedFileGuard {
      * True when some row other than [selfId] points at
      * [path] in any role.
      */
+    /**
+     * Every cover path any row points at (v3.27), for the
+     * orphan-thumbnail cleanup. The caller must pass EVERY
+     * row including trashed: before this, the referenced set
+     * came from the live-only list, so a song sitting in the
+     * 30-day trash looked cover-orphaned and the automatic
+     * sweep (7-day grace) or the manual Storage cleanup
+     * (1-hour floor) deleted its cover — restore then brought
+     * the song back coverless. Blank paths never count.
+     */
+    fun referencedCoverPaths(songs: List<Song>): Set<String> =
+        songs.flatMap {
+            listOfNotNull(it.thumbnailPath, it.customArtworkPath)
+        }.filter { it.isNotBlank() }.toSet()
+
     fun isShared(
         path: String?,
         selfId: Long,

@@ -22,6 +22,14 @@ class SongRepository(private val dao: SongDao) {
     fun getAllSongs(): Flow<List<Song>> = dao.getAllSongs()
     fun getFavouriteSongs(): Flow<List<Song>> = dao.getFavouriteSongs()
     suspend fun getAllSongsOnce(): List<Song> = dao.getAllSongsOnce()
+
+    /**
+     * Every row including trashed (v3.27): cleanup/reference
+     * checks must see trashed rows too, or their files look
+     * orphaned while still restorable.
+     */
+    suspend fun getAllSongsIncludingTrashedOnce(): List<Song> =
+        dao.getAllSongsIncludingTrashedOnce()
     suspend fun getSongById(id: Long): Song? = dao.getSongById(id)
     suspend fun getSongByVideoId(videoId: String): Song? = dao.getSongByVideoId(videoId)
 
