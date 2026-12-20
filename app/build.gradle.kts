@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 105
-        versionName = "3.02"
+        versionCode = 106
+        versionName = "3.03"
     }
 
     // All debug builds share ONE signature, so a new version installs
@@ -123,4 +123,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Real org.json for unit tests (Android stub throws otherwise).
     testImplementation("org.json:json:20240303")
+    // Real SQLite for unit tests (v3.03): the migration tests run
+    // every database migration's SQL against an in-memory database
+    // seeded like a v1 library, instead of only asserting version
+    // numbers. Test-only; nothing of it ships in the APK.
+    testImplementation("org.xerial:sqlite-jdbc:3.45.3.0")
 }
