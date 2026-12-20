@@ -234,8 +234,34 @@ class UpdateViewModel(
         downloadJob?.cancel()
         downloadJob = viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
-            val file = updateFile(context)
-            val part = partFile(context)
+            val file = updateFile(context, release)
+            val part = partFile(context, release)
+            // v3.29 resume identity: the .part is keyed by ABI +
+            // checksum, so universal bytes can never resume as
+            // a split (or the reverse). A pre-v3.29 single-name
+            // .part is adopted ONLY when the saved pending
+            // download is this exact release (same version, URL,
+            // checksum and size) — kept progress is never
+            // thrown away, and never mixed across variants.
+            if (!part.exists()) {
+                val legacyPart = legacyPartFile(context)
+                if (legacyPart.exists() &&
+                    settings.updateDownloadVersionCode ==
+                    release.versionCode &&
+                    settings.updateDownloadUrl == release.apkUrl &&
+                    settings.updateDownloadSha256 ==
+                    release.apkSha256 &&
+                    settings.updateDownloadSizeBytes ==
+                    release.apkSizeBytes
+                ) {
+                    if (!legacyPart.renameTo(part)) {
+                        runCatching {
+                            legacyPart.copyTo(part, overwrite = false)
+                            legacyPart.delete()
+                        }
+                    }
+                }
+            }
 
             // Fail closed: only the pinned GitHub release URL with a
             // published SHA-256 + size may ever be downloaded.
@@ -248,18 +274,24 @@ class UpdateViewModel(
             }
 
             // Already have a valid, newer APK on disk (downloaded
-            // earlier, user tapped Later)? Reuse it — no re-download.
-            if (file.exists()) {
-                val check = validateApk(context, file, release)
+            // earlier, user tapped Later)? Reuse it — no
+            // re-download. The pre-v3.29 single-name file counts
+            // too, but only after the same full validation
+            // (package, newer, signer, exact size + SHA-256 of
+            // THIS variant), so a different variant's APK can
+            // never be installed by mistake.
+            for (candidate in listOf(file, legacyUpdateApkFile(context))) {
+                if (!candidate.exists()) continue
+                val check = validateApk(context, candidate, release)
                 if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
                     clearPendingDownload()
                     _state.value = UpdateState.ReadyToInstall(
-                        file,
+                        candidate,
                         check.versionName.ifEmpty { release.versionName },
                     )
                     return@launch
                 }
-                file.delete()
+                candidate.delete()
             }
 
             // A .part longer than the published APK is a
@@ -316,17 +348,22 @@ class UpdateViewModel(
         release: LatestRelease,
     ): UpdateLogic.UpdateSizeWarning {
         val context = getApplication<Application>()
-        val part = partFile(context)
-        val alreadyHave = if (
+        val part = partFile(context, release)
+        val legacyPart = legacyPartFile(context)
+        val samePending =
             settings.updateDownloadVersionCode ==
                 release.versionCode &&
-            settings.updateDownloadSizeBytes ==
-                release.apkSizeBytes &&
-            part.exists()
-        ) {
-            part.length()
-        } else {
-            0L
+                settings.updateDownloadUrl == release.apkUrl &&
+                settings.updateDownloadSha256 ==
+                release.apkSha256 &&
+                settings.updateDownloadSizeBytes ==
+                release.apkSizeBytes
+        val alreadyHave = when {
+            samePending && part.exists() -> part.length()
+            // Pre-v3.29 kept bytes for this exact release will
+            // be adopted on download, so quote them honestly.
+            samePending && legacyPart.exists() -> legacyPart.length()
+            else -> 0L
         }
         return UpdateLogic.sizeWarning(
             apkSizeBytes = release.apkSizeBytes,
@@ -674,6 +711,10 @@ class UpdateViewModel(
             apkUrl = settings.updateDownloadUrl,
             apkSha256 = settings.updateDownloadSha256,
             apkSizeBytes = settings.updateDownloadSizeBytes,
+            // The pinned URL itself names the variant (v3.29),
+            // so a resumed split stays a split across restarts.
+            abi = UpdateLogic.abiForApkUrl(settings.updateDownloadUrl)
+                ?: UpdateLogic.ABI_UNIVERSAL,
         )
         if (release.versionCode <= 0L || !isTrusted(release)) {
             clearPendingDownload()
@@ -682,8 +723,10 @@ class UpdateViewModel(
         if (release.versionCode <=
             UpdateChecker.installedVersionCode(getApplication())
         ) {
+            // Already installed (or older): drop only THIS
+            // variant's kept bytes, nothing else.
+            partFile(getApplication(), release).delete()
             clearPendingDownload()
-            partFile(getApplication()).delete()
             return
         }
         if (pendingId != OWN_DOWNLOAD_ID) {
@@ -717,8 +760,13 @@ class UpdateViewModel(
         }
         activeConnection = null
         clearPendingDownload()
-        partFile(context).delete()
-        updateFile(context).delete()
+        // User cancelled: remove every kept update variant
+        // (per-ABI names and the pre-v3.29 single name).
+        updatesDir(context).listFiles()?.forEach { kept ->
+            if (kept.name.startsWith("music-downloader-update")) {
+                kept.delete()
+            }
+        }
         _downloadDialogHidden.value = false
         _state.value = UpdateState.Idle
     }
@@ -909,13 +957,35 @@ class UpdateViewModel(
     /** Internal storage: always writable, no external-folder
      *  surprises (v3.21). FileProvider serves it via the
      *  updates_internal files-path. */
-    private fun updateFile(context: Context): File = File(
-        File(context.filesDir, "updates").apply { mkdirs() },
+    private fun updatesDir(context: Context): File =
+        File(context.filesDir, "updates").apply { mkdirs() }
+
+    /** This variant's APK file, keyed by ABI + checksum. */
+    private fun updateFile(
+        context: Context,
+        release: LatestRelease,
+    ): File = File(
+        updatesDir(context),
+        UpdateLogic.updateApkFileName(release.abi, release.apkSha256),
+    )
+
+    /** This variant's resume file, keyed by ABI + checksum. */
+    private fun partFile(
+        context: Context,
+        release: LatestRelease,
+    ): File = File(
+        updatesDir(context),
+        UpdateLogic.updatePartFileName(release.abi, release.apkSha256),
+    )
+
+    /** Pre-v3.29 single-name files (adopted only on exact match). */
+    private fun legacyUpdateApkFile(context: Context): File = File(
+        updatesDir(context),
         UPDATE_APK_NAME,
     )
 
-    private fun partFile(context: Context): File = File(
-        File(context.filesDir, "updates").apply { mkdirs() },
+    private fun legacyPartFile(context: Context): File = File(
+        updatesDir(context),
         "$UPDATE_APK_NAME.part",
     )
 

@@ -57,8 +57,21 @@ jobs:
       - name: Build minified APK
         run: ./gradlew assembleRelease --stacktrace
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk music-downloader-debug.apk
+      # v3.29 ABI splits: one APK per shipped ABI plus the
+      # universal APK. The universal keeps the exact historical
+      # asset name (already-installed copies accept only that
+      # one); the splits are the smaller download for phones
+      # whose ABI matches. All three are the same version,
+      # R8-minified, same signing identity. Any missing output
+      # fails the build — a half-published split set must never
+      # ship.
+      - name: Rename APKs
+        run: |
+          ls -la app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-universal-release.apk music-downloader-debug.apk
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk music-downloader-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk music-downloader-armeabi-v7a.apk
+          ls -la music-downloader*.apk
 
       # Record which key signed this build: every build must share one
       # signature, or Android refuses to install an update over the old
@@ -69,13 +82,28 @@ jobs:
       # cannot be verified must never be published as an update.
       - name: Verify APK signing certificate
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs music-downloader-debug.apk
+          signer=""
+          for apk in music-downloader-debug.apk music-downloader-arm64-v8a.apk music-downloader-armeabi-v7a.apk; do
+            out="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")"
+            echo "$out"
+            digest="$(printf '%s\n' "$out" | grep -i 'certificate SHA-256 digest' | head -1 | sed 's/.*: //')"
+            test -n "$digest"
+            if [ -z "$signer" ]; then signer="$digest"; fi
+            if [ "$digest" != "$signer" ]; then
+              echo "::error::$apk signer differs from the universal APK"
+              exit 1
+            fi
+          done
+          echo "all three APKs share signer $signer"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: music-downloader-debug
-          path: music-downloader-debug.apk
+          path: |
+            music-downloader-debug.apk
+            music-downloader-arm64-v8a.apk
+            music-downloader-armeabi-v7a.apk
 
   # Rolling release so the APK is one tap away on the phone — no login,
   # no expiring artifact link. The landing page points at this asset.
@@ -171,24 +199,30 @@ jobs:
       # that does not match them (v2.56). Computed here, in the
       # publish job, from the downloaded artifact — never typed by
       # hand, never taken from the pull request.
-      - name: Compute APK checksum
+      - name: Compute APK checksums
         if: steps.version.outputs.superseded != 'true'
         id: apkmeta
         run: |
-          test -s music-downloader-debug.apk
-          sha="$(sha256sum music-downloader-debug.apk | cut -d' ' -f1)"
-          size="$(stat -c%s music-downloader-debug.apk)"
-          case "$sha" in
-            *[!0-9a-f]*|"") echo "::error::bad sha256: $sha"; exit 1 ;;
-          esac
-          test "${#sha}" -eq 64
-          test "$size" -gt 0
-          printf '%s  %s\n' "$sha" "music-downloader-debug.apk" > music-downloader-debug.apk.sha256
-          echo "apk sha256=$sha size=$size"
-          {
-            echo "sha256=$sha"
-            echo "size=$size"
-          } >> "$GITHUB_OUTPUT"
+          meta() {
+            # $1 = apk file, $2 = output prefix ("" = universal)
+            test -s "$1"
+            sha="$(sha256sum "$1" | cut -d' ' -f1)"
+            size="$(stat -c%s "$1")"
+            case "$sha" in
+              *[!0-9a-f]*|"") echo "::error::bad sha256: $sha"; exit 1 ;;
+            esac
+            test "${#sha}" -eq 64
+            test "$size" -gt 0
+            printf '%s  %s\n' "$sha" "$1" > "$1.sha256"
+            echo "$1 sha256=$sha size=$size"
+            {
+              echo "${2}sha256=$sha"
+              echo "${2}size=$size"
+            } >> "$GITHUB_OUTPUT"
+          }
+          meta music-downloader-debug.apk ""
+          meta music-downloader-arm64-v8a.apk "arm64_"
+          meta music-downloader-armeabi-v7a.apk "armeabi_"
 
       # Generate the what's-new text from release-notes.txt as it was
       # in the commit being published, sanitised and capped by the
@@ -205,12 +239,20 @@ jobs:
           VN: ${{ steps.version.outputs.version_name }}
           APK_SHA256: ${{ steps.apkmeta.outputs.sha256 }}
           APK_SIZE: ${{ steps.apkmeta.outputs.size }}
+          ARM64_SHA256: ${{ steps.apkmeta.outputs.arm64_sha256 }}
+          ARM64_SIZE: ${{ steps.apkmeta.outputs.arm64_size }}
+          ARMEABI_SHA256: ${{ steps.apkmeta.outputs.armeabi_sha256 }}
+          ARMEABI_SIZE: ${{ steps.apkmeta.outputs.armeabi_size }}
         run: |
           python3 .github/scripts/release_notes.py \
             --write-notes "$RUNNER_TEMP/whats-new.txt" \
             --write-release-body "$RUNNER_TEMP/release-body.txt" \
             --version-code "$VC" --version-name "$VN" \
-            --apk-sha256 "$APK_SHA256" --apk-size "$APK_SIZE"
+            --apk-sha256 "$APK_SHA256" --apk-size "$APK_SIZE" \
+            --apk-arm64-v8a-sha256 "$ARM64_SHA256" \
+            --apk-arm64-v8a-size "$ARM64_SIZE" \
+            --apk-armeabi-v7a-sha256 "$ARMEABI_SHA256" \
+            --apk-armeabi-v7a-size "$ARMEABI_SIZE"
 
       # Replace the assets in place with --clobber: the download link
       # never disappears, unlike delete + recreate. The APK goes up
@@ -227,7 +269,11 @@ jobs:
         run: |
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest music-downloader-debug.apk --clobber
+            gh release upload latest music-downloader-arm64-v8a.apk --clobber
+            gh release upload latest music-downloader-armeabi-v7a.apk --clobber
             gh release upload latest music-downloader-debug.apk.sha256 --clobber
+            gh release upload latest music-downloader-arm64-v8a.apk.sha256 --clobber
+            gh release upload latest music-downloader-armeabi-v7a.apk.sha256 --clobber
             gh release edit latest \
               --title "Latest debug build (main)" \
               --notes-file "$RUNNER_TEMP/release-body.txt"
@@ -235,7 +281,9 @@ jobs:
             gh release create latest \
               --title "Latest debug build (main)" \
               --notes-file "$RUNNER_TEMP/release-body.txt" \
-              music-downloader-debug.apk music-downloader-debug.apk.sha256
+              music-downloader-debug.apk music-downloader-debug.apk.sha256 \
+              music-downloader-arm64-v8a.apk music-downloader-arm64-v8a.apk.sha256 \
+              music-downloader-armeabi-v7a.apk music-downloader-armeabi-v7a.apk.sha256
           fi
 
       # version.json goes live LAST, only after the APK above is in
@@ -258,6 +306,12 @@ jobs:
           APK_URL: https://github.com/${{ github.repository }}/releases/download/latest/music-downloader-debug.apk
           APK_SHA256: ${{ steps.apkmeta.outputs.sha256 }}
           APK_SIZE: ${{ steps.apkmeta.outputs.size }}
+          APK_ARM64_V8A_URL: https://github.com/${{ github.repository }}/releases/download/latest/music-downloader-arm64-v8a.apk
+          APK_ARM64_V8A_SHA256: ${{ steps.apkmeta.outputs.arm64_sha256 }}
+          APK_ARM64_V8A_SIZE: ${{ steps.apkmeta.outputs.arm64_size }}
+          APK_ARMEABI_V7A_URL: https://github.com/${{ github.repository }}/releases/download/latest/music-downloader-armeabi-v7a.apk
+          APK_ARMEABI_V7A_SHA256: ${{ steps.apkmeta.outputs.armeabi_sha256 }}
+          APK_ARMEABI_V7A_SIZE: ${{ steps.apkmeta.outputs.armeabi_size }}
           NOTES_FILE: ${{ runner.temp }}/whats-new.txt
         run: |
           git config user.name "github-actions[bot]"

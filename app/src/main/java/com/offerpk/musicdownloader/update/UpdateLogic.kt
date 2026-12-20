@@ -30,6 +30,94 @@ object UpdateLogic {
     /** The one release asset name that may be offered as the update. */
     const val EXPECTED_APK_ASSET_NAME = "music-downloader-debug.apk"
 
+    // ---- ABI splits (v3.29) ----
+    // CI publishes three APKs of the same version, all signed
+    // with the same identity: the universal APK under the old
+    // pinned name (already-installed copies accept only that
+    // one, and it remains the fallback for any other ABI), plus
+    // one split per shipped ABI. The updater picks the phone's
+    // first supported ABI that has a split, so an arm64 phone
+    // no longer downloads the armeabi-v7a native libs (and the
+    // other way round). No ABI is dropped.
+    const val ABI_UNIVERSAL = "universal"
+    const val ABI_ARM64_V8A = "arm64-v8a"
+    const val ABI_ARMEABI_V7A = "armeabi-v7a"
+
+    /** ABI -> the only release asset name allowed for it. */
+    private val APK_ASSET_BY_ABI = mapOf(
+        ABI_UNIVERSAL to EXPECTED_APK_ASSET_NAME,
+        ABI_ARM64_V8A to "music-downloader-arm64-v8a.apk",
+        ABI_ARMEABI_V7A to "music-downloader-armeabi-v7a.apk",
+    )
+
+    /** The pinned asset name for [abi], or null for an unknown ABI. */
+    fun assetNameForAbi(abi: String): String? =
+        APK_ASSET_BY_ABI[abi.trim().lowercase(Locale.US)]
+
+    /** The pinned download URL for [abi]'s APK, or null. */
+    fun apkUrlForAbi(abi: String): String? =
+        assetNameForAbi(abi)?.let { name ->
+            "https://github.com/OfferPk/music-downloader/" +
+                "releases/download/latest/$name"
+        }
+
+    /** Which ABI a pinned asset name belongs to, or null. */
+    fun abiForAssetName(name: String): String? =
+        APK_ASSET_BY_ABI.entries.firstOrNull {
+            it.value.equals(name.trim(), ignoreCase = true)
+        }?.key
+
+    /** Which ABI a pinned APK URL belongs to, or null. */
+    fun abiForApkUrl(url: String): String? {
+        if (!isAllowedApkUrl(url)) return null
+        val name = try {
+            URI(url.trim()).path.substringAfterLast('/')
+        } catch (_: Exception) {
+            return null
+        }
+        return abiForAssetName(name)
+    }
+
+    /**
+     * Pick the APK variant for this phone: its first supported
+     * ABI that has a published split, else the universal APK
+     * when published, else null (nothing safe to offer — the
+     * caller must not guess another ABI's file). Pure.
+     */
+    fun chooseAbi(
+        supportedAbis: List<String>,
+        availableAbis: Collection<String>,
+    ): String? {
+        val available = availableAbis
+            .map { it.trim().lowercase(Locale.US) }.toSet()
+        for (abi in supportedAbis) {
+            val clean = abi.trim().lowercase(Locale.US)
+            if (clean in available && assetNameForAbi(clean) != null) {
+                return clean
+            }
+        }
+        return ABI_UNIVERSAL.takeIf { it in available }
+    }
+
+    /**
+     * On-disk name for a downloaded update APK (v3.29): keyed
+     * by ABI + published checksum, so bytes of one variant can
+     * never be resumed, reused or installed as another. The
+     * pre-v3.29 single name is migrated only when the saved
+     * pending download is this exact release (ViewModel).
+     */
+    fun updateApkFileName(abi: String, apkSha256: String): String {
+        val safeAbi = assetNameForAbi(abi)?.let {
+            abi.trim().lowercase(Locale.US)
+        } ?: ABI_UNIVERSAL
+        val safeSha = cleanSha256(apkSha256)?.take(12) ?: "unknown"
+        return "music-downloader-update-$safeAbi-$safeSha.apk"
+    }
+
+    /** Resume (.part) name matching [updateApkFileName]. */
+    fun updatePartFileName(abi: String, apkSha256: String): String =
+        updateApkFileName(abi, apkSha256) + ".part"
+
     /** Hosts the update *metadata* (version.json / releases API) may
      * be fetched from, including after a redirect. */
     private val METADATA_HOSTS = setOf("offerpk.github.io", "api.github.com")
@@ -48,11 +136,13 @@ object UpdateLogic {
             (uri.port == -1 || uri.port == 443) &&
             uri.rawQuery == null &&
             uri.rawFragment == null &&
-            uri.path.equals(
-                "/OfferPk/music-downloader/releases/download/latest/" +
-                    EXPECTED_APK_ASSET_NAME,
-                ignoreCase = true,
-            )
+            APK_ASSET_BY_ABI.values.any { assetName ->
+                uri.path.equals(
+                    "/OfferPk/music-downloader/releases/download/" +
+                        "latest/$assetName",
+                    ignoreCase = true,
+                )
+            }
     } catch (_: Exception) {
         false
     }

@@ -1420,6 +1420,18 @@ Until then, v2.56 hardens everything around the unchanged identity:
   English/Roman Urdu error and leaves the installed app untouched.
 - A release without published checksum metadata is not offered at
   all — there is no unverified fallback download link any more.
+- Since v3.29 CI also publishes one APK per ABI
+  (`music-downloader-arm64-v8a.apk`,
+  `music-downloader-armeabi-v7a.apk`, same version and signing
+  identity, R8-minified as since v3.23) beside the universal
+  `music-downloader-debug.apk`, which keeps its exact name and
+  stays the fallback for already-installed copies and any other
+  ABI — no ABI is dropped. `version.json` carries each split's
+  own URL/size/SHA-256 under `apks`, the release body carries
+  `apkArm64V8a*` / `apkArmeabiV7a*` lines, and the updater
+  downloads only the phone's own ABI, verifies that split's
+  hash, and resumes from a `.part` file keyed by ABI + checksum
+  so variants can never mix.
 
 ## How it works
 
