@@ -263,6 +263,8 @@
     <string name="queue_play_next">Agla chalao</string>
     <string name="queue_add">Queue mein dalo</string>
     <string name="queue_favourite">Favourites mein dalo</string>
+    <string name="notif_favourite_add">پسندیدہ میں شامل کریں</string>
+    <string name="notif_favourite_remove">پسندیدہ سے ہٹائیں</string>
     <string name="queue_unfavourite">Favourites se nikalo</string>
     <string name="queue_share_file">File share karo</string>
     <string name="share_file_missing">Is gaane ki file phone par nahi hai, is liye share nahi ho sakti.</string>
