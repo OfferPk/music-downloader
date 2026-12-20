@@ -44,6 +44,8 @@ object PodcastSubscriptionManager {
     val subscriptions: StateFlow<List<PodcastSubscription>> =
         _subscriptions.asStateFlow()
 
+    private val checkGuard =
+        java.util.concurrent.atomic.AtomicBoolean(false)
     private val _checking = MutableStateFlow(false)
     val checking: StateFlow<Boolean> = _checking.asStateFlow()
 
@@ -124,8 +126,11 @@ object PodcastSubscriptionManager {
     suspend fun checkNow() {
         val search = searchEngine ?: return
         val engine = downloadEngine ?: return
-        if (_checking.value) return
         if (_subscriptions.value.isEmpty()) return
+        // Atomic guard (v3.15): manual tap + background worker
+        // racing used to both pass the plain boolean check and
+        // check/auto-download everything twice.
+        if (!checkGuard.compareAndSet(false, true)) return
         _checking.value = true
         try {
             for (sub in _subscriptions.value) {
@@ -133,6 +138,7 @@ object PodcastSubscriptionManager {
             }
         } finally {
             _checking.value = false
+            checkGuard.set(false)
         }
     }
 
@@ -232,12 +238,13 @@ object PodcastSubscriptionManager {
             .playedCleanupCandidates(
                 PodcastDownloadManager.episodes.value,
             )
-        candidates.forEach { episode ->
+        // Honest count (v3.15): only episodes whose file was
+        // actually deleted, never every candidate.
+        return candidates.count { episode ->
             PodcastDownloadManager.deleteDownloadedEpisode(
                 episode.id, confirmed = true,
             )
         }
-        return candidates.size
     }
 
     private const val PREFS = "podcast-subscriptions"
