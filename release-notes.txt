@@ -1,4 +1,4 @@
-# version: 3.02
+# version: 3.03
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Android Auto par ab sirf wohi gaanay dikhtay hain jin ki file phone mein maujood hai: file ghayb ho to gaana car ki list, search aur ginti mein nahi aata, aur tap par error bhi nahi aata.
-- Library ka record delete nahi hota: file wapas aa jaye (card/sync) to gaana car mein khud wapas aa jata hai.
+- Library ki hifazat mazboot: purani library naye version par khulne ka poora raasta (pehle version se ab tak har qadam) ab har update se pehle asal test mein chalta hai.
+- Aap ke gaanay, pasandeeda, playlist aur lyrics update mein mehfooz rehne ki jaanch pehle se ho jati hai.

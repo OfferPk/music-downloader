@@ -31,6 +31,23 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.03
+
+- **Database migrations actually run in tests** — until now the
+  migration tests only asserted version numbers, so a typo in any
+  migration's SQL would first surface on the phone as a library
+  that will not open after an update. The tests now build a real
+  v1 database in in-memory SQLite (test-only JDBC dependency,
+  nothing ships in the APK), seed it with songs, a favourite, a
+  playlist, lyrics and bookmarks, and run the exact production
+  chain step by step to v16, proving rows, playlist order, lyrics,
+  offsets and every backfill survive, the final schema matches the
+  entities, and cascades remove only dependent rows. The chain
+  itself is now one `ALL_MIGRATIONS` list shared by the database
+  builder and the tests, so a step can never be registered in the
+  app but missing from the tests. No schema change, no new
+  migration, library and audio untouched.
+
 ## What's new in v3.02
 
 - **Android Auto shows only tracks whose file is really there** —
