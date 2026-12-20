@@ -40,6 +40,9 @@ import com.offerpk.musicdownloader.data.DuplicateMergePlanner
 import com.offerpk.musicdownloader.data.LibraryHealthAnalyzer
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrackLyrics
+import com.offerpk.musicdownloader.download.MovedCopy
+import com.offerpk.musicdownloader.download.MovedCopyLocation
+import com.offerpk.musicdownloader.download.MovedDuplicates
 
 private const val MAX_LISTED = 20
 
@@ -78,6 +81,10 @@ fun LibraryHealthScreen(
     onApplyDuplicateMerge: (
         DuplicateGroup, Long, DuplicateMergeOptions,
     ) -> Unit,
+    movedState: MovedDuplicatesState,
+    movedMessage: String?,
+    onScanMoved: () -> Unit,
+    onDeleteMoved: (Set<String>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -246,6 +253,13 @@ fun LibraryHealthScreen(
             onCancelScan = onCancelDuplicateScan,
             onPreviewSong = onPreviewSong,
             onApplyMerge = onApplyDuplicateMerge,
+        )
+
+        MovedDuplicatesSection(
+            state = movedState,
+            message = movedMessage,
+            onScan = onScanMoved,
+            onDelete = onDeleteMoved,
         )
 
         HealthCard(title = stringResource(R.string.health_lyrics)) {
@@ -773,6 +787,247 @@ private fun MergeOptionRow(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 12.dp),
         )
+    }
+}
+
+
+/**
+ * MovedDuplicates review (v3.04): wrong-section copies that
+ * were moved aside instead of deleted are listed with size
+ * and place. Nothing is ticked by default, unticked copies
+ * stay, a copy the library points at cannot be ticked, and
+ * the delete button only opens the confirmation dialog —
+ * deletion fires from that dialog's confirm alone.
+ */
+@Composable
+private fun MovedDuplicatesSection(
+    state: MovedDuplicatesState,
+    message: String?,
+    onScan: () -> Unit,
+    onDelete: (Set<String>) -> Unit,
+) {
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val copies = (state as? MovedDuplicatesState.Ready)
+        ?.copies.orEmpty()
+    // Drop ticks for copies a fresh scan no longer shows.
+    LaunchedEffect(copies.map { it.id }) {
+        selected = selected.intersect(copies.map { it.id }.toSet())
+    }
+    val selectedCopies = copies.filter { it.id in selected }
+
+    HealthCard(title = stringResource(R.string.health_moved_title)) {
+        Text(
+            text = stringResource(R.string.health_moved_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (message != null) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        when (state) {
+            MovedDuplicatesState.Idle -> {
+                Button(
+                    onClick = onScan,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.health_moved_scan))
+                }
+            }
+            MovedDuplicatesState.Scanning -> {
+                Text(stringResource(R.string.health_moved_scanning))
+            }
+            is MovedDuplicatesState.Ready -> {
+                if (state.copies.isEmpty()) {
+                    Text(stringResource(R.string.health_moved_none))
+                } else {
+                    Text(
+                        stringResource(
+                            R.string.health_moved_found,
+                            state.copies.size,
+                            formatFileSize(
+                                MovedDuplicates.totalBytes(state.copies),
+                            ),
+                        ),
+                    )
+                    Row(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(12.dp),
+                    ) {
+                        TextButton(
+                            onClick = {
+                                selected = state.copies
+                                    .filter { it.deletable }
+                                    .map { it.id }.toSet()
+                            },
+                        ) {
+                            Text(stringResource(R.string.select_all))
+                        }
+                        TextButton(
+                            onClick = { selected = emptySet() },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .storage_analyzer_clear_selection,
+                                ),
+                            )
+                        }
+                    }
+                    state.copies.take(MAX_LISTED).forEach { copy ->
+                        MovedCopyRow(
+                            copy = copy,
+                            checked = copy.id in selected,
+                            onCheckedChange = { ticked ->
+                                selected = if (ticked) {
+                                    selected + copy.id
+                                } else {
+                                    selected - copy.id
+                                }
+                            },
+                        )
+                    }
+                    if (state.copies.size > MAX_LISTED) {
+                        Text(
+                            stringResource(
+                                R.string.health_and_more,
+                                state.copies.size - MAX_LISTED,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme
+                                .colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.health_moved_more_note,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme
+                                .colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { confirmDelete = true },
+                        enabled = selectedCopies.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.health_moved_delete_button,
+                                selectedCopies.size,
+                            ),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onScan,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.health_dup_rescan))
+                }
+            }
+        }
+    }
+
+    if (confirmDelete && selectedCopies.isNotEmpty()) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = {
+                Text(
+                    stringResource(R.string.health_moved_confirm_title),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.health_moved_confirm_body,
+                        selectedCopies.size,
+                        formatFileSize(
+                            MovedDuplicates.totalBytes(selectedCopies),
+                        ),
+                        selectedCopies.take(MAX_LISTED)
+                            .joinToString("\n") {
+                                "• ${it.displayName}"
+                            },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        val ids = selected
+                        selected = emptySet()
+                        onDelete(ids)
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.health_delete_files),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MovedCopyRow(
+    copy: MovedCopy,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Checkbox(
+            checked = checked && copy.deletable,
+            onCheckedChange = onCheckedChange,
+            enabled = copy.deletable,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = copy.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = stringResource(
+                    R.string.health_moved_meta,
+                    stringResource(
+                        when (copy.location) {
+                            MovedCopyLocation.PRIVATE_MUSIC ->
+                                R.string.health_moved_loc_private_music
+                            MovedCopyLocation.PRIVATE_VIDEO ->
+                                R.string.health_moved_loc_private_video
+                            MovedCopyLocation.PUBLIC_MUSIC ->
+                                R.string.health_moved_loc_public_music
+                            MovedCopyLocation.PUBLIC_VIDEO ->
+                                R.string.health_moved_loc_public_video
+                        },
+                    ),
+                    formatFileSize(copy.sizeBytes),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (copy.inLibrary) {
+                Text(
+                    text = stringResource(
+                        R.string.health_moved_in_library,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
     }
 }
 
