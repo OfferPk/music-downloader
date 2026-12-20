@@ -7,6 +7,7 @@ import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SongRepository
 import java.io.File
@@ -17,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** One downloaded Facebook video: the mp4 in the app's Movies folder. */
@@ -521,7 +523,11 @@ context.getString(R.string.err_not_facebook_link),
         }
     }
 
-    private fun beginDownload(url: String, category: ContentCategory?) {
+    private fun beginDownload(
+        url: String,
+        category: ContentCategory?,
+        attempt: Int = 0,
+    ) {
         val gen = gate.begin()
         // The remembered choice at the moment this job starts
         // (v3.13): shares, batch items and held/queued
@@ -530,7 +536,9 @@ context.getString(R.string.err_not_facebook_link),
         val mode = _mode.value
         val quality = _videoQuality.value
         _state.value = DownloadState.FetchingInfo(url)
-        val infoRequest = YoutubeDLRequest(url)
+        val infoRequest = downloadEngine.applyCookies(
+            YoutubeDLRequest(url), url,
+        )
             .addOption("--no-playlist")
             .withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
         YoutubeDL.getInfo(
@@ -540,19 +548,56 @@ context.getString(R.string.err_not_facebook_link),
                     startDownload(
                         url, info, merged = true, gen = gen,
                         category = category, mode = mode,
-                        quality = quality,
+                        quality = quality, attempt = attempt,
                     )
                 }
             },
             onError = { error ->
                 if (!gate.isCurrent(gen)) return@getInfo
-                _state.value = DownloadState.Error(
-                    message = friendlyError(error),
-                    details = (error.message ?: "")
-                        .take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
-                )
+                val raw = error.message ?: ""
+                if (!maybeRetry(raw, url, category, attempt, gen)) {
+                    _state.value = DownloadState.Error(
+                        message = friendlyError(error),
+                        details = SecretScrub.scrub(raw)
+                            .take(DETAILS_MAX_CHARS)
+                            .takeIf { it.isNotBlank() },
+                    )
+                }
             },
         )
+    }
+
+    /**
+     * Anti-block retry (v3.31): Facebook used to get
+     * exactly one attempt, so one 403/429/network blip
+     * failed the download. A retryable failure now waits
+     * out the bounded backoff (state stays FetchingInfo,
+     * holding the queue slot honestly) and tries again;
+     * cancel during the wait invalidates [gen]. The
+     * merge-fallback retry is separate and does not
+     * consume an anti-block attempt. Login/private/
+     * storage never retry.
+     */
+    private fun maybeRetry(
+        raw: String,
+        url: String,
+        category: ContentCategory?,
+        attempt: Int,
+        gen: Int,
+    ): Boolean {
+        val delayMs = AntiBlockPolicy.retryDelayMs(
+            classifyDownloadError(raw),
+            attempt = attempt + 1,
+            retryAfterSec = AntiBlockPolicy.parseRetryAfterSec(raw),
+        ) ?: return false
+        _state.value = DownloadState.FetchingInfo(url)
+        scope.launch {
+            delay(delayMs)
+            if (gate.isCurrent(gen)) {
+                beginDownload(url, category, attempt + 1)
+            }
+        }
+        return true
     }
 
     private fun startDownload(
@@ -563,6 +608,7 @@ context.getString(R.string.err_not_facebook_link),
         category: ContentCategory?,
         mode: FacebookDownloadOptions.Mode,
         quality: FacebookDownloadOptions.VideoQuality,
+        attempt: Int = 0,
     ) {
         val audioOnly =
             mode == FacebookDownloadOptions.Mode.AUDIO
@@ -572,7 +618,9 @@ context.getString(R.string.err_not_facebook_link),
             ?: baseDir
         val title = info.fulltitle ?: info.title
             ?: if (audioOnly) "Facebook song" else "Facebook video"
-        val request = YoutubeDLRequest(url)
+        val request = downloadEngine.applyCookies(
+            YoutubeDLRequest(url), url,
+        )
             .addOption("--no-playlist")
             // Resume a kept .part from a failed/crashed attempt
             // instead of restarting from zero (see DownloadQueue).
@@ -793,12 +841,17 @@ message = context.getString(
                         startDownload(
                             url, info, merged = false, gen = gen,
                             category = category, mode = mode,
-                            quality = quality,
+                            quality = quality, attempt = attempt,
                         )
-                    } else {
+                    } else if (!maybeRetry(
+                            raw, url, category, attempt, gen,
+                        )
+                    ) {
                         _state.value = DownloadState.Error(
                             message = friendlyErrorMessage(raw),
-                            details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                            details = SecretScrub.scrub(raw)
+                                .take(DETAILS_MAX_CHARS)
+                                .takeIf { it.isNotBlank() },
                         )
                     }
                 }
@@ -812,12 +865,17 @@ message = context.getString(
                     startDownload(
                         url, info, merged = false, gen = gen,
                         category = category, mode = mode,
-                        quality = quality,
+                        quality = quality, attempt = attempt,
                     )
-                } else {
+                } else if (!maybeRetry(
+                        raw, url, category, attempt, gen,
+                    )
+                ) {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
-                        details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
+                        details = SecretScrub.scrub(raw)
+                            .take(DETAILS_MAX_CHARS)
+                            .takeIf { it.isNotBlank() },
                     )
                 }
             },
@@ -988,8 +1046,8 @@ message = context.getString(
     private fun friendlyError(error: Throwable): String =
         friendlyErrorMessage(error.message ?: "")
 
-    private fun friendlyErrorMessage(raw: String): String =
-        friendlyDownloadErrorMessage(
+    private fun friendlyErrorMessage(raw: String): String {
+        val base = friendlyDownloadErrorMessage(
             raw = raw,
             privateNeedle = "private video",
             loginMessage = context.getString(R.string.err_fb_login),
@@ -1001,6 +1059,16 @@ unsupportedUrlMessage = context.getString(R.string.err_fb_unsupported),
             fallbackMessage = context.getString(R.string.err_download_generic),
             storageMessage = context.getString(R.string.err_download_storage),
         )
+        return if (AntiBlockPolicy.cookieHintApplies(
+                classifyDownloadError(raw),
+                downloadEngine.hasCookiesFor(CookiePlatform.FACEBOOK),
+            )
+        ) {
+            base + " " + context.getString(R.string.err_cookie_hint)
+        } else {
+            base
+        }
+    }
 
     companion object {
         private const val OWNER = "facebook"

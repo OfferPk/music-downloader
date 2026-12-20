@@ -11,6 +11,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
+import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** One downloaded TikTok song: the mp3 in the app's TikTok folder. */
@@ -61,8 +63,9 @@ data class DownloadedSong(
  * yt-dlp version ever behaves differently on-device, the exact error
  * surfaces in Error.details; do not silently switch libraries.
  *
- * Public TikToks only: a video that needs login fails with a plain
- * message — there is no cookie import in v2.7.
+ * Public TikToks download with no account; a login wall can
+ * be passed with the user's own imported cookies (v3.31),
+ * and transient blocks retry with bounded backoff.
  *
  * Display name: the video title. yt-dlp's `track` field is not a
  * music title on TikTok (it is often just "original music" in another
@@ -625,26 +628,70 @@ context.getString(R.string.err_not_tiktok_link),
         }
     }
 
-    private fun beginDownload(url: String, category: ContentCategory?) {
+    private fun beginDownload(
+        url: String,
+        category: ContentCategory?,
+        attempt: Int = 0,
+    ) {
         val gen = gate.begin()
         _state.value = DownloadState.FetchingInfo(url)
-        val infoRequest = YoutubeDLRequest(url)
+        val infoRequest = downloadEngine.applyCookies(
+            YoutubeDLRequest(url), url,
+        )
             .addOption("--no-playlist")
             .withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
         YoutubeDL.getInfo(
             request = infoRequest,
             onSuccess = { info ->
-                if (gate.isCurrent(gen)) startDownload(url, info, gen, category)
+                if (gate.isCurrent(gen)) {
+                    startDownload(url, info, gen, category, attempt)
+                }
             },
             onError = { error ->
                 if (!gate.isCurrent(gen)) return@getInfo
-                _state.value = DownloadState.Error(
-                    message = friendlyError(error),
-                    details = (error.message ?: "")
-                        .take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
-                )
+                val raw = error.message ?: ""
+                if (!maybeRetry(raw, url, category, attempt, gen)) {
+                    _state.value = DownloadState.Error(
+                        message = friendlyError(error),
+                        details = SecretScrub.scrub(raw)
+                            .take(DETAILS_MAX_CHARS)
+                            .takeIf { it.isNotBlank() },
+                    )
+                }
             },
         )
+    }
+
+    /**
+     * Anti-block retry (v3.31): TikTok used to get exactly
+     * one attempt, so one 403/429/network blip failed the
+     * download. Now a retryable failure waits out the
+     * bounded backoff (state stays FetchingInfo, so the
+     * queue slot is held honestly) and tries again; a
+     * cancel during the wait invalidates [gen] and the
+     * retry never starts. Login/private/storage never
+     * retry — same answer every time.
+     */
+    private fun maybeRetry(
+        raw: String,
+        url: String,
+        category: ContentCategory?,
+        attempt: Int,
+        gen: Int,
+    ): Boolean {
+        val delayMs = AntiBlockPolicy.retryDelayMs(
+            classifyDownloadError(raw),
+            attempt = attempt + 1,
+            retryAfterSec = AntiBlockPolicy.parseRetryAfterSec(raw),
+        ) ?: return false
+        _state.value = DownloadState.FetchingInfo(url)
+        scope.launch {
+            delay(delayMs)
+            if (gate.isCurrent(gen)) {
+                beginDownload(url, category, attempt + 1)
+            }
+        }
+        return true
     }
 
     private fun startDownload(
@@ -652,12 +699,15 @@ context.getString(R.string.err_not_tiktok_link),
         info: VideoInfo,
         gen: Int,
         category: ContentCategory?,
+        attempt: Int = 0,
     ) {
         val targetDir = category
             ?.let { File(musicDir, it.folder).apply { mkdirs() } }
             ?: musicDir
         val title = info.fulltitle ?: info.title ?: "TikTok song"
-        val request = YoutubeDLRequest(url)
+        val request = downloadEngine.applyCookies(
+            YoutubeDLRequest(url), url,
+        )
             .addOption("--no-playlist")
             // Best audio only (no video downloaded): TikTok's native
             // audio format is already mp3, so this is a direct download
@@ -926,19 +976,27 @@ message = context.getString(
                     }
                 } else {
                     val raw = response.err ?: ""
-                    _state.value = DownloadState.Error(
-                        message = friendlyErrorMessage(raw),
-                        details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
-                    )
+                    if (!maybeRetry(raw, url, category, attempt, gen)) {
+                        _state.value = DownloadState.Error(
+                            message = friendlyErrorMessage(raw),
+                            details = SecretScrub.scrub(raw)
+                                .take(DETAILS_MAX_CHARS)
+                                .takeIf { it.isNotBlank() },
+                        )
+                    }
                 }
             },
             onError = { error ->
                 if (!gate.isCurrent(gen)) return@download
                 val raw = error.message ?: ""
-                _state.value = DownloadState.Error(
-                    message = friendlyError(error),
-                    details = raw.take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
-                )
+                if (!maybeRetry(raw, url, category, attempt, gen)) {
+                    _state.value = DownloadState.Error(
+                        message = friendlyError(error),
+                        details = SecretScrub.scrub(raw)
+                            .take(DETAILS_MAX_CHARS)
+                            .takeIf { it.isNotBlank() },
+                    )
+                }
             },
         )
         // Register atomically against cancel (v2.98): if a
@@ -1015,8 +1073,8 @@ message = context.getString(
     private fun friendlyError(error: Throwable): String =
         friendlyErrorMessage(error.message ?: "")
 
-    private fun friendlyErrorMessage(raw: String): String =
-        friendlyDownloadErrorMessage(
+    private fun friendlyErrorMessage(raw: String): String {
+        val base = friendlyDownloadErrorMessage(
             raw = raw,
             privateNeedle = "private",
             loginMessage = context.getString(R.string.err_tt_login),
@@ -1028,6 +1086,16 @@ unsupportedUrlMessage = context.getString(R.string.err_tt_unsupported),
             fallbackMessage = context.getString(R.string.err_download_generic),
             storageMessage = context.getString(R.string.err_download_storage),
         )
+        return if (AntiBlockPolicy.cookieHintApplies(
+                classifyDownloadError(raw),
+                downloadEngine.hasCookiesFor(CookiePlatform.TIKTOK),
+            )
+        ) {
+            base + " " + context.getString(R.string.err_cookie_hint)
+        } else {
+            base
+        }
+    }
 
     companion object {
         private const val OWNER = "tiktok"

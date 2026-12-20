@@ -830,6 +830,18 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putLong(KEY_YTDLP_UPDATE_FAILURE, value).apply()
 
+    /**
+     * Consecutive yt-dlp update failures (v3.31): drives
+     * the 1h/2h/4h backoff. Reset on success. Device-local
+     * only, like the timestamps — never in backup export.
+     */
+    var ytdlpUpdateFailureCount: Int
+        get() = prefs.getInt(KEY_YTDLP_UPDATE_FAILURE_COUNT, 0)
+        set(value) = prefs.edit().putInt(
+            KEY_YTDLP_UPDATE_FAILURE_COUNT,
+            value.coerceIn(0, 99),
+        ).apply()
+
     /** Last time the app itself was checked for a newer version (epoch ms). */
     var lastUpdateCheck: Long
         get() = prefs.getLong(KEY_APP_UPDATE_CHECK, 0L)
@@ -1023,6 +1035,8 @@ class SettingsStore(context: Context) {
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
         const val KEY_YTDLP_UPDATE_FAILURE =
             "last_ytdlp_update_failure"
+        const val KEY_YTDLP_UPDATE_FAILURE_COUNT =
+            "ytdlp_update_failure_count"
         const val KEY_APP_UPDATE_CHECK = "last_app_update_check"
         const val KEY_UPDATE_DOWNLOAD_ID = "update_download_id"
         const val KEY_UPDATE_DOWNLOAD_CODE = "update_download_version_code"

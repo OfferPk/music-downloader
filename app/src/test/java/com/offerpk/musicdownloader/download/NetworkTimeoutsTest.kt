@@ -12,6 +12,8 @@ class NetworkTimeoutsTest {
             listOf(
                 "--socket-timeout" to "20",
                 "--extractor-retries" to "1",
+                "--retry-sleep" to "extractor:exp=1:10",
+                "--retry-sleep" to "http:exp=1:10",
             ),
             NetworkTimeouts.options(NetworkTimeouts.Kind.METADATA),
         )
@@ -25,6 +27,9 @@ class NetworkTimeoutsTest {
                 "--extractor-retries" to "2",
                 "--retries" to "3",
                 "--fragment-retries" to "5",
+                "--retry-sleep" to "extractor:exp=1:10",
+                "--retry-sleep" to "http:exp=1:20",
+                "--retry-sleep" to "fragment:exp=1:20",
             ),
             NetworkTimeouts.options(NetworkTimeouts.Kind.DOWNLOAD),
         )

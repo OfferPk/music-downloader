@@ -5,6 +5,8 @@ import com.farimarwat.commons.VideoInfo
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.download.AntiBlockPolicy
+import com.offerpk.musicdownloader.download.CookieStore
 import com.offerpk.musicdownloader.download.NetworkTimeouts
 import com.offerpk.musicdownloader.download.YoutubeClients
 import com.offerpk.musicdownloader.download.withNetworkTimeouts
@@ -33,6 +35,20 @@ import kotlin.coroutines.resume
  * one preview session, never stored.
  */
 class SearchEngine(private val context: Context) {
+
+    /** Imported login cookies, if any (v3.31). */
+    private val cookieStore = CookieStore(context)
+
+    /**
+     * Present the user's YouTube cookies on search/preview
+     * requests too — a bot-check hits search first. Only
+     * YouTube cookies, only when imported and live.
+     */
+    private fun YoutubeDLRequest.withCookies(): YoutubeDLRequest {
+        cookieStore.fileForUrl("https://www.youtube.com/")
+            ?.let { addOption("--cookies", it.absolutePath) }
+        return this
+    }
     /**
      * Searches YouTube for [query] and returns up to [maxResults]
      * results. Each call owns its own yt-dlp process, so several
@@ -51,7 +67,7 @@ class SearchEngine(private val context: Context) {
             if (result.isSuccess) return result
             val error = result.exceptionOrNull() ?: return result
             lastError = error
-            if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
+            if (!AntiBlockPolicy.shouldTryNextClient(error.message ?: "")) return result
             // Else: a player-client / format failure — try the next client.
         }
         return Result.failure(lastError ?: IllegalStateException(SEARCH_FAILED))
@@ -77,7 +93,7 @@ class SearchEngine(private val context: Context) {
             if (result.isSuccess) return result
             val error = result.exceptionOrNull() ?: return result
             lastError = error
-            if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
+            if (!AntiBlockPolicy.shouldTryNextClient(error.message ?: "")) return result
         }
         return Result.failure(lastError ?: IllegalStateException(SEARCH_FAILED))
     }
@@ -100,6 +116,7 @@ class SearchEngine(private val context: Context) {
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
+                    withCookies()
                 }
             val job = YoutubeDL.download(
                 request = request,
@@ -145,6 +162,7 @@ class SearchEngine(private val context: Context) {
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
+                    withCookies()
                 }
             val job = YoutubeDL.download(
                 request = request,
@@ -202,7 +220,7 @@ class SearchEngine(private val context: Context) {
                 stats = result.getOrDefault(emptyMap())
                 if (stats.isNotEmpty()) break
                 val error = result.exceptionOrNull() ?: break
-                if (!YoutubeClients.isClientRelatedError(
+                if (!AntiBlockPolicy.shouldTryNextClient(
                         error.message ?: "",
                     )
                 ) {
@@ -239,6 +257,7 @@ class SearchEngine(private val context: Context) {
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
+                    withCookies()
                 }
             val job = YoutubeDL.download(
                 request = request,
@@ -287,7 +306,7 @@ class SearchEngine(private val context: Context) {
             if (result.isSuccess) return result
             val error = result.exceptionOrNull() ?: return result
             lastError = error
-            if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
+            if (!AntiBlockPolicy.shouldTryNextClient(error.message ?: "")) return result
             // Else: no usable stream from this client — try the next.
         }
         return Result.failure(
@@ -314,7 +333,7 @@ class SearchEngine(private val context: Context) {
             if (result.isSuccess) return result
             val error = result.exceptionOrNull() ?: return result
             lastError = error
-            if (!YoutubeClients.isClientRelatedError(error.message ?: "")) return result
+            if (!AntiBlockPolicy.shouldTryNextClient(error.message ?: "")) return result
             // Else: no usable stream from this client — try the next.
         }
         return Result.failure(
@@ -336,6 +355,7 @@ class SearchEngine(private val context: Context) {
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
+                    withCookies()
                 }
             YoutubeDL.getInfo(
                 request = request,
@@ -390,6 +410,7 @@ IllegalStateException(NO_AUDIO_STREAM),
                     YoutubeClients.extractorArgs(client)?.let { args ->
                         addOption("--extractor-args", args)
                     }
+                    withCookies()
                 }
             YoutubeDL.getInfo(
                 request = request,

@@ -35,10 +35,32 @@ object YtdlpUpdatePolicy {
      * as due: a wrong clock must not lock updates out for
      * longer than the interval itself.
      */
+    /**
+     * Backoff after [failureCount] failures in a row
+     * (v3.31): 1h, 2h, then capped at 4h. A phone that
+     * keeps failing (no route to the update host) stops
+     * spending data every hour, while one transient
+     * failure still retries within the hour. Success
+     * resets the count to zero.
+     */
+    fun failureBackoffMs(failureCount: Int): Long {
+        val steps = (failureCount - 1).coerceIn(0, 2)
+        return FAILURE_BACKOFF_MS shl steps
+    }
+
     fun autoUpdateDue(
         nowMs: Long,
         lastSuccessMs: Long,
         lastFailureMs: Long,
+    ): Boolean = autoUpdateDue(
+        nowMs, lastSuccessMs, lastFailureMs, failureCount = 1,
+    )
+
+    fun autoUpdateDue(
+        nowMs: Long,
+        lastSuccessMs: Long,
+        lastFailureMs: Long,
+        failureCount: Int,
     ): Boolean {
         if (lastSuccessMs > 0L && nowMs >= lastSuccessMs &&
             nowMs - lastSuccessMs < AUTO_INTERVAL_MS
@@ -46,7 +68,8 @@ object YtdlpUpdatePolicy {
             return false
         }
         if (lastFailureMs > 0L && nowMs >= lastFailureMs &&
-            nowMs - lastFailureMs < FAILURE_BACKOFF_MS
+            nowMs - lastFailureMs <
+            failureBackoffMs(failureCount)
         ) {
             return false
         }

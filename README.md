@@ -31,6 +31,40 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.31
+
+- **Anti-block update engine + retry (YouTube / TikTok /
+  Facebook)** — a bot-check, 403, 429 or network blip no
+  longer fails the download on the first answer. YouTube
+  pauses with bounded backoff between player clients
+  (honouring a server Retry-After, capped), TikTok and
+  Facebook retry transient failures the same way instead
+  of exactly one attempt, yt-dlp's own internal retries
+  now sleep exponentially (`--retry-sleep`) instead of
+  firing instantly, and when every client is blocked and
+  yt-dlp is not fresh, the downloader updates itself once
+  and the download retries on the fresh extractor.
+  Repeated update failures back off 1h → 2h → 4h instead
+  of spending data every hour. Login/private/age/storage
+  failures still stop at once with their real reason —
+  retrying those only wastes data. Search and preview
+  also try the next player client on a bot-check/403
+  instead of giving up.
+- **Optional login cookies** — if a platform asks for
+  login, you may import your own Netscape `cookies.txt`
+  exported from your browser (Download tab, under the
+  downloader card). It is stored app-private in
+  `noBackupFilesDir` (never in cloud backup, backup
+  export, diagnostics or logs), shown only as active
+  counts per platform, handed to yt-dlp only for that
+  platform's own URLs, and deletable in one tap. Error
+  details and diagnostics scrub cookie headers, session
+  assignments, Netscape lines and the `--cookies` path.
+  With nothing imported, everything works as before.
+
+Signing, the database schema, library data and the Songs /
+Naat / Qawwali separation are untouched.
+
 ## What's new in v3.21
 
 - **Update download resumes instead of dying at 56%** —
