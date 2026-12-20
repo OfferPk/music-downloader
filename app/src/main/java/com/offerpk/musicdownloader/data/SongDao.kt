@@ -125,6 +125,18 @@ interface SongDao {
     )
     suspend fun setCategoryAndPath(id: Long, category: String, filePath: String)
 
+    /**
+     * Relink (v3.10): point a missing song's row at the file
+     * found for it. Only the path column moves — favourite,
+     * playlists, bookmarks, lyrics and stats are untouched —
+     * and a trashed row can never be relinked through here.
+     */
+    @Query(
+        "UPDATE songs SET filePath = :filePath " +
+            "WHERE id = :id AND trashedAt IS NULL",
+    )
+    suspend fun setFilePath(id: Long, filePath: String)
+
     @Query("UPDATE songs SET durationSec = :durationSec WHERE id = :id")
     suspend fun setDurationSec(id: Long, durationSec: Long)
 

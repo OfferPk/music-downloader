@@ -1,4 +1,4 @@
-# version: 3.09
+# version: 3.10
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Delete ab gaana 30 din walay trash mein bheejta hai (Library Health) — favourite, playlists, bookmarks samait bilkul waisa hi wapas aa sakta hai.
-- Permanent delete sirf trash se, aapki wazeh tasdeeq ke saath hota hai. 30 din ke baad bhi app khud kuch delete nahi karti.
+- Library Health mein Relink: gumshuda gaana ka file app ke folder mein mil jaye to favourite/playlist samait wahi gaana dobara jud jata hai, aapki tasdeeq ke baad.
+- Bina library walay orphan file bhi wahi dikhte hain; section folder walay tasdeeq se library mein shamil ho sakte hain. Koi file delete ya move nahi hoti.

@@ -380,6 +380,10 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val movedMessage by libraryViewModel.movedMessage
         .collectAsStateWithLifecycle()
+    val relinkState by libraryViewModel.relink
+        .collectAsStateWithLifecycle()
+    val relinkMessage by libraryViewModel.relinkMessage
+        .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
@@ -1203,6 +1207,19 @@ private fun MainScreen(
                     onDeleteMoved = { selectedIds ->
                         libraryViewModel
                             .deleteMovedDuplicates(selectedIds)
+                    },
+                    relinkState = relinkState,
+                    relinkMessage = relinkMessage,
+                    onScanRelink = {
+                        libraryViewModel.scanRelink()
+                    },
+                    // Only the confirmation dialogs call these.
+                    onApplyRelink = { selectedIds ->
+                        libraryViewModel.applyRelink(selectedIds)
+                    },
+                    onImportOrphans = { selectedPaths ->
+                        libraryViewModel
+                            .importOrphans(selectedPaths)
                     },
                     trashedSongs = trashedSongs,
                     onRestoreTrashed = { song ->

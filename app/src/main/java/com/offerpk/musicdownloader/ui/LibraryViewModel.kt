@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +14,10 @@ import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
 import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.BulkMetadataPlanner
 import com.offerpk.musicdownloader.data.LibraryWithCount
+import com.offerpk.musicdownloader.data.LibraryImportPlanner
+import com.offerpk.musicdownloader.data.OrphanFile
+import com.offerpk.musicdownloader.data.RelinkPlan
+import com.offerpk.musicdownloader.data.RelinkPlanner
 import com.offerpk.musicdownloader.data.MetadataCommitDecision
 import com.offerpk.musicdownloader.data.MetadataConsistency
 import com.offerpk.musicdownloader.data.MetadataTagWriter
@@ -673,6 +678,231 @@ class LibraryViewModel(
         }
     }
 
+    /**
+     * Relink missing songs / orphan files (v3.10). Scanning
+     * only reads: the app's own private and public folders are
+     * listed, files no row points at are paired with missing
+     * songs by [RelinkPlanner], and nothing changes until the
+     * user confirms the exact pairs (or the exact orphan files
+     * to import) in Library Health. Applying re-scans first,
+     * so a stale list can never relink or import a file that
+     * changed since the review was drawn. No file is ever
+     * moved, renamed or deleted by relink or orphan import.
+     */
+    private val _relink =
+        MutableStateFlow<RelinkState>(RelinkState.Idle)
+    val relink: StateFlow<RelinkState> = _relink.asStateFlow()
+
+    private val _relinkMessage = MutableStateFlow<String?>(null)
+    val relinkMessage: StateFlow<String?> =
+        _relinkMessage.asStateFlow()
+
+    private fun privateMusicRoot(): File = File(
+        context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
+        "MusicDownloader",
+    )
+
+    private suspend fun buildRelinkPlan(): RelinkPlan {
+        val songs = repository.getAllSongsOnce()
+        val trashed = repository.getTrashedSongsOnce()
+        val referenced = (songs + trashed)
+            .flatMap { listOf(it.filePath, it.trashOriginalPath) }
+            .filterNotNull()
+            .toSet()
+        val missingIds = repository.findMissingFileSongIds(songs)
+        val missing = songs.filter { it.id in missingIds }
+        val orphans = withContext(Dispatchers.IO) {
+            val found = mutableListOf<OrphanFile>()
+            fun scanPrivate(dir: File, folder: ContentCategory?) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile) {
+                        found += OrphanFile(
+                            path = file.absolutePath,
+                            displayName = file.name,
+                            sizeBytes = file.length(),
+                            folderCategory = folder,
+                        )
+                    }
+                }
+            }
+            // Root first (neutral), then each section folder.
+            // MovedDuplicates and the trash folder are never
+            // scanned: those files were set aside on purpose.
+            scanPrivate(privateMusicRoot(), null)
+            for (cat in ContentCategory.entries) {
+                scanPrivate(
+                    File(privateMusicRoot(), cat.folder), cat,
+                )
+            }
+            found += MediaStorePublisher.listPublicOrphans(context)
+            found.distinctBy { it.path }
+        }
+        return RelinkPlanner.plan(
+            missingSongs = missing,
+            orphans = orphans,
+            referencedPaths = referenced,
+            libraryVideoIds = (songs + trashed)
+                .map { it.videoId }.toSet(),
+        )
+    }
+
+    fun scanRelink() {
+        if (_relink.value is RelinkState.Scanning) return
+        _relinkMessage.value = null
+        _relink.value = RelinkState.Scanning
+        viewModelScope.launch {
+            _relink.value = RelinkState.Ready(buildRelinkPlan())
+        }
+    }
+
+    /**
+     * Relink the ticked pairs. Call ONLY from the confirmation
+     * dialog. The plan is rebuilt fresh and only pairs still
+     * present are applied; each row is re-checked again in
+     * the repository before its path changes.
+     */
+    fun applyRelink(selectedSongIds: Set<Long>) {
+        if (selectedSongIds.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val fresh = buildRelinkPlan()
+                var done = 0
+                for (match in fresh.matches) {
+                    if (match.song.id !in selectedSongIds) continue
+                    if (repository.relinkSong(
+                            match.song.id, match.orphan.path,
+                        )
+                    ) {
+                        done++
+                    }
+                }
+                refreshMissingFiles()
+                _relinkMessage.value = if (done > 0) {
+                    context.getString(
+                        R.string.health_relink_done, done,
+                    )
+                } else {
+                    context.getString(
+                        R.string.health_relink_none_done,
+                    )
+                }
+                _relink.value = RelinkState.Ready(buildRelinkPlan())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _relinkMessage.value = context.getString(
+                    R.string.health_relink_none_done,
+                )
+                _relink.value = RelinkState.Ready(buildRelinkPlan())
+            }
+        }
+    }
+
+    /**
+     * Import ticked orphan files as new library songs. Call
+     * ONLY from the confirmation dialog. Only orphans in a
+     * section folder are importable (their section is the
+     * folder's, never guessed), a file whose id already has a
+     * library row is skipped, and the file itself stays
+     * exactly where it is — only a row is added.
+     */
+    fun importOrphans(selectedPaths: Set<String>) {
+        if (selectedPaths.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val fresh = buildRelinkPlan()
+                var done = 0
+                for (orphan in fresh.importableOrphans) {
+                    if (orphan.path !in selectedPaths) continue
+                    val category = orphan.folderCategory ?: continue
+                    val file = File(orphan.path)
+                    if (!file.isFile || file.length() <= 0L) continue
+                    val fileId = orphan.fileVideoId
+                    if (fileId != null &&
+                        repository.getSongByVideoId(fileId) != null
+                    ) {
+                        continue
+                    }
+                    val meta = withContext(Dispatchers.IO) {
+                        probeOrphanMetadata(orphan.path)
+                    }
+                    val hash = LibraryImportPlanner
+                        .importSourceHash("orphan:" + orphan.path)
+                    repository.addSong(
+                        Song(
+                            videoId = fileId
+                                ?: ("import-" + hash.take(24)),
+                            title = meta.title.ifBlank {
+                                orphan.fileTitle.ifBlank {
+                                    orphan.displayName
+                                }
+                            },
+                            uploader = meta.artist.ifBlank {
+                                context.getString(
+                                    R.string.import_unknown_artist,
+                                )
+                            },
+                            durationSec = meta.durationSec,
+                            filePath = orphan.path,
+                            thumbnailPath = null,
+                            qualityLabel = LibraryImportPlanner
+                                .qualityLabel(orphan.displayName),
+                            sourceHash = hash,
+                            category = category.name,
+                        ),
+                    )
+                    done++
+                }
+                _relinkMessage.value = if (done > 0) {
+                    context.getString(
+                        R.string.health_relink_imported, done,
+                    )
+                } else {
+                    context.getString(
+                        R.string.health_relink_none_done,
+                    )
+                }
+                _relink.value = RelinkState.Ready(buildRelinkPlan())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _relinkMessage.value = context.getString(
+                    R.string.health_relink_none_done,
+                )
+                _relink.value = RelinkState.Ready(buildRelinkPlan())
+            }
+        }
+    }
+
+    private data class OrphanMeta(
+        val title: String,
+        val artist: String,
+        val durationSec: Long,
+    )
+
+    /** Tag title/artist/duration of an orphan file, best-effort. */
+    private fun probeOrphanMetadata(path: String): OrphanMeta {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(path)
+            OrphanMeta(
+                title = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_TITLE,
+                )?.trim().orEmpty(),
+                artist = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_ARTIST,
+                )?.trim().orEmpty(),
+                durationSec = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_DURATION,
+                )?.toLongOrNull()?.div(1000L) ?: 0L,
+            )
+        } catch (_: Exception) {
+            OrphanMeta("", "", 0L)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     /** Songs in one custom library, newest added first. */
     fun librarySongs(libraryId: Long): Flow<List<Song>> =
         libraryRepository.getLibrarySongs(libraryId)
@@ -1284,6 +1514,15 @@ class LibraryViewModel(
             libraryRepository.removeSongFromLibrary(libraryId, song.id)
         }
     }
+}
+
+/** Relink review state shown by Library Health (v3.10). */
+sealed interface RelinkState {
+    data object Idle : RelinkState
+
+    data object Scanning : RelinkState
+
+    data class Ready(val plan: RelinkPlan) : RelinkState
 }
 
 /** MovedDuplicates review state shown by Library Health (v3.04). */

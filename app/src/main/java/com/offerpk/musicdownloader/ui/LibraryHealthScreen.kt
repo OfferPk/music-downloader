@@ -38,6 +38,9 @@ import com.offerpk.musicdownloader.data.DuplicateGroup
 import com.offerpk.musicdownloader.data.DuplicateMergeOptions
 import com.offerpk.musicdownloader.data.DuplicateMergePlanner
 import com.offerpk.musicdownloader.data.LibraryHealthAnalyzer
+import com.offerpk.musicdownloader.data.OrphanFile
+import com.offerpk.musicdownloader.data.RelinkMatch
+import com.offerpk.musicdownloader.data.RelinkReason
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrashPolicy
 import java.io.File
@@ -90,6 +93,11 @@ fun LibraryHealthScreen(
     trashedSongs: List<Song> = emptyList(),
     onRestoreTrashed: (Song) -> Unit = {},
     onDeleteTrashedPermanently: (List<Song>) -> Unit = {},
+    relinkState: RelinkState = RelinkState.Idle,
+    relinkMessage: String? = null,
+    onScanRelink: () -> Unit = {},
+    onApplyRelink: (Set<Long>) -> Unit = {},
+    onImportOrphans: (Set<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -256,6 +264,14 @@ fun LibraryHealthScreen(
                 )
             }
         }
+
+        RelinkSection(
+            state = relinkState,
+            message = relinkMessage,
+            onScan = onScanRelink,
+            onApplyRelink = onApplyRelink,
+            onImportOrphans = onImportOrphans,
+        )
 
         DuplicateReviewSection(
             state = duplicateReview,
@@ -1277,6 +1293,383 @@ private fun MovedCopyRow(
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Relink missing songs / orphan files (v3.10). Scanning only
+ * reads the app's own folders. A proposed pair is applied
+ * only after the confirmation dialog, and applying changes
+ * only the stored path — the file is never moved or deleted
+ * and the row keeps its favourite, playlists and bookmarks.
+ * Orphan files with no library row are listed too; only
+ * section-folder orphans can be ticked for import, so a new
+ * song's section is its folder's, never a guess.
+ */
+@Composable
+private fun RelinkSection(
+    state: RelinkState,
+    message: String?,
+    onScan: () -> Unit,
+    onApplyRelink: (Set<Long>) -> Unit,
+    onImportOrphans: (Set<String>) -> Unit,
+) {
+    val plan = (state as? RelinkState.Ready)?.plan
+    var selectedMatches by remember {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
+    var selectedOrphans by remember {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    var confirmRelink by remember { mutableStateOf(false) }
+    var confirmImport by remember { mutableStateOf(false) }
+    // A fresh plan starts with every proposed pair ticked
+    // (each pair is exact-id or unique-title) and no orphan
+    // ticked: importing a new song is always an explicit tick.
+    LaunchedEffect(plan?.matches?.map { it.song.id }) {
+        selectedMatches = plan?.matches
+            ?.map { it.song.id }?.toSet() ?: emptySet()
+    }
+    LaunchedEffect(plan?.importableOrphans?.map { it.path }) {
+        selectedOrphans = selectedOrphans.intersect(
+            plan?.importableOrphans?.map { it.path }?.toSet()
+                ?: emptySet(),
+        )
+    }
+    val chosenMatches = plan?.matches
+        ?.filter { it.song.id in selectedMatches }.orEmpty()
+    val chosenOrphans = plan?.importableOrphans
+        ?.filter { it.path in selectedOrphans }.orEmpty()
+    val importablePaths = plan?.importableOrphans
+        ?.map { it.path }?.toSet() ?: emptySet()
+
+    HealthCard(title = stringResource(R.string.health_relink_title)) {
+        Text(
+            text = stringResource(R.string.health_relink_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (message != null) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        when (state) {
+            RelinkState.Idle -> {
+                Button(
+                    onClick = onScan,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.health_relink_scan))
+                }
+            }
+            RelinkState.Scanning -> {
+                Text(stringResource(R.string.health_relink_scanning))
+            }
+            is RelinkState.Ready -> {
+                val ready = state.plan
+                Text(
+                    stringResource(
+                        R.string.health_relink_found,
+                        ready.matches.size,
+                        ready.unmatchedMissing.size,
+                        ready.unmatchedOrphans.size,
+                    ),
+                )
+                if (ready.matches.isEmpty() &&
+                    ready.unmatchedOrphans.isEmpty()
+                ) {
+                    Text(stringResource(R.string.health_relink_none))
+                }
+                ready.matches.take(MAX_LISTED).forEach { match ->
+                    RelinkMatchRow(
+                        match = match,
+                        checked = match.song.id in selectedMatches,
+                        onCheckedChange = { ticked ->
+                            selectedMatches = if (ticked) {
+                                selectedMatches + match.song.id
+                            } else {
+                                selectedMatches - match.song.id
+                            }
+                        },
+                    )
+                }
+                if (ready.matches.size > MAX_LISTED) {
+                    Text(
+                        stringResource(
+                            R.string.health_and_more,
+                            ready.matches.size - MAX_LISTED,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme
+                            .colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (ready.matches.isNotEmpty()) {
+                    Button(
+                        onClick = { confirmRelink = true },
+                        enabled = chosenMatches.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.health_relink_button,
+                                chosenMatches.size,
+                            ),
+                        )
+                    }
+                }
+                if (ready.unmatchedOrphans.isNotEmpty()) {
+                    Text(
+                        text = stringResource(
+                            R.string.health_relink_orphans,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    ready.unmatchedOrphans
+                        .take(MAX_LISTED)
+                        .forEach { orphan ->
+                            OrphanRow(
+                                orphan = orphan,
+                                importable =
+                                    orphan.path in importablePaths,
+                                checked =
+                                    orphan.path in selectedOrphans,
+                                onCheckedChange = { ticked ->
+                                    selectedOrphans = if (ticked) {
+                                        selectedOrphans + orphan.path
+                                    } else {
+                                        selectedOrphans - orphan.path
+                                    }
+                                },
+                            )
+                        }
+                    if (ready.unmatchedOrphans.size > MAX_LISTED) {
+                        Text(
+                            stringResource(
+                                R.string.health_and_more,
+                                ready.unmatchedOrphans.size -
+                                    MAX_LISTED,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme
+                                .colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (ready.importableOrphans.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { confirmImport = true },
+                            enabled = chosenOrphans.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .health_relink_import_button,
+                                    chosenOrphans.size,
+                                ),
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = onScan,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.health_dup_rescan))
+                }
+            }
+        }
+    }
+
+    if (confirmRelink && chosenMatches.isNotEmpty()) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { confirmRelink = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.health_relink_confirm_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.health_relink_confirm_body,
+                        chosenMatches.size,
+                        chosenMatches.take(MAX_LISTED)
+                            .joinToString("\n") {
+                                "• ${it.song.title}"
+                            },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRelink = false
+                        onApplyRelink(selectedMatches)
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.health_relink_confirm_action,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmRelink = false },
+                ) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmImport && chosenOrphans.isNotEmpty()) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { confirmImport = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.health_relink_import_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.health_relink_import_body,
+                        chosenOrphans.size,
+                        chosenOrphans.take(MAX_LISTED)
+                            .joinToString("\n") { orphan ->
+                                "• ${orphan.displayName} " +
+                                    "(${orphan.folderCategory?.label})"
+                            },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmImport = false
+                        val paths = selectedOrphans
+                        selectedOrphans = emptySet()
+                        onImportOrphans(paths)
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.health_relink_import_action,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmImport = false },
+                ) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun RelinkMatchRow(
+    match: RelinkMatch,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = match.song.title,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = stringResource(
+                    R.string.health_relink_match_meta,
+                    ContentCategory.fromName(
+                        match.song.category,
+                    ).label,
+                    match.orphan.displayName,
+                    formatFileSize(match.orphan.sizeBytes),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(
+                    when (match.reason) {
+                        RelinkReason.EXACT_ID ->
+                            R.string.health_relink_exact
+                        RelinkReason.UNIQUE_TITLE ->
+                            R.string.health_relink_title_match
+                    },
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrphanRow(
+    orphan: OrphanFile,
+    importable: Boolean,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        if (importable) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = orphan.displayName,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = stringResource(
+                    R.string.health_relink_orphan_meta,
+                    orphan.folderCategory?.label
+                        ?: stringResource(
+                            R.string.health_relink_orphan_root,
+                        ),
+                    formatFileSize(orphan.sizeBytes),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!importable) {
+                Text(
+                    text = stringResource(
+                        if (orphan.folderCategory == null) {
+                            R.string.health_relink_orphan_root_note
+                        } else {
+                            R.string.health_relink_orphan_spare_note
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme
+                        .colorScheme.onSurfaceVariant,
                 )
             }
         }
