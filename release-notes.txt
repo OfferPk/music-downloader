@@ -1,3 +1,3 @@
-# version: 3.16
-- Share karke download karne par ab asal natija bataya jata hai: queue mein laga, pehle se queue mein hai, Wi-Fi/budget/schedule par ruka hai, ya library check ho raha hai — jhoota 'shuru ho gaya' nahi.
-- Ek hi link dobara share ya double tap se do dafa queue mein nahi lagega, aur budget par ruka woh link jo save nahi hua, saaf bataya jayega ke dobara share karein.
+# version: 3.17
+- لائبریری تلاش اب اردو رسم الخط سمجھتی ہے: اعراب، عربی حروف کی شکلیں (ي/ك/ه بمقابلہ ی/ک/ہ)، کشیدہ اور اردو اعداد (۲۰۲۴) لکھنے پر بھی گانا مل جائے گا۔
+- تلاش کے الفاظ کسی بھی ترتیب میں گانے، گلوکار، البم، صنف یا سال میں مل سکتے ہیں۔

@@ -174,7 +174,7 @@
 
     <string name="search_title">Search songs</string>
     <string name="search_hint">Search by song name — listen first, then download the ones you like.</string>
-    <string name="search_field_hint">Song name or artist</string>
+    <string name="search_field_hint">Song, artist, album or genre — Urdu or English</string>
     <string name="search_button">Search</string>
     <string name="search_loading">Searching YouTube…</string>
     <string name="search_stats_views">%1$s views</string>
