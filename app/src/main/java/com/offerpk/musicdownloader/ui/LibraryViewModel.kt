@@ -63,6 +63,16 @@ class LibraryViewModel(
     val favourites: StateFlow<List<Song>> = repository.getFavouriteSongs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** 30-day trash (v3.09), newest deletion first. */
+    val trashedSongs: StateFlow<List<Song>> =
+        repository.getTrashedSongs()
+            .stateIn(
+                viewModelScope, SharingStarted.WhileSubscribed(5_000),
+                emptyList(),
+            )
+
+    private fun trashDir(): File = File(context.filesDir, "trash")
+
     /** Custom libraries, newest first, with their song counts. */
     val libraries: StateFlow<List<LibraryWithCount>> =
         libraryRepository.getLibrariesWithCounts()
@@ -295,8 +305,32 @@ class LibraryViewModel(
     suspend fun addImportedSong(song: Song): Long =
         repository.addSong(song)
 
+    /**
+     * Delete = move to the 30-day trash (v3.09), never permanent
+     * from here. Every caller (library, storage analyzer) has
+     * already shown its confirmation; permanent deletion exists
+     * only in trash, behind its own explicit confirmation.
+     */
     fun deleteSong(song: Song) {
-        viewModelScope.launch { repository.deleteSong(song) }
+        viewModelScope.launch {
+            repository.trashSong(song, trashDir())
+        }
+    }
+
+    /** Restore one trashed song exactly (Library Health trash). */
+    fun restoreTrashedSong(song: Song) {
+        viewModelScope.launch { repository.restoreTrashedSong(song) }
+    }
+
+    /**
+     * Permanently delete trashed songs. Only the trash
+     * confirmation dialogs call this, with the exact list the
+     * user saw (one song, the expired ones, or empty trash).
+     */
+    fun deleteTrashedPermanently(songs: List<Song>) {
+        viewModelScope.launch {
+            songs.forEach { repository.deleteTrashedSongPermanently(it) }
+        }
     }
 
     /** Re-run the missing-file check now (Library Health refresh). */
@@ -463,12 +497,17 @@ class LibraryViewModel(
                     libraryRepository.addSongToLibrary(libraryId, plan.keepId)
                 }
                 // Deletes last, one at a time, this group only.
+                // Extra copies go to the 30-day trash (v3.09), not
+                // permanent deletion: a regretted merge decision
+                // can be restored from Library Health. Row-only
+                // duplicates (same file as the kept copy) stay
+                // row-only, so the kept file is never moved.
                 fresh.filter { it.id in plan.deleteIds }
                     .forEach { extra ->
                         if (extra.id in plan.rowOnlyDeleteIds) {
                             repository.deleteRowOnly(extra)
                         } else {
-                            repository.deleteSong(extra)
+                            repository.trashSong(extra, trashDir())
                         }
                     }
                 val state = _duplicateReview.value

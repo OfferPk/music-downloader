@@ -39,6 +39,8 @@ import com.offerpk.musicdownloader.data.DuplicateMergeOptions
 import com.offerpk.musicdownloader.data.DuplicateMergePlanner
 import com.offerpk.musicdownloader.data.LibraryHealthAnalyzer
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.data.TrashPolicy
+import java.io.File
 import com.offerpk.musicdownloader.data.TrackLyrics
 import com.offerpk.musicdownloader.download.MovedCopy
 import com.offerpk.musicdownloader.download.MovedCopyLocation
@@ -85,6 +87,9 @@ fun LibraryHealthScreen(
     movedMessage: String?,
     onScanMoved: () -> Unit,
     onDeleteMoved: (Set<String>) -> Unit,
+    trashedSongs: List<Song> = emptyList(),
+    onRestoreTrashed: (Song) -> Unit = {},
+    onDeleteTrashedPermanently: (List<Song>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -92,6 +97,13 @@ fun LibraryHealthScreen(
     var copied by rememberSaveable { mutableStateOf(false) }
     var lyrics by remember { mutableStateOf<List<TrackLyrics>?>(null) }
     var confirm by remember { mutableStateOf<HealthConfirm?>(null) }
+    // Trash (v3.09) confirmation state: permanent deletion only
+    // ever happens from these explicit dialogs, with the exact
+    // song/list shown. Expired songs are labelled, never
+    // auto-deleted.
+    var trashToDelete by remember { mutableStateOf<Song?>(null) }
+    var confirmEmptyTrash by remember { mutableStateOf(false) }
+    var confirmDeleteExpired by remember { mutableStateOf(false) }
 
     LaunchedEffect(refresh) {
         copied = false
@@ -262,6 +274,132 @@ fun LibraryHealthScreen(
             onDelete = onDeleteMoved,
         )
 
+        HealthCard(title = stringResource(R.string.trash_title)) {
+            Text(
+                stringResource(R.string.trash_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (trashedSongs.isEmpty()) {
+                Text(stringResource(R.string.trash_empty))
+            } else {
+                val now = System.currentTimeMillis()
+                val expired = TrashPolicy.expired(trashedSongs, now)
+                Text(
+                    stringResource(
+                        R.string.trash_count,
+                        trashedSongs.size,
+                        formatFileSize(
+                            trashedSongs.sumOf {
+                                File(it.filePath).let { f ->
+                                    if (f.isFile) f.length() else 0L
+                                }
+                            },
+                        ),
+                    ),
+                )
+                if (expired.isNotEmpty()) {
+                    Text(
+                        stringResource(
+                            R.string.trash_expired_count,
+                            expired.size,
+                        ),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                trashedSongs.take(MAX_LISTED).forEach { song ->
+                    val trashedAt = song.trashedAt ?: now
+                    val daysLeft = TrashPolicy.daysLeft(trashedAt, now)
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "• ${song.title}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(
+                            text = if (daysLeft > 0) {
+                                stringResource(
+                                    R.string.trash_days_left,
+                                    daysLeft,
+                                    formatFileSize(
+                                        File(song.filePath).let { f ->
+                                            if (f.isFile) {
+                                                f.length()
+                                            } else {
+                                                0L
+                                            }
+                                        },
+                                    ),
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.trash_expired_line,
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { onRestoreTrashed(song) },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.trash_restore,
+                                    ),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { trashToDelete = song },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.trash_delete_permanent,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (trashedSongs.size > MAX_LISTED) {
+                    Text(
+                        stringResource(
+                            R.string.health_and_more,
+                            trashedSongs.size - MAX_LISTED,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                if (expired.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { confirmDeleteExpired = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.trash_delete_expired,
+                                expired.size,
+                            ),
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { confirmEmptyTrash = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.trash_empty_button))
+                }
+            }
+        }
+
         HealthCard(title = stringResource(R.string.health_lyrics)) {
             Text(
                 stringResource(
@@ -357,6 +495,120 @@ fun LibraryHealthScreen(
             },
         )
         null -> Unit
+    }
+
+    trashToDelete?.let { song ->
+        ResponsiveAlertDialog(
+            onDismissRequest = { trashToDelete = null },
+            title = {
+                Text(stringResource(R.string.trash_delete_title))
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.trash_delete_body,
+                        song.title,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        trashToDelete = null
+                        onDeleteTrashedPermanently(listOf(song))
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.trash_delete_confirm),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { trashToDelete = null }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmDeleteExpired) {
+        val expired = TrashPolicy.expired(
+            trashedSongs, System.currentTimeMillis(),
+        )
+        ResponsiveAlertDialog(
+            onDismissRequest = { confirmDeleteExpired = false },
+            title = {
+                Text(stringResource(R.string.trash_delete_title))
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.trash_delete_expired_body,
+                        expired.size,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteExpired = false
+                        onDeleteTrashedPermanently(expired)
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.trash_delete_confirm),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmDeleteExpired = false },
+                ) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmEmptyTrash) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { confirmEmptyTrash = false },
+            title = {
+                Text(stringResource(R.string.trash_empty_title))
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.trash_empty_body,
+                        trashedSongs.size,
+                        formatFileSize(
+                            trashedSongs.sumOf {
+                                File(it.filePath).let { f ->
+                                    if (f.isFile) f.length() else 0L
+                                }
+                            },
+                        ),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmEmptyTrash = false
+                        onDeleteTrashedPermanently(trashedSongs)
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.trash_empty_confirm),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmEmptyTrash = false }) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
     }
 }
 

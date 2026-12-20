@@ -31,6 +31,31 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.09
+
+- **30-day trash, explicit confirmation, no silent delete** —
+  deleting a library song used to remove the row and the audio
+  file at once, so one mistaken tap (or a regretted duplicate
+  merge) was unrecoverable. Delete now moves the song to a
+  30-day trash in Library Health: the row keeps every field and
+  its playlist/bookmark/lyrics links, the audio file moves to
+  the app-private trash folder, and restore puts both back
+  exactly (a reference-imported original is never moved; if a
+  re-downloaded copy took the original spot, the restored song
+  keeps its trash-folder file instead of overwriting). Trashed
+  songs are invisible to library, playlists, favourites,
+  playback, car, backup and duplicate scans. Permanent deletion
+  exists only in trash, behind explicit confirmation for the
+  exact song/list shown (one song, the expired ones, or empty
+  trash with count and size). The 30 days are a retention
+  promise, never a timer: expired songs stay in trash, labelled,
+  until the user confirms — no worker, launch sweep or age check
+  deletes anything. Duplicate-merge extras and storage-analyzer
+  selections also go to trash now, with honest wording that
+  phone space frees only after permanent deletion. Database
+  v17 is two nullable additive columns; signing and library
+  data are untouched.
+
 ## What's new in v3.08
 
 - **Backup restore preview, size and undo; missing settings

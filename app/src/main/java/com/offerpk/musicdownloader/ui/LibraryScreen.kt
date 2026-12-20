@@ -1104,17 +1104,17 @@ fun LibraryScreen(
     songToDelete?.let { song ->
         ResponsiveAlertDialog(
             onDismissRequest = { songToDelete = null },
-            title = { Text(stringResource(R.string.library_delete_title)) },
+            title = { Text(stringResource(R.string.trash_move_title)) },
             text = {
                 Text(
-                    "${stringResource(R.string.library_delete_body)}\n${song.title}",
+                    "${stringResource(R.string.trash_move_body)}\n${song.title}",
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     onDelete(song)
                     songToDelete = null
-                }) { Text(stringResource(R.string.library_delete_confirm)) }
+                }) { Text(stringResource(R.string.trash_move_confirm)) }
             },
             dismissButton = {
                 TextButton(onClick = { songToDelete = null }) {

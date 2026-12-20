@@ -350,6 +350,8 @@ private fun MainScreen(
         updateViewModel.downloadDialogHidden.collectAsStateWithLifecycle()
 
     val songs by libraryViewModel.songs.collectAsStateWithLifecycle()
+    val trashedSongs by libraryViewModel.trashedSongs
+        .collectAsStateWithLifecycle()
     val favourites by libraryViewModel.favourites.collectAsStateWithLifecycle()
     val libraries by libraryViewModel.libraries.collectAsStateWithLifecycle()
     val autoSortRunning by libraryViewModel.autoSortRunning
@@ -1201,6 +1203,16 @@ private fun MainScreen(
                     onDeleteMoved = { selectedIds ->
                         libraryViewModel
                             .deleteMovedDuplicates(selectedIds)
+                    },
+                    trashedSongs = trashedSongs,
+                    onRestoreTrashed = { song ->
+                        libraryViewModel.restoreTrashedSong(song)
+                    },
+                    // Only the trash confirmation dialogs call
+                    // this, with the exact list shown (v3.09).
+                    onDeleteTrashedPermanently = { chosen ->
+                        libraryViewModel
+                            .deleteTrashedPermanently(chosen)
                     },
                 )
             }

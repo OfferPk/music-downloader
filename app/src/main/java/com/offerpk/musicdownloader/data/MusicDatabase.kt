@@ -290,12 +290,29 @@ val MIGRATION_15_16: Migration = object : Migration(15, 16) {
  * or renumbers an old one — installed libraries upgrade through
  * every step from wherever they are.
  */
+/**
+ * v17: 30-day trash (v3.09). Two nullable columns on songs —
+ * trashedAt (null = in the library) and trashOriginalPath.
+ * Additive only: existing rows are simply not trashed, no row
+ * or audio file is touched, and there is no destructive path.
+ */
+val MIGRATION_16_17: Migration = object : Migration(16, 17) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `songs` ADD COLUMN `trashedAt` INTEGER",
+        )
+        db.execSQL(
+            "ALTER TABLE `songs` ADD COLUMN `trashOriginalPath` TEXT",
+        )
+    }
+}
+
 val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
     MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
     MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
     MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
-    MIGRATION_15_16,
+    MIGRATION_15_16, MIGRATION_16_17,
 )
 
 @Database(
@@ -303,7 +320,7 @@ val ALL_MIGRATIONS: Array<Migration> = arrayOf(
         Song::class, Library::class, LibrarySong::class,
         TrackLyrics::class, TrackBookmark::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = true,
 )
 abstract class MusicDatabase : RoomDatabase() {
