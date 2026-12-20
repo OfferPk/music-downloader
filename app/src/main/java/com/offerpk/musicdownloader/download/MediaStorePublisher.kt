@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.OrphanFile
 import java.io.File
 
 /**
@@ -691,6 +693,143 @@ object MediaStorePublisher {
             libraryPaths,
         )
         return music + video
+    }
+
+    /**
+     * Public orphan candidates for relink (v3.10): audio rows
+     * this app owns, not pending, in Music/MusicDownloader or
+     * one of its section subfolders. MovedDuplicates is
+     * deliberately not scanned — those copies were moved aside
+     * on purpose and have their own review. Listing changes
+     * nothing; the caller drops every path a library row
+     * points at and pairs the rest with missing songs.
+     */
+    fun listPublicOrphans(context: Context): List<OrphanFile> {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                listPublicOrphansScoped(context)
+            } else {
+                listPublicOrphansLegacy()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun listPublicOrphansScoped(
+        context: Context,
+    ): List<OrphanFile> {
+        val resolver = context.applicationContext.contentResolver
+        val collection = MediaStore.Audio.Media.getContentUri(
+            MediaStore.VOLUME_EXTERNAL_PRIMARY,
+        )
+        val base = relativeBase(isVideo = false)
+        val paths = mutableListOf(base, "$base/")
+        for (cat in ContentCategory.entries) {
+            paths += "$base/${cat.folder}"
+            paths += "$base/${cat.folder}/"
+        }
+        val placeholders = paths.joinToString(",") { "?" }
+        val orphans = mutableListOf<OrphanFile>()
+        resolver.query(
+            collection,
+            arrayOf(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                MediaStore.MediaColumns.IS_PENDING,
+                MediaStore.MediaColumns.DATA,
+            ),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} IN " +
+                "($placeholders)",
+            paths.toTypedArray(),
+            null,
+        )?.use { cursor ->
+            val nameCol = cursor.getColumnIndexOrThrow(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+            )
+            val pathCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.RELATIVE_PATH,
+            )
+            val ownerCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            )
+            val pendingCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.IS_PENDING,
+            )
+            val dataCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.DATA,
+            )
+            while (cursor.moveToNext()) {
+                val owner = if (ownerCol >= 0) {
+                    cursor.getString(ownerCol)
+                } else {
+                    null
+                }
+                // Only our own finished rows: anything else in
+                // the folder is not ours to relink or import.
+                if (owner != context.packageName) continue
+                if (pendingCol < 0 ||
+                    cursor.getInt(pendingCol) != 0
+                ) {
+                    continue
+                }
+                val dataPath = if (dataCol >= 0) {
+                    cursor.getString(dataCol)
+                } else {
+                    null
+                } ?: continue
+                val file = File(dataPath)
+                if (!file.isFile) continue
+                val relative = if (pathCol >= 0) {
+                    cursor.getString(pathCol)?.trimEnd('/')
+                } else {
+                    null
+                } ?: continue
+                val folder = when {
+                    relative == base -> null
+                    else -> ContentCategory.entries.firstOrNull {
+                        relative == "$base/${it.folder}"
+                    } ?: continue
+                }
+                orphans += OrphanFile(
+                    path = dataPath,
+                    displayName = cursor.getString(nameCol)
+                        ?: file.name,
+                    sizeBytes = file.length(),
+                    folderCategory = folder,
+                )
+            }
+        }
+        return orphans
+    }
+
+    /** Android 8/9: plain files in the public folders. */
+    private fun listPublicOrphansLegacy(): List<OrphanFile> {
+        val root = File(
+            Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_MUSIC,
+            ),
+            FOLDER,
+        )
+        val orphans = mutableListOf<OrphanFile>()
+        fun scan(dir: File, folder: ContentCategory?) {
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    orphans += OrphanFile(
+                        path = file.absolutePath,
+                        displayName = file.name,
+                        sizeBytes = file.length(),
+                        folderCategory = folder,
+                    )
+                }
+            }
+        }
+        scan(root, null)
+        for (cat in ContentCategory.entries) {
+            scan(File(root, cat.folder), cat)
+        }
+        return orphans
     }
 
     /**

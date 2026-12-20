@@ -193,6 +193,28 @@ class SongRepository(private val dao: SongDao) {
         dao.delete(song)
     }
 
+    /**
+     * Relink one missing song to a file found for it (v3.10).
+     * Re-checked at apply time against the fresh row: the song
+     * must still be in the library (not trashed), its stored
+     * file must still be missing (a file that came back on its
+     * own is never swapped for another copy), and the new file
+     * must really exist and be non-empty. Only the stored path
+     * changes; no file is moved, renamed or deleted, and every
+     * other field and link of the row survives exactly.
+     * Returns true when the row now points at [newPath].
+     */
+    suspend fun relinkSong(songId: Long, newPath: String): Boolean {
+        val current = dao.getSongById(songId) ?: return false
+        if (current.trashedAt != null) return false
+        if (current.filePath == newPath) return false
+        if (audioFileExists(current)) return false
+        val target = File(newPath)
+        if (!target.isFile || target.length() <= 0L) return false
+        dao.setFilePath(current.id, newPath)
+        return true
+    }
+
     fun getTrashedSongs(): Flow<List<Song>> = dao.getTrashedSongs()
 
     suspend fun getTrashedSongsOnce(): List<Song> =

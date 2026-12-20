@@ -31,6 +31,36 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.10
+
+- **Relink missing songs, orphan file review** — a song whose
+  audio file was moved or renamed outside the app used to stay
+  "missing" forever: the row, favourite, playlists, bookmarks
+  and lyrics all survived, but nothing could point the row at
+  the file again, and audio files sitting in the app's folders
+  with no library row were invisible. Library Health now has a
+  Relink scan (read-only until confirmed) over the app's own
+  private and public MusicDownloader folders — MovedDuplicates
+  and the trash folder are deliberately not scanned. A missing
+  song is paired with an orphan file only on an exact id in the
+  file name (legacy "<videoId>.mp3", MediaStore's "(1)" rename,
+  or the titled "[videoId]" form) or on a title that is unique
+  among the section's missing songs and candidate files;
+  ambiguous titles pair nothing rather than guessing a
+  recording. Section isolation is hard: a Naat-folder file
+  never relinks a Songs row, and a neutral root-folder file may
+  relink any section but a same-section copy wins. Applying is
+  behind a confirmation dialog naming the exact songs, is
+  re-checked against a fresh scan and the fresh row, and
+  changes only the stored path — no file is moved, renamed or
+  deleted, and every field and link of the row survives.
+  Unpaired orphan files are listed with section and size;
+  section-folder orphans can be ticked and, after confirmation,
+  added as new songs in their folder's section (never a
+  guessed section), while root-folder orphans and spare copies
+  of present songs are shown but never imported. Signing,
+  database schema and library data are untouched.
+
 ## What's new in v3.09
 
 - **30-day trash, explicit confirmation, no silent delete** —
