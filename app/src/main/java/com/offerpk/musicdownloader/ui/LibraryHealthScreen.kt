@@ -41,6 +41,7 @@ import com.offerpk.musicdownloader.data.LibraryHealthAnalyzer
 import com.offerpk.musicdownloader.data.OrphanFile
 import com.offerpk.musicdownloader.data.RelinkMatch
 import com.offerpk.musicdownloader.data.RelinkReason
+import com.offerpk.musicdownloader.download.PublicRename
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.TrashPolicy
 import java.io.File
@@ -98,6 +99,10 @@ fun LibraryHealthScreen(
     onScanRelink: () -> Unit = {},
     onApplyRelink: (Set<Long>) -> Unit = {},
     onImportOrphans: (Set<String>) -> Unit = {},
+    renameState: PublicRenameState = PublicRenameState.Idle,
+    renameMessage: String? = null,
+    onScanRename: () -> Unit = {},
+    onApplyRename: (Set<Long>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -271,6 +276,13 @@ fun LibraryHealthScreen(
             onScan = onScanRelink,
             onApplyRelink = onApplyRelink,
             onImportOrphans = onImportOrphans,
+        )
+
+        PublicRenameSection(
+            state = renameState,
+            message = renameMessage,
+            onScan = onScanRename,
+            onApplyRename = onApplyRename,
         )
 
         DuplicateReviewSection(
@@ -1673,6 +1685,180 @@ private fun OrphanRow(
                 )
             }
         }
+    }
+}
+
+/**
+ * Public title rename (v3.11): public files still named by
+ * bare id, renamed in place to "<Title> [<id>]" only after
+ * the confirmation dialog. The plan never includes a
+ * hand-renamed, private or wrong-section file.
+ */
+@Composable
+private fun PublicRenameSection(
+    state: PublicRenameState,
+    message: String?,
+    onScan: () -> Unit,
+    onApplyRename: (Set<Long>) -> Unit,
+) {
+    val renames = (state as? PublicRenameState.Ready)
+        ?.renames.orEmpty()
+    var selected by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var confirmRename by remember { mutableStateOf(false) }
+    LaunchedEffect(renames.map { it.song.id }) {
+        selected = renames.map { it.song.id }.toSet()
+    }
+    val chosen = renames.filter { it.song.id in selected }
+
+    HealthCard(title = stringResource(R.string.health_rename_title)) {
+        Text(
+            text = stringResource(R.string.health_rename_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (message != null) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        when (state) {
+            PublicRenameState.Idle -> {
+                Button(
+                    onClick = onScan,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.health_rename_scan))
+                }
+            }
+            PublicRenameState.Scanning -> {
+                Text(stringResource(R.string.health_rename_scanning))
+            }
+            is PublicRenameState.Ready -> {
+                if (state.renames.isEmpty()) {
+                    Text(stringResource(R.string.health_rename_none))
+                } else {
+                    Text(
+                        stringResource(
+                            R.string.health_rename_found,
+                            state.renames.size,
+                        ),
+                    )
+                    state.renames.take(MAX_LISTED).forEach { rename ->
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Checkbox(
+                                checked = rename.song.id in selected,
+                                onCheckedChange = { ticked ->
+                                    selected = if (ticked) {
+                                        selected + rename.song.id
+                                    } else {
+                                        selected - rename.song.id
+                                    }
+                                },
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = rename.desiredName,
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .health_rename_from,
+                                        rename.currentName,
+                                        ContentCategory.fromName(
+                                            rename.song.category,
+                                        ).label,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (state.renames.size > MAX_LISTED) {
+                        Text(
+                            stringResource(
+                                R.string.health_and_more,
+                                state.renames.size - MAX_LISTED,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme
+                                .colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Button(
+                        onClick = { confirmRename = true },
+                        enabled = chosen.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.health_rename_button,
+                                chosen.size,
+                            ),
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onScan,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.health_dup_rescan))
+                }
+            }
+        }
+    }
+
+    if (confirmRename && chosen.isNotEmpty()) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { confirmRename = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.health_rename_confirm_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.health_rename_confirm_body,
+                        chosen.size,
+                        chosen.take(MAX_LISTED)
+                            .joinToString("\n") {
+                                "• ${it.desiredName}"
+                            },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRename = false
+                        onApplyRename(selected)
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.health_rename_confirm_action,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmRename = false },
+                ) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
     }
 }
 
