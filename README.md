@@ -31,6 +31,21 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.17
+
+- **Urdu-script library search** — library search used to be a
+  plain substring, so a title stored with Arabic letter forms
+  (ي/ك/ه), airaab, tatweel, a ZWNJ compound or Latin digits
+  could not be found by typing it the Urdu way (ی/ک/ہ, no
+  airaab, Urdu digits ۲۰۲۴), and a multi-word query had to
+  appear verbatim in one field. Search now folds both sides
+  to one comparable form (`LibrarySearchText`) and matches
+  every query word across title, artist, album, genre and
+  release year in any order, including joined typing.
+  Stored titles and metadata are never rewritten; Songs /
+  Naat / Qawwali stay in their own sections, and signing,
+  database schema and library data are untouched.
+
 ## What's new in v3.16
 
 - **Truthful share-to-download result** — sharing a link to

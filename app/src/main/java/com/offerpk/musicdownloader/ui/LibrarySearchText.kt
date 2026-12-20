@@ -1,0 +1,100 @@
+package com.offerpk.musicdownloader.ui
+
+import com.offerpk.musicdownloader.data.Song
+import java.text.Normalizer
+
+/**
+ * Urdu-script aware text matching for library search (v3.17).
+ *
+ * The old search was a plain case-insensitive substring, so a
+ * title saved with Arabic-script letter forms or vowel marks
+ * could not be found by typing the same words the Urdu way:
+ * ي/ك/ه typed on an Arabic keyboard vs ی/ک/ہ in the title,
+ * airaab (zabar/zer/pesh/shadda) present in one and absent in
+ * the other, tatweel stretching, ZWNJ-joined compounds, and
+ * Urdu digits (۲۰۲۴) vs Latin digits (2024) all missed. A
+ * multi-word query also had to appear verbatim in one field,
+ * so "artist title" word order or title+artist mixes failed.
+ *
+ * [normalize] folds both sides to one comparable form; it is
+ * only ever used for matching — stored titles, artists and
+ * metadata are never rewritten.
+ */
+internal object LibrarySearchText {
+
+    /**
+     * Comparable form: lowercase, Latin and Arabic vowel marks
+     * stripped, Arabic-script letter variants folded to their
+     * Urdu forms, Urdu/Arabic digits folded to Latin digits,
+     * punctuation and ZWNJ/ZWJ turned into single spaces.
+     */
+    fun normalize(text: String): String {
+        val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
+        val folded = StringBuilder(decomposed.length)
+        for (ch in decomposed) {
+            when {
+                // Latin combining diacritics (é -> e).
+                ch.code in 0x0300..0x036F -> Unit
+                // Arabic vowel marks, hamza/maddah carriers
+                // (decomposed ؤ/ئ rejoin as و/ی below), superscript
+                // alef, and Quranic annotation marks.
+                ch.code in 0x064B..0x065F -> Unit
+                ch.code == 0x0670 -> Unit
+                ch.code in 0x06D6..0x06DC -> Unit
+                ch.code in 0x06DF..0x06E4 -> Unit
+                ch.code == 0x06E7 || ch.code == 0x06E8 -> Unit
+                ch.code in 0x06EA..0x06ED -> Unit
+                ch.code == 0x0640 -> Unit // tatweel (kashida)
+                ch.code == 0x200C || ch.code == 0x200D -> folded.append(' ')
+                // Arabic-script variants -> Urdu forms.
+                ch == 'ي' || ch == 'ى' || ch == 'ئ' -> folded.append('ی')
+                ch == 'ے' -> folded.append('ی') // bari ye typed as choti ye
+                ch == 'ك' -> folded.append('ک')
+                ch == 'ه' || ch == 'ة' || ch == 'ھ' -> folded.append('ہ')
+                ch == 'أ' || ch == 'إ' || ch == 'آ' || ch == 'ٱ' ->
+                    folded.append('ا')
+                ch == 'ؤ' -> folded.append('و')
+                ch == 'ء' -> Unit // standalone hamza carries no sound alone
+                // Arabic-Indic and Extended Arabic-Indic (Urdu) digits.
+                ch.code in 0x0660..0x0669 ->
+                    folded.append('0' + (ch.code - 0x0660))
+                ch.code in 0x06F0..0x06F9 ->
+                    folded.append('0' + (ch.code - 0x06F0))
+                ch.isLetterOrDigit() -> folded.append(ch.lowercaseChar())
+                else -> folded.append(' ')
+            }
+        }
+        return folded.toString().replace(WHITESPACE, " ").trim()
+    }
+
+    private val WHITESPACE = Regex("\\s+")
+
+    /** Normalized query words; empty for a blank/punctuation-only query. */
+    fun tokens(query: String): List<String> =
+        normalize(query).split(' ').filter { it.isNotEmpty() }
+
+    /**
+     * True when every query word appears somewhere in the
+     * song's title, artist, album, genre or release year —
+     * any order, across fields — or when the whole query
+     * typed without spaces appears in the joined fields
+     * (ZWNJ compounds and joined typing). An empty token
+     * list matches everything, like a blank search box.
+     */
+    fun matches(song: Song, queryTokens: List<String>): Boolean {
+        if (queryTokens.isEmpty()) return true
+        val haystack = normalize(
+            listOfNotNull(
+                song.title,
+                song.uploader,
+                song.album,
+                song.genre,
+                song.releaseYear?.toString(),
+            ).joinToString(" "),
+        )
+        if (queryTokens.all { it in haystack }) return true
+        val compactQuery = queryTokens.joinToString("")
+        return compactQuery.isNotEmpty() &&
+            compactQuery in haystack.replace(" ", "")
+    }
+}

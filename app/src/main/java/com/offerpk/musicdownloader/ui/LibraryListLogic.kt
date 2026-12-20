@@ -12,12 +12,12 @@ internal enum class LibrarySort { NEWEST, TITLE, ARTIST }
  * instead of on every recomposition, and so it can be unit-tested
  * with a large fake library.
  *
- * Behaviour is unchanged from the in-screen version: the source list
- * (all songs, or favourites only) is scoped to one content category
- * — Songs / Naat / Qawwali never mix — then matched by a
- * case-insensitive title/artist/album/genre substring (album and
- * genre joined the search with the v2.69 metadata editor), then
- * ordered.
+ * The source list (all songs, or favourites only) is scoped to
+ * one content category — Songs / Naat / Qawwali never mix — then
+ * matched by [LibrarySearchText]: Urdu-script aware, every query
+ * word in title/artist/album/genre/year in any order (v3.17;
+ * album and genre joined the search with the v2.69 metadata
+ * editor), then ordered.
  */
 internal object LibraryListLogic {
     /** Rows handed to the lazy list at a time; grows near the end. */
@@ -52,16 +52,11 @@ internal object LibraryListLogic {
         query: String,
         sort: LibrarySort,
     ): List<Song> {
-        val trimmed = query.trim()
-        val matched = if (trimmed.isEmpty()) {
+        val queryTokens = LibrarySearchText.tokens(query)
+        val matched = if (queryTokens.isEmpty()) {
             base
         } else {
-            base.filter { song ->
-                song.title.contains(trimmed, ignoreCase = true) ||
-                    song.uploader.contains(trimmed, ignoreCase = true) ||
-                    song.album?.contains(trimmed, ignoreCase = true) == true ||
-                    song.genre?.contains(trimmed, ignoreCase = true) == true
-            }
+            base.filter { song -> LibrarySearchText.matches(song, queryTokens) }
         }
         return when (sort) {
             LibrarySort.NEWEST -> matched
