@@ -1,12 +1,3 @@
-# version: 3.13
-# What's new for the next release. Edit this file in the same pull
-# request as the version bump, and update the version marker above
-# to match: notes whose marker names another version are treated as
-# stale and are not published, so an old what's-new can never ride
-# along with a newer release by mistake. Lines starting with # are comments and
-# are not shown. Keep the shown text to 500 characters or less: CI
-# checks it, the publish job copies it into version.json and the
-# GitHub release, and the in-app update prompt shows it. Leave only
-# comments (or delete the file) for an update with no notes section.
-- Facebook se ab sirf gaana bhi download ho sakta hai: Audio only (MP3) chunein, gaana asal Library mein apne Songs, Naat ya Qawwali hisse mein aayega. Video khud download nahi hogi.
-- Video quality bhi chun sakte hain: Best, 720p ya 480p, taake mobile data bache. Intekhab yaad rehta hai aur share se aaye link par bhi wahi lagta hai.
+# version: 3.14
+- Discover aur Search mein Naat aur Qawwali ki tajaveez ab alag hain: har hisse ke apne artist, pasandeeda aur trending section hain, Naat Songs mein aur gaana Naat mein nahi milega.
+- Discover se download bhi usi hisse mein jayega jis section se chuna, aur purani Naat/Qawwali search dobara chalane par wahi filter lag jayega.

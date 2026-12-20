@@ -31,6 +31,28 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.14
+
+- **Separate Naat/Qawwali suggestions in Search & Discover** —
+  Discover used to mix the three isolated libraries into one
+  set of sections: top artists and favourites were picked
+  across Songs + Naat + Qawwali together, every artist was
+  searched as "<artist> songs" (a naat khawan's section offered
+  songs), and the single trending row could carry a naat among
+  the songs. Now every section belongs to one category: the top
+  artist and newest favourite are picked inside each category
+  the library actually has and searched with its own word
+  ("<artist> naat" / "<artist> qawwali"), trending is one row
+  per category (Songs always; Naat/Qawwali when the library
+  holds any), and every suggested item must classify into its
+  section's category before it is shown. Downloading from a
+  Discover or Search row now carries that row's category
+  explicitly, so a Naat suggestion can never land in Songs on
+  a re-guess, and a recent Naat/Qawwali search on the Search
+  tab is labelled and re-runs with its category filter on.
+  Signing, database schema and existing library data are
+  untouched; no audio is deleted.
+
 ## What's new in v3.13
 
 - **Facebook audio-only + quality choice** — the Facebook

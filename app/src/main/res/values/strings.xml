@@ -222,6 +222,8 @@
     <string name="discover_trending_sub_hindi_urdu">Most-loved Hindi / Urdu songs — over 1M views</string>
     <string name="discover_trending_empty_hindi_urdu">No Hindi / Urdu songs over 1M views found. Turn the filter off to see all trending songs.</string>
     <string name="discover_trending_empty">No trending songs over 1M views right now — try again.</string>
+    <string name="discover_trending_sub_category">%1$s — most-loved, over 1M views</string>
+    <string name="discover_category_trending_empty">No trending %1$s over 1M views right now — try again.</string>
     <string name="discover_show_all">Show all songs</string>
     <string name="discover_offline">You are offline. Suggestions will load when the connection is back.</string>
     <string name="discover_offline_saved">You are offline — showing saved suggestions.</string>
