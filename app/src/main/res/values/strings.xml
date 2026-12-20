@@ -40,6 +40,12 @@
     <string name="fb_downloaded_title">Downloaded videos</string>
     <string name="fb_empty">No videos yet.\nPaste a Facebook video link above and it will appear here.</string>
     <string name="fb_done">Downloaded — find it in the list below.</string>
+    <string name="fb_mode_video">Video</string>
+    <string name="fb_mode_audio">Audio only (MP3)</string>
+    <string name="fb_quality_best">Best quality</string>
+    <string name="fb_audio_note">Only the song downloads, as an MP3 at Facebook’s own quality (about 128 kbps), and goes into your main Library in its Songs, Naat or Qawwali section. The video itself is not downloaded.</string>
+    <string name="fb_audio_done">Downloaded — find the song in your main Library.</string>
+    <string name="fb_library_failed">The song downloaded, but it could not be added to your main Library. Download it again to add it to the Library.</string>
 
     <string name="tt_title">Download a TikTok song</string>
     <string name="tt_hint">Paste a TikTok link</string>

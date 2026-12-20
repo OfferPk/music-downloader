@@ -31,6 +31,33 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.13
+
+- **Facebook audio-only + quality choice** — the Facebook
+  tab used to download only the video, always at the best
+  quality: a whole mp4 when the user wanted just the song
+  from a naat/qawwali reel, and the biggest file when
+  mobile data was tight. Now the tab offers Video or Audio
+  only (MP3), and for video Best / 720p / 480p. H.264 mp4
+  is still preferred at every cap so the file plays on
+  every phone; the cap limits height only, and the last
+  fallback still downloads a video that exists in one tall
+  format instead of failing. Audio-only extracts the best
+  audio to MP3 at Facebook's own ~128 kbps (no upconverted
+  quality is claimed), embeds name and cover, and adds the
+  song to the main library in its Songs, Naat or Qawwali
+  section with the same rules as a TikTok song (v3.12):
+  explicit choice first, an existing row's section kept on
+  re-download, favourite/playlists/bookmarks preserved by
+  the merge, stale wrong-section copies moved to
+  MovedDuplicates, never deleted. The library identity is
+  namespaced ("fb-<id>") so a Facebook song can never merge
+  into a TikTok/YouTube row sharing the digits. The choice
+  is remembered and also applies to shares, batch items
+  and held/queued retries, which carry no choice of their
+  own. Signing, database schema and existing library data
+  are untouched.
+
 ## What's new in v3.12
 
 - **TikTok songs join the main library** — a TikTok download

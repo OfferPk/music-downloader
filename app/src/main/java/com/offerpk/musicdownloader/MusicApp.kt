@@ -91,7 +91,8 @@ class MusicApp : Application(), ImageLoaderFactory {
         // engine is ready, Wi-Fi gate respected, without the user
         // having to open the Podcast tab.
         PodcastDownloadManager.init(this, downloadEngine)
-        facebookVideoEngine = FacebookVideoEngine(this, downloadEngine)
+        facebookVideoEngine =
+            FacebookVideoEngine(this, downloadEngine, repository)
         tiktokAudioEngine =
             TikTokAudioEngine(this, downloadEngine, repository)
         searchEngine = SearchEngine(this)
@@ -113,6 +114,7 @@ class MusicApp : Application(), ImageLoaderFactory {
             listOf(
                 downloadEngine.musicDir,
                 facebookVideoEngine.videoDir,
+                facebookVideoEngine.audioDir,
                 tiktokAudioEngine.musicDir,
                 File(
                     getExternalFilesDir(
@@ -124,6 +126,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                 listOf(
                     File(downloadEngine.musicDir, category.folder),
                     File(facebookVideoEngine.videoDir, category.folder),
+                    File(facebookVideoEngine.audioDir, category.folder),
                     File(tiktokAudioEngine.musicDir, category.folder),
                 )
             },

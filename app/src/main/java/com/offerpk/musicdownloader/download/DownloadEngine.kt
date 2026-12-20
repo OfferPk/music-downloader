@@ -53,7 +53,11 @@ sealed interface DownloadState {
         val downloadedBytes: Long,
         val status: String,
     ) : DownloadState
-    data class Done(val title: String) : DownloadState
+    data class Done(
+        val title: String,
+        /** Facebook audio-only (v3.13): landed in the Library. */
+        val audioOnly: Boolean = false,
+    ) : DownloadState
 
     /** Already in the library: UI asks Play / Download anyway / Cancel. */
     /** Wi-Fi Only is on and this connection is metered. */

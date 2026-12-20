@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -47,6 +48,7 @@ import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadedVideo
+import com.offerpk.musicdownloader.download.FacebookDownloadOptions
 import com.offerpk.musicdownloader.download.FacebookViewModel
 import com.offerpk.musicdownloader.download.deleteVideo
 import java.io.File
@@ -66,6 +68,8 @@ fun FacebookScreen(
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
     val videos by viewModel.videos.collectAsState()
+    val mode by viewModel.mode.collectAsState()
+    val videoQuality by viewModel.videoQuality.collectAsState()
     val context = LocalContext.current
 
     var url by rememberSaveable { mutableStateOf("") }
@@ -151,6 +155,90 @@ fun FacebookScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        // Mode + quality choice (v3.13), remembered by the
+        // engine and applied to shares/batch/retries too.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected =
+                    mode == FacebookDownloadOptions.Mode.VIDEO,
+                onClick = {
+                    viewModel.setMode(
+                        FacebookDownloadOptions.Mode.VIDEO,
+                    )
+                },
+                label = {
+                    Text(stringResource(R.string.fb_mode_video))
+                },
+            )
+            FilterChip(
+                selected =
+                    mode == FacebookDownloadOptions.Mode.AUDIO,
+                onClick = {
+                    viewModel.setMode(
+                        FacebookDownloadOptions.Mode.AUDIO,
+                    )
+                },
+                label = {
+                    Text(stringResource(R.string.fb_mode_audio))
+                },
+            )
+        }
+        if (mode == FacebookDownloadOptions.Mode.VIDEO) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = videoQuality ==
+                        FacebookDownloadOptions.VideoQuality.BEST,
+                    onClick = {
+                        viewModel.setVideoQuality(
+                            FacebookDownloadOptions
+                                .VideoQuality.BEST,
+                        )
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.fb_quality_best,
+                            ),
+                        )
+                    },
+                )
+                FilterChip(
+                    selected = videoQuality ==
+                        FacebookDownloadOptions.VideoQuality.P720,
+                    onClick = {
+                        viewModel.setVideoQuality(
+                            FacebookDownloadOptions
+                                .VideoQuality.P720,
+                        )
+                    },
+                    label = { Text("720p") },
+                )
+                FilterChip(
+                    selected = videoQuality ==
+                        FacebookDownloadOptions.VideoQuality.P480,
+                    onClick = {
+                        viewModel.setVideoQuality(
+                            FacebookDownloadOptions
+                                .VideoQuality.P480,
+                        )
+                    },
+                    label = { Text("480p") },
+                )
+            }
+        } else {
+            Text(
+                text = stringResource(R.string.fb_audio_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -238,10 +326,22 @@ fun FacebookScreen(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 },
-                text = "${stringResource(R.string.fb_done)}\n${s.title}",
-                actionLabel = stringResource(R.string.fb_play),
-                onAction = videos.firstOrNull()?.let { video ->
-                    { playVideo(video.file) }
+                text = if (s.audioOnly) {
+                    "${stringResource(R.string.fb_audio_done)}\n${s.title}"
+                } else {
+                    "${stringResource(R.string.fb_done)}\n${s.title}"
+                },
+                actionLabel = if (s.audioOnly) {
+                    null
+                } else {
+                    stringResource(R.string.fb_play)
+                },
+                onAction = if (s.audioOnly) {
+                    null
+                } else {
+                    videos.firstOrNull()?.let { video ->
+                        { playVideo(video.file) }
+                    }
                 },
             )
             is DownloadState.Error -> StatusCard(
