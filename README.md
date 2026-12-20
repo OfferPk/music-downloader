@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.05
+
+- **Stale published version can no longer hide an update** —
+  the update check used to trust version.json whenever it
+  parsed, and only fell back to the GitHub releases API when
+  it did not. A stale but valid published version (Pages
+  serving yesterday's file after today's release) therefore
+  reported "up to date" and hid the new release; a
+  stale-but-newer version.json was worse, because its
+  checksum no longer matched the rolling APK asset and the
+  download failed verification. Both sources are now
+  consulted on every check (the auto check runs at most
+  once per 6 hours), the newest published version wins, a
+  tie prefers the releases API's own asset digest, and
+  "up to date" is reported only when every source that
+  answered agrees nothing newer exists. Checksum/size
+  verification and the pinned APK URL are unchanged.
+
 ## What's new in v3.04
 
 - **MovedDuplicates review cleanup** — since v2.99 a stale

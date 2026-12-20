@@ -390,4 +390,133 @@ class UpdateLogicTest {
         // Unreadable file hash can never pass a published checksum.
         assertTrue(fullVerdict(12345, null) is UpdateLogic.ApkVerdict.Bad)
     }
+
+    // --- Stale published version must not hide updates (v3.05) ---
+
+    private fun release(code: Long, sha256: String = sha) =
+        LatestRelease(
+            versionCode = code,
+            versionName = "3.$code",
+            apkUrl = apkUrl,
+            apkSha256 = sha256,
+            apkSizeBytes = 12345,
+        )
+
+    @Test
+    fun decide_staleVersionJsonDoesNotHideNewerRelease() {
+        // Pages still serves the installed version while the
+        // releases API already has the next one.
+        val result = UpdateChecker.decide(
+            installedVersionCode = 107,
+            fromVersionJson = release(107),
+            fromReleaseApi = release(108),
+            versionJsonOffline = false,
+            releaseApiOffline = false,
+        )
+        assertTrue(result is CheckResult.Newer)
+        assertEquals(108L, (result as CheckResult.Newer).release.versionCode)
+    }
+
+    @Test
+    fun decide_staleNewerVersionJsonLosesToFresherRelease() {
+        // version.json is newer than installed but older than
+        // the real release: its checksum would not match the
+        // rolling APK, so the fresher release must win.
+        val result = UpdateChecker.decide(
+            installedVersionCode = 106,
+            fromVersionJson = release(107, sha256 = "b".repeat(64)),
+            fromReleaseApi = release(108),
+            versionJsonOffline = false,
+            releaseApiOffline = false,
+        )
+        assertTrue(result is CheckResult.Newer)
+        assertEquals(sha, (result as CheckResult.Newer).release.apkSha256)
+    }
+
+    @Test
+    fun decide_tiePrefersReleaseApiDigest() {
+        val result = UpdateChecker.decide(
+            installedVersionCode = 106,
+            fromVersionJson = release(107, sha256 = "b".repeat(64)),
+            fromReleaseApi = release(107),
+            versionJsonOffline = false,
+            releaseApiOffline = false,
+        )
+        assertTrue(result is CheckResult.Newer)
+        assertEquals(sha, (result as CheckResult.Newer).release.apkSha256)
+    }
+
+    @Test
+    fun decide_newerVersionJsonWinsWhenReleaseApiLags() {
+        val result = UpdateChecker.decide(
+            installedVersionCode = 106,
+            fromVersionJson = release(108),
+            fromReleaseApi = release(107),
+            versionJsonOffline = false,
+            releaseApiOffline = false,
+        )
+        assertTrue(result is CheckResult.Newer)
+        assertEquals(108L, (result as CheckResult.Newer).release.versionCode)
+    }
+
+    @Test
+    fun decide_upToDateOnlyWhenBothAgreeNothingNewer() {
+        assertEquals(
+            CheckResult.UpToDate,
+            UpdateChecker.decide(
+                installedVersionCode = 108,
+                fromVersionJson = release(107),
+                fromReleaseApi = release(108),
+                versionJsonOffline = false,
+                releaseApiOffline = false,
+            ),
+        )
+        // One source down, the other says nothing newer.
+        assertEquals(
+            CheckResult.UpToDate,
+            UpdateChecker.decide(
+                installedVersionCode = 108,
+                fromVersionJson = null,
+                fromReleaseApi = release(108),
+                versionJsonOffline = true,
+                releaseApiOffline = false,
+            ),
+        )
+    }
+
+    @Test
+    fun decide_oneSourceDownStillOffersNewerFromOther() {
+        val result = UpdateChecker.decide(
+            installedVersionCode = 106,
+            fromVersionJson = release(107),
+            fromReleaseApi = null,
+            versionJsonOffline = false,
+            releaseApiOffline = true,
+        )
+        assertTrue(result is CheckResult.Newer)
+    }
+
+    @Test
+    fun decide_unreachableOfflineOnlyWhenBothOffline() {
+        assertEquals(
+            CheckResult.Unreachable(offline = true),
+            UpdateChecker.decide(
+                installedVersionCode = 106,
+                fromVersionJson = null,
+                fromReleaseApi = null,
+                versionJsonOffline = true,
+                releaseApiOffline = true,
+            ),
+        )
+        assertEquals(
+            CheckResult.Unreachable(offline = false),
+            UpdateChecker.decide(
+                installedVersionCode = 106,
+                fromVersionJson = null,
+                fromReleaseApi = null,
+                versionJsonOffline = true,
+                releaseApiOffline = false,
+            ),
+        )
+    }
 }

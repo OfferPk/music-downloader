@@ -1,4 +1,4 @@
-# version: 3.04
+# version: 3.05
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- MovedDuplicates ki safai ab Library Health mein: ghalat section se hati hui purani copies dikhti hain, size aur jagah ke saath.
-- Sirf wohi copy delete hogi jis par aap nishan lagayen aur tasdeeq karein; library wali copy kabhi delete nahi hoti.
+- Update ki jaanch ab dono jagah se hoti hai: purani published maloomat naye version ko chhupa nahi sakti.
+- Naya version aate hi update nazar aayega, checksum bhi asal file se milega.
