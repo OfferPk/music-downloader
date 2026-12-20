@@ -97,18 +97,38 @@ fun FacebookScreen(
     LaunchedEffect(Unit) { viewModel.refreshVideos() }
 
     fun playVideo(file: File) {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file,
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "video/mp4")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // Guarded (v3.00): a file deleted after the list was built,
+        // or outside every configured provider root, used to crash
+        // here instead of saying the file cannot be opened.
+        val opened = runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file,
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "video/mp4")
+                clipData = android.content.ClipData.newUri(
+                    context.contentResolver,
+                    file.name,
+                    uri,
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(
+                Intent.createChooser(
+                    intent,
+                    context.getString(R.string.fb_play),
+                ),
+            )
+        }.isSuccess
+        if (!opened) {
+            android.widget.Toast.makeText(
+                context,
+                R.string.share_file_failed,
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
         }
-        context.startActivity(
-            Intent.createChooser(intent, context.getString(R.string.fb_play)),
-        )
     }
 
     Column(

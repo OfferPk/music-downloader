@@ -9,4 +9,15 @@
     <external-files-path name="music" path="Music/" />
     <!-- Exported .m3u playlist files shared from the cache. -->
     <cache-path name="playlists" path="playlists/" />
+    <!-- Published library songs: Song.filePath points at the public
+         Music/MusicDownloader/<Songs|Naat|Qawwali>/ copy whenever
+         MediaStore publishing succeeded (v3.00: without this root,
+         Share File to WhatsApp crashed in getUriForFile). Scoped to
+         this app's folder only, never all of Music/. -->
+    <external-path name="public_music" path="Music/MusicDownloader/" />
+    <!-- Published Facebook videos in public Movies/MusicDownloader/. -->
+    <external-path name="public_movies" path="Movies/MusicDownloader/" />
+    <!-- Pre-Android-10 imported songs copied under
+         filesDir/Imported/<category>/ (v3.00). -->
+    <files-path name="imported" path="Imported/" />
 </paths>

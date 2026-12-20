@@ -437,19 +437,40 @@ fun LibraryDetailScreen(
                                         android.content.Intent.EXTRA_SUBJECT,
                                         library.name,
                                     )
+                                    // Grant rides in ClipData too
+                                    // (v3.00), like the song share:
+                                    // the flag alone is dropped by
+                                    // the chooser on some versions.
+                                    clipData = android.content.ClipData
+                                        .newUri(
+                                            context.contentResolver,
+                                            library.name,
+                                            shared,
+                                        )
                                     addFlags(
                                         android.content.Intent
                                             .FLAG_GRANT_READ_URI_PERMISSION,
                                     )
                                 }
-                                context.startActivity(
-                                    android.content.Intent.createChooser(
-                                        intent,
-                                        context.getString(
-                                            R.string.playlist_m3u_share,
-                                        ),
-                                    ),
-                                )
+                                val opened = runCatching {
+                                    context.startActivity(
+                                        android.content.Intent
+                                            .createChooser(
+                                                intent,
+                                                context.getString(
+                                                    R.string
+                                                        .playlist_m3u_share,
+                                                ),
+                                            ),
+                                    )
+                                }.isSuccess
+                                if (!opened) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.share_file_failed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
                             }
                         }
                     },

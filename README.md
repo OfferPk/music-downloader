@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.00
+
+- **Share File (WhatsApp) fixed** — a published library song's
+  stored path is the public `Music/MusicDownloader/<category>/`
+  copy, but `file_paths.xml` had no FileProvider root covering
+  it, so `getUriForFile` threw and Share File crashed for
+  essentially every downloaded song. The provider now carries
+  that root plus `Movies/MusicDownloader/` and the
+  pre-Android-10 `Imported/` folder, each scoped to this app's
+  own folders only. Imported songs stored as a `content://`
+  uri (which silently shared nothing) now share as-is, the
+  real audio mime type is sent instead of bare `audio/*`, the
+  read grant also rides in ClipData so it survives the
+  chooser, and a missing/unopenable file shows a plain message
+  instead of silence or a crash. Facebook/TikTok play and the
+  playlist M3U share got the same guard. Pure share decisions
+  with unit tests.
+
 ## What's new in v2.99
 
 - **Stale wrong-category copies moved, never deleted** — a
