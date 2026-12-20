@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.update
 
 import android.content.Context
+import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -22,6 +23,13 @@ data class LatestRelease(
      */
     val apkSha256: String = "",
     val apkSizeBytes: Long = -1L,
+    /**
+     * Which APK variant this is (v3.29): "arm64-v8a",
+     * "armeabi-v7a" or "universal". The URL, size and SHA-256
+     * above always describe THIS variant's exact bytes, and
+     * the resume file is keyed by it, so variants never mix.
+     */
+    val abi: String = UpdateLogic.ABI_UNIVERSAL,
 )
 
 /** What the update check found. */
@@ -85,8 +93,12 @@ object UpdateChecker {
         // failed verification. The auto check runs at most
         // once per 6 hours, so one extra small request is
         // cheap insurance.
-        val fromVersionJson = fetchFromVersionJson()
-        val fromReleaseApi = fetchFromReleaseApi()
+        // v3.29: ask for this phone's own ABI split when the
+        // feed publishes one; universal stays the fallback.
+        val supportedAbis =
+            Build.SUPPORTED_ABIS?.toList() ?: emptyList()
+        val fromVersionJson = fetchFromVersionJson(supportedAbis)
+        val fromReleaseApi = fetchFromReleaseApi(supportedAbis)
         return decide(
             installedVersionCode = installed,
             fromVersionJson = fromVersionJson.release,
@@ -142,15 +154,23 @@ object UpdateChecker {
     /** One fetch attempt: a release, or why there is none. */
     private class FetchOutcome(val release: LatestRelease?, val offline: Boolean)
 
-    private fun fetchFromVersionJson(): FetchOutcome {
+    private fun fetchFromVersionJson(
+        supportedAbis: List<String>,
+    ): FetchOutcome {
         val body = httpGet(VERSION_JSON_URL)
-        val release = body.text?.let { parseVersionJson(it) }
+        val release = body.text?.let {
+            parseVersionJson(it, supportedAbis)
+        }
         return FetchOutcome(release, offline = body.offline)
     }
 
-    private fun fetchFromReleaseApi(): FetchOutcome {
+    private fun fetchFromReleaseApi(
+        supportedAbis: List<String>,
+    ): FetchOutcome {
         val body = httpGet(RELEASE_API_URL)
-        val release = body.text?.let { parseReleaseApi(it) }
+        val release = body.text?.let {
+            parseReleaseApi(it, supportedAbis)
+        }
         return FetchOutcome(release, offline = body.offline)
     }
 
@@ -167,7 +187,10 @@ object UpdateChecker {
      * is rejected and the releases-API fallback is tried instead.
      * Pure function — null when anything essential is missing.
      */
-    fun parseVersionJson(json: String): LatestRelease? {
+    fun parseVersionJson(
+        json: String,
+        supportedAbis: List<String> = emptyList(),
+    ): LatestRelease? {
         return try {
             val obj = JSONObject(json)
             val code = obj.optLong("versionCode", -1)
@@ -177,20 +200,66 @@ object UpdateChecker {
                 obj.opt("apkSha256") as? String,
             )
             val size = obj.optLong("apkSize", -1L)
-            if (code <= 0 || name.isEmpty() || sha256 == null || size <= 0L ||
-                !UpdateLogic.isTrustedRelease(url, sha256, size)
+            if (code <= 0 || name.isEmpty() || sha256 == null ||
+                size <= 0L ||
+                !UpdateLogic.isTrustedRelease(url, sha256, size) ||
+                UpdateLogic.abiForApkUrl(url) !=
+                UpdateLogic.ABI_UNIVERSAL
             ) {
-                null
-            } else {
-                LatestRelease(
-                    code,
-                    name,
-                    url,
-                    notes = UpdateLogic.cleanNotes(obj.opt("notes") as? String),
-                    apkSha256 = sha256,
-                    apkSizeBytes = size,
-                )
+                // The top-level fields are the universal APK —
+                // the anchor every installed copy trusts. If
+                // they are not exactly that, the feed is
+                // rejected whole, splits included.
+                return null
             }
+            val notes = UpdateLogic.cleanNotes(
+                obj.opt("notes") as? String,
+            )
+            // v3.29: "apks" may carry one entry per ABI split,
+            // each with its own pinned URL + size + SHA-256.
+            // Pick this phone's first supported ABI whose entry
+            // is fully trusted AND really points at that ABI's
+            // asset; a malformed split entry never strands the
+            // update — the universal APK above is offered.
+            val apks = obj.optJSONObject("apks")
+            if (apks != null) {
+                for (rawAbi in supportedAbis) {
+                    val abi = rawAbi.trim().lowercase()
+                    if (abi == UpdateLogic.ABI_UNIVERSAL) continue
+                    val entry = apks.optJSONObject(abi) ?: continue
+                    val splitUrl = entry.optString("apkUrl", "")
+                        .trim()
+                    val splitSha = UpdateLogic.cleanSha256(
+                        entry.opt("apkSha256") as? String,
+                    )
+                    val splitSize = entry.optLong("apkSize", -1L)
+                    if (splitSha != null && splitSize > 0L &&
+                        UpdateLogic.isTrustedRelease(
+                            splitUrl, splitSha, splitSize,
+                        ) &&
+                        UpdateLogic.abiForApkUrl(splitUrl) == abi
+                    ) {
+                        return LatestRelease(
+                            code,
+                            name,
+                            splitUrl,
+                            notes = notes,
+                            apkSha256 = splitSha,
+                            apkSizeBytes = splitSize,
+                            abi = abi,
+                        )
+                    }
+                }
+            }
+            LatestRelease(
+                code,
+                name,
+                url,
+                notes = notes,
+                apkSha256 = sha256,
+                apkSizeBytes = size,
+                abi = UpdateLogic.ABI_UNIVERSAL,
+            )
         } catch (_: Exception) {
             null
         }
@@ -213,53 +282,89 @@ object UpdateChecker {
      * no unverified fallback link any more.
      * Pure function — null when anything is missing or unusable.
      */
-    fun parseReleaseApi(json: String): LatestRelease? {
+    fun parseReleaseApi(
+        json: String,
+        supportedAbis: List<String> = emptyList(),
+    ): LatestRelease? {
         return try {
             val obj = JSONObject(json)
             val body = obj.optString("body", "")
             val code = Regex("""versionCode:\s*(\d+)""").find(body)
-                ?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return null
-            val name = Regex("""versionName:\s*([0-9][0-9A-Za-z.\-]*)""").find(body)
-                ?.groupValues?.getOrNull(1) ?: return null
+                ?.groupValues?.getOrNull(1)?.toLongOrNull()
+                ?: return null
+            val name = Regex(
+                """versionName:\s*([0-9][0-9A-Za-z.\-]*)""",
+            ).find(body)?.groupValues?.getOrNull(1) ?: return null
+            if (code <= 0 || name.isEmpty()) return null
             val assets = obj.optJSONArray("assets") ?: return null
-            var url = ""
-            var sha256: String? = null
-            var size = -1L
+            // Assets by exact name, never by position: a .sha256
+            // sidecar or another ABI's APK can never be mistaken
+            // for the variant this phone needs.
+            val byName = HashMap<String, Triple<String, String?, Long>>()
             for (i in 0 until assets.length()) {
                 val asset = assets.getJSONObject(i)
-                if (asset.optString("name", "") ==
-                    UpdateLogic.EXPECTED_APK_ASSET_NAME
-                ) {
-                    url = asset.optString("browser_download_url", "").trim()
-                    sha256 = UpdateLogic.cleanSha256(
-                        asset.opt("digest") as? String,
-                    )
-                    size = asset.optLong("size", -1L)
-                    break
+                val assetName = asset.optString("name", "")
+                if (UpdateLogic.abiForAssetName(assetName) == null) {
+                    continue
                 }
+                byName[assetName] = Triple(
+                    asset.optString("browser_download_url", "").trim(),
+                    UpdateLogic.cleanSha256(
+                        asset.opt("digest") as? String,
+                    ),
+                    asset.optLong("size", -1L),
+                )
             }
-            val bodySha = UpdateLogic.cleanSha256(
-                Regex("(?m)^apkSha256:\\s*(\\S+)\\s*$").find(body)
-                    ?.groupValues?.getOrNull(1),
-            )
-            val bodySize = Regex("(?m)^apkSize:\\s*(\\d+)\\s*$").find(body)
-                ?.groupValues?.getOrNull(1)?.toLongOrNull()
-            if (code <= 0 || name.isEmpty() || sha256 == null || size <= 0L ||
-                !UpdateLogic.isTrustedRelease(url, sha256, size) ||
-                (bodySha != null && bodySha != sha256) ||
-                (bodySize != null && bodySize != size)
-            ) {
-                null
-            } else {
-                LatestRelease(
+            // Candidates in order: this phone's supported ABI
+            // splits first (smaller download, v3.29), then the
+            // universal APK that is always published. A split
+            // that is missing or fails any check falls through
+            // to universal — never to another ABI's file, and
+            // never to an unverified link.
+            val candidates = supportedAbis
+                .map { it.trim().lowercase() }
+                .filter { it != UpdateLogic.ABI_UNIVERSAL }
+                .distinct() + UpdateLogic.ABI_UNIVERSAL
+            for (abi in candidates) {
+                val assetName = UpdateLogic.assetNameForAbi(abi)
+                    ?: continue
+                val (url, sha256, size) = byName[assetName]
+                    ?: continue
+                // Body lines for THIS variant, when published,
+                // must agree with GitHub's own asset digest.
+                val (shaKey, sizeKey) = when (abi) {
+                    UpdateLogic.ABI_ARM64_V8A ->
+                        "apkArm64V8aSha256" to "apkArm64V8aSize"
+                    UpdateLogic.ABI_ARMEABI_V7A ->
+                        "apkArmeabiV7aSha256" to "apkArmeabiV7aSize"
+                    else -> "apkSha256" to "apkSize"
+                }
+                val bodySha = UpdateLogic.cleanSha256(
+                    Regex("(?m)^$shaKey:\\s*(\\S+)\\s*$")
+                        .find(body)?.groupValues?.getOrNull(1),
+                )
+                val bodySize = Regex("(?m)^$sizeKey:\\s*(\\d+)\\s*$")
+                    .find(body)?.groupValues?.getOrNull(1)
+                    ?.toLongOrNull()
+                if (sha256 == null || size <= 0L ||
+                    !UpdateLogic.isTrustedRelease(url, sha256, size) ||
+                    UpdateLogic.abiForApkUrl(url) != abi ||
+                    (bodySha != null && bodySha != sha256) ||
+                    (bodySize != null && bodySize != size)
+                ) {
+                    continue
+                }
+                return LatestRelease(
                     code,
                     name,
                     url,
                     notes = UpdateLogic.whatsNewFromReleaseBody(body),
                     apkSha256 = sha256,
                     apkSizeBytes = size,
+                    abi = abi,
                 )
             }
+            null
         } catch (_: Exception) {
             null
         }

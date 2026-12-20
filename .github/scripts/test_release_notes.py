@@ -171,6 +171,83 @@ class ApplyVersionJsonTest(unittest.TestCase):
         self.assertEqual("2.40", self.read()["versionName"])
 
 
+class AbiVariantTest(unittest.TestCase):
+    def variants(self):
+        return {"arm64-v8a": ("b" * 64, 30000),
+                "armeabi-v7a": ("c" * 64, 28000)}
+
+    def test_split_spoof_lines_dropped(self):
+        raw = ("apkArm64V8aSha256: " + "0" * 64 +
+               "\napkArmeabiV7aSize: 1\n- Real note")
+        self.assertEqual("- Real note", rn.sanitize(raw))
+
+    def test_release_body_split_lines_before_notes(self):
+        body = rn.release_body(132, "3.29", "- Smaller", "a" * 64,
+                               53000, self.variants())
+        self.assertIn("apkSize: 53000", body)
+        self.assertIn("apkArm64V8aSize: 30000", body)
+        self.assertIn("apkArm64V8aSha256: " + "b" * 64, body)
+        self.assertIn("apkArmeabiV7aSize: 28000", body)
+        self.assertIn("apkArmeabiV7aSha256: " + "c" * 64, body)
+        self.assertLess(body.index("apkArmeabiV7aSha256:"),
+                        body.index("What's new:"))
+
+    def test_bad_variant_metadata_rejected(self):
+        with self.assertRaises(ValueError):
+            rn.release_body(132, "3.29", "", "a" * 64, 1,
+                            {"x86_64": ("b" * 64, 10)})
+        with self.assertRaises(ValueError):
+            rn.release_body(132, "3.29", "", "a" * 64, 1,
+                            {"arm64-v8a": ("xyz", 10)})
+        with self.assertRaises(ValueError):
+            rn.release_body(132, "3.29", "", "a" * 64, 1,
+                            {"arm64-v8a": (None, None)})
+
+    def test_version_json_apks_written_and_stale_removed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "version.json")
+            base = "https://github.com/OfferPk/music-downloader/" \
+                "releases/download/latest/"
+            rn.apply_version_json(
+                path, base + "music-downloader-debug.apk",
+                132, "3.29", "- Smaller", "a" * 64, 53000,
+                {"arm64-v8a": (base + "music-downloader-arm64-v8a.apk",
+                               "b" * 64, 30000),
+                 "armeabi-v7a": (
+                     base + "music-downloader-armeabi-v7a.apk",
+                     "c" * 64, 28000)})
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            self.assertEqual(53000, data["apkSize"])
+            self.assertEqual(53000, data["apks"]["universal"]["apkSize"])
+            self.assertEqual(30000, data["apks"]["arm64-v8a"]["apkSize"])
+            self.assertEqual("b" * 64,
+                             data["apks"]["arm64-v8a"]["apkSha256"])
+            self.assertEqual(28000,
+                             data["apks"]["armeabi-v7a"]["apkSize"])
+            self.assertEqual(
+                ["apkUrl", "versionCode", "versionName", "apkSize",
+                 "apkSha256", "apks", "notes"], list(data))
+            # No variants next time: stale apks must not survive.
+            rn.apply_version_json(
+                path, base + "music-downloader-debug.apk",
+                133, "3.30", "", "d" * 64, 54000)
+            with open(path, encoding="utf-8") as f:
+                self.assertNotIn("apks", json.load(f))
+
+    def test_variant_url_must_name_its_own_asset(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "version.json")
+            with self.assertRaises(ValueError):
+                rn.apply_version_json(
+                    path, "https://example.com/a.apk", 132, "3.29",
+                    "", "a" * 64, 53000,
+                    {"arm64-v8a": (
+                        "https://example.com/"
+                        "music-downloader-armeabi-v7a.apk",
+                        "b" * 64, 30000)})
+
+
 class CheckTest(unittest.TestCase):
     def test_check_passes_and_fails_over_cap(self):
         with tempfile.TemporaryDirectory() as d:

@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 131
-        versionName = "3.28"
+        versionCode = 132
+        versionName = "3.29"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.
@@ -97,8 +97,27 @@ android {
         }
     }
 
-    // No abiFilters block: youtubedl-boom ships arm64-v8a + armeabi-v7a
-    // native libs only, so Gradle packages exactly those two ABIs.
+    // v3.29 ABI splits: youtubedl-boom ships arm64-v8a +
+    // armeabi-v7a native libs only, and carrying BOTH in every
+    // update cost ~45 MiB of the ~53 MiB download. CI now also
+    // publishes one APK per ABI (same versionCode, same signing
+    // identity, R8-minified as since v3.23) and the updater
+    // fetches only the phone's own ABI, verified against that
+    // split's own published size + SHA-256.
+    //
+    // The UNIVERSAL APK stays (isUniversalApk = true) under the
+    // exact old asset name: every already-installed copy only
+    // trusts that pinned asset, and a phone whose ABI is neither
+    // split must never be stranded. Nothing is dropped — the
+    // split is a smaller door to the same app, not a removal.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
+        }
+    }
 }
 
 // Room writes the database schema here (exportSchema = true) so future

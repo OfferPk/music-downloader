@@ -653,4 +653,218 @@ class UpdateLogicTest {
             ),
         )
     }
+
+    // ---- ABI splits (v3.29) ----
+
+    private val shaArm = "b".repeat(64)
+    private val shaV7 = "c".repeat(64)
+    private val armUrl = "https://github.com/OfferPk/music-downloader/" +
+        "releases/download/latest/music-downloader-arm64-v8a.apk"
+    private val v7Url = "https://github.com/OfferPk/music-downloader/" +
+        "releases/download/latest/music-downloader-armeabi-v7a.apk"
+
+    private fun versionJsonWithSplits(): String =
+        versionJson().dropLast(1) + ",\"apks\":{" +
+            "\"arm64-v8a\":{\"apkUrl\":\"$armUrl\"," +
+            "\"apkSize\":30000,\"apkSha256\":\"$shaArm\"}," +
+            "\"armeabi-v7a\":{\"apkUrl\":\"$v7Url\"," +
+            "\"apkSize\":28000,\"apkSha256\":\"$shaV7\"}}" + "}"
+
+    @Test
+    fun chooseAbi_firstSupportedSplitElseUniversal() {
+        val both = listOf("arm64-v8a", "armeabi-v7a", "universal")
+        assertEquals(
+            "arm64-v8a",
+            UpdateLogic.chooseAbi(
+                listOf("arm64-v8a", "armeabi-v7a"), both,
+            ),
+        )
+        assertEquals(
+            "armeabi-v7a",
+            UpdateLogic.chooseAbi(listOf("armeabi-v7a"), both),
+        )
+        // Unknown/other ABI phone: universal, never a wrong split.
+        assertEquals(
+            "universal",
+            UpdateLogic.chooseAbi(listOf("x86_64"), both),
+        )
+        assertEquals(
+            "universal",
+            UpdateLogic.chooseAbi(emptyList(), both),
+        )
+        // Nothing published at all: no guess.
+        assertNull(
+            UpdateLogic.chooseAbi(listOf("arm64-v8a"), emptyList()),
+        )
+    }
+
+    @Test
+    fun isAllowedApkUrl_splitAssetsPinnedOthersRefused() {
+        assertTrue(UpdateLogic.isAllowedApkUrl(armUrl))
+        assertTrue(UpdateLogic.isAllowedApkUrl(v7Url))
+        assertEquals("arm64-v8a", UpdateLogic.abiForApkUrl(armUrl))
+        assertEquals("armeabi-v7a", UpdateLogic.abiForApkUrl(v7Url))
+        assertEquals("universal", UpdateLogic.abiForApkUrl(apkUrl))
+        assertEquals(
+            false,
+            UpdateLogic.isAllowedApkUrl(
+                armUrl.replace("arm64-v8a", "x86_64"),
+            ),
+        )
+        assertEquals(
+            false,
+            UpdateLogic.isAllowedApkUrl("$armUrl?x=1"),
+        )
+    }
+
+    @Test
+    fun parseVersionJson_picksOwnAbiSplitWithOwnHash() {
+        val arm = UpdateChecker.parseVersionJson(
+            versionJsonWithSplits(),
+            listOf("arm64-v8a", "armeabi-v7a"),
+        )
+        assertEquals("arm64-v8a", arm!!.abi)
+        assertEquals(armUrl, arm.apkUrl)
+        assertEquals(shaArm, arm.apkSha256)
+        assertEquals(30000L, arm.apkSizeBytes)
+
+        val v7 = UpdateChecker.parseVersionJson(
+            versionJsonWithSplits(),
+            listOf("armeabi-v7a"),
+        )
+        assertEquals("armeabi-v7a", v7!!.abi)
+        assertEquals(shaV7, v7.apkSha256)
+        assertEquals(28000L, v7.apkSizeBytes)
+    }
+
+    @Test
+    fun parseVersionJson_noSplitForThisPhoneFallsToUniversal() {
+        // Other-ABI phone, and an old feed with no splits at all:
+        // both get the universal APK, exactly as before v3.29.
+        val other = UpdateChecker.parseVersionJson(
+            versionJsonWithSplits(), listOf("x86_64"),
+        )
+        assertEquals("universal", other!!.abi)
+        assertEquals(apkUrl, other.apkUrl)
+        assertEquals(sha, other.apkSha256)
+
+        val oldFeed = UpdateChecker.parseVersionJson(
+            versionJson(), listOf("arm64-v8a"),
+        )
+        assertEquals("universal", oldFeed!!.abi)
+        assertEquals(apkUrl, oldFeed.apkUrl)
+    }
+
+    @Test
+    fun parseVersionJson_malformedSplitFallsToUniversal() {
+        // Split entry pointing at the WRONG asset, and one with
+        // a broken checksum: neither may strand or mislead the
+        // update — universal is offered instead.
+        val wrongAsset = versionJson().dropLast(1) +
+            ",\"apks\":{\"arm64-v8a\":{\"apkUrl\":\"$v7Url\"," +
+            "\"apkSize\":28000,\"apkSha256\":\"$shaV7\"}}}"
+        val a = UpdateChecker.parseVersionJson(
+            wrongAsset, listOf("arm64-v8a"),
+        )
+        assertEquals("universal", a!!.abi)
+        assertEquals(apkUrl, a.apkUrl)
+
+        val badSha = versionJson().dropLast(1) +
+            ",\"apks\":{\"arm64-v8a\":{\"apkUrl\":\"$armUrl\"," +
+            "\"apkSize\":30000,\"apkSha256\":\"xyz\"}}}"
+        val b = UpdateChecker.parseVersionJson(
+            badSha, listOf("arm64-v8a"),
+        )
+        assertEquals("universal", b!!.abi)
+    }
+
+    @Test
+    fun parseReleaseApi_picksOwnAbiAssetAndDigest() {
+        val body = "versionCode: 59 / versionName: 2.56\n" +
+            "apkSize: 12345\napkSha256: $sha\n" +
+            "apkArm64V8aSize: 30000\n" +
+            "apkArm64V8aSha256: $shaArm\n" +
+            "apkArmeabiV7aSize: 28000\n" +
+            "apkArmeabiV7aSha256: $shaV7\n\n" +
+            "What's new:\n- Smaller update\n\n" +
+            "Download the APK below."
+        val assets = "[" + apkAsset() + "," +
+            apkAsset(
+                url = v7Url, digest = "sha256:$shaV7",
+                size = 28000,
+                name = "music-downloader-armeabi-v7a.apk",
+            ) + "," +
+            apkAsset(
+                url = armUrl, digest = "sha256:$shaArm",
+                size = 30000,
+                name = "music-downloader-arm64-v8a.apk",
+            ) + "]"
+        val arm = UpdateChecker.parseReleaseApi(
+            releaseApiJson(body, assets),
+            listOf("arm64-v8a", "armeabi-v7a"),
+        )
+        assertEquals("arm64-v8a", arm!!.abi)
+        assertEquals(armUrl, arm.apkUrl)
+        assertEquals(shaArm, arm.apkSha256)
+        assertEquals(30000L, arm.apkSizeBytes)
+        assertEquals("- Smaller update", arm.notes)
+
+        val v7 = UpdateChecker.parseReleaseApi(
+            releaseApiJson(body, assets), listOf("armeabi-v7a"),
+        )
+        assertEquals("armeabi-v7a", v7!!.abi)
+        assertEquals(shaV7, v7.apkSha256)
+    }
+
+    @Test
+    fun parseReleaseApi_missingOrBadSplitFallsToUniversal() {
+        val body = "versionCode: 59 / versionName: 2.56\n" +
+            "apkSize: 12345\napkSha256: $sha\n" +
+            "apkArm64V8aSize: 30000\n" +
+            "apkArm64V8aSha256: ${"d".repeat(64)}\n\n" +
+            "Download the APK below."
+        // Split asset absent: universal.
+        val missing = UpdateChecker.parseReleaseApi(
+            releaseApiJson(body, "[${apkAsset()}]"),
+            listOf("arm64-v8a"),
+        )
+        assertEquals("universal", missing!!.abi)
+        assertEquals(apkUrl, missing.apkUrl)
+
+        // Split body checksum disagrees with its asset digest:
+        // that split is refused, universal still offered.
+        val assets = "[" + apkAsset() + "," +
+            apkAsset(
+                url = armUrl, digest = "sha256:$shaArm",
+                size = 30000,
+                name = "music-downloader-arm64-v8a.apk",
+            ) + "]"
+        val bad = UpdateChecker.parseReleaseApi(
+            releaseApiJson(body, assets), listOf("arm64-v8a"),
+        )
+        assertEquals("universal", bad!!.abi)
+        assertEquals(sha, bad.apkSha256)
+    }
+
+    @Test
+    fun updatePartFileName_keyedByAbiAndChecksum() {
+        val arm = UpdateLogic.updatePartFileName("arm64-v8a", shaArm)
+        val v7 = UpdateLogic.updatePartFileName("armeabi-v7a", shaV7)
+        val uni = UpdateLogic.updatePartFileName("universal", sha)
+        // Variants never share a resume file.
+        assertEquals(3, setOf(arm, v7, uni).size)
+        assertTrue(arm.endsWith(".apk.part"))
+        assertTrue(arm.contains("arm64-v8a"))
+        // Same variant, next release (new checksum): new file,
+        // so old bytes are never appended to a different APK.
+        val armNext = UpdateLogic.updatePartFileName(
+            "arm64-v8a", "e".repeat(64),
+        )
+        assertTrue(arm != armNext)
+        // Unknown ABI / bad checksum degrade to a safe name.
+        assertTrue(
+            UpdateLogic.updatePartFileName("x86_64", "xyz")
+                .contains("universal"),
+        )
+    }
 }

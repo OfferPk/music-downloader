@@ -53,8 +53,20 @@ import sys
 MAX_NOTES_CHARS = 500
 WHATS_NEW_MARKER = "What's new:"
 _VERSION_LINE = re.compile(
-    r"^\s*(?:version(?:Code|Name)|apk(?:Size|Sha256))\s*:", re.IGNORECASE
+    r"^\s*(?:version(?:Code|Name)|apk(?:Size|Sha256|"
+    r"Arm64V8a(?:Size|Sha256)|ArmeabiV7a(?:Size|Sha256)))\s*:",
+    re.IGNORECASE,
 )
+
+# ABI splits (v3.29): variant key -> (release-body prefix, asset name).
+# The universal APK keeps the historical top-level fields and asset
+# name, so already-installed copies keep updating exactly as before;
+# each split carries its OWN size + SHA-256 beside it. A variant is
+# all-or-nothing: half-verifiable metadata must never ship.
+APK_VARIANTS = {
+    "arm64-v8a": ("apkArm64V8a", "music-downloader-arm64-v8a.apk"),
+    "armeabi-v7a": ("apkArmeabiV7a", "music-downloader-armeabi-v7a.apk"),
+}
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _VERSION_MARKER = re.compile(r"^\s*#\s*version:\s*(\S+)\s*$", re.IGNORECASE | re.MULTILINE)
 
@@ -135,19 +147,46 @@ def clean_apk_metadata(apk_sha256, apk_size):
     return sha, size
 
 
+def clean_apk_variants(variants):
+    """Validate {abi: (sha256, size)} split metadata.
+
+    Returns {abi: (sha256_hex, size_int)} in APK_VARIANTS order,
+    or {} when no variants were supplied. Raises ValueError on an
+    unknown ABI or malformed pair (via clean_apk_metadata)."""
+    if not variants:
+        return {}
+    cleaned = {}
+    for abi in APK_VARIANTS:
+        if abi not in variants:
+            continue
+        sha, size = clean_apk_metadata(*variants[abi])
+        if sha is None:
+            raise ValueError(f"missing checksum/size for {abi}")
+        cleaned[abi] = (sha, size)
+    unknown = set(variants) - set(APK_VARIANTS)
+    if unknown:
+        raise ValueError(f"unknown APK variant(s): {sorted(unknown)}")
+    return cleaned
+
+
 def release_body(version_code, version_name, notes,
-                 apk_sha256=None, apk_size=None):
+                 apk_sha256=None, apk_size=None, apk_variants=None):
     """GitHub release body. The version and checksum lines come
     first, before any notes, so the app's fallback parser always
     reads the real version/checksum even if the notes mention
     numbers (sanitising also strips spoof lines from notes)."""
     sha, size = clean_apk_metadata(apk_sha256, apk_size)
+    variants = clean_apk_variants(apk_variants)
     lines = [
         "Debug APK built automatically from the main branch.",
         f"versionCode: {version_code} / versionName: {version_name}",
     ]
     if sha:
         lines += [f"apkSize: {size}", f"apkSha256: {sha}"]
+    for abi, (vsha, vsize) in variants.items():
+        prefix = APK_VARIANTS[abi][0]
+        lines += [f"{prefix}Size: {vsize}",
+                  f"{prefix}Sha256: {vsha}"]
     lines.append("")
     if notes:
         lines += [WHATS_NEW_MARKER, notes, ""]
@@ -160,7 +199,12 @@ def release_body(version_code, version_name, notes,
 
 
 def apply_version_json(path, apk_url, version_code, version_name, notes,
-                       apk_sha256=None, apk_size=None):
+                       apk_sha256=None, apk_size=None, apk_variants=None):
+    """apk_variants: {abi: (url, sha256, size)} split entries (v3.29),
+    written under "apks" beside the universal top-level fields.
+    Older apps ignore the extra key; when no variants are supplied
+    a stale "apks" from a previous release is removed, never
+    carried over."""
     """Write version.json with the generated notes (or no notes key).
 
     Unknown existing keys are preserved for backward compatibility;
@@ -175,6 +219,19 @@ def apply_version_json(path, apk_url, version_code, version_name, notes,
     except (OSError, ValueError):
         data = {}
     sha, size = clean_apk_metadata(apk_sha256, apk_size)
+    variant_meta = {}
+    if apk_variants:
+        pairs = {abi: (v[1], v[2]) for abi, v in apk_variants.items()}
+        for abi, (vsha, vsize) in clean_apk_variants(pairs).items():
+            url = str(apk_variants[abi][0]).strip()
+            asset = APK_VARIANTS[abi][1]
+            if not url.startswith("https://") or \
+                    not url.endswith("/" + asset):
+                raise ValueError(
+                    f"bad {abi} apkUrl {url!r}: want https .../{asset}")
+            variant_meta[abi] = {
+                "apkUrl": url, "apkSize": vsize, "apkSha256": vsha,
+            }
     data["apkUrl"] = apk_url
     data["versionCode"] = int(version_code)
     data["versionName"] = version_name
@@ -185,6 +242,18 @@ def apply_version_json(path, apk_url, version_code, version_name, notes,
         # Never let a previous release's checksum ride along.
         data.pop("apkSize", None)
         data.pop("apkSha256", None)
+    if variant_meta:
+        # Universal entry mirrors the top-level fields so a reader
+        # can treat every variant the same way.
+        apks = {}
+        if sha:
+            apks["universal"] = {
+                "apkUrl": apk_url, "apkSize": size, "apkSha256": sha,
+            }
+        apks.update(variant_meta)
+        data["apks"] = apks
+    else:
+        data.pop("apks", None)
     if notes:
         data["notes"] = notes
     else:
@@ -192,7 +261,7 @@ def apply_version_json(path, apk_url, version_code, version_name, notes,
     ordered = {
         k: data[k]
         for k in ("apkUrl", "versionCode", "versionName",
-                  "apkSize", "apkSha256", "notes")
+                  "apkSize", "apkSha256", "apks", "notes")
         if k in data
     }
     ordered.update({k: v for k, v in data.items() if k not in ordered})
@@ -216,6 +285,10 @@ def main(argv=None):
     parser.add_argument("--version-name")
     parser.add_argument("--apk-sha256")
     parser.add_argument("--apk-size")
+    parser.add_argument("--apk-arm64-v8a-sha256")
+    parser.add_argument("--apk-arm64-v8a-size")
+    parser.add_argument("--apk-armeabi-v7a-sha256")
+    parser.add_argument("--apk-armeabi-v7a-size")
     parser.add_argument("--apply-version-json", action="store_true",
                         help="update ./version.json from VC/VN/APK_URL/"
                              "NOTES_FILE environment variables")
@@ -269,9 +342,17 @@ def main(argv=None):
             if not args.version_code or not args.version_name:
                 parser.error("--write-release-body needs "
                              "--version-code and --version-name")
+            variants = {}
+            if args.apk_arm64_v8a_sha256 or args.apk_arm64_v8a_size:
+                variants["arm64-v8a"] = (args.apk_arm64_v8a_sha256,
+                                         args.apk_arm64_v8a_size)
+            if args.apk_armeabi_v7a_sha256 or args.apk_armeabi_v7a_size:
+                variants["armeabi-v7a"] = (args.apk_armeabi_v7a_sha256,
+                                           args.apk_armeabi_v7a_size)
             try:
                 body = release_body(args.version_code, args.version_name,
-                                    notes, args.apk_sha256, args.apk_size)
+                                    notes, args.apk_sha256, args.apk_size,
+                                    variants or None)
             except ValueError as e:
                 print(f"::error::{e}")
                 return 1
@@ -289,6 +370,15 @@ def main(argv=None):
             except (OSError, UnicodeDecodeError) as e:
                 print(f"::warning::Could not read {notes_file} ({e}); "
                       "version.json will carry no notes.")
+        variants = {}
+        for abi, env in (("arm64-v8a", "APK_ARM64_V8A"),
+                         ("armeabi-v7a", "APK_ARMEABI_V7A")):
+            if os.environ.get(env + "_URL"):
+                variants[abi] = (
+                    os.environ[env + "_URL"],
+                    os.environ.get(env + "_SHA256"),
+                    os.environ.get(env + "_SIZE"),
+                )
         try:
             apply_version_json(
                 "version.json",
@@ -298,6 +388,7 @@ def main(argv=None):
                 notes,
                 apk_sha256=os.environ.get("APK_SHA256"),
                 apk_size=os.environ.get("APK_SIZE"),
+                apk_variants=variants or None,
             )
         except ValueError as e:
             print(f"::error::{e}")
