@@ -10,19 +10,69 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SongDao {
-    @Query("SELECT * FROM songs ORDER BY dateAdded DESC")
+    // Library queries exclude trashed songs (v3.09): a trashed
+    // row is invisible to library, favourites, playback, car,
+    // backup and duplicate scans until restored.
+    @Query(
+        "SELECT * FROM songs WHERE trashedAt IS NULL " +
+            "ORDER BY dateAdded DESC",
+    )
     fun getAllSongs(): Flow<List<Song>>
 
-    @Query("SELECT * FROM songs WHERE isFavourite = 1 ORDER BY dateAdded DESC")
+    @Query(
+        "SELECT * FROM songs WHERE isFavourite = 1 " +
+            "AND trashedAt IS NULL ORDER BY dateAdded DESC",
+    )
     fun getFavouriteSongs(): Flow<List<Song>>
 
-    @Query("SELECT * FROM songs ORDER BY dateAdded DESC")
+    @Query(
+        "SELECT * FROM songs WHERE trashedAt IS NULL " +
+            "ORDER BY dateAdded DESC",
+    )
     suspend fun getAllSongsOnce(): List<Song>
+
+    /** Trashed songs, newest deletion first (v3.09). */
+    @Query(
+        "SELECT * FROM songs WHERE trashedAt IS NOT NULL " +
+            "ORDER BY trashedAt DESC",
+    )
+    fun getTrashedSongs(): Flow<List<Song>>
+
+    @Query(
+        "SELECT * FROM songs WHERE trashedAt IS NOT NULL " +
+            "ORDER BY trashedAt DESC",
+    )
+    suspend fun getTrashedSongsOnce(): List<Song>
+
+    /** Move to trash: stamp + (possibly moved) file path. */
+    @Query(
+        "UPDATE songs SET trashedAt = :trashedAt, " +
+            "filePath = :filePath, " +
+            "trashOriginalPath = :originalPath WHERE id = :id",
+    )
+    suspend fun setTrashed(
+        id: Long,
+        trashedAt: Long,
+        filePath: String,
+        originalPath: String?,
+    )
+
+    /** Restore from trash: clear the stamp, path as restored. */
+    @Query(
+        "UPDATE songs SET trashedAt = NULL, filePath = :filePath, " +
+            "trashOriginalPath = NULL WHERE id = :id",
+    )
+    suspend fun clearTrashed(id: Long, filePath: String)
 
     @Query("SELECT * FROM songs WHERE id = :id LIMIT 1")
     suspend fun getSongById(id: Long): Song?
 
-    @Query("SELECT * FROM songs WHERE videoId = :videoId LIMIT 1")
+    // A trashed copy does not block re-downloading the song, and
+    // a backup restore treats it as not on the phone (v3.09).
+    @Query(
+        "SELECT * FROM songs WHERE videoId = :videoId " +
+            "AND trashedAt IS NULL LIMIT 1",
+    )
     suspend fun getSongByVideoId(videoId: String): Song?
 
     /**

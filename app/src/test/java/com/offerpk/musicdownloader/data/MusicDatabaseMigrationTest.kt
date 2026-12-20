@@ -64,19 +64,25 @@ class MusicDatabaseMigrationTest {
         assertEquals(16, MIGRATION_15_16.endVersion)
     }
 
+    /** v3.09 trash: two nullable songs columns, additive only. */
+    @Test fun trashMigrationIs16To17() {
+        assertEquals(16, MIGRATION_16_17.startVersion)
+        assertEquals(17, MIGRATION_16_17.endVersion)
+    }
+
     /**
      * The production chain is contiguous from v1 to the current
-     * database version (16): no gap an old install could fall into,
+     * database version (17): no gap an old install could fall into,
      * no duplicate step. Bump the expected end together with the
      * @Database version and the new migration.
      */
-    @Test fun productionChainIsContiguousFromV1ToV16() {
-        assertEquals(15, ALL_MIGRATIONS.size)
+    @Test fun productionChainIsContiguousFromV1ToV17() {
+        assertEquals(16, ALL_MIGRATIONS.size)
         ALL_MIGRATIONS.forEachIndexed { index, migration ->
             assertEquals(index + 1, migration.startVersion)
             assertEquals(index + 2, migration.endVersion)
         }
-        assertEquals(16, ALL_MIGRATIONS.last().endVersion)
+        assertEquals(17, ALL_MIGRATIONS.last().endVersion)
     }
 
     /**
@@ -213,6 +219,15 @@ class MusicDatabaseMigrationTest {
                 "SELECT alternateLyrics FROM track_lyrics WHERE songId = 1",
             ))
 
+            // 16 -> 17: trash columns start null (nothing trashed).
+            step(16)
+            assertNull(conn.string(
+                "SELECT trashedAt FROM songs WHERE id = 1",
+            ))
+            assertNull(conn.string(
+                "SELECT trashOriginalPath FROM songs WHERE id = 1",
+            ))
+
             // Everything the user had is still there, exactly.
             assertEquals(3L, conn.long("SELECT COUNT(*) FROM songs"))
             assertEquals("Dil Diyan Gallan", conn.string(
@@ -270,6 +285,7 @@ class MusicDatabaseMigrationTest {
                     "releaseYear", "genre", "loudnessLufs",
                     "loudnessPeakDbfs", "loudnessMeasuredAt",
                     "loudnessFileSize", "loudnessFileModifiedAt",
+                    "trashedAt", "trashOriginalPath",
                 ),
                 conn.columns("songs"),
             )

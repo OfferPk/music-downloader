@@ -13,16 +13,19 @@ interface LibraryDao {
     @Query(
         "SELECT l.*, " +
             "(SELECT COUNT(*) FROM library_songs ls " +
-            "WHERE ls.libraryId = l.id) AS songCount, " +
+            "INNER JOIN songs s ON s.id = ls.songId " +
+            "WHERE ls.libraryId = l.id " +
+            "AND s.trashedAt IS NULL) AS songCount, " +
             "(SELECT COALESCE(SUM(MAX(s.durationSec, 0)), 0) FROM songs s " +
             "INNER JOIN library_songs ls ON ls.songId = s.id " +
-            "WHERE ls.libraryId = l.id) AS totalDurationSec, " +
+            "WHERE ls.libraryId = l.id " +
+            "AND s.trashedAt IS NULL) AS totalDurationSec, " +
             "(SELECT GROUP_CONCAT(thumbnailPath, char(31)) FROM " +
             "(SELECT CASE WHEN s.customArtworkPath IS NOT NULL " +
             "AND s.customArtworkPath != '' THEN s.customArtworkPath " +
             "ELSE s.thumbnailPath END AS thumbnailPath FROM songs s " +
             "INNER JOIN library_songs ls ON ls.songId = s.id " +
-            "WHERE ls.libraryId = l.id AND " +
+            "WHERE ls.libraryId = l.id AND s.trashedAt IS NULL AND " +
             "((s.customArtworkPath IS NOT NULL AND s.customArtworkPath != '') " +
             "OR (s.thumbnailPath IS NOT NULL AND s.thumbnailPath != '')) " +
             "ORDER BY ls.sortOrder ASC, ls.addedAt ASC LIMIT 4)) " +
@@ -48,14 +51,14 @@ interface LibraryDao {
 
     @Query(
         "SELECT s.* FROM songs s INNER JOIN library_songs ls " +
-            "ON ls.songId = s.id WHERE ls.libraryId = :libraryId " +
+            "ON ls.songId = s.id WHERE ls.libraryId = :libraryId AND s.trashedAt IS NULL " +
             "ORDER BY ls.sortOrder ASC, ls.addedAt ASC",
     )
     suspend fun getLibrarySongsOnce(libraryId: Long): List<Song>
 
     @Query(
         "SELECT s.* FROM songs s INNER JOIN library_songs ls " +
-            "ON ls.songId = s.id WHERE ls.libraryId = :libraryId " +
+            "ON ls.songId = s.id WHERE ls.libraryId = :libraryId AND s.trashedAt IS NULL " +
             "ORDER BY ls.sortOrder ASC, ls.addedAt ASC",
     )
     fun getLibrarySongs(libraryId: Long): Flow<List<Song>>

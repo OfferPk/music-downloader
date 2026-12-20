@@ -193,6 +193,125 @@ class SongRepository(private val dao: SongDao) {
         dao.delete(song)
     }
 
+    fun getTrashedSongs(): Flow<List<Song>> = dao.getTrashedSongs()
+
+    suspend fun getTrashedSongsOnce(): List<Song> =
+        dao.getTrashedSongsOnce()
+
+    /**
+     * Move a song to the 30-day trash (v3.09) instead of deleting
+     * it. The row keeps every field and link; a local audio file
+     * moves into [trashDir] (app-private) so it leaves the public
+     * category folder, and the original path is remembered for
+     * restore. A reference-imported track's original file is the
+     * user's own and is never moved — only the row is stamped.
+     * If the move fails, the file stays where it is and the row
+     * is still stamped: trash must never lose the audio.
+     * Returns true when the song is now trashed.
+     */
+    suspend fun trashSong(song: Song, trashDir: File?): Boolean {
+        val current = dao.getSongById(song.id) ?: return false
+        if (current.trashedAt != null) return false
+        _deletedSongIds.tryEmit(current.id)
+        var newPath = current.filePath
+        var originalPath: String? = null
+        if (trashDir != null &&
+            !LibraryImportPlanner.isReferencePath(current.filePath)
+        ) {
+            val source = File(current.filePath)
+            if (source.isFile) {
+                val moved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        trashDir.mkdirs()
+                        val target = File(
+                            trashDir,
+                            "${current.id}_${source.name}",
+                        )
+                        if (target.exists()) target.delete()
+                        if (source.renameTo(target)) {
+                            target
+                        } else {
+                            source.copyTo(target, overwrite = true)
+                            if (target.length() == source.length()) {
+                                source.delete()
+                                target
+                            } else {
+                                target.delete()
+                                null
+                            }
+                        }
+                    }.getOrNull()
+                }
+                if (moved != null) {
+                    newPath = moved.absolutePath
+                    originalPath = current.filePath
+                }
+            }
+        }
+        dao.setTrashed(
+            current.id,
+            System.currentTimeMillis(),
+            newPath,
+            originalPath,
+        )
+        return true
+    }
+
+    /**
+     * Restore a trashed song exactly (v3.09): clear the stamp and
+     * move the audio back to its original path when that spot is
+     * free. If a re-downloaded copy now lives there, the restored
+     * song keeps its trash-folder file (still fully playable) —
+     * nothing is overwritten. Returns true when restored.
+     */
+    suspend fun restoreTrashedSong(song: Song): Boolean {
+        val current = dao.getSongById(song.id) ?: return false
+        if (current.trashedAt == null) return false
+        var restoredPath = current.filePath
+        val original = current.trashOriginalPath
+        if (original != null && original != current.filePath) {
+            val source = File(current.filePath)
+            val target = File(original)
+            if (source.isFile && !target.exists()) {
+                val moved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        target.parentFile?.mkdirs()
+                        if (source.renameTo(target)) {
+                            true
+                        } else {
+                            source.copyTo(target, overwrite = false)
+                            if (target.length() == source.length()) {
+                                source.delete()
+                                true
+                            } else {
+                                target.delete()
+                                false
+                            }
+                        }
+                    }.getOrDefault(false)
+                }
+                if (moved) restoredPath = original
+            }
+        }
+        dao.clearTrashed(current.id, restoredPath)
+        return true
+    }
+
+    /**
+     * Permanently delete a trashed song (v3.09). Callers must have
+     * the user's explicit confirmation for this exact song (or an
+     * explicitly confirmed empty-trash list): there is no age
+     * based or silent path to here. Refuses a song that is not
+     * in trash, so a stale UI can never permanently delete a
+     * library song through this door.
+     */
+    suspend fun deleteTrashedSongPermanently(song: Song): Boolean {
+        val current = dao.getSongById(song.id) ?: return false
+        if (current.trashedAt == null) return false
+        deleteSong(current)
+        return true
+    }
+
     /** Deletes the record and the audio + thumbnail files from the phone. */
     suspend fun deleteSong(song: Song) {
         // Tell the player first, so it drops the song from the queue

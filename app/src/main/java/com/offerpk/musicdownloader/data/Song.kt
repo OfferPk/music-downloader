@@ -87,4 +87,16 @@ data class Song(
     val loudnessMeasuredAt: Long? = null,
     val loudnessFileSize: Long? = null,
     val loudnessFileModifiedAt: Long? = null,
+    /**
+     * Trash (v3.09, DB v17): when the user deleted this song into
+     * the 30-day trash, or null while it is in the library. A
+     * trashed row keeps every field and its playlist/bookmark/
+     * lyrics links, so restore is exact; every library query
+     * excludes trashed rows. [trashOriginalPath] is where the
+     * audio lived before the move to the app-private trash
+     * folder, so restore can put it back (null for reference-
+     * imported tracks, whose original file is never moved).
+     */
+    val trashedAt: Long? = null,
+    val trashOriginalPath: String? = null,
 )
