@@ -56,6 +56,7 @@ import com.offerpk.musicdownloader.download.BatchLinkReason
 import com.offerpk.musicdownloader.download.BatchLinkStatus
 import com.offerpk.musicdownloader.download.BatchPlatform
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.download.YtdlpUpdateState
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.ThumbnailCache
@@ -85,6 +86,7 @@ fun DownloadScreen(
     val state by viewModel.state.collectAsState()
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
+    val ytdlpUpdateState by viewModel.ytdlpUpdateState.collectAsState()
     val quality by viewModel.quality.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
 
@@ -392,6 +394,82 @@ fun DownloadScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        // Downloader (yt-dlp) self-update (v3.06): the manual
+        // button that never existed. A failed automatic update
+        // used to lock retries out for 24 hours in silence;
+        // now the state shows here and one tap retries at once.
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (ytdlpVersion != null) {
+                        stringResource(
+                            R.string.download_ytdlp_title_version,
+                            ytdlpVersion!!,
+                        )
+                    } else {
+                        stringResource(R.string.download_ytdlp_title)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.download_ytdlp_desc,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                when (ytdlpUpdateState) {
+                    YtdlpUpdateState.Updating -> Text(
+                        text = stringResource(
+                            R.string.download_ytdlp_updating,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    YtdlpUpdateState.Updated -> Text(
+                        text = stringResource(
+                            R.string.download_ytdlp_updated,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    YtdlpUpdateState.Failed -> Text(
+                        text = stringResource(
+                            R.string.download_ytdlp_failed,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    YtdlpUpdateState.Idle -> Unit
+                }
+                OutlinedButton(
+                    onClick = { viewModel.updateYtdlpNow() },
+                    // Never while an update is running, the
+                    // engine is still preparing, or a download
+                    // is using yt-dlp right now.
+                    enabled = ready &&
+                        ytdlpUpdateState !=
+                        YtdlpUpdateState.Updating &&
+                        state !is DownloadState.Downloading &&
+                        state !is DownloadState.FetchingInfo,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.download_ytdlp_update_button,
+                        ),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
             }
         }
 

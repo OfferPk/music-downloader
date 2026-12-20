@@ -19,6 +19,13 @@
     <string name="download_offline_note">آپ کے ڈاؤن لوڈ اسی فون میں رہتے ہیں۔ چلانا مکمل طور پر آف لائن ہے — نہ انٹرنیٹ، نہ اسٹریمنگ، نہ اکاؤنٹ۔</string>
     <string name="download_preparing">ڈاؤن لوڈر تیار ہو رہا ہے… (پہلی بار شروع ہونے میں چند سیکنڈ لگتے ہیں)</string>
     <string name="download_ready">ڈاؤن لوڈر تیار ہے</string>
+    <string name="download_ytdlp_title">ڈاؤن لوڈر</string>
+    <string name="download_ytdlp_title_version">ڈاؤن لوڈر (yt-dlp %1$s)</string>
+    <string name="download_ytdlp_desc">یوٹیوب اکثر بدلتا رہتا ہے۔ تازہ ڈاؤن لوڈر بہت سی ڈاؤن لوڈ خرابیاں ٹھیک کر دیتا ہے۔</string>
+    <string name="download_ytdlp_update_button">ڈاؤن لوڈر ابھی تازہ کریں</string>
+    <string name="download_ytdlp_updating">ڈاؤن لوڈر تازہ ہو رہا ہے…</string>
+    <string name="download_ytdlp_updated">ڈاؤن لوڈر کی تازہ کاری مکمل ہو گئی۔</string>
+    <string name="download_ytdlp_failed">ڈاؤن لوڈر تازہ نہ ہو سکا۔ انٹرنیٹ دیکھ کر دوبارہ کوشش کریں۔</string>
     <string name="download_fetching">گانے کی تفصیلات حاصل کی جا رہی ہیں…</string>
     <string name="download_done">ڈاؤن لوڈ ہو گیا — یہ آپ کی لائبریری میں ملے گا۔</string>
     <string name="download_open_library">لائبریری کھولیں</string>

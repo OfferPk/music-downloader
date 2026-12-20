@@ -131,6 +131,15 @@ class DownloadEngine(
     private val _ytdlpVersion = MutableStateFlow<String?>(null)
     val ytdlpVersion: StateFlow<String?> = _ytdlpVersion.asStateFlow()
 
+    private val _ytdlpUpdateState =
+        MutableStateFlow<YtdlpUpdateState>(YtdlpUpdateState.Idle)
+    val ytdlpUpdateState: StateFlow<YtdlpUpdateState> =
+        _ytdlpUpdateState.asStateFlow()
+
+    /** One yt-dlp self-update at a time, auto or manual. */
+    @Volatile
+    private var ytdlpUpdateRunning = false
+
     /** The yt-dlp process of the song downloading right now. */
     @Volatile
     private var currentJob: Job? = null
@@ -1936,23 +1945,74 @@ context.getString(R.string.err_file_missing_song),
         }
     }
 
-    /** YouTube changes its player often — check for a newer yt-dlp once a day. */
+    /**
+     * YouTube changes its player often — check for a newer
+     * yt-dlp once a day (v3.06). Only a completed update
+     * stamps the 24-hour clock; a failure stamps the short
+     * backoff instead, so the next launch after an hour
+     * retries by itself instead of being locked out for a
+     * day with no way to force it.
+     */
     private fun maybeUpdateYtdlp() {
-        val now = System.currentTimeMillis()
-        if (now - settings.lastYtdlpUpdateCheck < 24L * 60 * 60 * 1000) return
-        settings.lastYtdlpUpdateCheck = now
+        val due = YtdlpUpdatePolicy.autoUpdateDue(
+            nowMs = System.currentTimeMillis(),
+            lastSuccessMs = settings.lastYtdlpUpdateCheck,
+            lastFailureMs = settings.lastYtdlpUpdateFailure,
+        )
+        if (due) runYtdlpUpdate()
+    }
+
+    /**
+     * Manual "Update downloader now" (v3.06): ignores both
+     * clocks, still never runs two updates at once. The
+     * outcome is shown on the Download screen instead of
+     * failing silently like the automatic check used to.
+     */
+    fun updateYtdlpNow() {
+        runYtdlpUpdate()
+    }
+
+    private fun runYtdlpUpdate() {
+        synchronized(this) {
+            if (!YtdlpUpdatePolicy.canStart(ytdlpUpdateRunning)) {
+                return
+            }
+            ytdlpUpdateRunning = true
+        }
+        _ytdlpUpdateState.value = YtdlpUpdateState.Updating
         scope.launch {
             try {
                 YoutubeDL.updateYoutubeDL(
                     context.applicationContext,
                     UpdateChannel.STABLE,
                     onSuccess = {
-                        _ytdlpVersion.value = YoutubeDL.version(context.applicationContext)
+                        settings.lastYtdlpUpdateCheck =
+                            System.currentTimeMillis()
+                        settings.lastYtdlpUpdateFailure = 0L
+                        _ytdlpVersion.value =
+                            YoutubeDL.version(
+                                context.applicationContext,
+                            )
+                        _ytdlpUpdateState.value =
+                            YtdlpUpdateState.Updated
+                        ytdlpUpdateRunning = false
                     },
-                    onError = { /* silent — the bundled version keeps working */ },
+                    onError = {
+                        // The bundled version keeps working, but
+                        // the failure is no longer silent and no
+                        // longer consumes the 24 hours.
+                        settings.lastYtdlpUpdateFailure =
+                            System.currentTimeMillis()
+                        _ytdlpUpdateState.value =
+                            YtdlpUpdateState.Failed
+                        ytdlpUpdateRunning = false
+                    },
                 )
             } catch (_: Exception) {
-                /* silent */
+                settings.lastYtdlpUpdateFailure =
+                    System.currentTimeMillis()
+                _ytdlpUpdateState.value = YtdlpUpdateState.Failed
+                ytdlpUpdateRunning = false
             }
         }
     }
