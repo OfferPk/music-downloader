@@ -53,6 +53,20 @@ object SharedFileGuard {
             listOfNotNull(it.thumbnailPath, it.customArtworkPath)
         }.filter { it.isNotBlank() }.toSet()
 
+    /**
+     * Category move (v3.28): the moved row gets its own copy
+     * in the section folder, but the original file may only
+     * be removed when no other row (live duplicate or
+     * trashed) still points at it. Before this, the move
+     * always deleted the original, so the other row's file
+     * vanished. Keeping it leaves a harmless duplicate.
+     */
+    fun mayDeleteOriginalAfterCategoryMove(
+        path: String?,
+        selfId: Long,
+        songs: List<Song>,
+    ): Boolean = !isShared(path, selfId, songs)
+
     fun isShared(
         path: String?,
         selfId: Long,

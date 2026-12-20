@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.CustomArtworkStore
 import com.offerpk.musicdownloader.data.Library
@@ -285,8 +286,27 @@ class LibraryViewModel(
             return@withContext MoveOutcome.FAILED
         }
         // Row now points at the moved copy; removing the original
-        // is best-effort (a leftover duplicate loses nothing).
-        file.delete()
+        // is best-effort (a leftover duplicate loses nothing) —
+        // and only when no other row (live duplicate or trashed,
+        // v3.28) still points at that original, or that row's
+        // file would vanish under it.
+        val mayDeleteOriginal = runCatching {
+            SharedFileGuard.mayDeleteOriginalAfterCategoryMove(
+                runCatching { file.canonicalPath }
+                    .getOrDefault(file.absolutePath),
+                song.id,
+                repository.getAllSongsIncludingTrashedOnce()
+                    .map { other ->
+                        other.copy(
+                            filePath = runCatching {
+                                java.io.File(other.filePath)
+                                    .canonicalPath
+                            }.getOrDefault(other.filePath),
+                        )
+                    },
+            )
+        }.getOrDefault(false)
+        if (mayDeleteOriginal) file.delete()
         MoveOutcome.MOVED
     }
 
@@ -933,8 +953,11 @@ class LibraryViewModel(
         _publicRename.value = PublicRenameState.Scanning
         viewModelScope.launch {
             _publicRename.value = PublicRenameState.Ready(
+                // v3.28: every row, trashed included, so a
+                // path shared with a trashed/duplicate row is
+                // never renamed under it.
                 PublicRenamePlanner.plan(
-                    repository.getAllSongsOnce(),
+                    repository.getAllSongsIncludingTrashedOnce(),
                 ),
             )
         }
@@ -946,7 +969,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             try {
                 val fresh = PublicRenamePlanner.plan(
-                    repository.getAllSongsOnce(),
+                    repository.getAllSongsIncludingTrashedOnce(),
                 )
                 var done = 0
                 for (rename in fresh) {
@@ -978,7 +1001,7 @@ class LibraryViewModel(
                 }
                 _publicRename.value = PublicRenameState.Ready(
                     PublicRenamePlanner.plan(
-                        repository.getAllSongsOnce(),
+                        repository.getAllSongsIncludingTrashedOnce(),
                     ),
                 )
             } catch (e: CancellationException) {
@@ -989,7 +1012,7 @@ class LibraryViewModel(
                 )
                 _publicRename.value = PublicRenameState.Ready(
                     PublicRenamePlanner.plan(
-                        repository.getAllSongsOnce(),
+                        repository.getAllSongsIncludingTrashedOnce(),
                     ),
                 )
             }

@@ -123,4 +123,42 @@ class SharedFileGuardTest {
             SharedFileGuard.referencedCoverPaths(songs),
         )
     }
+
+    @Test fun categoryMoveKeepsOriginalSharedWithAnotherRow() {
+        // v3.28: duplicate + trashed rows sharing the audio —
+        // the moved row gets its copy, the original stays.
+        val duplicate = listOf(
+            song(1L, "/music/Songs/same.m4a"),
+            song(2L, "/music/Songs/same.m4a"),
+        )
+        assertFalse(
+            SharedFileGuard.mayDeleteOriginalAfterCategoryMove(
+                "/music/Songs/same.m4a", 1L, duplicate,
+            ),
+        )
+        val trashedSharer = listOf(
+            song(1L, "/music/Songs/same.m4a"),
+            song(
+                2L, "/music/Songs/same.m4a",
+                trashedAt = 1_700_000_000_000L,
+            ),
+        )
+        assertFalse(
+            SharedFileGuard.mayDeleteOriginalAfterCategoryMove(
+                "/music/Songs/same.m4a", 1L, trashedSharer,
+            ),
+        )
+    }
+
+    @Test fun categoryMoveMayDeleteUnsharedOriginal() {
+        val songs = listOf(
+            song(1L, "/music/Songs/a.m4a"),
+            song(2L, "/music/Naat/b.m4a"),
+        )
+        assertTrue(
+            SharedFileGuard.mayDeleteOriginalAfterCategoryMove(
+                "/music/Songs/a.m4a", 1L, songs,
+            ),
+        )
+    }
 }
