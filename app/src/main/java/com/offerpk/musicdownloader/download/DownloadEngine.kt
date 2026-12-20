@@ -523,7 +523,12 @@ class DownloadEngine(
         // Wi-Fi Only: on a metered connection, hold the download and
         // let the UI offer "Download Now Anyway" instead of silently
         // spending mobile data.
-        if (!ignoreWifiGate && settings.wifiOnlyDownloads && isMeteredConnection()) {
+        if (WifiOnlyGate.shouldHold(
+                wifiOnlyEnabled = settings.wifiOnlyDownloads,
+                metered = isMeteredConnection(),
+                ignoreGate = ignoreWifiGate,
+            )
+        ) {
             if (!DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
             ) {
@@ -601,6 +606,17 @@ class DownloadEngine(
             if (waitingUrl != null && waitingUrl != url) return
             if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
             if (waitingUrl != null) _state.value = DownloadState.Idle
+            if (WifiOnlyGate.isSharedAudioUrl(url)) {
+                // Instagram/web link held by the Wi-Fi gate
+                // (v2.97): the YouTube path would reject it.
+                downloadSharedAudio(
+                    url,
+                    WifiOnlyGate.sharedSourceLabel(url),
+                    category,
+                    ignoreWifiGate = true,
+                )
+                return
+            }
             download(
                 url,
                 ignoreWifiGate = true,
@@ -749,7 +765,16 @@ class DownloadEngine(
         synchronized(this) {
             if (_state.value != waiting) return
             _state.value = DownloadState.Idle
-            download(
+            if (WifiOnlyGate.isSharedAudioUrl(waitingUrl)) {
+                // Instagram/web Wi-Fi-held link (v2.97) starts
+                // through the shared-audio path, not YouTube.
+                downloadSharedAudio(
+                    waitingUrl,
+                    WifiOnlyGate.sharedSourceLabel(waitingUrl),
+                    waitingCategory,
+                    ignoreWifiGate = true,
+                )
+            } else download(
                 waitingUrl,
                 ignoreWifiGate = true,
                 category = waitingCategory,
@@ -785,6 +810,15 @@ class DownloadEngine(
         }
         if (budgetStatus().decision == BudgetDecision.PAUSE) return
         takeHeldLinks(OWNER).forEach { held ->
+            if (WifiOnlyGate.isSharedAudioUrl(held.url)) {
+                downloadSharedAudio(
+                    held.url,
+                    WifiOnlyGate.sharedSourceLabel(held.url),
+                    held.category,
+                    ignoreWifiGate = true,
+                )
+                return@forEach
+            }
             download(
                 held.url,
                 ignoreWifiGate = true,
@@ -1021,6 +1055,7 @@ class DownloadEngine(
         url: String,
         sourceLabel: String,
         category: ContentCategory? = null,
+        ignoreWifiGate: Boolean = false,
     ) {
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
@@ -1028,6 +1063,28 @@ class DownloadEngine(
                     context.getString(R.string.err_downloader_starting),
                 )
             }
+            return
+        }
+        // Wi-Fi Only (v2.97): Instagram/web links used to spend
+        // mobile data even with Wi-Fi Only on. Hold exactly
+        // like a YouTube link — QueuedForWifi, auto-start when
+        // unmetered Wi-Fi arrives, persisted for restore, and
+        // the release paths route back here by URL. Overflow
+        // behind another held/running job is saved (v2.95).
+        if (WifiOnlyGate.shouldHold(
+                wifiOnlyEnabled = settings.wifiOnlyDownloads,
+                metered = isMeteredConnection(),
+                ignoreGate = ignoreWifiGate,
+            )
+        ) {
+            if (!DownloadQueue.isBusy(OWNER) &&
+                !holdsOtherLink(url)
+            ) {
+                _state.value = DownloadState.QueuedForWifi(url, category)
+            } else {
+                saveHeldLink(OWNER, url, category)
+            }
+            watchForUnmeteredNetwork()
             return
         }
         // Data saver budget pause. A shared link is not held in

@@ -159,6 +159,7 @@ class FacebookVideoEngine(
     /** True while this engine already holds a different link. */
     private fun holdsOtherLink(url: String): Boolean =
         when (val state = _state.value) {
+            is DownloadState.QueuedForWifi -> state.url != url
             is DownloadState.QueuedForBudget -> state.url != url
             is DownloadState.QueuedForSchedule -> state.url != url
             else -> false
@@ -169,6 +170,7 @@ class FacebookVideoEngine(
         category: ContentCategory? = null,
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
+        ignoreWifiGate: Boolean = false,
     ) {
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
@@ -213,6 +215,27 @@ context.getString(R.string.err_not_facebook_link),
                 }
                 return
             }
+        }
+        // Wi-Fi Only (v2.97): this source used to spend mobile
+        // data even with Wi-Fi Only on — only YouTube was gated.
+        // Hold like the budget gate: not queued, no data spent,
+        // auto-start on unmetered Wi-Fi, Download Now Anyway is
+        // the manual override, overflow links saved (v2.95).
+        if (WifiOnlyGate.shouldHold(
+                wifiOnlyEnabled = downloadEngine.wifiOnlyEnabled(),
+                metered = downloadEngine.isMetered(),
+                ignoreGate = ignoreWifiGate,
+            )
+        ) {
+            if (!DownloadQueue.isBusy(OWNER) &&
+                !holdsOtherLink(url)
+            ) {
+                _state.value = DownloadState.QueuedForWifi(url, category)
+            } else {
+                downloadEngine.saveHeldLink(OWNER, url, category)
+            }
+            watchForBudgetRelease()
+            return
         }
         // Data saver (v2.67): budget used up + pause action holds
         // the job like the YouTube Wi-Fi gate — not queued, no data
@@ -268,10 +291,11 @@ context.getString(R.string.err_not_facebook_link),
         )
     }
 
-    /** Explicit override from the budget/schedule-waiting card. */
+    /** Explicit override from the Wi-Fi/budget/schedule card. */
     fun downloadNowAnyway(url: String, category: ContentCategory? = null) {
         synchronized(this) {
             val waitingUrl = when (val s = _state.value) {
+                is DownloadState.QueuedForWifi -> s.url
                 is DownloadState.QueuedForBudget -> s.url
                 is DownloadState.QueuedForSchedule -> s.url
                 else -> null
@@ -284,6 +308,7 @@ context.getString(R.string.err_not_facebook_link),
                 ignoreBudgetGate = true,
                 // Manual override beats the scheduler too.
                 ignoreScheduleGate = true,
+                ignoreWifiGate = true,
             )
         }
     }
@@ -306,6 +331,10 @@ context.getString(R.string.err_not_facebook_link),
         val waitingUrl: String
         val waitingCategory: ContentCategory?
         when (val s = _state.value) {
+            is DownloadState.QueuedForWifi -> {
+                waitingUrl = s.url
+                waitingCategory = s.category
+            }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
@@ -332,10 +361,15 @@ context.getString(R.string.err_not_facebook_link),
             runCatching { DownloadScheduleWork.sync(context) }
             return
         }
+        // Wi-Fi Only (v2.97): still metered, keep waiting —
+        // the network watcher calls back when Wi-Fi arrives.
+        if (downloadEngine.wifiOnlyBlocked()) return
         if (downloadEngine.budgetStatus().decision ==
             BudgetDecision.PAUSE
         ) {
-            if (_state.value is DownloadState.QueuedForSchedule) {
+            if (_state.value is DownloadState.QueuedForSchedule ||
+                _state.value is DownloadState.QueuedForWifi
+            ) {
                 _state.value = DownloadState.QueuedForBudget(
                     waitingUrl, waitingCategory,
                 )
@@ -351,6 +385,7 @@ context.getString(R.string.err_not_facebook_link),
                 ignoreBudgetGate = true,
                 // Scheduler rules were checked just above.
                 ignoreScheduleGate = true,
+                ignoreWifiGate = true,
             )
         }
         // Release overflow links saved behind this job (v2.95).
@@ -368,6 +403,7 @@ context.getString(R.string.err_not_facebook_link),
         ) {
             return
         }
+        if (downloadEngine.wifiOnlyBlocked()) return
         if (downloadEngine.budgetStatus().decision ==
             BudgetDecision.PAUSE
         ) {
@@ -378,6 +414,7 @@ context.getString(R.string.err_not_facebook_link),
                 held.url, held.category,
                 ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
+                ignoreWifiGate = true,
             )
         }
     }
