@@ -48,11 +48,17 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      # v3.23 size audit: ship the R8-minified release build
+      # (same debug signing identity, so it installs over the
+      # old app) instead of the unshrunk debug build, which
+      # carried the whole icons library in every update.
+      # The asset name stays music-downloader-debug.apk: the
+      # app's update check accepts exactly that name.
+      - name: Build minified APK
+        run: ./gradlew assembleRelease --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk music-downloader-debug.apk
+        run: cp app/build/outputs/apk/release/app-release.apk music-downloader-debug.apk
 
       # Record which key signed this build: every build must share one
       # signature, or Android refuses to install an update over the old

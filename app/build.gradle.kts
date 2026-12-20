@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 125
-        versionName = "3.22"
+        versionCode = 126
+        versionName = "3.23"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.
@@ -49,9 +49,23 @@ android {
 
     buildTypes {
         release {
-            // R8 shrink + obfuscate, and drop unused resources. This is
-            // also what keeps material-icons-extended affordable: only
-            // the ~28 icons actually referenced survive (see below).
+            // v3.23 size audit: CI now ships THIS build instead of
+            // the debug build. The debug APK carried the whole
+            // material-icons-extended library and every unused
+            // resource because R8 only ran here, in a build type
+            // nobody built (dex alone was ~22 MiB of the 71 MiB
+            // update). R8 shrink + unused-resource removal is the
+            // biggest safe cut left; native libs are untouched.
+            //
+            // Signing identity is UNCHANGED on purpose: release is
+            // signed with the same committed debug keystore, so
+            // this installs over the old app and the library/data
+            // survive. Rotating the key would force an uninstall
+            // (see the DO-NOT-ROTATE note above) — not this change.
+            // Names are not obfuscated yet (-dontobfuscate in
+            // proguard-rules.pro): first prove shrink alone on a
+            // real phone, obfuscation is a later, separate step.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

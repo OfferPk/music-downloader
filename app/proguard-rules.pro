@@ -8,6 +8,24 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
+# v3.23: shrink only, no renaming yet. Class/member names stay
+# exactly as written, so anything that reaches code by name —
+# WorkManager's stored worker class names, Room's generated
+# _Impl lookup, yt-dlp JSON mapping — keeps working while we
+# prove the minified build on a real phone. Obfuscation can be
+# its own later version once shrink is phone-verified.
+-dontobfuscate
+
+# --- WorkManager -----------------------------------------------------
+# Workers are instantiated reflectively by class name (the name is
+# also stored in WorkManager's own database for already-scheduled
+# auto-backup / podcast-check / download-schedule work), so the
+# (Context, WorkerParameters) constructor must survive shrinking
+# even though no app code calls it directly.
+-keep class * extends androidx.work.ListenableWorker {
+    <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
 # --- yt-dlp (youtubedl-boom-lite + commons) ---------------------------
 # VideoInfo is filled from yt-dlp's JSON output reflectively, and the
 # library extracts/runs bundled Python/aria2c payloads by name. The
