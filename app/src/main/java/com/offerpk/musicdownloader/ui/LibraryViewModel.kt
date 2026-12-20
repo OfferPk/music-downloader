@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import android.content.Context
+import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.R
@@ -26,7 +27,12 @@ import com.offerpk.musicdownloader.data.DuplicateGroup
 import com.offerpk.musicdownloader.data.DuplicateMergeOptions
 import com.offerpk.musicdownloader.data.DuplicateMergePlanner
 import com.offerpk.musicdownloader.data.DuplicateReview
+import com.offerpk.musicdownloader.download.CategoryCopyGuard
 import com.offerpk.musicdownloader.download.DuplicateSafety
+import com.offerpk.musicdownloader.download.MediaStorePublisher
+import com.offerpk.musicdownloader.download.MovedCopy
+import com.offerpk.musicdownloader.download.MovedCopyLocation
+import com.offerpk.musicdownloader.download.MovedDuplicates
 import java.io.File
 import java.io.FileInputStream
 import kotlinx.coroutines.CancellationException
@@ -481,6 +487,149 @@ class LibraryViewModel(
                 _duplicateMessage.value = context.getString(
                     R.string.health_dup_failed,
                 )
+            }
+        }
+    }
+
+
+    /**
+     * MovedDuplicates review (v3.04): copies v2.99 moved aside
+     * instead of deleting, shown in Library Health so the user
+     * can keep or delete them knowingly. Scanning changes
+     * nothing; deleting needs the ticked selection plus the
+     * explicit confirmation dialog, and every copy is
+     * re-checked against a fresh scan and the library paths
+     * before anything is removed.
+     */
+    private val _movedDuplicates =
+        MutableStateFlow<MovedDuplicatesState>(
+            MovedDuplicatesState.Idle,
+        )
+    val movedDuplicates: StateFlow<MovedDuplicatesState> =
+        _movedDuplicates.asStateFlow()
+
+    private val _movedMessage = MutableStateFlow<String?>(null)
+    val movedMessage: StateFlow<String?> =
+        _movedMessage.asStateFlow()
+
+    private fun privateMovedDir(isVideo: Boolean): File = File(
+        context.getExternalFilesDir(
+            if (isVideo) {
+                Environment.DIRECTORY_MOVIES
+            } else {
+                Environment.DIRECTORY_MUSIC
+            },
+        ),
+        "MusicDownloader/${CategoryCopyGuard.QUARANTINE_FOLDER}",
+    )
+
+    private suspend fun scanMovedCopies(): List<MovedCopy> {
+        val libraryPaths = repository.getAllSongsOnce()
+            .map { it.filePath }.toSet()
+        return withContext(Dispatchers.IO) {
+            MovedDuplicates.merge(
+                listOf(
+                    MovedDuplicates.listPrivate(
+                        privateMovedDir(isVideo = false),
+                        MovedCopyLocation.PRIVATE_MUSIC,
+                        libraryPaths,
+                    ),
+                    MovedDuplicates.listPrivate(
+                        privateMovedDir(isVideo = true),
+                        MovedCopyLocation.PRIVATE_VIDEO,
+                        libraryPaths,
+                    ),
+                    MediaStorePublisher.listMovedDuplicates(
+                        context, libraryPaths,
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun scanMovedDuplicates() {
+        if (_movedDuplicates.value is
+            MovedDuplicatesState.Scanning
+        ) {
+            return
+        }
+        _movedMessage.value = null
+        _movedDuplicates.value = MovedDuplicatesState.Scanning
+        viewModelScope.launch {
+            _movedDuplicates.value = MovedDuplicatesState.Ready(
+                scanMovedCopies(),
+            )
+        }
+    }
+
+    /**
+     * Delete the ticked moved copies. Call ONLY from the
+     * confirmation dialog's confirm button. The selection is
+     * matched against a fresh scan, so a copy that changed
+     * since the review list was drawn is not deleted, and a
+     * copy the library points at is never deleted.
+     */
+    fun deleteMovedDuplicates(selectedIds: Set<String>) {
+        if (selectedIds.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val libraryPaths = repository.getAllSongsOnce()
+                    .map { it.filePath }.toSet()
+                val fresh = scanMovedCopies()
+                val planned = MovedDuplicates.plan(
+                    fresh, selectedIds, libraryPaths,
+                    confirmed = true,
+                )
+                var deleted = 0
+                withContext(Dispatchers.IO) {
+                    for (copy in planned) {
+                        val done = when (copy.location) {
+                            MovedCopyLocation.PRIVATE_MUSIC ->
+                                MovedDuplicates.deletePrivate(
+                                    copy,
+                                    privateMovedDir(isVideo = false),
+                                    libraryPaths,
+                                    confirmed = true,
+                                )
+                            MovedCopyLocation.PRIVATE_VIDEO ->
+                                MovedDuplicates.deletePrivate(
+                                    copy,
+                                    privateMovedDir(isVideo = true),
+                                    libraryPaths,
+                                    confirmed = true,
+                                )
+                            MovedCopyLocation.PUBLIC_MUSIC,
+                            MovedCopyLocation.PUBLIC_VIDEO ->
+                                MediaStorePublisher
+                                    .deleteMovedDuplicates(
+                                        context,
+                                        listOf(copy),
+                                        libraryPaths,
+                                        confirmed = true,
+                                    ) > 0
+                        }
+                        if (done) deleted++
+                    }
+                }
+                _movedMessage.value = if (deleted > 0) {
+                    context.getString(
+                        R.string.health_moved_done, deleted,
+                    )
+                } else {
+                    context.getString(
+                        R.string.health_moved_none_deleted,
+                    )
+                }
+                _movedDuplicates.value =
+                    MovedDuplicatesState.Ready(scanMovedCopies())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _movedMessage.value = context.getString(
+                    R.string.health_moved_none_deleted,
+                )
+                _movedDuplicates.value =
+                    MovedDuplicatesState.Ready(scanMovedCopies())
             }
         }
     }
@@ -1096,6 +1245,16 @@ class LibraryViewModel(
             libraryRepository.removeSongFromLibrary(libraryId, song.id)
         }
     }
+}
+
+/** MovedDuplicates review state shown by Library Health (v3.04). */
+sealed interface MovedDuplicatesState {
+    data object Idle : MovedDuplicatesState
+
+    data object Scanning : MovedDuplicatesState
+
+    data class Ready(val copies: List<MovedCopy>) :
+        MovedDuplicatesState
 }
 
 /** Duplicate-review scan state shown by Library Health (v2.73). */

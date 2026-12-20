@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.04
+
+- **MovedDuplicates review cleanup** — since v2.99 a stale
+  wrong-section copy is moved into a MovedDuplicates folder
+  instead of being deleted, so Songs/Naat/Qawwali folders
+  never mix and no audio is lost without permission. Those
+  copies were invisible and piled up. Library Health now
+  lists them (app-private and public Music/Movies folders,
+  with size and place), nothing is ticked by default, and
+  only ticked copies delete — after an explicit confirmation
+  dialog naming the count, total size and files. A copy the
+  library itself points at is shown as kept and can never be
+  ticked or deleted here, and every copy is re-checked
+  against a fresh scan and the library paths at delete time,
+  so a stale list cannot remove a file that came back into
+  use. No schema change, no migration, library rows and
+  section separation untouched.
+
 ## What's new in v3.03
 
 - **Database migrations actually run in tests** — until now the

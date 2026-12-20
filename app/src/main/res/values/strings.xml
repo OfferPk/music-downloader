@@ -572,6 +572,25 @@
     <string name="health_lyrics_breakdown">Synced %1$d · Plain only %2$d · Your own %3$d · No lyrics %4$d</string>
     <string name="health_orphan_lyrics">Cached lyrics for removed songs: %1$d (harmless, kept for backup)</string>
     <string name="health_copy_summary">Copy Summary</string>
+    <!-- MovedDuplicates review (v3.04) -->
+    <string name="health_moved_title">Moved copies (MovedDuplicates)</string>
+    <string name="health_moved_note">When a song is downloaded again into its right section, the old copy from the wrong section is moved here instead of being deleted, so sections never mix and nothing is lost. Review them: ticked copies can be deleted, unticked copies stay. The copy in your library is never touched.</string>
+    <string name="health_moved_scan">Show moved copies</string>
+    <string name="health_moved_scanning">Looking in the MovedDuplicates folders…</string>
+    <string name="health_moved_none">No moved copies found. ✓</string>
+    <string name="health_moved_found">%1$d moved cop(ies), %2$s in total. Tick the ones to delete — unticked copies stay.</string>
+    <string name="health_moved_meta">%1$s · %2$s</string>
+    <string name="health_moved_loc_private_music">App folder (music)</string>
+    <string name="health_moved_loc_private_video">App folder (video)</string>
+    <string name="health_moved_loc_public_music">Public Music folder</string>
+    <string name="health_moved_loc_public_video">Public Movies folder</string>
+    <string name="health_moved_in_library">In your library — kept, cannot delete here</string>
+    <string name="health_moved_more_note">Only the first copies are shown; delete some and scan again to see the rest. Select All ticks every deletable copy, including ones not shown.</string>
+    <string name="health_moved_delete_button">Delete %1$d selected cop(ies)…</string>
+    <string name="health_moved_confirm_title">Delete selected moved copies?</string>
+    <string name="health_moved_confirm_body">Permanently delete %1$d moved cop(ies) (%2$s):\n%3$s\nThe copy in your library is not touched. This cannot be undone.</string>
+    <string name="health_moved_done">Deleted %1$d moved cop(ies). Everything else was kept.</string>
+    <string name="health_moved_none_deleted">Nothing was deleted — the copies may have changed. Scan again and review the fresh list.</string>
     <!-- Download queue UX (v2.49) -->
     <string name="downloads_failed">Failed</string>
     <string name="downloads_finished">Completed / Cancelled</string>

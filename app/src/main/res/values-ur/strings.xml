@@ -572,6 +572,25 @@
     <string name="health_lyrics_breakdown">وقت کے ساتھ %1$d · صرف سادہ %2$d · آپ کے اپنے %3$d · بول نہیں %4$d</string>
     <string name="health_orphan_lyrics">ہٹائے گئے گانوں کے محفوظ بول: %1$d (بے ضرر، بیک اپ کے لیے برقرار)</string>
     <string name="health_copy_summary">خلاصہ کاپی کریں</string>
+    <!-- MovedDuplicates review (v3.04) -->
+    <string name="health_moved_title">منتقل شدہ نقلیں (MovedDuplicates)</string>
+    <string name="health_moved_note">جب کوئی گانا دوبارہ اپنے درست حصے میں اتارا جاتا ہے تو غلط حصے والی پرانی نقل حذف کرنے کے بجائے یہاں منتقل کر دی جاتی ہے، تاکہ حصے آپس میں نہ ملیں اور کچھ ضائع بھی نہ ہو۔ انہیں دیکھیں: جن پر نشان لگائیں گے وہ حذف ہو سکتی ہیں، باقی رہیں گی۔ لائبریری والی نقل کو کبھی ہاتھ نہیں لگایا جاتا۔</string>
+    <string name="health_moved_scan">منتقل شدہ نقلیں دکھائیں</string>
+    <string name="health_moved_scanning">MovedDuplicates فولڈروں میں دیکھا جا رہا ہے…</string>
+    <string name="health_moved_none">کوئی منتقل شدہ نقل نہیں ملی۔ ✓</string>
+    <string name="health_moved_found">%1$d منتقل شدہ نقلیں، کل %2$s۔ جنہیں حذف کرنا ہے ان پر نشان لگائیں — باقی رہیں گی۔</string>
+    <string name="health_moved_meta">%1$s · %2$s</string>
+    <string name="health_moved_loc_private_music">ایپ فولڈر (موسیقی)</string>
+    <string name="health_moved_loc_private_video">ایپ فولڈر (ویڈیو)</string>
+    <string name="health_moved_loc_public_music">عوامی Music فولڈر</string>
+    <string name="health_moved_loc_public_video">عوامی Movies فولڈر</string>
+    <string name="health_moved_in_library">آپ کی لائبریری میں ہے — محفوظ رہے گی، یہاں حذف نہیں ہو سکتی</string>
+    <string name="health_moved_more_note">صرف پہلی نقلیں دکھائی گئی ہیں؛ کچھ حذف کر کے دوبارہ دیکھیں تو باقی نظر آئیں گی۔ سب منتخب کریں سے ہر قابلِ حذف نقل پر نشان لگ جاتا ہے، چاہے وہ نظر نہ آ رہی ہو۔</string>
+    <string name="health_moved_delete_button">منتخب %1$d نقلیں حذف کریں…</string>
+    <string name="health_moved_confirm_title">منتخب منتقل شدہ نقلیں حذف کریں؟</string>
+    <string name="health_moved_confirm_body">%1$d منتقل شدہ نقلیں (%2$s) ہمیشہ کے لیے حذف کر دی جائیں:\n%3$s\nلائبریری والی نقل کو ہاتھ نہیں لگایا جائے گا۔ یہ واپس نہیں ہو سکتا۔</string>
+    <string name="health_moved_done">%1$d منتقل شدہ نقلیں حذف ہو گئیں۔ باقی سب محفوظ رہیں۔</string>
+    <string name="health_moved_none_deleted">کچھ حذف نہیں ہوا — نقلیں بدل چکی ہو سکتی ہیں۔ دوبارہ دیکھ کر تازہ فہرست کا جائزہ لیں۔</string>
     <!-- Download queue UX (v2.49) -->
     <string name="downloads_failed">Fail</string>
     <string name="downloads_finished">Mukammal / Cancel</string>

@@ -374,6 +374,10 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val duplicateMessage by libraryViewModel.duplicateMessage
         .collectAsStateWithLifecycle()
+    val movedDuplicates by libraryViewModel.movedDuplicates
+        .collectAsStateWithLifecycle()
+    val movedMessage by libraryViewModel.movedMessage
+        .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
@@ -1187,6 +1191,16 @@ private fun MainScreen(
                         libraryViewModel.applyDuplicateMerge(
                             group, keepId, options,
                         )
+                    },
+                    movedState = movedDuplicates,
+                    movedMessage = movedMessage,
+                    onScanMoved = {
+                        libraryViewModel.scanMovedDuplicates()
+                    },
+                    // Only the confirmation dialog calls this.
+                    onDeleteMoved = { selectedIds ->
+                        libraryViewModel
+                            .deleteMovedDuplicates(selectedIds)
                     },
                 )
             }

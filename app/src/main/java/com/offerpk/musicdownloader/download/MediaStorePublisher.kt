@@ -534,6 +534,296 @@ object MediaStorePublisher {
         )
     }
 
+
+    /**
+     * Public moved copies for the Library Health review
+     * (v3.04): rows this app owns, not pending, sitting in
+     * MusicDownloader/[CategoryCopyGuard.QUARANTINE_FOLDER]
+     * under Music (audio) or Movies (video). Listing changes
+     * nothing. A copy the library points at is marked
+     * inLibrary so the review shows it as kept.
+     */
+    fun listMovedDuplicates(
+        context: Context,
+        libraryPaths: Set<String>,
+    ): List<MovedCopy> {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                listMovedScoped(context, libraryPaths)
+            } else {
+                listMovedLegacy(libraryPaths)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun listMovedScoped(
+        context: Context,
+        libraryPaths: Set<String>,
+    ): List<MovedCopy> {
+        val resolver = context.applicationContext.contentResolver
+        val copies = mutableListOf<MovedCopy>()
+        for (isVideo in listOf(false, true)) {
+            val collection = if (isVideo) {
+                MediaStore.Video.Media.getContentUri(
+                    MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                )
+            } else {
+                MediaStore.Audio.Media.getContentUri(
+                    MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                )
+            }
+            val quarantinePath =
+                "${relativeBase(isVideo)}/" +
+                    CategoryCopyGuard.QUARANTINE_FOLDER
+            resolver.query(
+                collection,
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                    MediaStore.MediaColumns.IS_PENDING,
+                    MediaStore.MediaColumns.DATA,
+                ),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(quarantinePath, "$quarantinePath/"),
+                null,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.MediaColumns._ID,
+                )
+                val nameCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                )
+                val sizeCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.SIZE,
+                )
+                val modifiedCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                )
+                val ownerCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                )
+                val pendingCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.IS_PENDING,
+                )
+                val dataCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.DATA,
+                )
+                while (cursor.moveToNext()) {
+                    val owner = if (ownerCol >= 0) {
+                        cursor.getString(ownerCol)
+                    } else {
+                        null
+                    }
+                    // Only our own finished rows are reviewable;
+                    // anything else in that folder is not ours
+                    // to show as deletable.
+                    if (owner != context.packageName) continue
+                    if (pendingCol < 0 ||
+                        cursor.getInt(pendingCol) != 0
+                    ) {
+                        continue
+                    }
+                    val dataPath = if (dataCol >= 0) {
+                        cursor.getString(dataCol)
+                    } else {
+                        null
+                    }
+                    val rowId = cursor.getLong(idCol)
+                    copies += MovedCopy(
+                        id = "public:" +
+                            (if (isVideo) "video" else "audio") +
+                            ":$rowId",
+                        displayName = cursor.getString(nameCol) ?: "",
+                        sizeBytes = if (sizeCol >= 0) {
+                            cursor.getLong(sizeCol)
+                        } else {
+                            0L
+                        }.coerceAtLeast(0L),
+                        modifiedMs = if (modifiedCol >= 0) {
+                            cursor.getLong(modifiedCol) * 1000L
+                        } else {
+                            0L
+                        },
+                        location = if (isVideo) {
+                            MovedCopyLocation.PUBLIC_VIDEO
+                        } else {
+                            MovedCopyLocation.PUBLIC_MUSIC
+                        },
+                        path = dataPath,
+                        mediaStoreId = rowId,
+                        inLibrary = dataPath != null &&
+                            dataPath in libraryPaths,
+                    )
+                }
+            }
+        }
+        return copies
+    }
+
+    /** Android 8/9: plain files in the public folders. */
+    private fun listMovedLegacy(
+        libraryPaths: Set<String>,
+    ): List<MovedCopy> {
+        val music = MovedDuplicates.listPrivate(
+            File(
+                Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_MUSIC,
+                ),
+                "$FOLDER/${CategoryCopyGuard.QUARANTINE_FOLDER}",
+            ),
+            MovedCopyLocation.PUBLIC_MUSIC,
+            libraryPaths,
+        )
+        val video = MovedDuplicates.listPrivate(
+            File(
+                Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_MOVIES,
+                ),
+                "$FOLDER/${CategoryCopyGuard.QUARANTINE_FOLDER}",
+            ),
+            MovedCopyLocation.PUBLIC_VIDEO,
+            libraryPaths,
+        )
+        return music + video
+    }
+
+    /**
+     * Delete public moved copies the user ticked AND confirmed
+     * in Library Health (v3.04). Every row is re-checked at
+     * delete time — still ours, still not pending, still in
+     * MovedDuplicates, still not the library copy — so a stale
+     * review list can never delete a file that moved back into
+     * use. Without confirmation nothing is touched.
+     * Returns how many copies were deleted.
+     */
+    fun deleteMovedDuplicates(
+        context: Context,
+        copies: List<MovedCopy>,
+        libraryPaths: Set<String>,
+        confirmed: Boolean,
+    ): Int {
+        val planned = MovedDuplicates.plan(
+            copies,
+            copies.map { it.id }.toSet(),
+            libraryPaths,
+            confirmed,
+        )
+        if (planned.isEmpty()) return 0
+        var deleted = 0
+        for (copy in planned) {
+            val done = try {
+                if (Build.VERSION.SDK_INT >=
+                    Build.VERSION_CODES.Q &&
+                    copy.mediaStoreId != null
+                ) {
+                    deleteMovedScoped(context, copy, libraryPaths)
+                } else {
+                    deleteMovedFile(copy, libraryPaths)
+                }
+            } catch (_: Exception) {
+                false
+            }
+            if (done) deleted++
+        }
+        return deleted
+    }
+
+    private fun deleteMovedScoped(
+        context: Context,
+        copy: MovedCopy,
+        libraryPaths: Set<String>,
+    ): Boolean {
+        val resolver = context.applicationContext.contentResolver
+        val collection = if (copy.isVideo) {
+            MediaStore.Video.Media.getContentUri(
+                MediaStore.VOLUME_EXTERNAL_PRIMARY,
+            )
+        } else {
+            MediaStore.Audio.Media.getContentUri(
+                MediaStore.VOLUME_EXTERNAL_PRIMARY,
+            )
+        }
+        val uri = ContentUris.withAppendedId(
+            collection, copy.mediaStoreId ?: return false,
+        )
+        val quarantinePath =
+            "${relativeBase(copy.isVideo)}/" +
+                CategoryCopyGuard.QUARANTINE_FOLDER
+        var allowed = false
+        resolver.query(
+            uri,
+            arrayOf(
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                MediaStore.MediaColumns.IS_PENDING,
+                MediaStore.MediaColumns.DATA,
+            ),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val pathCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                )
+                val ownerCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                )
+                val pendingCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.IS_PENDING,
+                )
+                val dataCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.DATA,
+                )
+                val relativePath = if (pathCol >= 0) {
+                    cursor.getString(pathCol)?.trimEnd('/')
+                } else {
+                    null
+                }
+                val owner = if (ownerCol >= 0) {
+                    cursor.getString(ownerCol)
+                } else {
+                    null
+                }
+                val pending = pendingCol < 0 ||
+                    cursor.getInt(pendingCol) != 0
+                val dataPath = if (dataCol >= 0) {
+                    cursor.getString(dataCol)
+                } else {
+                    null
+                }
+                allowed = relativePath == quarantinePath &&
+                    owner == context.packageName &&
+                    !pending &&
+                    (dataPath == null || dataPath !in libraryPaths)
+            }
+        }
+        if (!allowed) return false
+        return resolver.delete(uri, null, null) > 0
+    }
+
+    /** Legacy public file: only inside MusicDownloader/MovedDuplicates. */
+    private fun deleteMovedFile(
+        copy: MovedCopy,
+        libraryPaths: Set<String>,
+    ): Boolean {
+        val parent = copy.path?.let { File(it).parentFile }
+            ?: return false
+        if (parent.name != CategoryCopyGuard.QUARANTINE_FOLDER) {
+            return false
+        }
+        if (parent.parentFile?.name != FOLDER) return false
+        return MovedDuplicates.deletePrivate(
+            copy, parent, libraryPaths, confirmed = true,
+        )
+    }
+
     /** Byte-identity proof for plain files (legacy path). */
     private fun filesIdentical(a: File, b: File): Boolean = try {
         a.length() > 0L && a.length() == b.length() &&
