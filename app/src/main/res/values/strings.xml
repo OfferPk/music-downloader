@@ -148,6 +148,14 @@
     <string name="library_no_libraries_short">No libraries yet — create one below.</string>
     <string name="library_card_count">%1$d songs</string>
     <string name="library_card_play">Play this library</string>
+    <string name="library_browse">Browse</string>
+    <string name="browse_artist">Artist</string>
+    <string name="browse_album">Album</string>
+    <string name="browse_genre">Genre</string>
+    <string name="browse_unknown_album">Unknown album</string>
+    <string name="browse_unknown_genre">Unknown genre</string>
+    <string name="browse_no_metadata_hint">Album and genre come from song metadata. Edit a song\'s metadata to fill these in.</string>
+    <string name="browse_group_favourites">%1$d favourites</string>
     <string name="library_add_to_library">Add to library…</string>
     <string name="library_add_to_library_title">Add to a library</string>
     <string name="library_new_library_name_hint">New library name</string>

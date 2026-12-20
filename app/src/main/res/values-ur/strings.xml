@@ -148,6 +148,14 @@
     <string name="library_no_libraries_short">ابھی کوئی لائبریری نہیں — نیچے ایک بنائیں۔</string>
     <string name="library_card_count">%1$d گانے</string>
     <string name="library_card_play">یہ لائبریری چلائیں</string>
+    <string name="library_browse">دیکھیں</string>
+    <string name="browse_artist">گلوکار</string>
+    <string name="browse_album">البم</string>
+    <string name="browse_genre">صنف</string>
+    <string name="browse_unknown_album">نامعلوم البم</string>
+    <string name="browse_unknown_genre">نامعلوم صنف</string>
+    <string name="browse_no_metadata_hint">البم اور صنف گانے کی معلومات سے آتے ہیں۔ گانے کی معلومات بدلیں تو یہ بھر جائیں گے۔</string>
+    <string name="browse_group_favourites">%1$d پسندیدہ</string>
     <string name="library_add_to_library">لائبریری میں شامل کریں…</string>
     <string name="library_add_to_library_title">لائبریری میں شامل کریں</string>
     <string name="library_new_library_name_hint">نئی لائبریری کا نام</string>
