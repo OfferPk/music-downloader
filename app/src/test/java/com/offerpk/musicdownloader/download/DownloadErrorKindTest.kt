@@ -79,4 +79,25 @@ class DownloadErrorKindTest {
         )
         assertFalse(shouldRetryDownload(""))
     }
+
+    @Test fun storageFailureIsNamedAndNeverRetried() {
+        // Babar, twice: preview played, net fine, download
+        // "could not finish". A full disk must say so.
+        for (raw in listOf(
+            "ERROR: unable to write data: [Errno 28] " +
+                "No space left on device",
+            "OSError: [Errno 30] Read-only file system",
+            "ERROR: Postprocessing: ffmpeg: Permission denied",
+        )) {
+            assertEquals(
+                DownloadErrorKind.STORAGE,
+                classifyDownloadError(raw),
+            )
+            assertFalse(shouldRetryDownload(raw))
+        }
+        assertTrue(
+            isStorageFailure("no space left on device"),
+        )
+        assertFalse(isStorageFailure("connection reset"))
+    }
 }

@@ -530,6 +530,10 @@
     <string name="err_could_not_download_song">یہ گانا ڈاؤن لوڈ نہیں ہو سکا — دوبارہ کوشش کریں یا دوسرا گانا دیکھیں۔ تکنیکی وجہ Details میں ہے۔</string>
     <string name="err_download_failed_connection">ڈاؤن لوڈ نہیں ہو سکا — دوبارہ کوشش کریں۔ تکنیکی وجہ Details میں ہے۔</string>
     <string name="err_download_generic">ڈاؤن لوڈ مکمل نہیں ہو سکا — دوبارہ کوشش کریں یا دوسرا گانا دیکھیں۔ تکنیکی وجہ Details میں ہے۔</string>
+    <string name="err_download_storage">فون کی جگہ بھری ہوئی ہے یا دستیاب نہیں، اس لیے گانا محفوظ نہیں ہو سکا۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں — مسئلہ انٹرنیٹ کا نہیں ہے۔</string>
+    <string name="err_update_no_space_detail">اپڈیٹ کے لیے جگہ کم ہے: مزید %1$s چاہیے، لیکن صرف %2$s خالی ہے۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں — جو حصہ ڈاؤن لوڈ ہو چکا ہے وہ محفوظ رہے گا۔</string>
+    <string name="err_update_retrying_from">رابطہ ٹوٹ گیا — %2$s میں سے %1$s سے خودکار طور پر دوبارہ کوشش ہو رہی ہے۔ ڈاؤن لوڈ شدہ حصہ محفوظ ہے۔</string>
+    <string name="quality_original_audio">اصل آڈیو</string>
     <string name="err_yt_bot_download">یوٹیوب نے بوٹ کی تصدیق مانگی، اس لیے یہ ڈاؤن لوڈ رک گیا۔ کچھ منٹ بعد دوبارہ کوشش کریں۔</string>
     <string name="err_download_forbidden">یوٹیوب نے یہ ڈاؤن لوڈ روک دیا (403)۔ کچھ منٹ بعد دوبارہ کوشش کریں یا دوسرا گانا دیکھیں۔</string>
     <string name="err_download_format">یوٹیوب نے اس گانے کے لیے ڈاؤن لوڈ کے قابل آڈیو نہیں دیا۔ دوسرا گانا دیکھیں۔</string>
@@ -593,7 +597,6 @@
     <string name="err_update_download_interrupted">Update download beech mein ruk gaya. Retry dabayein.</string>
     <string name="err_update_gone">Download hui update nahi mil rahi — dobara download ke liye Retry dabayein.</string>
     <string name="err_update_installer_failed">Installer nahi khul saka — Retry dabayein.</string>
-    <string name="err_update_could_not_start_download">Update download shuru nahi ho saka. Retry dabayein.</string>
     <string name="update_downloading_desc">Update download ho rahi hai…</string>
     <string name="download_queued_title">Queue mein hai — download ka intezaar</string>
     <string name="download_queued_status">Queue mein</string>

@@ -31,6 +31,34 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.21
+
+- **Update download resumes instead of dying at 56%** —
+  the in-app update no longer goes through
+  DownloadManager to a fixed external-storage name (a
+  leftover partial, an unavailable external folder or a
+  full disk all surfaced as one opaque "Could not save
+  update file", and the fetched megabytes were thrown
+  away). It now downloads into internal storage as a
+  .part file, resumes with an HTTP Range request after
+  any drop or app kill, retries transient failures with
+  backoff while keeping its bytes, checks free space
+  before starting (and says exactly how much is needed
+  vs free), names storage failures as storage, and is
+  renamed and checksum-verified only when complete.
+- **Song download names its real cause** — a full or
+  unwritable disk is no longer reported as a generic
+  "could not finish" (and no longer retried against
+  every player client); free space is checked before a
+  song download starts, the music folder falls back to
+  internal storage when external storage is unavailable,
+  and if conversion/embedding is what fails, a final
+  attempt saves the exact stream preview plays, without
+  conversion, instead of failing.
+
+Signing, the database schema, library data and the Songs /
+Naat / Qawwali separation are untouched.
+
 ## What's new in v3.20
 
 - **Save the queue as a playlist** — the Up Next list gains

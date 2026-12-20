@@ -1026,6 +1026,7 @@ unsupportedUrlMessage = context.getString(R.string.err_tt_unsupported),
             unableToDownloadMessage = context.getString(R.string.err_could_not_download_song),
             blankMessage = context.getString(R.string.err_download_failed_connection),
             fallbackMessage = context.getString(R.string.err_download_generic),
+            storageMessage = context.getString(R.string.err_download_storage),
         )
 
     companion object {
