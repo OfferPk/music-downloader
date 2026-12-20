@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
@@ -289,12 +290,36 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(recentSearches, key = { it.lowercase() }) { recent ->
+                    // A recent Naat/Qawwali search says so and
+                    // re-runs with that category filter on
+                    // (v3.14), so its results stay in their own
+                    // section instead of mixing with songs.
+                    val recentCategory =
+                        ContentCategoryClassifier.classify(recent)
                     AssistChip(
                         onClick = {
                             query = recent
+                            filterCategoryName =
+                                if (recentCategory ==
+                                    ContentCategory.SONGS
+                                ) {
+                                    ""
+                                } else {
+                                    recentCategory.name
+                                }
                             viewModel.search(recent)
                         },
-                        label = { Text(recent) },
+                        label = {
+                            Text(
+                                if (recentCategory ==
+                                    ContentCategory.SONGS
+                                ) {
+                                    recent
+                                } else {
+                                    "$recent • ${recentCategory.label}"
+                                },
+                            )
+                        },
                     )
                 }
             }
@@ -496,7 +521,12 @@ fun SearchScreen(
                                 },
                                 onPreview = { viewModel.preview(result) },
                                 onDownload = {
-                                    downloadViewModel.download(result.watchUrl)
+                                    // Into the category shown on
+                                    // the row (v3.14): a Naat
+                                    // result never lands in Songs.
+                                    downloadViewModel.download(
+                                        result.watchUrl, resultCategory,
+                                    )
                                 },
                                 // Category badge: which isolated
                                 // library (Songs / Naat / Qawwali)
@@ -662,8 +692,16 @@ fun SearchScreen(
                                     },
                                     onPreview = { viewModel.preview(result) },
                                     onDownload = {
-                                        downloadViewModel
-                                            .download(result.watchUrl)
+                                        // Cached row: download into
+                                        // the category on its badge
+                                        // (v3.14), never a re-guess.
+                                        downloadViewModel.download(
+                                            result.watchUrl,
+                                            downloadedCategoryByVideoId[
+                                                result.videoId,
+                                            ] ?: SearchResultsPolicy
+                                                .categoryOf(result),
+                                        )
                                     },
                                     badges = buildList {
                                         if (downloaded) {

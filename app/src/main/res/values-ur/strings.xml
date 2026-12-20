@@ -222,6 +222,8 @@
     <string name="discover_trending_sub_hindi_urdu">سب سے پسندیدہ ہندی / اردو گانے — 1M سے زیادہ ویوز</string>
     <string name="discover_trending_empty_hindi_urdu">1M سے زیادہ ویوز والے ہندی / اردو گانے نہیں ملے۔ تمام مقبول گانے دیکھنے کے لیے فلٹر بند کر دیں۔</string>
     <string name="discover_trending_empty">اس وقت 1M سے زیادہ ویوز والے مقبول گانے نہیں ہیں — دوبارہ کوشش کریں۔</string>
+    <string name="discover_trending_sub_category">%1$s — سب سے پسندیدہ، 1M سے زیادہ ویوز</string>
+    <string name="discover_category_trending_empty">اس وقت 1M سے زیادہ ویوز والی مقبول %1$s نہیں ہیں — دوبارہ کوشش کریں۔</string>
     <string name="discover_show_all">تمام گانے دکھائیں</string>
     <string name="discover_offline">آپ آف لائن ہیں۔ کنکشن واپس آتے ہی تجاویز لوڈ ہو جائیں گی۔</string>
     <string name="discover_offline_saved">آپ آف لائن ہیں — محفوظ شدہ تجاویز دکھائی جا رہی ہیں۔</string>

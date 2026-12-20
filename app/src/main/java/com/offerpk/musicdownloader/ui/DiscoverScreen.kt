@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
@@ -356,15 +357,35 @@ fun DiscoverScreen(
                 item(key = "header-${section.title}") {
                     Column(modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
                         Text(
-                            text = section.category?.let { category ->
-                                stringResource(
-                                    R.string.discover_pack_section_title,
-                                    category.label,
-                                )
-                            } ?: section.title,
+                            // Only a saved offline pack is headed
+                            // "<category> offline pack"; a live
+                            // category section (v3.14) keeps its
+                            // own title ("More from …",
+                            // "New & trending Naat", …).
+                            text = if (section.offlinePack) {
+                                section.category?.let { category ->
+                                    stringResource(
+                                        R.string.discover_pack_section_title,
+                                        category.label,
+                                    )
+                                } ?: section.title
+                            } else {
+                                section.title
+                            },
                             style = MaterialTheme.typography.titleMedium,
                         )
                         val subtitle = when {
+                            // Naat/Qawwali trending rows name their
+                            // category; the Songs row keeps its
+                            // Hindi/Urdu wording (v3.14).
+                            section.isTrending &&
+                                section.category != null &&
+                                section.category !=
+                                ContentCategory.SONGS ->
+                                stringResource(
+                                    R.string.discover_trending_sub_category,
+                                    section.category?.label ?: "",
+                                )
                             section.isTrending -> stringResource(
                                 if (hindiUrduOnly) {
                                     R.string.discover_trending_sub_hindi_urdu
@@ -416,20 +437,40 @@ fun DiscoverScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                text = stringResource(
-                                    when {
-                                        section.failed -> R.string.discover_section_failed
-                                        hindiUrduOnly ->
-                                            R.string.discover_trending_empty_hindi_urdu
-                                        else -> R.string.discover_trending_empty
+                                text = if (
+                                        !section.failed &&
+                                        section.category != null &&
+                                        section.category !=
+                                        ContentCategory.SONGS
+                                    ) {
+                                        stringResource(
+                                            R.string
+                                                .discover_category_trending_empty,
+                                            section.category?.label ?: "",
+                                        )
+                                    } else {
+                                        stringResource(
+                                            when {
+                                                section.failed ->
+                                                    R.string.discover_section_failed
+                                                hindiUrduOnly ->
+                                                    R.string.discover_trending_empty_hindi_urdu
+                                                else ->
+                                                    R.string.discover_trending_empty
+                                            },
+                                        )
                                     },
-                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            if (!section.failed && hindiUrduOnly) {
+                            if (
+                                !section.failed && hindiUrduOnly &&
+                                    (section.category == null ||
+                                        section.category ==
+                                        ContentCategory.SONGS)
+                                ) {
                                 Button(onClick = { viewModel.setHindiUrduOnly(false) }) {
                                     Text(stringResource(R.string.discover_show_all))
                                 }
@@ -458,7 +499,16 @@ fun DiscoverScreen(
                                     else searchViewModel.preview(result)
                                 },
                                 onPreview = { searchViewModel.preview(result) },
-                                onDownload = { downloadViewModel.download(result.watchUrl) },
+                                // Download into the section's own
+                                // category (v3.14), so a Naat-row
+                                // suggestion can never land in
+                                // Songs on a re-guess.
+                                onDownload = {
+                                    downloadViewModel.download(
+                                        result.watchUrl,
+                                        section.category ?: resultCategory,
+                                    )
+                                },
                                 showViews = section.isTrending,
                                 // Downloaded badge appears the moment a
                                 // suggestion is downloaded (owned songs

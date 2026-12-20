@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
-import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,8 +41,10 @@ data class DiscoverSection(
      *  section stays visible with its own Retry instead of silently
      *  disappearing or looking like a filter-empty result. */
     val failed: Boolean = false,
-    /** Set for an offline cache pack section (Songs / Naat /
-     *  Qawwali): the header names the pack, never a live section. */
+    /** The one category this section suggests from (v3.14: live
+     *  sections too, not only offline packs). With [offlinePack]
+     *  the header names the saved pack; a live section keeps its
+     *  own title and downloads into this category. */
     val category: ContentCategory? = null,
     /** True when saved results are a day old or more: the header
      *  carries a plain stale label instead of implying freshness. */
@@ -216,58 +217,45 @@ class DiscoverViewModel(
                 // Never suggest a song the user already has — every
                 // downloaded song counts, not just the favourites.
                 val ownedVideoIds = songs.map { it.videoId }.toSet()
-                val topArtists = songs.map { it.uploader }
-                    .filter { it.isNotBlank() && it != UNKNOWN_ARTIST }
-                    .groupingBy { it }.eachCount()
-                    .entries.sortedByDescending { it.value }
-                    .take(MAX_ARTIST_SECTIONS)
-                    .map { it.key }
-                val topFavourites: List<Song> = songs.filter { it.isFavourite }
-                    .sortedByDescending { it.dateAdded }
-                    .take(MAX_LIKED_SECTIONS)
-
-                val shells = mutableListOf<DiscoverSection>()
-                topArtists.forEach { artist ->
-                    shells.add(DiscoverSection(title = "More from $artist", loading = true))
-                }
-                topFavourites.forEach { song ->
-                    shells.add(
-                        DiscoverSection(
-                            title = "Because you liked ${song.title}",
-                            subtitle = song.uploader,
-                            loading = true,
-                        ),
+                // v3.14: every section belongs to one category.
+                // Top artist / newest favourite are picked inside
+                // Songs, Naat and Qawwali separately, searched
+                // with that category's own word, and trending is
+                // one row per category — suggestions never mix
+                // the three isolated libraries (see
+                // planDiscoverSuggestionSeeds).
+                val seeds = planDiscoverSuggestionSeeds(songs)
+                val shells = seeds.map { seed ->
+                    DiscoverSection(
+                        title = seed.title,
+                        subtitle = seed.subtitle,
+                        loading = true,
+                        isTrending =
+                            seed.kind == DiscoverSeedKind.TRENDING,
+                        category = seed.category,
                     )
                 }
-                shells.add(
-                    DiscoverSection(
-                        title = "New & trending",
-                        loading = true,
-                        isTrending = true,
-                    ),
-                )
                 _sections.value = shells
 
                 // Fill every section in parallel; each one lands when ready.
                 shells.indices.map { index ->
                     async {
-                        val outcome = if (index == shells.size - 1) {
-                            loadTrending(ownedVideoIds)
-                        } else {
-                            val query = when {
-                                index < topArtists.size -> "${topArtists[index]} songs"
-                                else -> {
-                                    val song = topFavourites[index - topArtists.size]
-                                    "${song.title} ${song.uploader}"
-                                }
+                        val seed = seeds[index]
+                        val outcome =
+                            if (seed.kind == DiscoverSeedKind.TRENDING) {
+                                loadTrending(ownedVideoIds, seed)
+                            } else {
+                                val raw =
+                                    searchCached(seed.query, SECTION_LIMIT)
+                                raw.copy(
+                                    items = filterDiscoverItemsForCategory(
+                                        raw.items.filter { item ->
+                                            item.videoId !in ownedVideoIds
+                                        }.distinctBy { it.videoId },
+                                        seed.category,
+                                    ),
+                                )
                             }
-                            val raw = searchCached(query, SECTION_LIMIT)
-                            raw.copy(
-                                items = raw.items
-                                    .filter { item -> item.videoId !in ownedVideoIds }
-                                    .distinctBy { it.videoId },
-                            )
-                        }
                         // Superseded by a newer refresh while searching:
                         // drop these results instead of overwriting its
                         // sections.
@@ -458,9 +446,16 @@ class DiscoverViewModel(
      * sections are never filtered — they come from the user's own
      * library.
      */
-    private suspend fun loadTrending(ownedVideoIds: Set<String>): SearchOutcome {
+    private suspend fun loadTrending(
+        ownedVideoIds: Set<String>,
+        seed: DiscoverSuggestionSeed,
+    ): SearchOutcome {
         val hindiUrduOnly = _hindiUrduOnly.value
-        val outcome = if (hindiUrduOnly) {
+        // The Hindi/Urdu pair of searches is the Songs row only;
+        // Naat and Qawwali trending run their own single query.
+        val outcome = if (
+            seed.category == ContentCategory.SONGS && hindiUrduOnly
+        ) {
             coroutineScope {
                 val hindi = async {
                     searchCached(TRENDING_HINDI_QUERY, TRENDING_FETCH)
@@ -483,23 +478,31 @@ class DiscoverViewModel(
                 )
             }
         } else {
-            searchCached(TRENDING_QUERY, TRENDING_FETCH)
+            searchCached(
+                if (seed.category == ContentCategory.SONGS) {
+                    TRENDING_QUERY
+                } else {
+                    seed.query
+                },
+                TRENDING_FETCH,
+            )
         }
         // Never suggest a song the user already has.
         val notOwned = outcome.items.filter { item -> item.videoId !in ownedVideoIds }
-        return outcome.copy(items = filterTrendingResults(notOwned, hindiUrduOnly))
+        return outcome.copy(
+            items = filterTrendingResults(
+                notOwned, hindiUrduOnly, seed.category,
+            ),
+        )
     }
 
     companion object {
-        private const val MAX_ARTIST_SECTIONS = 3
-        private const val MAX_LIKED_SECTIONS = 2
         private const val SECTION_LIMIT = 6
         internal const val TRENDING_LIMIT = 8
         private const val TRENDING_FETCH = 30
         private const val TRENDING_QUERY = "trending songs"
         private const val TRENDING_HINDI_QUERY = "trending hindi songs"
         private const val TRENDING_PAKISTANI_QUERY = "pakistani songs"
-        private const val UNKNOWN_ARTIST = "Unknown artist"
         /** How long a search result is reused before re-searching. */
         private const val CACHE_TTL_MS = 3L * 60 * 60 * 1000
         /** At most this many yt-dlp searches run at the same time. */
@@ -523,8 +526,13 @@ class DiscoverViewModel(
 internal fun filterTrendingResults(
     items: List<SearchResult>,
     hindiUrduOnly: Boolean,
+    category: ContentCategory = ContentCategory.SONGS,
 ): List<SearchResult> {
-    val loved = items.filter { (it.viewCount ?: 0L) > DiscoverViewModel.TRENDING_MIN_VIEWS }
+    // Category wall first (v3.14): a naat/qawwali never rides in
+    // the Songs trending row, and a plain song never fills the
+    // Naat/Qawwali row, whatever the search returned.
+    val inCategory = filterDiscoverItemsForCategory(items, category)
+    val loved = inCategory.filter { (it.viewCount ?: 0L) > DiscoverViewModel.TRENDING_MIN_VIEWS }
     val tier1 = loved.filter { it.durationSec in DiscoverViewModel.SONG_MIN_SECONDS..DiscoverViewModel.SONG_MAX_SECONDS }
         .sortedByDescending { it.viewCount ?: 0L }
     val tier2 = loved.filter { it.durationSec !in DiscoverViewModel.SONG_MIN_SECONDS..DiscoverViewModel.SONG_MAX_SECONDS }
