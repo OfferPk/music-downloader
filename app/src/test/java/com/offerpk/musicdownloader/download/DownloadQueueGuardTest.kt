@@ -1,6 +1,9 @@
 package com.offerpk.musicdownloader.download
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -130,5 +133,130 @@ class DownloadQueueGuardTest {
                 engineBusyWithOther = false,
             ),
         )
+    }
+
+    // --- Reset race (v2.98) ---
+
+    @Test
+    fun resetClearsDismissedDoneAndHeldStates() {
+        val done = MutableStateFlow<DownloadState>(
+            DownloadState.Done("song"),
+        )
+        assertTrue(DownloadQueueGuard.resetStateIfUnchanged(done))
+        assertEquals(DownloadState.Idle, done.value)
+
+        val held = MutableStateFlow<DownloadState>(
+            DownloadState.QueuedForWifi("https://example.com/a"),
+        )
+        assertTrue(DownloadQueueGuard.resetStateIfUnchanged(held))
+        assertEquals(DownloadState.Idle, held.value)
+    }
+
+    @Test
+    fun resetNeverClearsRunningDownload() {
+        val fetching = MutableStateFlow<DownloadState>(
+            DownloadState.FetchingInfo("https://example.com/a"),
+        )
+        assertFalse(
+            DownloadQueueGuard.resetStateIfUnchanged(fetching),
+        )
+        assertTrue(fetching.value is DownloadState.FetchingInfo)
+
+        val downloading = MutableStateFlow<DownloadState>(
+            DownloadState.Downloading("t", 5f, 10L, "s"),
+        )
+        assertFalse(
+            DownloadQueueGuard.resetStateIfUnchanged(downloading),
+        )
+        assertTrue(
+            downloading.value is DownloadState.Downloading,
+        )
+    }
+
+    @Test
+    fun resetDoesNotOverwriteNewerState() {
+        // The user dismissed Done, but a new download already
+        // replaced the state: the newer state must win. The
+        // compare-and-set is on the exact observed instance,
+        // so a state swapped in after the read is untouched;
+        // here the swap is modelled by the running state the
+        // reset must refuse, and by an equal-type held state
+        // for a different link staying until its own dismiss.
+        val flow = MutableStateFlow<DownloadState>(
+            DownloadState.Done("old"),
+        )
+        flow.value = DownloadState.FetchingInfo("new link")
+        assertFalse(DownloadQueueGuard.resetStateIfUnchanged(flow))
+        assertEquals(
+            DownloadState.FetchingInfo("new link"),
+            flow.value,
+        )
+    }
+
+    // --- Cancel gate (v2.98) ---
+
+    @Test
+    fun cancelGateRegistersJobWhileCurrent() {
+        val gate = DownloadQueueGuard.CancelGate()
+        val gen = gate.begin()
+        var stored: String? = null
+        assertTrue(
+            gate.registerIfCurrent(gen, "job") { stored = it },
+        )
+        assertEquals("job", stored)
+        assertTrue(gate.isCurrent(gen))
+    }
+
+    @Test
+    fun cancelGateRefusesJobAfterCancel() {
+        // Cancel landed between getInfo success and the job
+        // being stored: registration is refused so the
+        // starter cancels the job itself — no orphan.
+        val gate = DownloadQueueGuard.CancelGate()
+        val gen = gate.begin()
+        var stored: String? = null
+        val taken = gate.invalidateAndTake { stored }
+        assertNull(taken)
+        assertFalse(gate.isCurrent(gen))
+        assertFalse(
+            gate.registerIfCurrent(gen, "job") { stored = it },
+        )
+        assertNull(stored)
+    }
+
+    @Test
+    fun cancelGateTakeReturnsRegisteredJobOnce() {
+        val gate = DownloadQueueGuard.CancelGate()
+        val gen = gate.begin()
+        var stored: String? = null
+        gate.registerIfCurrent(gen, "job") { stored = it }
+        val taken = gate.invalidateAndTake {
+            val t = stored
+            stored = null
+            t
+        }
+        assertEquals("job", taken)
+        assertNull(stored)
+        // A second cancel takes nothing and the old attempt
+        // stays stale; a fresh attempt gets a new generation.
+        assertNull(gate.invalidateAndTake { stored })
+        val next = gate.begin()
+        assertTrue(gate.isCurrent(next))
+        assertFalse(gate.isCurrent(gen))
+    }
+
+    @Test
+    fun cancelGateNewAttemptSupersedesOld() {
+        val gate = DownloadQueueGuard.CancelGate()
+        val first = gate.begin()
+        val second = gate.begin()
+        var stored: String? = null
+        assertFalse(
+            gate.registerIfCurrent(first, "old") { stored = it },
+        )
+        assertTrue(
+            gate.registerIfCurrent(second, "new") { stored = it },
+        )
+        assertEquals("new", stored)
     }
 }

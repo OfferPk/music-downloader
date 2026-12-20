@@ -31,6 +31,26 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v2.98
+
+- **Cancel/reset race safety** — three shared-state races fixed.
+  (1) Cancel All ran the extra active downloads' cancel
+  callbacks inside the queue lock: one throwing callback would
+  have aborted it with the queue already cleared, dropping
+  queued jobs and never cancelling the rest. All callbacks now
+  run outside the lock, each isolated. (2) Dismissing a
+  Done/Error/held dialog reset the engine with a
+  check-then-write that could overwrite a brand-new download's
+  state with Idle — read by the queue as that download being
+  cancelled while yt-dlp ran orphaned. Reset now clears only
+  the exact state observed, atomically, and never a running
+  download. (3) Facebook/TikTok start yt-dlp from a background
+  callback and stored the job afterwards; a cancel in between
+  found no job and the download ran on past its cancellation.
+  Job registration and cancel now share one gate lock, so a
+  refused job is cancelled by its starter. Pure guard logic
+  with unit tests.
+
 ## What's new in v2.97
 
 - **Wi-Fi Only on every source** — the Wi-Fi Only gate used to
