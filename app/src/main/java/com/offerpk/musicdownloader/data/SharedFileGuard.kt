@@ -1,0 +1,51 @@
+package com.offerpk.musicdownloader.data
+
+/**
+ * Shared-file protection (v3.26), pure so it is unit-tested.
+ *
+ * Two library rows can point at the same file: a trashed row
+ * and its re-downloaded live row share the deterministic
+ * thumbnail path, and duplicate rows can share one audio
+ * path. Before this, trashing one row moved the shared audio
+ * away (the other row's file vanished) and permanently
+ * deleting the trashed copy deleted the live copy's cover —
+ * or its audio when the path was shared.
+ *
+ * Rule: a file another row still points at (as audio,
+ * thumbnail or custom cover, trashed or not) is never moved
+ * or deleted by this row's trash/permanent-delete. Only the
+ * row changes. Unshared files behave exactly as before.
+ * Paths arrive canonicalised by the caller; comparison also
+ * normalises separators/trailing slashes so equivalent
+ * spellings still match.
+ */
+object SharedFileGuard {
+
+    fun normalize(path: String?): String? {
+        val trimmed = path?.trim()?.replace('\\', '/')
+            ?.trimEnd('/')
+        return trimmed?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Every file path [song] points at, normalised. */
+    fun pathsOf(song: Song): Set<String> = setOfNotNull(
+        normalize(song.filePath),
+        normalize(song.thumbnailPath),
+        normalize(song.customArtworkPath),
+    )
+
+    /**
+     * True when some row other than [selfId] points at
+     * [path] in any role.
+     */
+    fun isShared(
+        path: String?,
+        selfId: Long,
+        songs: List<Song>,
+    ): Boolean {
+        val target = normalize(path) ?: return false
+        return songs.any { song ->
+            song.id != selfId && target in pathsOf(song)
+        }
+    }
+}
