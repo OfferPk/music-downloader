@@ -229,9 +229,23 @@ object DownloadQueue {
         return removed != null
     }
 
-    fun enqueue(context: Context, task: Task) {
+    /**
+     * Returns false when the same owner+URL is already active,
+     * queued or in retry backoff (v3.16): re-sharing or
+     * double-tapping a link used to queue a second identical
+     * download behind the first.
+     */
+    fun enqueue(context: Context, task: Task): Boolean {
         appContext = context.applicationContext
         synchronized(lock) {
+            val existing = (activeTasks + pending + retryWaiting)
+                .map { it.owner to it.url }
+            if (QueueDedupe.isAlreadyQueued(
+                    existing, task.owner, task.url,
+                )
+            ) {
+                return false
+            }
             pending.addLast(task)
             val wanted = maxConcurrent.coerceIn(1, 3)
             while (workers < wanted) {
@@ -241,7 +255,18 @@ object DownloadQueue {
         }
         publishStatus()
         startService(context)
+        return true
     }
+
+    /** True while [owner] already has [url] active or queued. */
+    fun isQueued(owner: String, url: String): Boolean =
+        synchronized(lock) {
+            QueueDedupe.isAlreadyQueued(
+                (activeTasks + pending + retryWaiting)
+                    .map { it.owner to it.url },
+                owner, url,
+            )
+        }
 
     /**
      * Downloads running right now (all engines). The data saver

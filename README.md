@@ -31,6 +31,24 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.16
+
+- **Truthful share-to-download result** — sharing a link to
+  the app used to toast "Download started" before the engine
+  was even ready, and said the same when the link was actually
+  held for Wi-Fi Only, the mobile-data budget or the download
+  schedule, saved behind another held link, already queued,
+  still being checked against the library for a duplicate,
+  paused without being saved (shared-audio budget pause — the
+  link was silently lost), or not started at all. Every engine
+  entry point now returns a `ShareDownloadOutcome` and the
+  share UI toasts exactly that, in English and Urdu. The
+  download queue also refuses a second identical owner+URL job
+  (re-share/double-tap), and the share sheet's Download button
+  disables after the first tap while the engine warms up.
+  Signing, database schema and library data are untouched;
+  Songs/Naat/Qawwali routing is unchanged.
+
 ## What's new in v3.15
 
 - **Podcast fixes** — an audit of the podcast queue,
