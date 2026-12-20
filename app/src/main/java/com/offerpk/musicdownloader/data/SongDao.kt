@@ -50,6 +50,17 @@ interface SongDao {
     )
     suspend fun setFavourite(id: Long, favourite: Boolean, now: Long)
 
+    /** Exact favourite + timestamp (restore undo, v3.08). */
+    @Query(
+        "UPDATE songs SET isFavourite = :favourite, " +
+            "favoritedAt = :favoritedAt WHERE id = :id",
+    )
+    suspend fun setFavouriteExact(
+        id: Long,
+        favourite: Boolean,
+        favoritedAt: Long?,
+    )
+
     @Query("UPDATE songs SET category = :category WHERE id = :id")
     suspend fun setCategory(id: Long, category: String)
 
@@ -68,7 +79,7 @@ interface SongDao {
     suspend fun setDurationSec(id: Long, durationSec: Long)
 
     @Query("UPDATE songs SET qualityLabel = :qualityLabel WHERE id = :id")
-    suspend fun setQualityLabel(id: Long, qualityLabel: String)
+    suspend fun setQualityLabel(id: Long, qualityLabel: String?)
 
     @Query("UPDATE songs SET lastPositionMs = :positionMs WHERE id = :id")
     suspend fun savePosition(id: Long, positionMs: Long)

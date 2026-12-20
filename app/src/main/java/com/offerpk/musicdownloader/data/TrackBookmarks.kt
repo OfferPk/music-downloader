@@ -514,7 +514,17 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
         song: Song,
         incoming: List<TrackBookmark>,
         durationMs: Long,
-    ): Int {
+    ): Int = importForSongReturningIds(song, incoming, durationMs).size
+
+    /**
+     * Same add-only import, returning the stored rows so a restore
+     * can journal exactly which bookmarks it added (undo, v3.08).
+     */
+    suspend fun importForSongReturningIds(
+        song: Song,
+        incoming: List<TrackBookmark>,
+        durationMs: Long,
+    ): List<TrackBookmark> {
         val toAdd = BookmarkPolicy.mergeIncoming(
             existing = dao.getForSong(song.id),
             incoming = incoming,
@@ -522,9 +532,10 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
             category = song.category,
             durationMs = durationMs,
         )
-        var added = 0
+        val added = mutableListOf<TrackBookmark>()
         for (bookmark in toAdd) {
-            if (dao.insert(bookmark) != -1L) added++
+            val id = dao.insert(bookmark)
+            if (id != -1L) added += bookmark.copy(id = id)
         }
         return added
     }

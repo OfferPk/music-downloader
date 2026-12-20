@@ -1,0 +1,529 @@
+package com.offerpk.musicdownloader.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Restore preview + undo journal (v3.08).
+ *
+ * Audit that led here: picking a backup file imported it at once —
+ * plain backups with no confirmation at all, encrypted ones as soon
+ * as the password opened them. The merge itself was safe (add-only,
+ * nothing deleted), but the user never saw what was inside the file
+ * (how old, how big, how many songs/playlists/settings), could not
+ * back out after picking the wrong file, and had no undo when a
+ * restore changed settings/favourites/categories they did not want
+ * changed. The same audit found whole groups of settings missing
+ * from the backup (scheduler, theme, EQ auto-presets, crossfade,
+ * loudness, shuffle/repeat, saved searches, smart playlists,
+ * listening goals, auto-backup frequency/keep, discover Wi-Fi-only,
+ * lyrics alternate language/visibility) — a new phone silently lost
+ * them. Those now travel in [BackupSettings]; device/session state
+ * (folder URIs, pending/held/failed downloads, playback session,
+ * update timestamps, usage ledger, recent searches and listening
+ * history) stays on the phone by design.
+ *
+ * Preview is computed without mutating anything, using the same
+ * merge policies the import uses, so the numbers shown are the
+ * numbers the restore will produce (bookmarks included: the exact
+ * add-only merge is run against the current rows).
+ *
+ * Undo is a journal of inverse changes recorded during the import,
+ * persisted in settings so it survives closing the summary and
+ * restarting the app. Every inverse is guarded: a field is only
+ * put back while it still holds the value the restore applied, so
+ * undo can never stomp a change the user made after the restore.
+ * A playlist the restore created is only deleted when it still
+ * holds nothing beyond the links the restore added; otherwise the
+ * playlist stays and only those links are removed. Undo never
+ * deletes audio, and a relinked custom cover is only unlinked —
+ * the managed copy file is left alone.
+ */
+
+/** What a restore would do, shown before anything is applied. */
+data class BackupPreview(
+    val formatVersion: Int,
+    val exportedAt: Long,
+    /** Size of the picked file in bytes (envelope size if encrypted). */
+    val fileSizeBytes: Long,
+    val totalSongs: Int,
+    val presentSongs: Int,
+    val missingSongs: Int,
+    val favouritesToRestore: Int,
+    val categoriesToApply: Int,
+    val categoryConflictsKept: Int,
+    val lyricsToRestore: Int,
+    val lyricsKeptExisting: Int,
+    val bookmarksToAdd: Int,
+    val totalLibraries: Int,
+    val librariesToCreate: Int,
+    val linksToAdd: Int,
+    /** Settings fields the backup carries. */
+    val settingsPresent: Int,
+    /** Of those, how many differ from this phone and will change. */
+    val settingsThatWillChange: Int,
+) {
+    /** True when confirming would change nothing on this phone. */
+    val changesNothing: Boolean
+        get() = favouritesToRestore == 0 && categoriesToApply == 0 &&
+            lyricsToRestore == 0 && bookmarksToAdd == 0 &&
+            librariesToCreate == 0 && linksToAdd == 0 &&
+            settingsThatWillChange == 0
+}
+
+/** The song fields a restore can touch, before and after. */
+data class SongRestoreState(
+    val songId: Long,
+    val isFavourite: Boolean,
+    val favoritedAt: Long?,
+    val category: String,
+    val durationSec: Long,
+    val qualityLabel: String?,
+    val title: String,
+    val uploader: String,
+    val album: String?,
+    val releaseYear: Int?,
+    val genre: String?,
+    val customArtworkPath: String?,
+    val playCount: Int,
+    val lastPlayedAt: Long?,
+) {
+    companion object {
+        fun of(song: Song): SongRestoreState = SongRestoreState(
+            songId = song.id,
+            isFavourite = song.isFavourite,
+            favoritedAt = song.favoritedAt,
+            category = song.category,
+            durationSec = song.durationSec,
+            qualityLabel = song.qualityLabel,
+            title = song.title,
+            uploader = song.uploader,
+            album = song.album,
+            releaseYear = song.releaseYear,
+            genre = song.genre,
+            customArtworkPath = song.customArtworkPath,
+            playCount = song.playCount,
+            lastPlayedAt = song.lastPlayedAt,
+        )
+    }
+}
+
+/** One song whose fields the restore changed. */
+data class SongUndoEntry(
+    val before: SongRestoreState,
+    val after: SongRestoreState,
+)
+
+/** One lyrics row the restore changed (before may be absent). */
+data class LyricsUndoEntry(
+    val songId: Long,
+    val before: TrackLyrics?,
+    val after: TrackLyrics,
+)
+
+/** Inverse of one restore; empty means there is nothing to undo. */
+data class RestoreUndoJournal(
+    val restoredAt: Long,
+    val songs: List<SongUndoEntry> = emptyList(),
+    val lyrics: List<LyricsUndoEntry> = emptyList(),
+    val bookmarksAdded: List<TrackBookmark> = emptyList(),
+    val librariesCreated: List<Pair<Long, String>> = emptyList(),
+    val linksAdded: List<Pair<Long, Long>> = emptyList(),
+    /** Existing playlist cover pointers the restore relinked. */
+    val libraryArtwork: List<Triple<Long, String?, String?>> = emptyList(),
+    val settingsBefore: BackupSettings? = null,
+    val settingsApplied: BackupSettings? = null,
+) {
+    val isEmpty: Boolean
+        get() = songs.isEmpty() && lyrics.isEmpty() &&
+            bookmarksAdded.isEmpty() && librariesCreated.isEmpty() &&
+            linksAdded.isEmpty() && libraryArtwork.isEmpty() &&
+            (settingsBefore == null || settingsApplied == null ||
+                countSettingsChanges(settingsApplied, settingsBefore) == 0)
+
+    /** Total recorded inverse changes, for the undo button label. */
+    val changeCount: Int
+        get() = songs.size + lyrics.size + bookmarksAdded.size +
+            librariesCreated.size + linksAdded.size +
+            libraryArtwork.size +
+            if (settingsBefore != null && settingsApplied != null) {
+                countSettingsChanges(settingsApplied, settingsBefore)
+            } else {
+                0
+            }
+}
+
+/** What an undo actually put back, for the summary. */
+data class UndoResult(
+    val songsRestored: Int,
+    val lyricsRestored: Int,
+    val bookmarksRemoved: Int,
+    val librariesRemoved: Int,
+    val linksRemoved: Int,
+    val settingsRestored: Int,
+    /** Changes left alone because the user changed them since. */
+    val keptNewerChanges: Int,
+)
+
+/**
+ * Every [BackupSettings] field as name to value, in one place so
+ * preview counting, change counting and tests cannot drift apart
+ * when a field is added. Null means "backup says nothing".
+ */
+fun backupSettingsFields(
+    settings: BackupSettings,
+): List<Pair<String, Any?>> = listOf(
+    "bluetoothAutoplay" to settings.bluetoothAutoplay,
+    "carModeOpenOnBluetooth" to settings.carModeOpenOnBluetooth,
+    "autoResume" to settings.autoResume,
+    "hindiUrduOnly" to settings.hindiUrduOnly,
+    "autoStartShareDownloads" to settings.autoStartShareDownloads,
+    "downloadQuality" to settings.downloadQuality,
+    "wifiOnlyDownloads" to settings.wifiOnlyDownloads,
+    "maxConcurrentDownloads" to settings.maxConcurrentDownloads,
+    "autoRetryDownloads" to settings.autoRetryDownloads,
+    "downloadGlobalSpeedLimitKbPerSec" to
+        settings.downloadGlobalSpeedLimitKbPerSec,
+    "downloadPerDownloadSpeedLimitKbPerSec" to
+        settings.downloadPerDownloadSpeedLimitKbPerSec,
+    "mobileDailyBudgetMb" to settings.mobileDailyBudgetMb,
+    "mobileMonthlyBudgetMb" to settings.mobileMonthlyBudgetMb,
+    "budgetAction" to settings.budgetAction,
+    "wifiUnlimitedDataSaver" to settings.wifiUnlimitedDataSaver,
+    "eqEnabled" to settings.eqEnabled,
+    "eqPreset" to settings.eqPreset,
+    "eqCustomBands" to settings.eqCustomBands,
+    "bassBoost" to settings.bassBoost,
+    "musicSpeed" to settings.musicSpeed,
+    "naatSpeed" to settings.naatSpeed,
+    "qawwaliSpeed" to settings.qawwaliSpeed,
+    "lyricsGlobalOffsetMs" to settings.lyricsGlobalOffsetMs,
+    "discoverWifiOnlyRefresh" to settings.discoverWifiOnlyRefresh,
+    "lyricsAlternateLanguageTag" to settings.lyricsAlternateLanguageTag,
+    "lyricsAlternateVisible" to settings.lyricsAlternateVisible,
+    "eqAutoOutput" to settings.eqAutoOutput,
+    "eqSpeakerPreset" to settings.eqSpeakerPreset,
+    "eqWiredPreset" to settings.eqWiredPreset,
+    "eqBluetoothPreset" to settings.eqBluetoothPreset,
+    "eqSongsPreset" to settings.eqSongsPreset,
+    "eqNaatPreset" to settings.eqNaatPreset,
+    "eqQawwaliPreset" to settings.eqQawwaliPreset,
+    "transitionMode" to settings.transitionMode,
+    "crossfadeSeconds" to settings.crossfadeSeconds,
+    "crossfadeAllowNaatQawwali" to settings.crossfadeAllowNaatQawwali,
+    "loudnessEnabled" to settings.loudnessEnabled,
+    "loudnessSongs" to settings.loudnessSongs,
+    "loudnessNaat" to settings.loudnessNaat,
+    "loudnessQawwali" to settings.loudnessQawwali,
+    "shuffleEnabled" to settings.shuffleEnabled,
+    "smartShuffleEnabled" to settings.smartShuffleEnabled,
+    "smartShuffleFixedSeedEnabled" to
+        settings.smartShuffleFixedSeedEnabled,
+    "smartShuffleSeed" to settings.smartShuffleSeed,
+    "playbackRepeatMode" to settings.playbackRepeatMode,
+    "scheduleEnabled" to settings.scheduleEnabled,
+    "scheduleWindowStartMinute" to settings.scheduleWindowStartMinute,
+    "scheduleWindowEndMinute" to settings.scheduleWindowEndMinute,
+    "scheduleQuietEnabled" to settings.scheduleQuietEnabled,
+    "scheduleQuietStartMinute" to settings.scheduleQuietStartMinute,
+    "scheduleQuietEndMinute" to settings.scheduleQuietEndMinute,
+    "scheduleRequireWifi" to settings.scheduleRequireWifi,
+    "scheduleRequireCharging" to settings.scheduleRequireCharging,
+    "scheduleScope" to settings.scheduleScope,
+    "themeStudio" to settings.themeStudio,
+    "autoBackupFrequency" to settings.autoBackupFrequency,
+    "autoBackupKeep" to settings.autoBackupKeep,
+    "savedSearches" to settings.savedSearches,
+    "smartPlaylists" to settings.smartPlaylists,
+    "listeningGoals" to settings.listeningGoals,
+)
+
+/** How many fields [backup] carries that differ from [current]. */
+fun countSettingsChanges(
+    backup: BackupSettings,
+    current: BackupSettings,
+): Int {
+    val currentByName = backupSettingsFields(current).toMap()
+    return backupSettingsFields(backup).count { (name, value) ->
+        value != null && value != currentByName[name]
+    }
+}
+
+/** How many fields [backup] carries at all. */
+fun countSettingsPresent(backup: BackupSettings): Int =
+    backupSettingsFields(backup).count { it.second != null }
+
+/**
+ * Journal persistence (one JSON document in settings). Hand-edited
+ * or corrupt journals decode to null — undo simply becomes
+ * unavailable, nothing is applied from a document we cannot read.
+ */
+object RestoreUndoJournalCodec {
+
+    fun encode(journal: RestoreUndoJournal): String {
+        val root = JSONObject()
+            .put("v", 1)
+            .put("restoredAt", journal.restoredAt)
+        val songs = JSONArray()
+        journal.songs.forEach { entry ->
+            songs.put(
+                JSONObject()
+                    .put("before", songStateJson(entry.before))
+                    .put("after", songStateJson(entry.after)),
+            )
+        }
+        root.put("songs", songs)
+        val lyrics = JSONArray()
+        journal.lyrics.forEach { entry ->
+            val obj = JSONObject()
+                .put("songId", entry.songId)
+                .put("after", lyricsJson(entry.after))
+            entry.before?.let { obj.put("before", lyricsJson(it)) }
+            lyrics.put(obj)
+        }
+        root.put("lyrics", lyrics)
+        val bookmarks = JSONArray()
+        journal.bookmarksAdded.forEach { bookmarks.put(bookmarkJson(it)) }
+        root.put("bookmarks", bookmarks)
+        val libraries = JSONArray()
+        journal.librariesCreated.forEach { (id, name) ->
+            libraries.put(JSONObject().put("id", id).put("name", name))
+        }
+        root.put("libraries", libraries)
+        val links = JSONArray()
+        journal.linksAdded.forEach { (libraryId, songId) ->
+            links.put(
+                JSONObject()
+                    .put("libraryId", libraryId)
+                    .put("songId", songId),
+            )
+        }
+        root.put("links", links)
+        val artwork = JSONArray()
+        journal.libraryArtwork.forEach { (id, before, after) ->
+            val obj = JSONObject().put("id", id)
+            before?.let { obj.put("before", it) }
+            after?.let { obj.put("after", it) }
+            artwork.put(obj)
+        }
+        root.put("libraryArtwork", artwork)
+        journal.settingsBefore?.let {
+            root.put("settingsBefore", BackupFormat.settingsToJson(it))
+        }
+        journal.settingsApplied?.let {
+            root.put("settingsApplied", BackupFormat.settingsToJson(it))
+        }
+        return root.toString()
+    }
+
+    fun decode(raw: String?): RestoreUndoJournal? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val root = JSONObject(raw)
+            if (root.optInt("v", 0) != 1) return null
+            val songs = mutableListOf<SongUndoEntry>()
+            val songsArray = root.optJSONArray("songs") ?: JSONArray()
+            for (i in 0 until songsArray.length()) {
+                val obj = songsArray.optJSONObject(i) ?: continue
+                val before = obj.optJSONObject("before")
+                    ?.let { parseSongState(it) } ?: continue
+                val after = obj.optJSONObject("after")
+                    ?.let { parseSongState(it) } ?: continue
+                if (before.songId > 0 && before.songId == after.songId) {
+                    songs += SongUndoEntry(before, after)
+                }
+            }
+            val lyrics = mutableListOf<LyricsUndoEntry>()
+            val lyricsArray = root.optJSONArray("lyrics") ?: JSONArray()
+            for (i in 0 until lyricsArray.length()) {
+                val obj = lyricsArray.optJSONObject(i) ?: continue
+                val songId = obj.optLong("songId", 0L)
+                val after = obj.optJSONObject("after")
+                    ?.let { parseLyrics(songId, it) } ?: continue
+                if (songId <= 0) continue
+                lyrics += LyricsUndoEntry(
+                    songId = songId,
+                    before = obj.optJSONObject("before")
+                        ?.let { parseLyrics(songId, it) },
+                    after = after,
+                )
+            }
+            val bookmarks = mutableListOf<TrackBookmark>()
+            val bookmarksArray =
+                root.optJSONArray("bookmarks") ?: JSONArray()
+            for (i in 0 until bookmarksArray.length()) {
+                val obj = bookmarksArray.optJSONObject(i) ?: continue
+                parseBookmark(obj)?.let { bookmarks += it }
+            }
+            val libraries = mutableListOf<Pair<Long, String>>()
+            val librariesArray =
+                root.optJSONArray("libraries") ?: JSONArray()
+            for (i in 0 until librariesArray.length()) {
+                val obj = librariesArray.optJSONObject(i) ?: continue
+                val id = obj.optLong("id", 0L)
+                if (id > 0) libraries += id to obj.optString("name")
+            }
+            val links = mutableListOf<Pair<Long, Long>>()
+            val linksArray = root.optJSONArray("links") ?: JSONArray()
+            for (i in 0 until linksArray.length()) {
+                val obj = linksArray.optJSONObject(i) ?: continue
+                val libraryId = obj.optLong("libraryId", 0L)
+                val songId = obj.optLong("songId", 0L)
+                if (libraryId > 0 && songId > 0) {
+                    links += libraryId to songId
+                }
+            }
+            val artwork = mutableListOf<Triple<Long, String?, String?>>()
+            val artworkArray =
+                root.optJSONArray("libraryArtwork") ?: JSONArray()
+            for (i in 0 until artworkArray.length()) {
+                val obj = artworkArray.optJSONObject(i) ?: continue
+                val id = obj.optLong("id", 0L)
+                if (id > 0) {
+                    artwork += Triple(
+                        id,
+                        obj.optString("before").takeIf { it.isNotEmpty() },
+                        obj.optString("after").takeIf { it.isNotEmpty() },
+                    )
+                }
+            }
+            RestoreUndoJournal(
+                restoredAt = root.optLong("restoredAt", 0L),
+                songs = songs,
+                lyrics = lyrics,
+                bookmarksAdded = bookmarks,
+                librariesCreated = libraries,
+                linksAdded = links,
+                libraryArtwork = artwork,
+                settingsBefore = root.optJSONObject("settingsBefore")
+                    ?.let { BackupFormat.parseSettings(it) },
+                settingsApplied = root.optJSONObject("settingsApplied")
+                    ?.let { BackupFormat.parseSettings(it) },
+            ).takeIf { !it.isEmpty }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun songStateJson(state: SongRestoreState): JSONObject {
+        val obj = JSONObject()
+            .put("songId", state.songId)
+            .put("isFavourite", state.isFavourite)
+            .put("category", state.category)
+            .put("durationSec", state.durationSec)
+            .put("title", state.title)
+            .put("uploader", state.uploader)
+            .put("playCount", state.playCount)
+        state.favoritedAt?.let { obj.put("favoritedAt", it) }
+        state.qualityLabel?.let { obj.put("qualityLabel", it) }
+        state.album?.let { obj.put("album", it) }
+        state.releaseYear?.let { obj.put("releaseYear", it) }
+        state.genre?.let { obj.put("genre", it) }
+        state.customArtworkPath?.let { obj.put("customArtworkPath", it) }
+        state.lastPlayedAt?.let { obj.put("lastPlayedAt", it) }
+        return obj
+    }
+
+    private fun parseSongState(obj: JSONObject): SongRestoreState =
+        SongRestoreState(
+            songId = obj.optLong("songId", 0L),
+            isFavourite = obj.optBoolean("isFavourite", false),
+            favoritedAt = obj.optLong("favoritedAt", 0L)
+                .takeIf { it > 0L },
+            category = ContentCategory.fromName(
+                obj.optString("category"),
+            ).name,
+            durationSec = obj.optLong("durationSec", 0L)
+                .coerceAtLeast(0L),
+            qualityLabel = obj.optString("qualityLabel")
+                .takeIf { it.isNotEmpty() },
+            title = obj.optString("title"),
+            uploader = obj.optString("uploader"),
+            album = obj.optString("album").takeIf { it.isNotEmpty() },
+            releaseYear = obj.optInt("releaseYear", 0)
+                .takeIf { it > 0 },
+            genre = obj.optString("genre").takeIf { it.isNotEmpty() },
+            customArtworkPath = obj.optString("customArtworkPath")
+                .takeIf { it.isNotEmpty() },
+            playCount = obj.optInt("playCount", 0).coerceAtLeast(0),
+            lastPlayedAt = obj.optLong("lastPlayedAt", 0L)
+                .takeIf { it > 0L },
+        )
+
+    private fun lyricsJson(row: TrackLyrics): JSONObject {
+        val obj = JSONObject()
+            .put("fetchedAt", row.fetchedAt)
+            .put("isCustom", row.isCustom)
+            .put("offsetMs", row.offsetMs)
+            .put("hasOffsetProfile", row.hasOffsetProfile)
+        row.syncedLrc?.let { obj.put("syncedLrc", it) }
+        row.plainLyrics?.let { obj.put("plainLyrics", it) }
+        row.alternateLyrics?.let { obj.put("alternateLyrics", it) }
+        row.alternateKind?.let { obj.put("alternateKind", it) }
+        row.alternateLanguage?.let { obj.put("alternateLanguage", it) }
+        row.alternateOriginalChecksum?.let {
+            obj.put("alternateOriginalChecksum", it)
+        }
+        return obj
+    }
+
+    private fun parseLyrics(
+        songId: Long,
+        obj: JSONObject,
+    ): TrackLyrics = TrackLyrics(
+        songId = songId,
+        syncedLrc = obj.optString("syncedLrc").takeIf { it.isNotBlank() },
+        plainLyrics = obj.optString("plainLyrics")
+            .takeIf { it.isNotBlank() },
+        fetchedAt = obj.optLong("fetchedAt", 0L),
+        isCustom = obj.optBoolean("isCustom", false),
+        offsetMs = LyricsOffset.clamp(obj.optLong("offsetMs", 0L)),
+        hasOffsetProfile = obj.optBoolean("hasOffsetProfile", false),
+        alternateLyrics = obj.optString("alternateLyrics")
+            .takeIf { it.isNotBlank() },
+        alternateKind = obj.optString("alternateKind")
+            .takeIf { it.isNotBlank() },
+        alternateLanguage = obj.optString("alternateLanguage")
+            .takeIf { it.isNotBlank() },
+        alternateOriginalChecksum =
+            obj.optString("alternateOriginalChecksum")
+                .takeIf { it.isNotBlank() },
+    )
+
+    private fun bookmarkJson(mark: TrackBookmark): JSONObject {
+        val obj = JSONObject()
+            .put("id", mark.id)
+            .put("songId", mark.songId)
+            .put("positionMs", mark.positionMs)
+            .put("title", mark.title)
+            .put("note", mark.note)
+            .put("kind", mark.kind)
+            .put("category", mark.category)
+            .put("createdAt", mark.createdAt)
+            .put("updatedAt", mark.updatedAt)
+        mark.endPositionMs?.let { obj.put("endPositionMs", it) }
+        return obj
+    }
+
+    private fun parseBookmark(obj: JSONObject): TrackBookmark? {
+        val id = obj.optLong("id", 0L)
+        val songId = obj.optLong("songId", 0L)
+        if (id <= 0 || songId <= 0) return null
+        return TrackBookmark(
+            id = id,
+            songId = songId,
+            positionMs = obj.optLong("positionMs", 0L)
+                .coerceAtLeast(0L),
+            endPositionMs = obj.optLong("endPositionMs", -1L)
+                .takeIf { it >= 0L },
+            title = obj.optString("title"),
+            note = obj.optString("note"),
+            kind = BookmarkKind.fromName(obj.optString("kind")).name,
+            category = ContentCategory.fromName(
+                obj.optString("category"),
+            ).name,
+            createdAt = obj.optLong("createdAt", 0L),
+            updatedAt = obj.optLong("updatedAt", 0L),
+        )
+    }
+}

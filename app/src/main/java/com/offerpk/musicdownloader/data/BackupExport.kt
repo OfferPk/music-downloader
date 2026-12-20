@@ -194,6 +194,59 @@ data class BackupSettings(
     val qawwaliSpeed: Float? = null,
     /** All-songs default lyrics timing offset, milliseconds. */
     val lyricsGlobalOffsetMs: Long? = null,
+    // ---- Added in v3.08 (missing-settings audit) -----------------
+    // Whole groups of user settings used to stay behind on the old
+    // phone: discover Wi-Fi-only refresh, lyrics alternate
+    // language/visibility, automatic EQ presets (per output and
+    // per section), track transition/crossfade, loudness
+    // normalisation (global + per section), shuffle/smart-shuffle/
+    // repeat choices, the download scheduler, the theme, auto-
+    // backup frequency/keep (the folder itself is device-local and
+    // never travels), and the user's own saved searches, smart
+    // playlist rules and listening goals. All nullable like the
+    // rest: absent = the backup says nothing, leave the phone's
+    // value alone. A per-section EQ override or alternate-language
+    // that is absent likewise leaves the phone's choice in place
+    // (merge, never a silent clear).
+    val discoverWifiOnlyRefresh: Boolean? = null,
+    val lyricsAlternateLanguageTag: String? = null,
+    val lyricsAlternateVisible: Boolean? = null,
+    val eqAutoOutput: Boolean? = null,
+    val eqSpeakerPreset: String? = null,
+    val eqWiredPreset: String? = null,
+    val eqBluetoothPreset: String? = null,
+    val eqSongsPreset: String? = null,
+    val eqNaatPreset: String? = null,
+    val eqQawwaliPreset: String? = null,
+    val transitionMode: String? = null,
+    val crossfadeSeconds: Int? = null,
+    val crossfadeAllowNaatQawwali: Boolean? = null,
+    val loudnessEnabled: Boolean? = null,
+    val loudnessSongs: Boolean? = null,
+    val loudnessNaat: Boolean? = null,
+    val loudnessQawwali: Boolean? = null,
+    val shuffleEnabled: Boolean? = null,
+    val smartShuffleEnabled: Boolean? = null,
+    val smartShuffleFixedSeedEnabled: Boolean? = null,
+    val smartShuffleSeed: Long? = null,
+    val playbackRepeatMode: Int? = null,
+    val scheduleEnabled: Boolean? = null,
+    val scheduleWindowStartMinute: Int? = null,
+    val scheduleWindowEndMinute: Int? = null,
+    val scheduleQuietEnabled: Boolean? = null,
+    val scheduleQuietStartMinute: Int? = null,
+    val scheduleQuietEndMinute: Int? = null,
+    val scheduleRequireWifi: Boolean? = null,
+    val scheduleRequireCharging: Boolean? = null,
+    val scheduleScope: String? = null,
+    /** Theme Studio encoded line; empty = factory theme. */
+    val themeStudio: String? = null,
+    val autoBackupFrequency: String? = null,
+    val autoBackupKeep: Int? = null,
+    /** Encoded saved searches / smart playlists / listening goals. */
+    val savedSearches: String? = null,
+    val smartPlaylists: String? = null,
+    val listeningGoals: String? = null,
 )
 
 /** A whole parsed backup document. */
@@ -236,6 +289,12 @@ data class ImportResult(
     val bookmarksRestored: Int = 0,
     /** Missing songs that carry bookmarks, restored on re-import. */
     val bookmarksForMissingSongs: Int = 0,
+    /**
+     * Inverse of everything this restore changed (v3.08), for the
+     * guarded undo. Null when nothing changed. Also persisted by
+     * the manager, so undo survives closing the summary.
+     */
+    val undoJournal: RestoreUndoJournal? = null,
 )
 
 /** How a backup category merges into the category already on the phone. */
@@ -590,7 +649,7 @@ object BackupFormat {
         return root.toString(2)
     }
 
-    private fun settingsToJson(settings: BackupSettings): JSONObject {
+    internal fun settingsToJson(settings: BackupSettings): JSONObject {
         val obj = JSONObject()
         settings.bluetoothAutoplay?.let { obj.put("bluetoothAutoplay", it) }
         settings.carModeOpenOnBluetooth?.let {
@@ -629,6 +688,76 @@ object BackupFormat {
         settings.lyricsGlobalOffsetMs?.let {
             obj.put("lyricsGlobalOffsetMs", LyricsOffset.clamp(it))
         }
+        // v3.08 missing-settings audit fields.
+        settings.discoverWifiOnlyRefresh?.let {
+            obj.put("discoverWifiOnlyRefresh", it)
+        }
+        settings.lyricsAlternateLanguageTag?.let {
+            obj.put("lyricsAlternateLanguageTag", it)
+        }
+        settings.lyricsAlternateVisible?.let {
+            obj.put("lyricsAlternateVisible", it)
+        }
+        settings.eqAutoOutput?.let { obj.put("eqAutoOutput", it) }
+        settings.eqSpeakerPreset?.let { obj.put("eqSpeakerPreset", it) }
+        settings.eqWiredPreset?.let { obj.put("eqWiredPreset", it) }
+        settings.eqBluetoothPreset?.let {
+            obj.put("eqBluetoothPreset", it)
+        }
+        settings.eqSongsPreset?.let { obj.put("eqSongsPreset", it) }
+        settings.eqNaatPreset?.let { obj.put("eqNaatPreset", it) }
+        settings.eqQawwaliPreset?.let { obj.put("eqQawwaliPreset", it) }
+        settings.transitionMode?.let { obj.put("transitionMode", it) }
+        settings.crossfadeSeconds?.let { obj.put("crossfadeSeconds", it) }
+        settings.crossfadeAllowNaatQawwali?.let {
+            obj.put("crossfadeAllowNaatQawwali", it)
+        }
+        settings.loudnessEnabled?.let { obj.put("loudnessEnabled", it) }
+        settings.loudnessSongs?.let { obj.put("loudnessSongs", it) }
+        settings.loudnessNaat?.let { obj.put("loudnessNaat", it) }
+        settings.loudnessQawwali?.let { obj.put("loudnessQawwali", it) }
+        settings.shuffleEnabled?.let { obj.put("shuffleEnabled", it) }
+        settings.smartShuffleEnabled?.let {
+            obj.put("smartShuffleEnabled", it)
+        }
+        settings.smartShuffleFixedSeedEnabled?.let {
+            obj.put("smartShuffleFixedSeedEnabled", it)
+        }
+        settings.smartShuffleSeed?.let { obj.put("smartShuffleSeed", it) }
+        settings.playbackRepeatMode?.let {
+            obj.put("playbackRepeatMode", it)
+        }
+        settings.scheduleEnabled?.let { obj.put("scheduleEnabled", it) }
+        settings.scheduleWindowStartMinute?.let {
+            obj.put("scheduleWindowStartMinute", it)
+        }
+        settings.scheduleWindowEndMinute?.let {
+            obj.put("scheduleWindowEndMinute", it)
+        }
+        settings.scheduleQuietEnabled?.let {
+            obj.put("scheduleQuietEnabled", it)
+        }
+        settings.scheduleQuietStartMinute?.let {
+            obj.put("scheduleQuietStartMinute", it)
+        }
+        settings.scheduleQuietEndMinute?.let {
+            obj.put("scheduleQuietEndMinute", it)
+        }
+        settings.scheduleRequireWifi?.let {
+            obj.put("scheduleRequireWifi", it)
+        }
+        settings.scheduleRequireCharging?.let {
+            obj.put("scheduleRequireCharging", it)
+        }
+        settings.scheduleScope?.let { obj.put("scheduleScope", it) }
+        settings.themeStudio?.let { obj.put("themeStudio", it) }
+        settings.autoBackupFrequency?.let {
+            obj.put("autoBackupFrequency", it)
+        }
+        settings.autoBackupKeep?.let { obj.put("autoBackupKeep", it) }
+        settings.savedSearches?.let { obj.put("savedSearches", it) }
+        settings.smartPlaylists?.let { obj.put("smartPlaylists", it) }
+        settings.listeningGoals?.let { obj.put("listeningGoals", it) }
         return obj
     }
 
@@ -845,7 +974,7 @@ object BackupFormat {
         }
     }
 
-    private fun parseSettings(obj: JSONObject): BackupSettings {
+    internal fun parseSettings(obj: JSONObject): BackupSettings {
         fun bool(key: String): Boolean? = obj.opt(key) as? Boolean
         fun int(key: String): Int? = (obj.opt(key) as? Number)?.toInt()
         fun string(key: String): String? =
@@ -901,6 +1030,129 @@ object BackupFormat {
                 ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
             lyricsGlobalOffsetMs = (obj.opt("lyricsGlobalOffsetMs")
                 as? Number)?.toLong()?.let { LyricsOffset.clamp(it) },
+            // v3.08 fields, each validated/clamped like editor
+            // input so a hand-edited backup cannot push the app
+            // into an impossible state. Unknown enum names are
+            // dropped (null = leave the phone's value alone).
+            discoverWifiOnlyRefresh = bool("discoverWifiOnlyRefresh"),
+            lyricsAlternateLanguageTag =
+                string("lyricsAlternateLanguageTag")?.takeIf {
+                    it == "en" || it == "ur-Latn"
+                },
+            lyricsAlternateVisible = bool("lyricsAlternateVisible"),
+            eqAutoOutput = bool("eqAutoOutput"),
+            eqSpeakerPreset = string("eqSpeakerPreset")?.takeIf {
+                com.offerpk.musicdownloader.playback.EqOutputPolicy
+                    .normalizeCategoryPreset(it) != null
+            },
+            eqWiredPreset = string("eqWiredPreset")?.takeIf {
+                com.offerpk.musicdownloader.playback.EqOutputPolicy
+                    .normalizeCategoryPreset(it) != null
+            },
+            eqBluetoothPreset = string("eqBluetoothPreset")?.takeIf {
+                com.offerpk.musicdownloader.playback.EqOutputPolicy
+                    .normalizeCategoryPreset(it) != null
+            },
+            eqSongsPreset = string("eqSongsPreset")?.takeIf {
+                com.offerpk.musicdownloader.playback.EqOutputPolicy
+                    .normalizeCategoryPreset(it) != null
+            },
+            eqNaatPreset = string("eqNaatPreset")?.takeIf {
+                com.offerpk.musicdownloader.playback.EqOutputPolicy
+                    .normalizeCategoryPreset(it) != null
+            },
+            eqQawwaliPreset = string("eqQawwaliPreset")?.takeIf {
+                com.offerpk.musicdownloader.playback.EqOutputPolicy
+                    .normalizeCategoryPreset(it) != null
+            },
+            transitionMode = string("transitionMode")?.takeIf {
+                it == "OFF" || it == "GAPLESS" || it == "CROSSFADE"
+            },
+            crossfadeSeconds = int("crossfadeSeconds")?.let {
+                com.offerpk.musicdownloader.playback.CrossfadePolicy
+                    .sanitizeSeconds(it)
+            },
+            crossfadeAllowNaatQawwali =
+                bool("crossfadeAllowNaatQawwali"),
+            loudnessEnabled = bool("loudnessEnabled"),
+            loudnessSongs = bool("loudnessSongs"),
+            loudnessNaat = bool("loudnessNaat"),
+            loudnessQawwali = bool("loudnessQawwali"),
+            shuffleEnabled = bool("shuffleEnabled"),
+            smartShuffleEnabled = bool("smartShuffleEnabled"),
+            smartShuffleFixedSeedEnabled =
+                bool("smartShuffleFixedSeedEnabled"),
+            smartShuffleSeed = (obj.opt("smartShuffleSeed")
+                as? Number)?.toLong(),
+            playbackRepeatMode = int("playbackRepeatMode")?.takeIf {
+                it == 0 || it == 1 || it == 2
+            },
+            scheduleEnabled = bool("scheduleEnabled"),
+            scheduleWindowStartMinute =
+                int("scheduleWindowStartMinute")?.let {
+                    com.offerpk.musicdownloader.download
+                        .DownloadScheduler.sanitizeMinute(it)
+                },
+            scheduleWindowEndMinute =
+                int("scheduleWindowEndMinute")?.let {
+                    com.offerpk.musicdownloader.download
+                        .DownloadScheduler.sanitizeMinute(it)
+                },
+            scheduleQuietEnabled = bool("scheduleQuietEnabled"),
+            scheduleQuietStartMinute =
+                int("scheduleQuietStartMinute")?.let {
+                    com.offerpk.musicdownloader.download
+                        .DownloadScheduler.sanitizeMinute(it)
+                },
+            scheduleQuietEndMinute =
+                int("scheduleQuietEndMinute")?.let {
+                    com.offerpk.musicdownloader.download
+                        .DownloadScheduler.sanitizeMinute(it)
+                },
+            scheduleRequireWifi = bool("scheduleRequireWifi"),
+            scheduleRequireCharging = bool("scheduleRequireCharging"),
+            scheduleScope = string("scheduleScope")?.takeIf {
+                it == "SONGS" || it == "PODCASTS" || it == "BOTH"
+            },
+            // Theme line is re-validated field-by-field on read
+            // (ThemeStudioConfig.decode); here only shape is kept.
+            themeStudio = (obj.opt("themeStudio") as? String)
+                ?.takeIf {
+                    it.length <= 200 &&
+                        it.all { c ->
+                            c.isLetterOrDigit() || c == '|' ||
+                                c == '_' || c == '-'
+                        }
+                },
+            autoBackupFrequency = string("autoBackupFrequency")
+                ?.takeIf {
+                    it == "OFF" || it == "DAILY" || it == "WEEKLY"
+                },
+            autoBackupKeep = int("autoBackupKeep")?.let {
+                AutoBackupPlan.sanitizeKeep(it)
+            },
+            // Encoded user data is decoded and re-encoded, so only
+            // rows the owning policy accepts can ever be restored.
+            savedSearches = (obj.opt("savedSearches") as? String)
+                ?.takeIf { it.length <= 100_000 }?.let {
+                    com.offerpk.musicdownloader.search
+                        .SavedSearchPlanner.encode(
+                            com.offerpk.musicdownloader.search
+                                .SavedSearchPlanner.decode(it),
+                        )
+                },
+            smartPlaylists = (obj.opt("smartPlaylists") as? String)
+                ?.takeIf { it.length <= 100_000 }?.let {
+                    SmartPlaylistRules.encode(
+                        SmartPlaylistRules.decode(it),
+                    )
+                },
+            listeningGoals = (obj.opt("listeningGoals") as? String)
+                ?.takeIf { it.length <= 100_000 }?.let {
+                    ListeningGoals.encodeConfigs(
+                        ListeningGoals.decodeConfigs(it),
+                    )
+                },
         )
     }
 }
@@ -1037,6 +1289,73 @@ class BackupManager(
             naatSpeed = store.speedForCategory(ContentCategory.NAAT),
             qawwaliSpeed = store.speedForCategory(ContentCategory.QAWWALI),
             lyricsGlobalOffsetMs = store.lyricsGlobalOffsetMs,
+            discoverWifiOnlyRefresh = store.discoverWifiOnlyRefresh,
+            lyricsAlternateLanguageTag = store.lyricsAlternateLanguageTag,
+            lyricsAlternateVisible = store.lyricsAlternateVisible,
+            eqAutoOutput = store.eqAutoOutput,
+            eqSpeakerPreset = store.eqRoutePreset(
+                com.offerpk.musicdownloader.playback.EqOutputRoute.SPEAKER,
+            ),
+            eqWiredPreset = store.eqRoutePreset(
+                com.offerpk.musicdownloader.playback.EqOutputRoute.WIRED,
+            ),
+            eqBluetoothPreset = store.eqRoutePreset(
+                com.offerpk.musicdownloader.playback
+                    .EqOutputRoute.BLUETOOTH_CAR,
+            ),
+            eqSongsPreset = store.eqCategoryPreset(ContentCategory.SONGS),
+            eqNaatPreset = store.eqCategoryPreset(ContentCategory.NAAT),
+            eqQawwaliPreset =
+                store.eqCategoryPreset(ContentCategory.QAWWALI),
+            transitionMode = store.transitionMode.name,
+            crossfadeSeconds = store.crossfadeSeconds,
+            crossfadeAllowNaatQawwali = store.crossfadeAllowNaatQawwali,
+            loudnessEnabled = store.loudnessNormalizationEnabled,
+            loudnessSongs =
+                store.loudnessEnabledForCategory(ContentCategory.SONGS),
+            loudnessNaat =
+                store.loudnessEnabledForCategory(ContentCategory.NAAT),
+            loudnessQawwali =
+                store.loudnessEnabledForCategory(ContentCategory.QAWWALI),
+            shuffleEnabled = store.shuffleEnabled,
+            smartShuffleEnabled = store.smartShuffleEnabled,
+            smartShuffleFixedSeedEnabled =
+                store.smartShuffleFixedSeedEnabled,
+            smartShuffleSeed = store.smartShuffleSeed,
+            playbackRepeatMode = store.playbackRepeatMode,
+            scheduleEnabled = store.downloadScheduleConfig().enabled,
+            scheduleWindowStartMinute =
+                store.downloadScheduleConfig().windowStartMinute,
+            scheduleWindowEndMinute =
+                store.downloadScheduleConfig().windowEndMinute,
+            scheduleQuietEnabled =
+                store.downloadScheduleConfig().quietEnabled,
+            scheduleQuietStartMinute =
+                store.downloadScheduleConfig().quietStartMinute,
+            scheduleQuietEndMinute =
+                store.downloadScheduleConfig().quietEndMinute,
+            scheduleRequireWifi =
+                store.downloadScheduleConfig().requireWifi,
+            scheduleRequireCharging =
+                store.downloadScheduleConfig().requireCharging,
+            scheduleScope = store.downloadScheduleConfig().scope.name,
+            themeStudio = store.themeStudioRaw,
+            autoBackupFrequency = store.autoBackupFrequency,
+            autoBackupKeep = store.autoBackupKeep,
+            // Re-encoded through the owning policies, exactly as
+            // parse does, so preview change-counting compares
+            // like with like (no phantom "will change").
+            savedSearches = com.offerpk.musicdownloader.search
+                .SavedSearchPlanner.encode(
+                    com.offerpk.musicdownloader.search
+                        .SavedSearchPlanner.decode(store.savedSearches),
+                ),
+            smartPlaylists = SmartPlaylistRules.encode(
+                SmartPlaylistRules.decode(store.smartPlaylists),
+            ),
+            listeningGoals = ListeningGoals.encodeConfigs(
+                ListeningGoals.decodeConfigs(store.listeningGoals),
+            ),
         )
 
     /**
@@ -1070,8 +1389,187 @@ class BackupManager(
      * second time, apart from re-reporting still-missing songs and
      * conflicts it kept.
      */
+    /**
+     * Preview of what [importJson] would do with [json], without
+     * changing anything (v3.08). [fileSizeBytes] is the picked
+     * file's size, shown so the user can sanity-check the file
+     * before confirming. Uses the same merge policies as the
+     * import, so the counts match what confirming will do.
+     */
+    suspend fun previewJson(
+        json: String,
+        fileSizeBytes: Long,
+    ): BackupPreview {
+        val backup = BackupFormat.parse(json)
+        val presentByVideoId = mutableMapOf<String, Song>()
+        val missingIds = linkedSetOf<String>()
+        var favourites = 0
+        var categories = 0
+        var categoryConflicts = 0
+        var lyrics = 0
+        var lyricsKept = 0
+        var bookmarks = 0
+        backup.songs.forEach { backupSong ->
+            val existing =
+                songRepository.getSongByVideoId(backupSong.videoId)
+            if (existing == null) {
+                missingIds += backupSong.videoId
+                return@forEach
+            }
+            presentByVideoId[backupSong.videoId] = existing
+            if (backupSong.isFavourite && !existing.isFavourite) {
+                favourites++
+            }
+            when (categoryMerge(existing.category, backupSong.category)) {
+                CategoryMerge.APPLY -> categories++
+                CategoryMerge.KEEP_EXISTING -> categoryConflicts++
+                CategoryMerge.NO_CHANGE -> Unit
+            }
+            if (backupSong.lyrics != null) {
+                val repo = lyricsRepository
+                if (repo == null) {
+                    lyricsKept++
+                } else {
+                    val row = repo.cached(existing.id)
+                    val existingLyrics = row?.let {
+                        val synced =
+                            it.syncedLrc?.takeIf { s -> s.isNotBlank() }
+                        val plain =
+                            it.plainLyrics?.takeIf { s -> s.isNotBlank() }
+                        if (synced == null && plain == null) {
+                            null
+                        } else {
+                            BackupLyrics(
+                                synced, plain,
+                                isCustom = it.isCustom,
+                                offsetMs = it.offsetMs,
+                                hasOffsetProfile = it.hasOffsetProfile,
+                                alternateLyrics = it.alternateLyrics,
+                                alternateKind = it.alternateKind,
+                                alternateLanguage = it.alternateLanguage,
+                                alternateOriginalChecksum =
+                                    it.alternateOriginalChecksum,
+                            )
+                        }
+                    }
+                    val merged =
+                        mergeLyrics(existingLyrics, backupSong.lyrics)
+                    if (merged.changed) lyrics++
+                    if (merged.keptExistingConflict) lyricsKept++
+                }
+            }
+            if (backupSong.bookmarks.isNotEmpty()) {
+                val repo = bookmarkRepository
+                if (repo != null) {
+                    val effectiveCategory = if (
+                        categoryMerge(
+                            existing.category, backupSong.category,
+                        ) == CategoryMerge.APPLY
+                    ) {
+                        backupSong.category!!
+                    } else {
+                        existing.category
+                    }
+                    bookmarks += BookmarkPolicy.mergeIncoming(
+                        existing = repo.forSong(existing.id),
+                        incoming = backupSong.bookmarks.map { mark ->
+                            TrackBookmark(
+                                songId = existing.id,
+                                positionMs = mark.positionMs,
+                                endPositionMs = mark.endPositionMs,
+                                title = mark.title,
+                                note = mark.note,
+                                kind = mark.kind,
+                                category = mark.category,
+                                createdAt = mark.createdAt,
+                                updatedAt = mark.updatedAt,
+                            )
+                        },
+                        songId = existing.id,
+                        category = effectiveCategory,
+                        durationMs = maxOf(
+                            existing.durationSec,
+                            backupSong.durationSec,
+                        ) * 1000L,
+                    ).size
+                }
+            }
+        }
+        val existingLibraries = libraryRepository.getLibrariesOnce()
+            .associateBy { it.name.trim().lowercase() }
+        var librariesToCreate = 0
+        var links = 0
+        backup.libraries.forEach { backupLibrary ->
+            val existingLibrary =
+                existingLibraries[backupLibrary.name.lowercase()]
+            if (existingLibrary == null) librariesToCreate++
+            backupLibrary.songVideoIds.forEach { videoId ->
+                val song = presentByVideoId[videoId]
+                    ?: songRepository.getSongByVideoId(videoId)
+                        ?.also { presentByVideoId[videoId] = it }
+                if (song == null) {
+                    missingIds += videoId
+                } else if (
+                    existingLibrary == null ||
+                    existingLibrary.id !in
+                    libraryRepository.getLibraryIdsForSong(song.id)
+                ) {
+                    links++
+                }
+            }
+        }
+        val backupSettings = backup.settings
+        return BackupPreview(
+            formatVersion = backup.version,
+            exportedAt = backup.exportedAt,
+            fileSizeBytes = fileSizeBytes.coerceAtLeast(0L),
+            totalSongs = backup.songs.size,
+            presentSongs = backup.songs.count {
+                it.videoId in presentByVideoId
+            },
+            missingSongs = missingIds.size,
+            favouritesToRestore = favourites,
+            categoriesToApply = categories,
+            categoryConflictsKept = categoryConflicts,
+            lyricsToRestore = lyrics,
+            lyricsKeptExisting = lyricsKept,
+            bookmarksToAdd = bookmarks,
+            totalLibraries = backup.libraries.size,
+            librariesToCreate = librariesToCreate,
+            linksToAdd = links,
+            settingsPresent = backupSettings?.let {
+                countSettingsPresent(it)
+            } ?: 0,
+            settingsThatWillChange = if (
+                backupSettings != null && settings != null
+            ) {
+                countSettingsChanges(
+                    backupSettings, snapshotSettings(settings),
+                )
+            } else {
+                0
+            },
+        )
+    }
+
     suspend fun importJson(json: String): ImportResult {
         val backup = BackupFormat.parse(json)
+        // Undo journal (v3.08): record the before-state of every
+        // song this restore touches, plus each added bookmark,
+        // playlist, link and the settings snapshot, so the whole
+        // restore can be put back with guarded inverses.
+        val journalBefore = linkedMapOf<Long, SongRestoreState>()
+        val journalLyrics = mutableListOf<LyricsUndoEntry>()
+        val journalBookmarks = mutableListOf<TrackBookmark>()
+        val journalLibraries = mutableListOf<Pair<Long, String>>()
+        val journalLinks = mutableListOf<Pair<Long, Long>>()
+        val journalArtwork =
+            mutableListOf<Triple<Long, String?, String?>>()
+        val settingsBefore = if (backup.settings != null) {
+            settings?.let { snapshotSettings(it) }
+        } else {
+            null
+        }
 
         // Resolve every backup song against what's on the phone.
         val presentByVideoId = mutableMapOf<String, Song>()
@@ -1096,6 +1594,9 @@ class BackupManager(
                 return@forEach
             }
             presentByVideoId[backupSong.videoId] = existing
+            if (existing.id !in journalBefore) {
+                journalBefore[existing.id] = SongRestoreState.of(existing)
+            }
 
             if (backupSong.isFavourite && !existing.isFavourite) {
                 songRepository.setFavourite(
@@ -1212,8 +1713,7 @@ class BackupManager(
                     }
                     val merged = mergeLyrics(existingLyrics, backupSong.lyrics)
                     if (merged.changed) {
-                        repo.save(
-                            TrackLyrics(
+                        val savedRow = TrackLyrics(
                                 songId = existing.id,
                                 syncedLrc = merged.syncedLrc,
                                 plainLyrics = merged.plainLyrics,
@@ -1229,7 +1729,12 @@ class BackupManager(
                                     merged.alternate?.language?.tag,
                                 alternateOriginalChecksum =
                                     merged.alternate?.originalChecksum,
-                            ),
+                        )
+                        repo.save(savedRow)
+                        journalLyrics += LyricsUndoEntry(
+                            songId = existing.id,
+                            before = row,
+                            after = repo.cached(existing.id) ?: savedRow,
                         )
                         lyricsRestored++
                     }
@@ -1257,7 +1762,8 @@ class BackupManager(
                     } else {
                         existing
                     }
-                    bookmarksRestored += repo.importForSong(
+                    val addedBookmarks =
+                        repo.importForSongReturningIds(
                         song = effectiveSong,
                         incoming = backupSong.bookmarks.map { mark ->
                             TrackBookmark(
@@ -1281,6 +1787,8 @@ class BackupManager(
                             backupSong.durationSec,
                         ) * 1000L,
                     )
+                    journalBookmarks += addedBookmarks
+                    bookmarksRestored += addedBookmarks.size
                 }
             }
         }
@@ -1297,7 +1805,10 @@ class BackupManager(
             val existingLibrary = existingLibraries[backupLibrary.name.lowercase()]
             val libraryId = existingLibrary?.id
                 ?: libraryRepository.createLibrary(backupLibrary.name)
-                    .also { librariesCreated++ }
+                    .also {
+                        librariesCreated++
+                        journalLibraries += it to backupLibrary.name
+                    }
             if (existingLibrary?.customArtworkPath.isNullOrBlank() &&
                 backupLibrary.customArtworkFileName != null
             ) {
@@ -1306,6 +1817,11 @@ class BackupManager(
                     CustomArtwork.Owner.PLAYLIST, libraryId,
                 )
                 if (relinked != null) {
+                    journalArtwork += Triple(
+                        libraryId,
+                        existingLibrary?.customArtworkPath,
+                        relinked,
+                    )
                     libraryRepository.setCustomArtworkPath(libraryId, relinked)
                     metadataRestored++
                 }
@@ -1334,6 +1850,7 @@ class BackupManager(
                     libraryRepository.addSongToLibrary(
                         libraryId, song.id, nextSortOrder,
                     )
+                    journalLinks += libraryId to song.id
                     songsLinked++
                 }
                 nextSortOrder++
@@ -1341,6 +1858,34 @@ class BackupManager(
         }
 
         val settingsRestored = backup.settings?.let { applySettings(it) } ?: 0
+
+        // Assemble + persist the undo journal (v3.08). Only songs
+        // whose touched fields actually differ are recorded.
+        val journalSongs = mutableListOf<SongUndoEntry>()
+        journalBefore.forEach { (songId, before) ->
+            val now = songRepository.getSongById(songId)
+            if (now != null) {
+                val after = SongRestoreState.of(now)
+                if (after != before) {
+                    journalSongs += SongUndoEntry(before, after)
+                }
+            }
+        }
+        val journal = RestoreUndoJournal(
+            restoredAt = System.currentTimeMillis(),
+            songs = journalSongs,
+            lyrics = journalLyrics,
+            bookmarksAdded = journalBookmarks,
+            librariesCreated = journalLibraries,
+            linksAdded = journalLinks,
+            libraryArtwork = journalArtwork,
+            settingsBefore = settingsBefore,
+            settingsApplied = backup.settings,
+        ).takeIf { !it.isEmpty }
+        if (journal != null) {
+            settings?.restoreUndoJournalRaw =
+                RestoreUndoJournalCodec.encode(journal)
+        }
 
         return ImportResult(
             favouritesRestored = favouritesRestored,
@@ -1356,6 +1901,251 @@ class BackupManager(
             metadataRestored = metadataRestored,
             bookmarksRestored = bookmarksRestored,
             bookmarksForMissingSongs = bookmarksForMissingSongs,
+            undoJournal = journal,
+        )
+    }
+
+    /** The persisted undo journal of the last restore, if any. */
+    fun pendingUndoJournal(): RestoreUndoJournal? =
+        settings?.let {
+            RestoreUndoJournalCodec.decode(it.restoreUndoJournalRaw)
+        }
+
+    /**
+     * Put back the last restore (v3.08), guarded field by field:
+     * anything the user changed after the restore is left alone
+     * and counted in [UndoResult.keptNewerChanges]. Never deletes
+     * audio; a created playlist is deleted only while it holds
+     * nothing beyond what the restore added. Clears the journal.
+     */
+    suspend fun undoRestore(
+        journal: RestoreUndoJournal,
+    ): UndoResult {
+        var songsRestored = 0
+        var lyricsRestored = 0
+        var bookmarksRemoved = 0
+        var librariesRemoved = 0
+        var linksRemoved = 0
+        var settingsRestored = 0
+        var kept = 0
+
+        journal.songs.forEach { entry ->
+            val current = songRepository.getSongById(entry.before.songId)
+            if (current == null) {
+                kept++
+                return@forEach
+            }
+            val now = SongRestoreState.of(current)
+            val before = entry.before
+            val after = entry.after
+            var restored = false
+            fun guard(changed: Boolean, stillApplied: Boolean): Boolean {
+                if (changed && !stillApplied) kept++
+                return changed && stillApplied
+            }
+            if (guard(
+                    before.isFavourite != after.isFavourite ||
+                        before.favoritedAt != after.favoritedAt,
+                    now.isFavourite == after.isFavourite &&
+                        now.favoritedAt == after.favoritedAt,
+                )
+            ) {
+                songRepository.setFavouriteExact(
+                    before.songId, before.isFavourite, before.favoritedAt,
+                )
+                restored = true
+            }
+            if (guard(
+                    before.category != after.category,
+                    now.category == after.category,
+                )
+            ) {
+                songRepository.setCategory(before.songId, before.category)
+                restored = true
+            }
+            if (guard(
+                    before.durationSec != after.durationSec,
+                    now.durationSec == after.durationSec,
+                )
+            ) {
+                songRepository.setDurationSec(
+                    before.songId, before.durationSec,
+                )
+                restored = true
+            }
+            if (guard(
+                    before.qualityLabel != after.qualityLabel,
+                    now.qualityLabel == after.qualityLabel,
+                )
+            ) {
+                songRepository.setQualityLabel(
+                    before.songId, before.qualityLabel,
+                )
+                restored = true
+            }
+            if (guard(
+                    before.title != after.title ||
+                        before.uploader != after.uploader ||
+                        before.album != after.album ||
+                        before.releaseYear != after.releaseYear ||
+                        before.genre != after.genre,
+                    now.title == after.title &&
+                        now.uploader == after.uploader &&
+                        now.album == after.album &&
+                        now.releaseYear == after.releaseYear &&
+                        now.genre == after.genre,
+                )
+            ) {
+                songRepository.setMetadata(
+                    before.songId,
+                    TrackMetadata(
+                        title = before.title,
+                        artist = before.uploader,
+                        album = before.album,
+                        year = before.releaseYear,
+                        genre = before.genre,
+                    ),
+                )
+                restored = true
+            }
+            if (guard(
+                    before.customArtworkPath != after.customArtworkPath,
+                    now.customArtworkPath == after.customArtworkPath,
+                )
+            ) {
+                // Unlink only: the managed copy file stays.
+                songRepository.setCustomArtworkPath(
+                    before.songId, before.customArtworkPath,
+                )
+                restored = true
+            }
+            if (guard(
+                    before.playCount != after.playCount ||
+                        before.lastPlayedAt != after.lastPlayedAt,
+                    now.playCount == after.playCount &&
+                        now.lastPlayedAt == after.lastPlayedAt,
+                )
+            ) {
+                songRepository.setPlayStats(
+                    before.songId, before.playCount, before.lastPlayedAt,
+                )
+                restored = true
+            }
+            if (restored) songsRestored++
+        }
+
+        val lyricsRepo = lyricsRepository
+        journal.lyrics.forEach { entry ->
+            if (lyricsRepo == null) {
+                kept++
+                return@forEach
+            }
+            val current = lyricsRepo.cached(entry.songId)
+            if (current == entry.after) {
+                val before = entry.before
+                if (before == null) {
+                    lyricsRepo.delete(entry.songId)
+                } else {
+                    lyricsRepo.save(
+                        before,
+                        clearAlternate = before.alternateLyrics == null,
+                    )
+                }
+                lyricsRestored++
+            } else if (current != entry.before) {
+                kept++
+            }
+        }
+
+        val bookmarkRepo = bookmarkRepository
+        journal.bookmarksAdded.forEach { added ->
+            if (bookmarkRepo == null) {
+                kept++
+                return@forEach
+            }
+            val current = bookmarkRepo.forSong(added.songId)
+                .firstOrNull { it.id == added.id }
+            when {
+                current == null -> Unit // already gone
+                current == added -> {
+                    bookmarkRepo.delete(current)
+                    bookmarksRemoved++
+                }
+                else -> kept++ // edited since the restore
+            }
+        }
+
+        journal.linksAdded.forEach { (libraryId, songId) ->
+            if (libraryId in libraryRepository
+                    .getLibraryIdsForSong(songId)
+            ) {
+                libraryRepository.removeSongFromLibrary(libraryId, songId)
+                linksRemoved++
+            }
+        }
+
+        journal.libraryArtwork.forEach { (libraryId, before, after) ->
+            val library = libraryRepository.getLibraryById(libraryId)
+            if (library != null &&
+                library.customArtworkPath == after &&
+                before != after
+            ) {
+                libraryRepository.setCustomArtworkPath(libraryId, before)
+            }
+        }
+
+        journal.librariesCreated.forEach { (libraryId, name) ->
+            val library = libraryRepository.getLibraryById(libraryId)
+                ?: return@forEach
+            val songsNow =
+                libraryRepository.getLibrarySongsOnce(libraryId)
+            val artworkAfter = journal.libraryArtwork
+                .firstOrNull { it.first == libraryId }?.third
+            if (library.name == name && songsNow.isEmpty() &&
+                library.customArtworkPath == artworkAfter
+            ) {
+                // The restore created it and nothing of the user's
+                // has been added since: removing it is the undo.
+                // Songs/files themselves are never touched.
+                libraryRepository.deleteLibrary(library)
+                librariesRemoved++
+            } else {
+                kept++
+            }
+        }
+
+        val settingsBefore = journal.settingsBefore
+        val settingsApplied = journal.settingsApplied
+        if (settingsBefore != null && settingsApplied != null &&
+            settings != null
+        ) {
+            val current = snapshotSettings(settings)
+            val currentByName = backupSettingsFields(current).toMap()
+            val beforeByName =
+                backupSettingsFields(settingsBefore).toMap()
+            backupSettingsFields(settingsApplied)
+                .forEach { (name, applied) ->
+                    if (applied == null) return@forEach
+                    val before = beforeByName[name]
+                    if (before == applied) return@forEach
+                    if (currentByName[name] == applied) {
+                        writeSetting(name, before)
+                        settingsRestored++
+                    } else if (currentByName[name] != before) {
+                        kept++
+                    }
+                }
+        }
+
+        settings?.restoreUndoJournalRaw = ""
+        return UndoResult(
+            songsRestored = songsRestored,
+            lyricsRestored = lyricsRestored,
+            bookmarksRemoved = bookmarksRemoved,
+            librariesRemoved = librariesRemoved,
+            linksRemoved = linksRemoved,
+            settingsRestored = settingsRestored,
+            keptNewerChanges = kept,
         )
     }
 
@@ -1366,79 +2156,253 @@ class BackupManager(
      */
     private fun applySettings(backup: BackupSettings): Int {
         val store = settings ?: return 0
+        val currentByName =
+            backupSettingsFields(snapshotSettings(store)).toMap()
         var changed = 0
-        fun <T> apply(value: T?, current: T, set: (T) -> Unit) {
-            if (value != null && value != current) {
-                set(value)
+        backupSettingsFields(backup).forEach { (name, value) ->
+            if (value != null && value != currentByName[name]) {
+                writeSetting(name, value)
                 changed++
             }
         }
-        apply(backup.bluetoothAutoplay, store.bluetoothAutoplay) {
-            store.bluetoothAutoplay = it
-        }
-        apply(
-            backup.carModeOpenOnBluetooth,
-            store.carModeOpenOnBluetooth,
-        ) { store.carModeOpenOnBluetooth = it }
-        apply(backup.autoResume, store.autoResume) { store.autoResume = it }
-        apply(backup.hindiUrduOnly, store.hindiUrduOnly) { store.hindiUrduOnly = it }
-        apply(backup.autoStartShareDownloads, store.autoStartShareDownloads) {
-            store.autoStartShareDownloads = it
-        }
-        // downloadQuality's setter also keeps audioFormat in step.
-        apply(backup.downloadQuality, store.downloadQuality) {
-            store.downloadQuality = it
-        }
-        apply(backup.wifiOnlyDownloads, store.wifiOnlyDownloads) {
-            store.wifiOnlyDownloads = it
-        }
-        apply(backup.maxConcurrentDownloads, store.maxConcurrentDownloads) {
-            store.maxConcurrentDownloads = it
-        }
-        apply(backup.autoRetryDownloads, store.autoRetryDownloads) {
-            store.autoRetryDownloads = it
-        }
-        apply(
-            backup.downloadGlobalSpeedLimitKbPerSec,
-            store.downloadGlobalSpeedLimitKbPerSec,
-        ) { store.downloadGlobalSpeedLimitKbPerSec = it }
-        apply(
-            backup.downloadPerDownloadSpeedLimitKbPerSec,
-            store.downloadPerDownloadSpeedLimitKbPerSec,
-        ) { store.downloadPerDownloadSpeedLimitKbPerSec = it }
-        apply(backup.mobileDailyBudgetMb, store.mobileDailyBudgetMb) {
-            store.mobileDailyBudgetMb = it
-        }
-        apply(
-            backup.mobileMonthlyBudgetMb, store.mobileMonthlyBudgetMb,
-        ) { store.mobileMonthlyBudgetMb = it }
-        apply(backup.budgetAction, store.budgetAction) {
-            store.budgetAction = it
-        }
-        apply(
-            backup.wifiUnlimitedDataSaver, store.wifiUnlimitedDataSaver,
-        ) { store.wifiUnlimitedDataSaver = it }
-        apply(backup.eqEnabled, store.eqEnabled) { store.eqEnabled = it }
-        apply(backup.eqPreset, store.eqPreset) { store.eqPreset = it }
-        apply(backup.eqCustomBands, store.eqCustomBands) { store.eqCustomBands = it }
-        apply(backup.bassBoost, store.bassBoost) { store.bassBoost = it }
-        // Old backups carry only musicSpeed: that is the Songs
-        // speed, and must not be spread into Naat/Qawwali.
-        apply(
-            backup.musicSpeed,
-            store.speedForCategory(ContentCategory.SONGS),
-        ) { store.setSpeedForCategory(ContentCategory.SONGS, it) }
-        apply(
-            backup.naatSpeed,
-            store.speedForCategory(ContentCategory.NAAT),
-        ) { store.setSpeedForCategory(ContentCategory.NAAT, it) }
-        apply(
-            backup.qawwaliSpeed,
-            store.speedForCategory(ContentCategory.QAWWALI),
-        ) { store.setSpeedForCategory(ContentCategory.QAWWALI, it) }
-        apply(backup.lyricsGlobalOffsetMs, store.lyricsGlobalOffsetMs) {
-            store.lyricsGlobalOffsetMs = it
-        }
         return changed
     }
+
+    /**
+     * Write one settings field by its [backupSettingsFields] name.
+     * Used by restore (non-null values only) and by undo (which may
+     * write a null back for the nullable fields). Grouped settings
+     * (EQ presets, transition, loudness, scheduler) merge with the
+     * phone's current group, so writing one field never resets
+     * its siblings. Unknown names are ignored.
+     */
+    private fun writeSetting(name: String, value: Any?) {
+        val store = settings ?: return
+        fun bool(): Boolean = value as Boolean
+        fun int(): Int = (value as Number).toInt()
+        fun long(): Long = (value as Number).toLong()
+        fun float(): Float = (value as Number).toFloat()
+        fun string(): String = value as String
+        fun eqRoutes(): MutableMap<
+            com.offerpk.musicdownloader.playback.EqOutputRoute, String?,
+            > = com.offerpk.musicdownloader.playback.EqOutputRoute.entries
+            .associateWith { store.eqRoutePreset(it) }
+            .toMutableMap()
+        fun eqCategories(): MutableMap<ContentCategory, String?> =
+            ContentCategory.entries
+                .associateWith { store.eqCategoryPreset(it) }
+                .toMutableMap()
+        when (name) {
+            "bluetoothAutoplay" -> store.bluetoothAutoplay = bool()
+            "carModeOpenOnBluetooth" ->
+                store.carModeOpenOnBluetooth = bool()
+            "autoResume" -> store.autoResume = bool()
+            "hindiUrduOnly" -> store.hindiUrduOnly = bool()
+            "autoStartShareDownloads" ->
+                store.autoStartShareDownloads = bool()
+            // downloadQuality's setter also keeps audioFormat in step.
+            "downloadQuality" -> store.downloadQuality = string()
+            "wifiOnlyDownloads" -> store.wifiOnlyDownloads = bool()
+            "maxConcurrentDownloads" ->
+                store.maxConcurrentDownloads = int()
+            "autoRetryDownloads" -> store.autoRetryDownloads = bool()
+            "downloadGlobalSpeedLimitKbPerSec" ->
+                store.downloadGlobalSpeedLimitKbPerSec = int()
+            "downloadPerDownloadSpeedLimitKbPerSec" ->
+                store.downloadPerDownloadSpeedLimitKbPerSec = int()
+            "mobileDailyBudgetMb" -> store.mobileDailyBudgetMb = int()
+            "mobileMonthlyBudgetMb" ->
+                store.mobileMonthlyBudgetMb = int()
+            "budgetAction" -> store.budgetAction = string()
+            "wifiUnlimitedDataSaver" ->
+                store.wifiUnlimitedDataSaver = bool()
+            "eqEnabled" -> store.eqEnabled = bool()
+            "eqPreset" -> store.eqPreset = string()
+            "eqCustomBands" -> store.eqCustomBands = string()
+            "bassBoost" -> store.bassBoost = int()
+            // Old backups carry only musicSpeed: that is the Songs
+            // speed, and must not be spread into Naat/Qawwali.
+            "musicSpeed" -> store.setSpeedForCategory(
+                ContentCategory.SONGS, float(),
+            )
+            "naatSpeed" -> store.setSpeedForCategory(
+                ContentCategory.NAAT, float(),
+            )
+            "qawwaliSpeed" -> store.setSpeedForCategory(
+                ContentCategory.QAWWALI, float(),
+            )
+            "lyricsGlobalOffsetMs" ->
+                store.lyricsGlobalOffsetMs = long()
+            "discoverWifiOnlyRefresh" ->
+                store.discoverWifiOnlyRefresh = bool()
+            "lyricsAlternateLanguageTag" ->
+                store.lyricsAlternateLanguageTag = value as String?
+            "lyricsAlternateVisible" ->
+                store.lyricsAlternateVisible = bool()
+            "eqAutoOutput" -> store.saveEqOutputPresets(
+                bool(), eqRoutes(), eqCategories(),
+            )
+            "eqSpeakerPreset" -> store.saveEqOutputPresets(
+                store.eqAutoOutput,
+                eqRoutes().apply {
+                    put(
+                        com.offerpk.musicdownloader.playback
+                            .EqOutputRoute.SPEAKER,
+                        value as String?,
+                    )
+                },
+                eqCategories(),
+            )
+            "eqWiredPreset" -> store.saveEqOutputPresets(
+                store.eqAutoOutput,
+                eqRoutes().apply {
+                    put(
+                        com.offerpk.musicdownloader.playback
+                            .EqOutputRoute.WIRED,
+                        value as String?,
+                    )
+                },
+                eqCategories(),
+            )
+            "eqBluetoothPreset" -> store.saveEqOutputPresets(
+                store.eqAutoOutput,
+                eqRoutes().apply {
+                    put(
+                        com.offerpk.musicdownloader.playback
+                            .EqOutputRoute.BLUETOOTH_CAR,
+                        value as String?,
+                    )
+                },
+                eqCategories(),
+            )
+            "eqSongsPreset" -> store.saveEqOutputPresets(
+                store.eqAutoOutput, eqRoutes(),
+                eqCategories().apply {
+                    put(ContentCategory.SONGS, value as String?)
+                },
+            )
+            "eqNaatPreset" -> store.saveEqOutputPresets(
+                store.eqAutoOutput, eqRoutes(),
+                eqCategories().apply {
+                    put(ContentCategory.NAAT, value as String?)
+                },
+            )
+            "eqQawwaliPreset" -> store.saveEqOutputPresets(
+                store.eqAutoOutput, eqRoutes(),
+                eqCategories().apply {
+                    put(ContentCategory.QAWWALI, value as String?)
+                },
+            )
+            "transitionMode" -> store.saveTransitionSettings(
+                com.offerpk.musicdownloader.playback.TransitionMode
+                    .fromName(string()),
+                store.crossfadeSeconds,
+                store.crossfadeAllowNaatQawwali,
+            )
+            "crossfadeSeconds" -> store.saveTransitionSettings(
+                store.transitionMode, int(),
+                store.crossfadeAllowNaatQawwali,
+            )
+            "crossfadeAllowNaatQawwali" ->
+                store.saveTransitionSettings(
+                    store.transitionMode, store.crossfadeSeconds,
+                    bool(),
+                )
+            "loudnessEnabled" -> store.saveLoudnessSettings(
+                bool(),
+                ContentCategory.entries.associateWith {
+                    store.loudnessEnabledForCategory(it)
+                },
+            )
+            "loudnessSongs" -> store.saveLoudnessSettings(
+                store.loudnessNormalizationEnabled,
+                ContentCategory.entries.associateWith {
+                    if (it == ContentCategory.SONGS) {
+                        bool()
+                    } else {
+                        store.loudnessEnabledForCategory(it)
+                    }
+                },
+            )
+            "loudnessNaat" -> store.saveLoudnessSettings(
+                store.loudnessNormalizationEnabled,
+                ContentCategory.entries.associateWith {
+                    if (it == ContentCategory.NAAT) {
+                        bool()
+                    } else {
+                        store.loudnessEnabledForCategory(it)
+                    }
+                },
+            )
+            "loudnessQawwali" -> store.saveLoudnessSettings(
+                store.loudnessNormalizationEnabled,
+                ContentCategory.entries.associateWith {
+                    if (it == ContentCategory.QAWWALI) {
+                        bool()
+                    } else {
+                        store.loudnessEnabledForCategory(it)
+                    }
+                },
+            )
+            "shuffleEnabled" -> store.shuffleEnabled = bool()
+            "smartShuffleEnabled" -> store.smartShuffleEnabled = bool()
+            "smartShuffleFixedSeedEnabled" ->
+                store.smartShuffleFixedSeedEnabled = bool()
+            "smartShuffleSeed" -> store.smartShuffleSeed = long()
+            "playbackRepeatMode" -> store.playbackRepeatMode = int()
+            "scheduleEnabled" -> store.saveDownloadScheduleConfig(
+                store.downloadScheduleConfig().copy(enabled = bool()),
+            )
+            "scheduleWindowStartMinute" ->
+                store.saveDownloadScheduleConfig(
+                    store.downloadScheduleConfig()
+                        .copy(windowStartMinute = int()),
+                )
+            "scheduleWindowEndMinute" ->
+                store.saveDownloadScheduleConfig(
+                    store.downloadScheduleConfig()
+                        .copy(windowEndMinute = int()),
+                )
+            "scheduleQuietEnabled" ->
+                store.saveDownloadScheduleConfig(
+                    store.downloadScheduleConfig()
+                        .copy(quietEnabled = bool()),
+                )
+            "scheduleQuietStartMinute" ->
+                store.saveDownloadScheduleConfig(
+                    store.downloadScheduleConfig()
+                        .copy(quietStartMinute = int()),
+                )
+            "scheduleQuietEndMinute" ->
+                store.saveDownloadScheduleConfig(
+                    store.downloadScheduleConfig()
+                        .copy(quietEndMinute = int()),
+                )
+            "scheduleRequireWifi" ->
+                store.saveDownloadScheduleConfig(
+                    store.downloadScheduleConfig()
+                        .copy(requireWifi = bool()),
+                )
+            "scheduleRequireCharging" ->
+                store.saveDownloadScheduleConfig(
+                    store.downloadScheduleConfig()
+                        .copy(requireCharging = bool()),
+                )
+            "scheduleScope" -> store.saveDownloadScheduleConfig(
+                store.downloadScheduleConfig().copy(
+                    scope = com.offerpk.musicdownloader.download
+                        .DownloadScheduler.parseScope(string()),
+                ),
+            )
+            "themeStudio" -> store.themeStudioRaw = string()
+            "autoBackupFrequency" ->
+                store.autoBackupFrequency = string()
+            "autoBackupKeep" -> store.autoBackupKeep = int()
+            "savedSearches" -> store.savedSearches = string()
+            "smartPlaylists" -> store.smartPlaylists = string()
+            "listeningGoals" -> store.listeningGoals = string()
+            else -> Unit
+        }
+    }
+
 }

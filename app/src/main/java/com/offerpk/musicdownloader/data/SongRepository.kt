@@ -56,6 +56,15 @@ class SongRepository(private val dao: SongDao) {
         dao.setFavourite(songId, favourite, at)
     }
 
+    /** Exact favourite state (restore undo puts back the old one). */
+    suspend fun setFavouriteExact(
+        songId: Long,
+        favourite: Boolean,
+        favoritedAt: Long?,
+    ) {
+        dao.setFavouriteExact(songId, favourite, favoritedAt)
+    }
+
     /** Sets the content category outright (backup import restores it). */
     suspend fun setCategory(songId: Long, category: String) {
         dao.setCategory(songId, category)
@@ -76,7 +85,7 @@ class SongRepository(private val dao: SongDao) {
     }
 
     /** Fills in a missing quality label (backup import; never overwrites). */
-    suspend fun setQualityLabel(songId: Long, qualityLabel: String) {
+    suspend fun setQualityLabel(songId: Long, qualityLabel: String?) {
         dao.setQualityLabel(songId, qualityLabel)
     }
 

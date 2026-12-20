@@ -1,4 +1,4 @@
-# version: 3.07
+# version: 3.08
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Search, download aur podcast ab atki hui connection par latkay nahi rehte: waqt muqarrar hai, phir saaf paighaam ke saath ruk kar dobara koshish ka mauqa milta hai.
-- Aahista magar chalti download ko koi kul waqt ki pabandi nahi — sirf ruki hui connection band hoti hai, aur download wahin se aagay barhti hai.
+- Backup restore se pehle ab preview aata hai: file ka size, tareekh, gaane/playlists/settings ki gintee — tasdeeq ke baghair kuch nahi badalta.
+- Restore ke baad Undo bhi hai, aur scheduler, theme, EQ, crossfade, saved searches, smart playlists samait saari settings ab backup mein aati hain.

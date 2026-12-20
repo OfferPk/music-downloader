@@ -928,6 +928,18 @@ class SettingsStore(context: Context) {
             .putString(KEY_THEME_STUDIO, value).apply()
 
     /** NEVER / SUCCESS / FAILED / PERMISSION_LOST (AutoBackupStatus). */
+    /**
+     * Undo journal of the last backup restore (v3.08), encoded by
+     * RestoreUndoJournalCodec. Empty = nothing to undo. On-device
+     * only; never written into a backup document.
+     */
+    var restoreUndoJournalRaw: String
+        get() = prefs.getString(KEY_RESTORE_UNDO_JOURNAL, "") ?: ""
+        set(value) {
+            prefs.edit()
+                .putString(KEY_RESTORE_UNDO_JOURNAL, value).commit()
+        }
+
     var autoBackupLastStatus: String
         get() = prefs.getString(KEY_AUTO_BACKUP_LAST_STATUS, "NEVER")
             ?: "NEVER"
@@ -1026,6 +1038,7 @@ class SettingsStore(context: Context) {
         const val KEY_AUTO_BACKUP_LAST_ATTEMPT = "auto_backup_last_attempt"
         const val KEY_AUTO_BACKUP_LAST_STATUS = "auto_backup_last_status"
         const val KEY_THEME_STUDIO = "theme_studio_v1"
+        const val KEY_RESTORE_UNDO_JOURNAL = "restore_undo_journal_v1"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }
