@@ -80,7 +80,7 @@
     <string name="settings_updates_checking">Checking for updates…</string>
     <string name="settings_updates_version">Version %1$s</string>
     <string name="settings_updates_uptodate">You\'re up to date — version %1$s</string>
-    <string name="settings_updates_available">New version %1$s available</string>
+    <string name="settings_updates_available">New version %1$s available (%2$s to download)</string>
     <string name="settings_updates_downloading">Downloading update… %1$d%%</string>
     <string name="settings_updates_downloading_unknown">Downloading update…</string>
     <string name="settings_updates_ready">Update downloaded — ready to install</string>
@@ -89,6 +89,12 @@
 
     <string name="update_title">New version %1$s available</string>
     <string name="update_body">You\'re on %1$s. Download and install %2$s? Your songs, libraries and favourites stay exactly as they are.\n\nAndroid will ask you to confirm the install once — tap Install. You can also tap Later; nothing is forced and this version keeps working.</string>
+    <string name="update_size_line">Download size: %1$s</string>
+    <string name="update_size_remaining">%1$s is already downloaded — only %2$s is left to download.</string>
+    <string name="update_size_large">This is a large download. Wi-Fi is better if you can wait.</string>
+    <string name="update_size_metered">You are on mobile data now — this download will use %1$s from your package. Wi-Fi is better if you can wait.</string>
+    <string name="update_size_wifi_only">Your downloads are set to Wi-Fi only, but you are on mobile data now. Tap Later and download on Wi-Fi, or continue here if you want.</string>
+    <string name="update_size_low_space">Free space is low: %1$s free, but %2$s more is needed. Free some space first, or the download will stop.</string>
     <string name="update_notes_title">What\'s new</string>
     <string name="update_download_install">Download &amp; Install</string>
     <string name="update_later">Later</string>

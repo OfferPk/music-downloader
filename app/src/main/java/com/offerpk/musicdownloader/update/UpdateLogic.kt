@@ -100,6 +100,79 @@ object UpdateLogic {
             cleanSha256(apkSha256) != null &&
             apkSizeBytes > 0L
 
+    /**
+     * What the user must be told BEFORE an update download
+     * starts (v3.22). The APK is about 71 MB, yet the old
+     * prompt never mentioned size at all: one tap on
+     * "Download & Install" silently spent that much mobile
+     * data and disk. Babar found out at 56% (40 of 71.3 MB).
+     *
+     * [remainingBytes] is what will actually travel now —
+     * a kept .part from an earlier attempt is not fetched
+     * again, so the warning quotes the remainder, not the
+     * full size, when part is already on the phone.
+     */
+    data class UpdateSizeWarning(
+        val totalBytes: Long,
+        val alreadyHaveBytes: Long,
+        val remainingBytes: Long,
+        /** Remaining download is big enough to deserve a
+         *  plain "large download" caution. */
+        val isLarge: Boolean,
+        /** On a metered (mobile data) connection with bytes
+         *  still to fetch: warn about the data package. */
+        val meteredWarning: Boolean,
+        /** The user set downloads to Wi-Fi only, but is on
+         *  mobile data now. Warn; never block — the update
+         *  may be the fix they are waiting for. */
+        val wifiOnlyConflict: Boolean,
+        /** Free space cannot hold the remainder (plus the
+         *  same margin the download itself demands). */
+        val lowSpace: Boolean,
+        val freeBytes: Long,
+    )
+
+    /** Remaining bytes at/above which an update is "large". */
+    const val LARGE_UPDATE_BYTES: Long = 20L * 1024L * 1024L
+
+    /**
+     * Decide the pre-download size warning from live values.
+     * [alreadyHaveBytes] is the kept .part length (clamped
+     * to the total; a longer part belongs to another asset
+     * and counts as nothing kept). [freeBytes]
+     * Long.MAX_VALUE means unknown and never warns.
+     */
+    fun sizeWarning(
+        apkSizeBytes: Long,
+        alreadyHaveBytes: Long,
+        freeBytes: Long,
+        metered: Boolean,
+        wifiOnlyDownloads: Boolean,
+    ): UpdateSizeWarning {
+        val total = apkSizeBytes.coerceAtLeast(0L)
+        val have = if (alreadyHaveBytes in 0..total) {
+            alreadyHaveBytes
+        } else {
+            0L
+        }
+        val remaining = total - have
+        return UpdateSizeWarning(
+            totalBytes = total,
+            alreadyHaveBytes = have,
+            remainingBytes = remaining,
+            isLarge = remaining >= LARGE_UPDATE_BYTES,
+            meteredWarning = metered && remaining > 0L,
+            wifiOnlyConflict = metered && wifiOnlyDownloads &&
+                remaining > 0L,
+            lowSpace = remaining > 0L &&
+                freeBytes != Long.MAX_VALUE &&
+                !UpdateDownloadPolicy.hasSpaceFor(
+                    freeBytes, remaining,
+                ),
+            freeBytes = freeBytes,
+        )
+    }
+
     /** Download percent 0..100, or null when the total size is unknown yet. */
     fun percent(doneBytes: Long, totalBytes: Long): Int? {
         if (totalBytes <= 0L) return null

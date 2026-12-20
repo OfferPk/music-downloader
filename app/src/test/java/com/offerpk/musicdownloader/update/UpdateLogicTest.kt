@@ -29,6 +29,140 @@ class UpdateLogicTest {
         return fields.joinToString(",", "{", "}")
     }
 
+    private val mb = 1024L * 1024L
+
+    @Test
+    fun sizeWarning_largeUpdateOnMobileDataWarns() {
+        val w = UpdateLogic.sizeWarning(
+            apkSizeBytes = 71L * mb,
+            alreadyHaveBytes = 0L,
+            freeBytes = 2_000L * mb,
+            metered = true,
+            wifiOnlyDownloads = false,
+        )
+        assertEquals(71L * mb, w.remainingBytes)
+        assertTrue(w.isLarge)
+        assertTrue(w.meteredWarning)
+        assertTrue(!w.wifiOnlyConflict)
+        assertTrue(!w.lowSpace)
+    }
+
+    @Test
+    fun sizeWarning_keptPartQuotesOnlyTheRemainder() {
+        val w = UpdateLogic.sizeWarning(
+            apkSizeBytes = 71L * mb,
+            alreadyHaveBytes = 40L * mb,
+            freeBytes = 2_000L * mb,
+            metered = true,
+            wifiOnlyDownloads = false,
+        )
+        assertEquals(40L * mb, w.alreadyHaveBytes)
+        assertEquals(31L * mb, w.remainingBytes)
+        assertTrue(w.isLarge)
+        assertTrue(w.meteredWarning)
+    }
+
+    @Test
+    fun sizeWarning_smallRemainderIsNotLarge() {
+        val w = UpdateLogic.sizeWarning(
+            apkSizeBytes = 71L * mb,
+            alreadyHaveBytes = 60L * mb,
+            freeBytes = 2_000L * mb,
+            metered = false,
+            wifiOnlyDownloads = false,
+        )
+        assertEquals(11L * mb, w.remainingBytes)
+        assertTrue(!w.isLarge)
+        assertTrue(!w.meteredWarning)
+    }
+
+    @Test
+    fun sizeWarning_thresholdBoundary() {
+        val at = UpdateLogic.sizeWarning(
+            UpdateLogic.LARGE_UPDATE_BYTES, 0L,
+            Long.MAX_VALUE, metered = false,
+            wifiOnlyDownloads = false,
+        )
+        val below = UpdateLogic.sizeWarning(
+            UpdateLogic.LARGE_UPDATE_BYTES - 1L, 0L,
+            Long.MAX_VALUE, metered = false,
+            wifiOnlyDownloads = false,
+        )
+        assertTrue(at.isLarge)
+        assertTrue(!below.isLarge)
+    }
+
+    @Test
+    fun sizeWarning_wifiOnlyConflictOnlyOnMobileData() {
+        val conflict = UpdateLogic.sizeWarning(
+            71L * mb, 0L, Long.MAX_VALUE,
+            metered = true, wifiOnlyDownloads = true,
+        )
+        val onWifi = UpdateLogic.sizeWarning(
+            71L * mb, 0L, Long.MAX_VALUE,
+            metered = false, wifiOnlyDownloads = true,
+        )
+        assertTrue(conflict.wifiOnlyConflict)
+        assertTrue(!onWifi.wifiOnlyConflict)
+        assertTrue(!onWifi.meteredWarning)
+    }
+
+    @Test
+    fun sizeWarning_lowSpaceUsesSameMarginAsDownload() {
+        val remaining = 31L * mb
+        val tight = UpdateLogic.sizeWarning(
+            71L * mb, 40L * mb,
+            remaining + UpdateDownloadPolicy.SPACE_MARGIN_BYTES - 1L,
+            metered = false, wifiOnlyDownloads = false,
+        )
+        val enough = UpdateLogic.sizeWarning(
+            71L * mb, 40L * mb,
+            remaining + UpdateDownloadPolicy.SPACE_MARGIN_BYTES,
+            metered = false, wifiOnlyDownloads = false,
+        )
+        val unknown = UpdateLogic.sizeWarning(
+            71L * mb, 0L, Long.MAX_VALUE,
+            metered = false, wifiOnlyDownloads = false,
+        )
+        assertTrue(tight.lowSpace)
+        assertTrue(!enough.lowSpace)
+        assertTrue(!unknown.lowSpace)
+    }
+
+    @Test
+    fun sizeWarning_foreignPartCountsAsNothingKept() {
+        val longer = UpdateLogic.sizeWarning(
+            71L * mb, 90L * mb, Long.MAX_VALUE,
+            metered = true, wifiOnlyDownloads = false,
+        )
+        val negative = UpdateLogic.sizeWarning(
+            71L * mb, -5L, Long.MAX_VALUE,
+            metered = true, wifiOnlyDownloads = false,
+        )
+        assertEquals(0L, longer.alreadyHaveBytes)
+        assertEquals(71L * mb, longer.remainingBytes)
+        assertEquals(0L, negative.alreadyHaveBytes)
+    }
+
+    @Test
+    fun sizeWarning_completeOrUnknownSizeNeverWarns() {
+        val complete = UpdateLogic.sizeWarning(
+            71L * mb, 71L * mb, 0L,
+            metered = true, wifiOnlyDownloads = true,
+        )
+        val unknown = UpdateLogic.sizeWarning(
+            -1L, 0L, 0L,
+            metered = true, wifiOnlyDownloads = true,
+        )
+        assertEquals(0L, complete.remainingBytes)
+        assertTrue(!complete.isLarge)
+        assertTrue(!complete.meteredWarning)
+        assertTrue(!complete.wifiOnlyConflict)
+        assertTrue(!complete.lowSpace)
+        assertEquals(0L, unknown.totalBytes)
+        assertTrue(!unknown.meteredWarning)
+    }
+
     @Test
     fun percent_unknownTotalIsNull() {
         assertNull(UpdateLogic.percent(10, 0))

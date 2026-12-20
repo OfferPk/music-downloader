@@ -80,7 +80,7 @@
     <string name="settings_updates_checking">تازہ کاریاں چیک کی جا رہی ہیں…</string>
     <string name="settings_updates_version">ورژن %1$s</string>
     <string name="settings_updates_uptodate">آپ کا ورژن تازہ ترین ہے — ورژن %1$s</string>
-    <string name="settings_updates_available">نیا ورژن %1$s دستیاب ہے</string>
+    <string name="settings_updates_available">نیا ورژن %1$s دستیاب ہے (%2$s ڈاؤن لوڈ ہوگا)</string>
     <string name="settings_updates_downloading">تازہ کاری ڈاؤن لوڈ ہو رہی ہے… %1$d%%</string>
     <string name="settings_updates_downloading_unknown">تازہ کاری ڈاؤن لوڈ ہو رہی ہے…</string>
     <string name="settings_updates_ready">تازہ کاری ڈاؤن لوڈ ہو گئی — انسٹال کرنے کے لیے تیار ہے</string>
@@ -89,6 +89,12 @@
 
     <string name="update_title">نیا ورژن %1$s دستیاب ہے</string>
     <string name="update_body">آپ اس وقت %1$s پر ہیں۔ کیا %2$s ڈاؤن لوڈ اور انسٹال کریں؟ آپ کے گانے، لائبریریاں اور پسندیدہ بالکل ویسے ہی رہیں گے۔\n\nاینڈرائیڈ آپ سے ایک بار انسٹال کی تصدیق مانگے گا — ”انسٹال کریں“ دبائیں۔ آپ ”بعد میں“ بھی دبا سکتے ہیں؛ کوئی زبردستی نہیں اور یہ ورژن چلتا رہے گا۔</string>
+    <string name="update_size_line">ڈاؤن لوڈ کا حجم: %1$s</string>
+    <string name="update_size_remaining">%1$s پہلے سے ڈاؤن لوڈ ہو چکا ہے — اب صرف %2$s باقی ہے۔</string>
+    <string name="update_size_large">یہ بڑا ڈاؤن لوڈ ہے۔ اگر انتظار کر سکتے ہیں تو وائی فائی بہتر ہے۔</string>
+    <string name="update_size_metered">آپ اس وقت موبائل ڈیٹا پر ہیں — یہ ڈاؤن لوڈ آپ کے پیکج سے %1$s لے گا۔ اگر انتظار کر سکتے ہیں تو وائی فائی بہتر ہے۔</string>
+    <string name="update_size_wifi_only">آپ کی ڈاؤن لوڈ ترتیب صرف وائی فائی پر ہے، لیکن آپ اس وقت موبائل ڈیٹا پر ہیں۔ ”بعد میں“ دبا کر وائی فائی پر ڈاؤن لوڈ کریں، یا چاہیں تو یہیں جاری رکھیں۔</string>
+    <string name="update_size_low_space">خالی جگہ کم ہے: %1$s خالی ہے، لیکن مزید %2$s چاہیے۔ پہلے کچھ جگہ خالی کریں، ورنہ ڈاؤن لوڈ رک جائے گا۔</string>
     <string name="update_notes_title">نیا کیا ہے</string>
     <string name="update_download_install">ڈاؤن لوڈ اور انسٹال کریں</string>
     <string name="update_later">بعد میں</string>
