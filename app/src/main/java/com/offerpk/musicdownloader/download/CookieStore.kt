@@ -1,0 +1,245 @@
+package com.offerpk.musicdownloader.download
+
+import android.content.Context
+import android.net.Uri
+import java.io.File
+
+/** Platforms whose login cookies the app can use (v3.31). */
+enum class CookiePlatform {
+    YOUTUBE, TIKTOK, FACEBOOK;
+
+    /** Cookie domains that belong to this platform. */
+    fun ownsDomain(domain: String): Boolean {
+        val d = domain.trim().lowercase().removePrefix(".")
+        return when (this) {
+            // YouTube login cookies live on youtube.com and
+            // google.com (SID/HSID family).
+            YOUTUBE -> d == "youtube.com" ||
+                d.endsWith(".youtube.com") ||
+                d == "google.com" || d.endsWith(".google.com")
+            TIKTOK -> d == "tiktok.com" ||
+                d.endsWith(".tiktok.com")
+            FACEBOOK -> d == "facebook.com" ||
+                d.endsWith(".facebook.com") ||
+                d == "fb.com" || d.endsWith(".fb.com")
+        }
+    }
+
+    /** True when [url]'s host belongs to this platform. */
+    fun ownsUrl(url: String): Boolean {
+        val host = url.substringAfter("://", "")
+            .substringBefore("/").substringBefore("?")
+            .substringBefore(":").lowercase()
+        if (host.isBlank()) return false
+        return when (this) {
+            YOUTUBE -> ownsDomain(host) || host == "youtu.be"
+            TIKTOK -> ownsDomain(host)
+            FACEBOOK -> ownsDomain(host) || host == "fb.watch"
+        }
+    }
+
+    companion object {
+        fun forUrl(url: String): CookiePlatform? =
+            entries.firstOrNull { it.ownsUrl(url) }
+    }
+}
+
+/**
+ * What an imported cookies file contains — counts and
+ * platform coverage ONLY. Cookie names/values are never
+ * kept in this summary, never shown, never logged and
+ * never put in diagnostics or backup (v3.31).
+ */
+data class CookieSummary(
+    val total: Int,
+    val expired: Int,
+    /** Live (unexpired) cookie count per platform. */
+    val liveByPlatform: Map<CookiePlatform, Int>,
+    /** Soonest live expiry (epoch sec), 0 = none/session. */
+    val soonestExpirySec: Long,
+) {
+    fun covers(platform: CookiePlatform): Boolean =
+        (liveByPlatform[platform] ?: 0) > 0
+
+    val anyLive: Boolean get() = liveByPlatform.values.any { it > 0 }
+
+    companion object {
+        val EMPTY = CookieSummary(0, 0, emptyMap(), 0L)
+    }
+}
+
+/**
+ * Optional user-imported login cookies (v3.31, P4).
+ *
+ * Why: YouTube bot-checks, age walls, TikTok/Facebook
+ * login walls. The user may export a Netscape-format
+ * cookies.txt from their own browser and import it here;
+ * yt-dlp then presents those cookies (--cookies) exactly
+ * like their browser would. Nothing is required — with
+ * no file imported the app behaves exactly as before.
+ *
+ * Privacy rules, enforced here in one place:
+ * - The file lives in noBackupFilesDir: app-private AND
+ *   excluded from Android cloud backup (allowBackup is
+ *   on for the library, so plain filesDir would have
+ *   uploaded the cookies — that must never happen).
+ * - It is never included in backup export, diagnostics,
+ *   error history or logs; only [CookieSummary] counts
+ *   ever leave this object.
+ * - Cookies are only handed to yt-dlp for their own
+ *   platform's URLs (a Facebook cookie is never sent to
+ *   a YouTube/TikTok request and vice versa).
+ * - Clear deletes the file at once (user's explicit tap).
+ * - Import validates the Netscape shape and size before
+ *   anything is stored; a malformed file changes nothing.
+ */
+class CookieStore(context: Context) {
+
+    private val dir: File =
+        File(context.noBackupFilesDir, "cookies")
+    private val file: File get() = File(dir, "cookies.txt")
+
+    /** Current summary; EMPTY when nothing is imported. */
+    fun summary(nowSec: Long = System.currentTimeMillis() / 1000): CookieSummary {
+        val text = runCatching {
+            if (file.isFile) file.readText() else null
+        }.getOrNull() ?: return CookieSummary.EMPTY
+        return parse(text, nowSec) ?: CookieSummary.EMPTY
+    }
+
+    fun hasCookiesFor(platform: CookiePlatform): Boolean =
+        summary().covers(platform)
+
+    /**
+     * The cookies file to pass to yt-dlp for [url], or
+     * null when nothing is imported or the imported file
+     * holds no live cookie for that URL's platform.
+     */
+    fun fileForUrl(url: String): File? {
+        val platform = CookiePlatform.forUrl(url) ?: return null
+        if (!file.isFile) return null
+        return file.takeIf { summary().covers(platform) }
+    }
+
+    /**
+     * Import from a user-picked document. Returns the new
+     * summary, or null when the file is not a usable
+     * Netscape cookies file (nothing is stored then, and
+     * any previous import stays untouched).
+     */
+    fun importFrom(context: Context, uri: Uri): CookieSummary? {
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(MAX_BYTES + 1)
+                var read = 0
+                while (read < buffer.size) {
+                    val n = input.read(buffer, read, buffer.size - read)
+                    if (n < 0) break
+                    read += n
+                }
+                buffer.copyOf(read)
+            }
+        }.getOrNull() ?: return null
+        if (bytes.isEmpty() || bytes.size > MAX_BYTES) return null
+        val text = runCatching { String(bytes, Charsets.UTF_8) }
+            .getOrNull() ?: return null
+        val summary = parse(
+            text, System.currentTimeMillis() / 1000,
+        ) ?: return null
+        if (summary.total == 0) return null
+        // Write beside, then rename over: a crash mid-import
+        // never leaves a half-written cookies file behind.
+        return runCatching {
+            dir.mkdirs()
+            val tmp = File(dir, "cookies.txt.tmp")
+            tmp.writeText(text)
+            tmp.setReadable(true, true)
+            tmp.setWritable(true, true)
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+                return null
+            }
+            file.setReadable(true, true)
+            file.setWritable(true, true)
+            summary
+        }.getOrNull()
+    }
+
+    /** Delete the imported cookies at once. True if gone. */
+    fun clear(): Boolean {
+        val gone = !file.exists() || file.delete()
+        File(dir, "cookies.txt.tmp").delete()
+        return gone && !file.exists()
+    }
+
+    companion object {
+        /** A real browser export is a few KB; cap hard. */
+        const val MAX_BYTES = 512 * 1024
+        const val MAX_LINES = 4_000
+
+        /**
+         * Parse a Netscape cookies.txt into a counts-only
+         * summary, or null when it is not that format.
+         * Data lines are tab-separated:
+         * domain, flag, path, secure, expiry, name, value.
+         * Names/values are read only to count the line and
+         * are never retained.
+         */
+        fun parse(text: String, nowSec: Long): CookieSummary? {
+            if (text.any { it.code < 9 || it.code in 11..31 }) {
+                return null
+            }
+            val lines = text.lineSequence().take(MAX_LINES + 1).toList()
+            if (lines.size > MAX_LINES) return null
+            var total = 0
+            var expired = 0
+            var malformed = 0
+            var soonest = 0L
+            val live = mutableMapOf<CookiePlatform, Int>()
+            for (rawLine in lines) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+                // "#HttpOnly_" lines are real cookies; other
+                // #-lines are comments/header.
+                val data = when {
+                    line.startsWith("#HttpOnly_") ->
+                        line.removePrefix("#HttpOnly_")
+                    line.startsWith("#") -> continue
+                    else -> line
+                }
+                val fields = data.split("\t")
+                if (fields.size < 7) {
+                    malformed++
+                    continue
+                }
+                val domain = fields[0].trim()
+                val expiry = fields[4].trim().toLongOrNull()
+                if (domain.isBlank() || "." !in domain ||
+                    expiry == null || fields[5].isBlank()
+                ) {
+                    malformed++
+                    continue
+                }
+                total++
+                // Expiry 0 = session cookie: live for now.
+                if (expiry in 1 until nowSec) {
+                    expired++
+                    continue
+                }
+                if (expiry > 0L &&
+                    (soonest == 0L || expiry < soonest)
+                ) {
+                    soonest = expiry
+                }
+                CookiePlatform.entries
+                    .firstOrNull { it.ownsDomain(domain) }
+                    ?.let { live[it] = (live[it] ?: 0) + 1 }
+            }
+            // A file that is mostly malformed is not a
+            // cookies file the user meant to import.
+            if (total == 0 || malformed > total) return null
+            return CookieSummary(total, expired, live, soonest)
+        }
+
+    }
+}

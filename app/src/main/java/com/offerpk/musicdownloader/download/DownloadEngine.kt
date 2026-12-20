@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.download
 
 import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaScannerConnection
@@ -16,6 +17,7 @@ import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
+import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -140,6 +143,52 @@ class DownloadEngine(
         MutableStateFlow<YtdlpUpdateState>(YtdlpUpdateState.Idle)
     val ytdlpUpdateState: StateFlow<YtdlpUpdateState> =
         _ytdlpUpdateState.asStateFlow()
+
+    /**
+     * Optional imported login cookies (v3.31): private,
+     * no-backup storage, counts-only summary for the UI.
+     * TikTok/Facebook/Search ask through here so there is
+     * exactly one cookies file and one privacy rule.
+     */
+    private val cookieStore = CookieStore(context)
+    private val _cookieSummary =
+        MutableStateFlow(cookieStore.summary())
+    val cookieSummary: StateFlow<CookieSummary> =
+        _cookieSummary.asStateFlow()
+
+    /** Import a user-picked cookies.txt; false = not usable. */
+    fun importCookies(uri: Uri): Boolean {
+        val summary = cookieStore.importFrom(context, uri)
+            ?: return false
+        _cookieSummary.value = summary
+        return true
+    }
+
+    /** Delete imported cookies at once (user's explicit tap). */
+    fun clearCookies(): Boolean {
+        val gone = cookieStore.clear()
+        if (gone) _cookieSummary.value = CookieSummary.EMPTY
+        return gone
+    }
+
+    fun hasCookiesFor(platform: CookiePlatform): Boolean =
+        _cookieSummary.value.covers(platform)
+
+    /**
+     * Hand yt-dlp the imported cookies for [url] — only
+     * when the file holds live cookies for that URL's own
+     * platform, so one platform's login is never presented
+     * to another. No import = request unchanged.
+     */
+    fun applyCookies(
+        request: YoutubeDLRequest,
+        url: String,
+    ): YoutubeDLRequest {
+        cookieStore.fileForUrl(url)?.let { file ->
+            request.addOption("--cookies", file.absolutePath)
+        }
+        return request
+    }
 
     /** One yt-dlp self-update at a time, auto or manual. */
     @Volatile
@@ -961,7 +1010,11 @@ class DownloadEngine(
         podcastActiveJob = scope.launch {
             try {
                 val info = fetchInfo(
-                    YoutubeDLRequest(url).addOption("--no-playlist"),
+                    applyCookies(
+                        YoutubeDLRequest(url)
+                            .addOption("--no-playlist"),
+                        url,
+                    ),
                 )
                 val videoId = info.id?.takeIf { it.isNotBlank() }
                     ?: throw DownloadFailure(
@@ -990,6 +1043,7 @@ class DownloadEngine(
                     // so the global cap share stays honest.
                     extraActive = 1,
                 )
+                applyCookies(request, url)
                 resetUsageTracker(PODCAST_OWNER)
                 val (exitCode, rawError) = runDownload(
                     request, title, gen,
@@ -1209,7 +1263,11 @@ class DownloadEngine(
         activeJob = scope.launch {
             try {
                 val info = fetchInfo(
-                    YoutubeDLRequest(url).addOption("--no-playlist"),
+                    applyCookies(
+                        YoutubeDLRequest(url)
+                            .addOption("--no-playlist"),
+                        url,
+                    ),
                 )
                 val rawId = info.id?.takeIf { it.isNotBlank() }
                     ?: throw DownloadFailure(
@@ -1247,9 +1305,10 @@ context.getString(R.string.err_link_unreadable),
                         File(musicDir, "$libraryId.%(ext)s").absolutePath,
                     )
                 applyDataSaverSpeedLimit(request)
-                val (exitCode, rawError) = runDownload(request, title, gen)
+                applyCookies(request, url)
+                val (exitCode, rawError) = runDownload(request, title, gen, url = url)
                 if (exitCode != 0) {
-                    throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
+                    throw DownloadFailure(friendlyErrorMessage(rawError, url), rawError)
                 }
                 val doneTitle =
                     finishDownload(libraryId, info, format, gen, category)
@@ -1421,7 +1480,9 @@ context.getString(R.string.err_link_unreadable),
         DownloadState.Error(
             message = message
                 ?: context.getString(R.string.err_download_failed_connection),
-            details = details?.take(DETAILS_MAX_CHARS)?.takeIf { it.isNotBlank() },
+            // Cookie material never reaches the Details view.
+            details = details?.let { SecretScrub.scrub(it) }
+                ?.take(DETAILS_MAX_CHARS)?.takeIf { it.isNotBlank() },
         )
 
     /**
@@ -1471,7 +1532,9 @@ context.getString(R.string.err_link_unreadable),
         playlistUrl: String,
         client: String?,
     ): List<PlaylistEntry> = suspendCancellableCoroutine { cont ->
-        val request = YoutubeDLRequest(playlistUrl)
+        val request = applyCookies(
+            YoutubeDLRequest(playlistUrl), playlistUrl,
+        )
             .addOption("--dump-json")
             .addOption("--flat-playlist")
             .addOption("--ignore-errors")
@@ -1489,7 +1552,7 @@ context.getString(R.string.err_link_unreadable),
                     if (entries.isEmpty() && response.exitCode != 0) {
                         val raw = response.err ?: ""
                         cont.resumeWithException(
-                            DownloadFailure(friendlyErrorMessage(raw), raw),
+                            DownloadFailure(friendlyErrorMessage(raw, playlistUrl), raw),
                         )
                     } else {
                         cont.resume(entries)
@@ -1499,7 +1562,7 @@ context.getString(R.string.err_link_unreadable),
             onError = { error ->
                 if (cont.isActive) {
                     cont.resumeWithException(
-                        DownloadFailure(friendlyError(error), error.message),
+                        DownloadFailure(friendlyError(error, playlistUrl), error.message),
                     )
                 }
             },
@@ -1568,6 +1631,15 @@ context.getString(R.string.err_link_unreadable),
                 val canRetry = clientIndex + 1 < YoutubeClients.ORDERED.size &&
                     shouldRetryDownload(raw)
                 if (!canRetry) throw e
+                // Anti-block pause (v3.31): hammering the next
+                // client instantly makes a bot-check/429 worse.
+                // Bounded, and delay() honours cancellation.
+                AntiBlockPolicy.retryDelayMs(
+                    classifyDownloadError(raw),
+                    attempt = clientIndex + 1,
+                    retryAfterSec =
+                        AntiBlockPolicy.parseRetryAfterSec(raw),
+                )?.let { delay(it) }
             }
         }
         // Last resorts, in order (v3.21 — Babar reported this
@@ -1582,7 +1654,37 @@ context.getString(R.string.err_link_unreadable),
         // A storage failure reaches neither: it stopped above
         // with its real name (shouldRetryDownload is false).
         val lastRaw = lastFailure?.details ?: lastFailure?.message ?: ""
-        if (shouldRetryDownload(lastRaw)) {
+        // Update-then-retry (v3.31): every client blocked
+        // and yt-dlp not fresh — a player/extractor change
+        // is the likely cause, so refresh the downloader
+        // once and try again before the plain/native
+        // fallbacks. A fresh yt-dlp skips this entirely.
+        if (AntiBlockPolicy.shouldUpdateYtdlpFirst(
+                classifyDownloadError(lastRaw),
+                System.currentTimeMillis(),
+                settings.lastYtdlpUpdateCheck,
+            ) && updateYtdlpForBlock()
+        ) {
+            try {
+                return attemptDownload(
+                    url,
+                    YoutubeClients.ORDERED.lastIndex,
+                    progressPrefix,
+                    gen,
+                    category,
+                )
+            } catch (e: DownloadFailure) {
+                lastFailure = e
+                if (!shouldRetryDownload(
+                        e.details ?: e.message ?: "",
+                    )
+                ) throw e
+            }
+        }
+        if (shouldRetryDownload(
+                lastFailure?.details ?: lastFailure?.message ?: "",
+            )
+        ) {
             try {
                 return attemptDownload(
                     url,
@@ -1634,14 +1736,16 @@ context.getString(R.string.err_link_unreadable),
         native: Boolean = false,
     ): String {
         val client = YoutubeClients.ORDERED[clientIndex]
-        val infoRequest = YoutubeDLRequest(url)
+        val infoRequest = applyCookies(
+            YoutubeDLRequest(url), url,
+        )
             .addOption("--no-playlist")
             .apply {
                 YoutubeClients.extractorArgs(client)?.let { args ->
                     addOption("--extractor-args", args)
                 }
             }
-        val info = fetchInfo(infoRequest)
+        val info = fetchInfo(infoRequest, url)
         val videoId = info.id
         if (videoId.isNullOrBlank()) {
             throw DownloadFailure(
@@ -1650,7 +1754,9 @@ context.getString(R.string.err_link_unreadable),
         }
         val title = info.fulltitle ?: info.title ?: "Unknown song"
         val format = settings.audioFormat
-        val request = YoutubeDLRequest(url)
+        val request = applyCookies(
+            YoutubeDLRequest(url), url,
+        )
             .addOption("--no-playlist")
             .apply {
                 YoutubeClients.extractorArgs(client)?.let { args ->
@@ -1722,9 +1828,11 @@ context.getString(R.string.err_link_unreadable),
             // Deterministic name: <videoId>.mp3 / <videoId>.jpg — easy to find again.
             .addOption("-o", File(musicDir, "%(id)s.%(ext)s").absolutePath)
         applyDataSaverSpeedLimit(request)
-        val (exitCode, rawError) = runDownload(request, (progressPrefix ?: "") + title, gen)
+        val (exitCode, rawError) = runDownload(
+            request, (progressPrefix ?: "") + title, gen, url = url,
+        )
         if (exitCode != 0) {
-            throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
+            throw DownloadFailure(friendlyErrorMessage(rawError, url), rawError)
         }
         return finishDownload(
             videoId, info, format, gen, category,
@@ -1736,7 +1844,10 @@ context.getString(R.string.err_link_unreadable),
         )
     }
 
-    private suspend fun fetchInfo(request: YoutubeDLRequest): VideoInfo {
+    private suspend fun fetchInfo(
+        request: YoutubeDLRequest,
+        url: String? = null,
+    ): VideoInfo {
         // Bounded waits (v3.07): socket timeout on the request
         // plus a hard cap, so a stalled info fetch fails with
         // timed-out wording instead of holding the download
@@ -1745,7 +1856,7 @@ context.getString(R.string.err_link_unreadable),
         // the isActive guard below.
         request.withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
         return withTimeoutOrNull(NetworkTimeouts.INFO_CAP_MS) {
-            fetchInfoUnbounded(request)
+            fetchInfoUnbounded(request, url)
         } ?: throw DownloadFailure(
             context.getString(R.string.err_timed_out_try_again),
             NetworkTimeouts.TIMEOUT_MARKER,
@@ -1754,6 +1865,7 @@ context.getString(R.string.err_link_unreadable),
 
     private suspend fun fetchInfoUnbounded(
         request: YoutubeDLRequest,
+        url: String? = null,
     ): VideoInfo =
         suspendCancellableCoroutine { cont ->
             // getInfo hands back no process handle to cancel; the
@@ -1765,7 +1877,7 @@ context.getString(R.string.err_link_unreadable),
                 onError = { error ->
                     if (cont.isActive) {
                         cont.resumeWithException(
-                            DownloadFailure(friendlyError(error), error.message),
+                            DownloadFailure(friendlyError(error, url), error.message),
                         )
                     }
                 },
@@ -1782,6 +1894,7 @@ context.getString(R.string.err_link_unreadable),
         onJob: (Job) -> Unit = { currentJob = it },
         onProgress: ((Float) -> Unit)? = null,
         usageOwner: String = OWNER,
+        url: String? = null,
     ): Pair<Int, String> = suspendCancellableCoroutine { cont ->
         // Socket-inactivity timeout + bounded retries (v3.07),
         // no total cap: a slow-but-moving download (song or
@@ -1813,7 +1926,7 @@ context.getString(R.string.err_link_unreadable),
             onError = { error ->
                 if (cont.isActive) {
                     cont.resumeWithException(
-                        DownloadFailure(friendlyError(error), error.message),
+                        DownloadFailure(friendlyError(error, url), error.message),
                     )
                 }
             },
@@ -2107,6 +2220,7 @@ context.getString(R.string.err_file_missing_song),
             nowMs = System.currentTimeMillis(),
             lastSuccessMs = settings.lastYtdlpUpdateCheck,
             lastFailureMs = settings.lastYtdlpUpdateFailure,
+            failureCount = settings.ytdlpUpdateFailureCount,
         )
         if (due) runYtdlpUpdate()
     }
@@ -2121,9 +2235,27 @@ context.getString(R.string.err_file_missing_song),
         runYtdlpUpdate()
     }
 
-    private fun runYtdlpUpdate() {
+    /**
+     * Block-triggered refresh (v3.31): run one update and
+     * wait for it (bounded), so the blocked download can
+     * retry on the fresh extractor. False when an update
+     * is already running or it fails/times out — the
+     * caller then falls through to its normal fallbacks.
+     */
+    private suspend fun updateYtdlpForBlock(): Boolean {
+        val done = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        runYtdlpUpdate { ok -> done.complete(ok) }
+        return withTimeoutOrNull(UPDATE_FOR_BLOCK_CAP_MS) {
+            done.await()
+        } ?: false
+    }
+
+    private fun runYtdlpUpdate(
+        onDone: ((Boolean) -> Unit)? = null,
+    ) {
         synchronized(this) {
             if (!YtdlpUpdatePolicy.canStart(ytdlpUpdateRunning)) {
+                onDone?.invoke(false)
                 return
             }
             ytdlpUpdateRunning = true
@@ -2138,6 +2270,7 @@ context.getString(R.string.err_file_missing_song),
                         settings.lastYtdlpUpdateCheck =
                             System.currentTimeMillis()
                         settings.lastYtdlpUpdateFailure = 0L
+                        settings.ytdlpUpdateFailureCount = 0
                         _ytdlpVersion.value =
                             YoutubeDL.version(
                                 context.applicationContext,
@@ -2145,6 +2278,7 @@ context.getString(R.string.err_file_missing_song),
                         _ytdlpUpdateState.value =
                             YtdlpUpdateState.Updated
                         ytdlpUpdateRunning = false
+                        onDone?.invoke(true)
                     },
                     onError = {
                         // The bundled version keeps working, but
@@ -2152,16 +2286,22 @@ context.getString(R.string.err_file_missing_song),
                         // longer consumes the 24 hours.
                         settings.lastYtdlpUpdateFailure =
                             System.currentTimeMillis()
+                        settings.ytdlpUpdateFailureCount =
+                            settings.ytdlpUpdateFailureCount + 1
                         _ytdlpUpdateState.value =
                             YtdlpUpdateState.Failed
                         ytdlpUpdateRunning = false
+                        onDone?.invoke(false)
                     },
                 )
             } catch (_: Exception) {
                 settings.lastYtdlpUpdateFailure =
                     System.currentTimeMillis()
+                settings.ytdlpUpdateFailureCount =
+                    settings.ytdlpUpdateFailureCount + 1
                 _ytdlpUpdateState.value = YtdlpUpdateState.Failed
                 ytdlpUpdateRunning = false
+                onDone?.invoke(false)
             }
         }
     }
@@ -2171,10 +2311,15 @@ context.getString(R.string.err_file_missing_song),
         return lower.contains("youtube.com") || lower.contains("youtu.be")
     }
 
-    private fun friendlyError(error: Throwable): String =
-        friendlyErrorMessage(error.message ?: "")
+    private fun friendlyError(
+        error: Throwable,
+        url: String? = null,
+    ): String = friendlyErrorMessage(error.message ?: "", url)
 
-    private fun friendlyErrorMessage(raw: String): String {
+    private fun friendlyErrorMessage(
+        raw: String,
+        url: String? = null,
+    ): String {
         // The real cause in plain words (v2.91): only a genuine
         // network failure mentions the connection. The raw
         // yt-dlp log rides in Error.details, behind "Details".
@@ -2183,10 +2328,12 @@ context.getString(R.string.err_file_missing_song),
                 R.string.err_download_failed_connection,
             )
         }
-        return context.getString(
+        val base = context.getString(
             when (classifyDownloadError(raw)) {
                 DownloadErrorKind.AGE_RESTRICTED ->
                     R.string.err_age_restricted_download
+                DownloadErrorKind.LOGIN_REQUIRED ->
+                    R.string.err_login_required_download
                 DownloadErrorKind.PLAYLIST_PRIVATE ->
                     R.string.err_playlist_private
                 DownloadErrorKind.PRIVATE_VIDEO ->
@@ -2211,6 +2358,22 @@ context.getString(R.string.err_file_missing_song),
                     R.string.err_download_generic
             },
         )
+        // Login/age/bot wall and no cookies for this
+        // platform yet: name the optional way through
+        // instead of leaving a dead end (v3.31).
+        val platform = url?.let { CookiePlatform.forUrl(it) }
+        return if (platform != null &&
+            AntiBlockPolicy.cookieHintApplies(
+                classifyDownloadError(raw),
+                hasCookiesFor(platform),
+            )
+        ) {
+            base + " " + context.getString(
+                R.string.err_cookie_hint,
+            )
+        } else {
+            base
+        }
     }
 
     companion object {
@@ -2222,6 +2385,9 @@ context.getString(R.string.err_file_missing_song),
 
         /** Usage-ledger tracker key for podcast episodes. */
         private const val PODCAST_OWNER = "podcast"
+
+        /** Cap on waiting for a block-triggered yt-dlp update. */
+        private const val UPDATE_FOR_BLOCK_CAP_MS: Long = 120_000L
 
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000

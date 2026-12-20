@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
@@ -57,6 +59,7 @@ import com.offerpk.musicdownloader.download.BatchLinkReason
 import com.offerpk.musicdownloader.download.BatchLinkStatus
 import com.offerpk.musicdownloader.download.BatchPlatform
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.download.CookiePlatform
 import com.offerpk.musicdownloader.download.YtdlpUpdateState
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.download.StorageSafety
@@ -88,6 +91,20 @@ fun DownloadScreen(
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
     val ytdlpUpdateState by viewModel.ytdlpUpdateState.collectAsState()
+    val cookieSummary by viewModel.cookieSummary.collectAsState()
+    var cookieMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmClearCookies by rememberSaveable { mutableStateOf(false) }
+    val cookieImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            cookieMessage = if (viewModel.importCookies(uri)) {
+                "ok"
+            } else {
+                "bad"
+            }
+        }
+    }
     val quality by viewModel.quality.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
 
@@ -471,7 +488,127 @@ fun DownloadScreen(
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
+
+                // Optional login cookies (v3.31): only the
+                // user's own exported cookies.txt, stored
+                // private and outside backup, shown as counts
+                // per platform — never names or values.
+                Text(
+                    text = stringResource(R.string.cookies_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = stringResource(R.string.cookies_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = if (cookieSummary.total == 0) {
+                        stringResource(R.string.cookies_none)
+                    } else {
+                        stringResource(
+                            R.string.cookies_status,
+                            cookieSummary.liveByPlatform[
+                                CookiePlatform.YOUTUBE] ?: 0,
+                            cookieSummary.liveByPlatform[
+                                CookiePlatform.TIKTOK] ?: 0,
+                            cookieSummary.liveByPlatform[
+                                CookiePlatform.FACEBOOK] ?: 0,
+                            cookieSummary.expired,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                when (cookieMessage) {
+                    "ok" -> Text(
+                        text = stringResource(
+                            R.string.cookies_imported,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    "bad" -> Text(
+                        text = stringResource(
+                            R.string.cookies_bad_file,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    else -> Unit
+                }
+                Row(
+                    horizontalArrangement =
+                        Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            cookieImportLauncher.launch(
+                                arrayOf("*/*"),
+                            )
+                        },
+                        enabled = state !is
+                            DownloadState.Downloading &&
+                            state !is DownloadState.FetchingInfo,
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.cookies_import_button,
+                            ),
+                        )
+                    }
+                    if (cookieSummary.total > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                confirmClearCookies = true
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.cookies_clear_button,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
+        }
+
+        if (confirmClearCookies) {
+            ResponsiveAlertDialog(
+                onDismissRequest = { confirmClearCookies = false },
+                title = {
+                    Text(
+                        stringResource(R.string.cookies_clear_title),
+                    )
+                },
+                text = {
+                    Text(
+                        stringResource(R.string.cookies_clear_body),
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            viewModel.clearCookies()
+                            cookieMessage = null
+                            confirmClearCookies = false
+                        },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.cookies_clear_button,
+                            ),
+                        )
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { confirmClearCookies = false },
+                    ) {
+                        Text(stringResource(R.string.library_cancel))
+                    }
+                },
+            )
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {

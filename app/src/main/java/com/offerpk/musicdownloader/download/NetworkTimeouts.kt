@@ -57,6 +57,25 @@ object NetworkTimeouts {
         Kind.DOWNLOAD -> 5
     }
 
+    /**
+     * Pause between yt-dlp's own retries (v3.31): without
+     * this, its internal retries fire instantly, which is
+     * exactly what turns a 429/bot-check into a longer
+     * block. Exponential, capped, per retry type.
+     */
+    fun retrySleepOptions(kind: Kind): List<Pair<String, String>> =
+        when (kind) {
+            Kind.METADATA -> listOf(
+                "--retry-sleep" to "extractor:exp=1:10",
+                "--retry-sleep" to "http:exp=1:10",
+            )
+            Kind.DOWNLOAD -> listOf(
+                "--retry-sleep" to "extractor:exp=1:10",
+                "--retry-sleep" to "http:exp=1:20",
+                "--retry-sleep" to "fragment:exp=1:20",
+            )
+        }
+
     /** The yt-dlp options for [kind], in a stable order. */
     fun options(kind: Kind): List<Pair<String, String>> {
         val out = mutableListOf(
@@ -69,6 +88,7 @@ object NetworkTimeouts {
             out += "--fragment-retries" to
                 fragmentRetries(kind).toString()
         }
+        out += retrySleepOptions(kind)
         return out
     }
 

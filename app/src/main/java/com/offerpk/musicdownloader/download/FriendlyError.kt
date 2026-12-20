@@ -53,6 +53,7 @@ internal fun friendlyDownloadErrorMessage(
  */
 internal enum class DownloadErrorKind {
     AGE_RESTRICTED,
+    LOGIN_REQUIRED,
     PLAYLIST_PRIVATE,
     PRIVATE_VIDEO,
     VIDEO_UNAVAILABLE,
@@ -90,6 +91,18 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
         "age" in lower &&
             ("confirm" in lower || "sign in" in lower) ->
             DownloadErrorKind.AGE_RESTRICTED
+        // A login wall (v3.31): private/friends-only content
+        // or a platform demanding an account. Imported
+        // cookies are the way through; retrying bare fails
+        // the same way. Checked before BOT_CHECK's broader
+        // "sign in" so the message names the real fix.
+        "login required" in lower ||
+            "log in to" in lower ||
+            "sign in to view" in lower ||
+            "sign in to confirm your age" in lower ||
+            "--cookies" in lower ||
+            "cookies from your browser" in lower ->
+            DownloadErrorKind.LOGIN_REQUIRED
         "playlist does not exist" in lower ||
             ("playlist" in lower && "private" in lower) ->
             DownloadErrorKind.PLAYLIST_PRIVATE
@@ -142,6 +155,7 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
 internal fun shouldRetryDownload(raw: String): Boolean =
     when (classifyDownloadError(raw)) {
         DownloadErrorKind.AGE_RESTRICTED,
+        DownloadErrorKind.LOGIN_REQUIRED,
         DownloadErrorKind.PLAYLIST_PRIVATE,
         DownloadErrorKind.PRIVATE_VIDEO,
         DownloadErrorKind.VIDEO_UNAVAILABLE,

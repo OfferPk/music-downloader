@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.download
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -77,6 +78,32 @@ class YtdlpUpdatePolicyTest {
         )
         assertTrue(
             YtdlpUpdatePolicy.autoUpdateDue(now, 0L, now + hour),
+        )
+    }
+
+    @Test
+    fun failureBackoffGrowsAndCaps() {
+        // v3.31: 1h, 2h, then capped at 4h.
+        assertEquals(hour, YtdlpUpdatePolicy.failureBackoffMs(1))
+        assertEquals(
+            2L * hour, YtdlpUpdatePolicy.failureBackoffMs(2),
+        )
+        assertEquals(
+            4L * hour, YtdlpUpdatePolicy.failureBackoffMs(3),
+        )
+        assertEquals(
+            4L * hour, YtdlpUpdatePolicy.failureBackoffMs(99),
+        )
+        // Three failures in a row: not due at 2h, due at 4h.
+        assertFalse(
+            YtdlpUpdatePolicy.autoUpdateDue(
+                now, 0L, now - 2L * hour, failureCount = 3,
+            ),
+        )
+        assertTrue(
+            YtdlpUpdatePolicy.autoUpdateDue(
+                now, 0L, now - 4L * hour, failureCount = 3,
+            ),
         )
     }
 

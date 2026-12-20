@@ -22,6 +22,15 @@ class DownloadViewModel(
     /** Manual downloader (yt-dlp) update, ignores the clocks. */
     fun updateYtdlpNow() = engine.updateYtdlpNow()
 
+    /** Imported login cookies summary — counts only (v3.31). */
+    val cookieSummary: StateFlow<CookieSummary> =
+        engine.cookieSummary
+
+    fun importCookies(uri: android.net.Uri): Boolean =
+        engine.importCookies(uri)
+
+    fun clearCookies(): Boolean = engine.clearCookies()
+
     private val _audioFormat = MutableStateFlow(settings.audioFormat)
     val audioFormat: StateFlow<String> = _audioFormat.asStateFlow()
 

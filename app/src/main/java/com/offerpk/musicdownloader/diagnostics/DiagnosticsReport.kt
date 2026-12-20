@@ -89,7 +89,9 @@ object DiagnosticsReport {
      * collapsed, and the result is truncated.
      */
     fun sanitize(text: String, maxChars: Int = MAX_ERROR_CHARS): String {
-        var out = text
+        // Cookie material first (v3.31): headers, session
+        // assignments, Netscape lines, --cookies path.
+        var out = SecretScrub.scrub(text)
         out = Regex("""(?i)\b(?:https?|ftp)://\S+""")
             .replace(out, "[link removed]")
         out = Regex("""(?i)\bwww\.\S+""").replace(out, "[link removed]")
