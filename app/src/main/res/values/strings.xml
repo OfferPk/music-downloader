@@ -234,6 +234,8 @@
     <string name="queue_favourite">Add to Favourites</string>
     <string name="queue_unfavourite">Remove from Favourites</string>
     <string name="queue_share_file">Share File</string>
+    <string name="share_file_missing">This song file is not on the phone, so it cannot be shared.</string>
+    <string name="share_file_failed">This file could not be opened for sharing.</string>
     <string name="queue_remove">Remove</string>
     <string name="queue_clear">Clear queue</string>
     <string name="queue_hint">Tap to play · drag the handle (hold at the edge to scroll) or use arrows to reorder</string>

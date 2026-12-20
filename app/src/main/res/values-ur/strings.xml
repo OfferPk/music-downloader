@@ -232,6 +232,8 @@
     <string name="queue_favourite">Favourites mein dalo</string>
     <string name="queue_unfavourite">Favourites se nikalo</string>
     <string name="queue_share_file">File share karo</string>
+    <string name="share_file_missing">Is gaane ki file phone par nahi hai, is liye share nahi ho sakti.</string>
+    <string name="share_file_failed">Ye file share karne ke liye khul nahi saki.</string>
     <string name="queue_remove">Nikalo</string>
     <string name="queue_clear">Queue saaf karo</string>
     <string name="queue_hint">Chalane ke liye tap karein · handle drag karein (kinare par rokein, list khud chalegi) ya teer se order badlein</string>

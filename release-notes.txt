@@ -1,4 +1,4 @@
-# version: 2.99
+# version: 3.00
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Sahi category mein dobara download karne par purani copy ab ghalat folder (maslan Naat ki copy Songs mein) nahi rehti: woh delete nahi hoti, MovedDuplicates folder mein mehfooz muntaqil ho jati hai.
-- Is se car USB aur folder browser mein Songs, Naat aur Qawwali alag alag rehte hain.
+- Gaana WhatsApp ya kisi app mein share karna theek kar diya: pehle Share File dabane par app band ho sakti thi, ab gaana seedha share hota hai.
+- Jo gaana phone par na ho ya file khul na sake, ab saaf paigham aata hai, app band nahi hoti.

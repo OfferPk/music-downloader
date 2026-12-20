@@ -852,24 +852,9 @@ fun StatusCard(
     }
 }
 
-/** Share the downloaded audio file itself via the system chooser. */
-fun shareSongFile(context: android.content.Context, song: Song) {
-    val file = File(song.filePath)
-    if (!file.exists()) return
-    val uri = androidx.core.content.FileProvider.getUriForFile(
-        context,
-        context.packageName + ".fileprovider",
-        file,
-    )
-    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-        type = "audio/*"
-        putExtra(android.content.Intent.EXTRA_STREAM, uri)
-        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(
-        android.content.Intent.createChooser(intent, song.title),
-    )
-}
+// shareSongFile lives in ShareFile.kt (v3.00): the public
+// Music/MusicDownloader path a published song carries was not a
+// configured FileProvider root, so sharing crashed; see there.
 
 /**
  * AlertDialog with a responsive width cap (v2.66): on a tablet the
