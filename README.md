@@ -31,6 +31,21 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.19
+
+- **Favourite from the notification and the car** — while a
+  library song plays, the media notification and Android
+  Auto now-playing screen carry a heart button: outline to
+  add the song to Favourites, filled when it already is one,
+  tap again to remove. The face follows the stored flag, so
+  toggling in the app updates it at once, and the button
+  carries its song id so a stale tap after a track change
+  can never toggle the wrong song. Podcasts keep their Stop
+  button and preview streams get no heart (no library row to
+  write to). Playback, queue order and the Songs / Naat /
+  Qawwali separation are untouched, as are signing, the
+  database schema and library data.
+
 ## What's new in v3.18
 
 - **Artist / album / genre browsing** — the Library gains a

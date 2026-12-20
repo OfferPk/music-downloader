@@ -110,6 +110,15 @@ class PlaybackService : MediaLibraryService() {
     private var widgetArtworkUri: String? = null
     private var widgetArtworkJob: Job? = null
 
+    // Favourite flag per library song, kept current by the
+    // songs collector below, so the notification / car heart
+    // (v3.19) always shows the stored state — including a
+    // toggle made in the app while the song plays.
+    private var favouriteBySongId: Map<Long, Boolean> = emptyMap()
+
+    /** Song whose favourite write is in flight, if any. */
+    private var favouriteToggleInFlightFor: Long? = null
+
     // Last curve/bass actually applied, so a route or category
     // change can ramp from there instead of jumping. Null = unknown
     // (nothing applied yet), which applies directly.
@@ -359,6 +368,11 @@ class PlaybackService : MediaLibraryService() {
                 // track was just measured (or its file/category
                 // changed), its gain follows at once.
                 loudnessBySongId = songs.associateBy { it.id }
+                val favourites = songs.associate { it.id to it.isFavourite }
+                if (favourites != favouriteBySongId) {
+                    favouriteBySongId = favourites
+                    refreshCustomLayout()
+                }
                 applyLoudnessGainForCurrent()
                 val songId = currentSongId() ?: return@collect
                 val song = songs.firstOrNull { it.id == songId }
@@ -1216,6 +1230,106 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
     /**
+     * The heart the notification and the car show while a
+     * library song plays (v3.19): filled when the song is a
+     * favourite, outline when it is not. The command carries
+     * the song id, so a stale tap after a track change can
+     * never toggle the wrong song.
+     */
+    private fun favouriteButton(songId: Long, isFavourite: Boolean): CommandButton =
+        CommandButton.Builder()
+            .setDisplayName(
+                getString(
+                    if (isFavourite) {
+                        R.string.notif_favourite_remove
+                    } else {
+                        R.string.notif_favourite_add
+                    },
+                ),
+            )
+            .setSessionCommand(
+                SessionCommand(
+                    // The song id rides in the action itself:
+                    // this Media3 version does not expose the
+                    // command extras to the callback.
+                    "$COMMAND_TOGGLE_FAVOURITE:$songId",
+                    Bundle.EMPTY,
+                ),
+            )
+            .setIconResId(
+                if (isFavourite) {
+                    R.drawable.ic_favourite_filled
+                } else {
+                    R.drawable.ic_favourite_outline
+                },
+            )
+            .build()
+
+    /**
+     * Republish the custom layout for whatever is current:
+     * podcast Stop, library-song heart, or nothing for a
+     * preview / empty player (see FavouriteButtonPolicy).
+     * Called on every track change and whenever a favourite
+     * flag changes anywhere, so the face never goes stale.
+     */
+    private fun refreshCustomLayout() {
+        val session = mediaLibrarySession ?: return
+        if (!::player.isInitialized) return
+        val mediaId = player.currentMediaItem?.mediaId
+        val songId = mediaId?.toLongOrNull()
+        val face = FavouriteButtonPolicy.face(
+            mediaId = mediaId,
+            isFavourite = songId?.let { favouriteBySongId[it] },
+            podcastPrefix = PODCAST_PREFIX,
+        )
+        session.setCustomLayout(
+            when (face) {
+                FavouriteButtonFace.STOP_PODCAST ->
+                    listOf(stopPodcastButton())
+                FavouriteButtonFace.ADD_FAVOURITE ->
+                    listOf(favouriteButton(songId!!, isFavourite = false))
+                FavouriteButtonFace.REMOVE_FAVOURITE ->
+                    listOf(favouriteButton(songId!!, isFavourite = true))
+                FavouriteButtonFace.NONE -> emptyList()
+            },
+        )
+    }
+
+    /**
+     * A heart tap from the notification or the car. Only the
+     * song still playing may toggle, the stored row is
+     * re-read before writing (never a stale cached flag), and
+     * the songs collector republishes the heart face as soon
+     * as the write lands. Playback, queue and category are
+     * untouched; a deleted row simply does nothing.
+     */
+    private fun toggleFavouriteFromButton(buttonSongId: Long) {
+        val target = FavouriteButtonPolicy.toggleTarget(
+            buttonSongId = buttonSongId,
+            currentSongId = currentSongId(),
+            toggleInFlightFor = favouriteToggleInFlightFor,
+        ) ?: return
+        favouriteToggleInFlightFor = target
+        serviceScope.launch {
+            try {
+                val song = withContext(Dispatchers.IO) {
+                    app.repository.getSongById(target)
+                }
+                if (song != null) {
+                    withContext(Dispatchers.IO) {
+                        app.repository.toggleFavourite(song)
+                    }
+                }
+            } finally {
+                if (favouriteToggleInFlightFor == target) {
+                    favouriteToggleInFlightFor = null
+                }
+                refreshCustomLayout()
+            }
+        }
+    }
+
+    /**
      * Default queue (Bluetooth autoplay, car Play on an empty
      * queue, playback resumption): strictly one section — the
      * saved track's section, else Songs — favourites first, saved
@@ -1590,16 +1704,11 @@ class PlaybackService : MediaLibraryService() {
                     },
                 )
             }
-            // A podcast gets a Stop button in the notification (custom
-            // layout — the default notification only has play/pause and
-            // skip). Anything else clears it, so the button never
-            // lingers on a local song, a preview, or an empty player.
-            val id = mediaItem?.mediaId
-            if (id != null && id.startsWith(PODCAST_PREFIX)) {
-                mediaLibrarySession?.setCustomLayout(listOf(stopPodcastButton()))
-            } else {
-                mediaLibrarySession?.setCustomLayout(emptyList())
-            }
+            // Custom layout for the new item: a podcast gets its
+            // Stop button, a library song gets its favourite
+            // heart (v3.19), a preview or empty player gets
+            // nothing — no button ever lingers on the wrong item.
+            refreshCustomLayout()
             mediaItem?.mediaId?.toLongOrNull()?.let { songId ->
                 app.settings.lastSongId = songId
                 app.settings.lastPositionMs = 0L
@@ -2123,6 +2232,22 @@ class PlaybackService : MediaLibraryService() {
                     SessionResult(SessionResult.RESULT_SUCCESS),
                 )
             }
+            if (customCommand.customAction.startsWith(
+                    "$COMMAND_TOGGLE_FAVOURITE:",
+                )
+            ) {
+                // Heart tap in the notification / car. The song
+                // id travels with the button; a stale face whose
+                // track already changed toggles nothing.
+                toggleFavouriteFromButton(
+                    customCommand.customAction
+                        .substringAfterLast(':')
+                        .toLongOrNull() ?: -1L,
+                )
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_SUCCESS),
+                )
+            }
             if (customCommand.customAction == COMMAND_STOP_PODCAST) {
                 cancelCrossfade()
                 // Stop from the notification (or the car): halt the
@@ -2370,6 +2495,10 @@ class PlaybackService : MediaLibraryService() {
 
         /** Custom command the notification's Stop button sends. */
         const val COMMAND_STOP_PODCAST = "com.offerpk.musicdownloader.STOP_PODCAST"
+
+        /** Custom command the favourite heart sends (v3.19). */
+        const val COMMAND_TOGGLE_FAVOURITE =
+            "com.offerpk.musicdownloader.TOGGLE_FAVOURITE"
         const val COMMAND_APPLY_EQ = "com.offerpk.musicdownloader.APPLY_EQ"
 
         /** Sleep-timer armed state from the UI (v2.70). */

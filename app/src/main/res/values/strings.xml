@@ -265,6 +265,8 @@
     <string name="queue_play_next">Play Next</string>
     <string name="queue_add">Add to Queue</string>
     <string name="queue_favourite">Add to Favourites</string>
+    <string name="notif_favourite_add">Add to Favourites</string>
+    <string name="notif_favourite_remove">Remove from Favourites</string>
     <string name="queue_unfavourite">Remove from Favourites</string>
     <string name="queue_share_file">Share File</string>
     <string name="share_file_missing">This song file is not on the phone, so it cannot be shared.</string>
