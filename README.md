@@ -31,6 +31,22 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.01
+
+- **Corrupt queued file no longer auto-starts playback** — the
+  player error handler unconditionally skipped to the next
+  track and called play, so a restored queue that had loaded
+  paused on purpose started playing by itself when its first
+  file was corrupt. A skip now keeps the queue's state
+  (playing stays playing, paused lands paused on the next
+  track), the final corrupt track stops paused instead of
+  retrying itself, the skip cap is the queue size instead of
+  a fixed 3 (every item tried at most once per error streak:
+  a good track after many corrupt ones is reached, an
+  all-corrupt repeat-all queue terminates), and a new queue
+  resets the error streak so a bad queue cannot spend the
+  next queue's skips. Pure policy with unit tests.
+
 ## What's new in v3.00
 
 - **Share File (WhatsApp) fixed** — a published library song's

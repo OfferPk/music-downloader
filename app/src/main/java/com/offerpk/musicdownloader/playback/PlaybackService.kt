@@ -131,7 +131,12 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Guards against an endless skip loop if every file in the queue is bad. */
+    /**
+     * Guards against an endless skip loop if every file in the
+     * queue is bad (see PlaybackErrorSkip, v3.01). Reset when a
+     * track becomes ready and when a new queue replaces the old
+     * one, so a bad queue cannot spend the next queue's skips.
+     */
     private var consecutiveErrors = 0
 
     /**
@@ -1536,6 +1541,12 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                // A new queue/preview/podcast starts with a clean
+                // error streak (v3.01): the old queue's corrupt
+                // files must not eat this queue's skips.
+                consecutiveErrors = 0
+            }
             // Any advance that was not our completion (natural
             // end, manual Next, new queue) abandons the overlap
             // and restores volume for the track now playing.
@@ -1639,17 +1650,50 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             cancelCrossfade()
-            // A file went missing or is unreadable: skip to the next song
-            // instead of stopping the music mid-drive. Cap the skips so a
-            // queue of bad files cannot loop forever.
+            // A queued file is corrupt or unreadable: skip it
+            // instead of stopping the music mid-drive — but a
+            // queue that was paused (a restored session loads
+            // paused on purpose) must never start playing by
+            // itself, the final corrupt track must not retry
+            // itself, and every item is tried at most once per
+            // error streak (PlaybackErrorSkip, v3.01).
             consecutiveErrors++
-            if (consecutiveErrors <= MAX_CONSECUTIVE_SKIPS && player.mediaItemCount > 1) {
-                // The counted track is unreadable: cancel its target
-                // instead of transferring it to the next track.
-                cancelRepeatOnNextTransition = repeatCounter.isActive
-                player.seekToNextMediaItem()
-                player.prepare()
-                player.play()
+            when (
+                PlaybackErrorSkip.decide(
+                    consecutiveErrors = consecutiveErrors,
+                    mediaItemCount = player.mediaItemCount,
+                    currentIndex = player.currentMediaItemIndex,
+                    repeatAll = player.repeatMode ==
+                        Player.REPEAT_MODE_ALL,
+                    playWhenReady = player.playWhenReady,
+                )
+            ) {
+                PlaybackErrorSkip.Action.SKIP_KEEP_PLAYING -> {
+                    // The counted track is unreadable: cancel its
+                    // target instead of transferring it to the
+                    // next track.
+                    cancelRepeatOnNextTransition =
+                        repeatCounter.isActive
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                    player.play()
+                }
+                PlaybackErrorSkip.Action.SKIP_STAY_PAUSED -> {
+                    cancelRepeatOnNextTransition =
+                        repeatCounter.isActive
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                    // Land paused on the next track: preparing a
+                    // restored queue is not pressing play.
+                    player.pause()
+                }
+                PlaybackErrorSkip.Action.STOP -> {
+                    // Nothing safe to skip to. Stop paused rather
+                    // than retrying the corrupt file or leaving
+                    // playWhenReady on in an error state; pressing
+                    // play again stays the user's own choice.
+                    player.pause()
+                }
             }
         }
     }
@@ -2275,7 +2319,6 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         const val ACTION_AUTOPLAY_BT = "com.offerpk.musicdownloader.ACTION_AUTOPLAY_BT"
-        private const val MAX_CONSECUTIVE_SKIPS = 3
 
         /** How often the session position is saved while playing. */
         private const val SESSION_SAVE_INTERVAL_MS = 5_000L

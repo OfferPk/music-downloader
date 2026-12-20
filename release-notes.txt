@@ -1,4 +1,4 @@
-# version: 3.00
+# version: 3.01
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Gaana WhatsApp ya kisi app mein share karna theek kar diya: pehle Share File dabane par app band ho sakti thi, ab gaana seedha share hota hai.
-- Jo gaana phone par na ho ya file khul na sake, ab saaf paigham aata hai, app band nahi hoti.
+- Kharab (corrupt) gaana queue mein ho to app ab khud nahi chalti: ruki hui queue ruki rehti hai, chalti hui agle gaane par chali jati hai.
+- Aakhri gaana kharab ho to wohi file baar baar nahi chalti, aur kai kharab gaanon ke baad theek gaana bhi mil jata hai.
