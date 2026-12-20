@@ -31,6 +31,23 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.02
+
+- **Android Auto shows only tracks whose file is really there** —
+  a library row whose audio was deleted outside the app (or zeroed,
+  or left behind by cleared storage) used to appear in every car
+  list, voice-search result and track count, and tapping it in the
+  car only produced a playback error. Car browse (section All /
+  Recent / Favourites, custom libraries), search, counts, external
+  queue/add requests and the car/Bluetooth resume fallback now
+  filter missing files out first — before Recent limits and search
+  ranking, so a missing newest track eats no slot. If the exact
+  track a head unit asked to start is gone, the next surviving
+  track starts instead. Nothing is deleted: the row stays in the
+  library for the phone UI to mark, and the track returns to the
+  car by itself when its file does. Reference (content://) imports
+  still count as present, exactly as on the phone.
+
 ## What's new in v3.01
 
 - **Corrupt queued file no longer auto-starts playback** — the
