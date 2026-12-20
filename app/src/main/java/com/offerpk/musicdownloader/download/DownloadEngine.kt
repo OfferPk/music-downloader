@@ -165,10 +165,20 @@ class DownloadEngine(
 
     /** App-owned music folder — no storage permission needed on Android 10+. */
     val musicDir: File
-        get() = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
-            "MusicDownloader",
-        ).apply { if (!exists()) mkdirs() }
+        get() {
+            // External app folder normally; internal storage
+            // when external is unavailable (v3.21) — a null
+            // external dir used to make this a relative path
+            // yt-dlp could not write, reported as a generic
+            // "could not finish" while preview played fine.
+            // Existing library rows keep their absolute paths
+            // either way; only new downloads land here.
+            val base = context.getExternalFilesDir(
+                Environment.DIRECTORY_MUSIC,
+            ) ?: context.filesDir
+            return File(base, "MusicDownloader")
+                .apply { if (!exists()) mkdirs() }
+        }
 
     /**
      * Podcast-only folder (v2.61 episode manager), private to the
@@ -1536,6 +1546,13 @@ context.getString(R.string.err_link_unreadable),
         gen: Int,
         category: ContentCategory?,
     ): String {
+        val free = freeBytesHere()
+        if (free in 0 until MIN_FREE_BYTES) {
+            throw DownloadFailure(
+                context.getString(R.string.err_download_storage),
+                "storage freeBytes=$free neededAtLeast=$MIN_FREE_BYTES",
+            )
+        }
         var lastFailure: DownloadFailure? = null
         for (clientIndex in YoutubeClients.ORDERED.indices) {
             try {
@@ -1553,27 +1570,58 @@ context.getString(R.string.err_link_unreadable),
                 if (!canRetry) throw e
             }
         }
-        // Last resort, plain attempt: explicit best-audio format
-        // and NO thumbnail/metadata embedding. If embedding or
-        // converting the cover was what broke the download
-        // (preview fine, net fine, generic error), the song
-        // still lands in the library; finishDownload adds the
-        // title/artist/cover from the info it already has.
+        // Last resorts, in order (v3.21 — Babar reported this
+        // fault twice: preview plays, net fine, download
+        // "could not finish"):
+        //  1. plain: no thumbnail/metadata embedding, in case
+        //     embedding or converting the cover broke it;
+        //  2. native: no audio conversion at all — the exact
+        //     stream preview just played, saved as-is. If
+        //     ffmpeg conversion was the failure, this lands
+        //     the song instead of another generic error.
+        // A storage failure reaches neither: it stopped above
+        // with its real name (shouldRetryDownload is false).
         val lastRaw = lastFailure?.details ?: lastFailure?.message ?: ""
         if (shouldRetryDownload(lastRaw)) {
-            return attemptDownload(
-                url,
-                YoutubeClients.ORDERED.lastIndex,
-                progressPrefix,
-                gen,
-                category,
-                plain = true,
-            )
+            try {
+                return attemptDownload(
+                    url,
+                    YoutubeClients.ORDERED.lastIndex,
+                    progressPrefix,
+                    gen,
+                    category,
+                    plain = true,
+                )
+            } catch (e: DownloadFailure) {
+                val raw = e.details ?: e.message ?: ""
+                if (!shouldRetryDownload(raw)) throw e
+                return attemptDownload(
+                    url,
+                    YoutubeClients.ORDERED.lastIndex,
+                    progressPrefix,
+                    gen,
+                    category,
+                    plain = true,
+                    native = true,
+                )
+            }
         }
         throw lastFailure ?: DownloadFailure(
             context.getString(R.string.err_download_failed_connection),
             null,
         )
+    }
+
+    /**
+     * Honest space preflight (v3.21): a song plus its
+     * conversion temporary needs headroom; discovering a
+     * full disk mid-download produced the generic error
+     * Babar kept seeing. Returns free bytes, or -1 unknown.
+     */
+    private fun freeBytesHere(): Long = try {
+        android.os.StatFs(musicDir.absolutePath).availableBytes
+    } catch (_: Exception) {
+        -1L
     }
 
     private suspend fun attemptDownload(
@@ -1583,6 +1631,7 @@ context.getString(R.string.err_link_unreadable),
         gen: Int,
         category: ContentCategory?,
         plain: Boolean = false,
+        native: Boolean = false,
     ): String {
         val client = YoutubeClients.ORDERED[clientIndex]
         val infoRequest = YoutubeDLRequest(url)
@@ -1610,20 +1659,30 @@ context.getString(R.string.err_link_unreadable),
             }
             // Explicit best-audio format: never leave yt-dlp to
             // pick a video+audio merge for a song download.
+            // Native mode (v3.21 last resort) prefers the m4a
+            // stream preview plays and skips conversion below.
             .addOption(
                 "-f",
-                if (format.lowercase() == "m4a") {
+                if (native || format.lowercase() == "m4a") {
                     "bestaudio[ext=m4a]/bestaudio/best"
                 } else {
                     "bestaudio/best"
                 },
             )
-            .addOption("-x")
+            .apply {
+                if (!native) {
+                    addOption("-x")
+                }
+            }
             // Resume a kept .part from a failed/crashed attempt
             // instead of restarting from zero (see DownloadQueue).
             .addOption("--continue")
-            .addOption("--audio-format", format)
-            .addOption("--audio-quality", qualityBitrate())
+            .apply {
+                if (!native) {
+                    addOption("--audio-format", format)
+                    addOption("--audio-quality", qualityBitrate())
+                }
+            }
             .apply {
                 if (!plain) {
                     addOption("--write-thumbnail")
@@ -1667,7 +1726,14 @@ context.getString(R.string.err_link_unreadable),
         if (exitCode != 0) {
             throw DownloadFailure(friendlyErrorMessage(rawError), rawError)
         }
-        return finishDownload(videoId, info, format, gen, category)
+        return finishDownload(
+            videoId, info, format, gen, category,
+            qualityLabelOverride = if (native) {
+                context.getString(R.string.quality_original_audio)
+            } else {
+                null
+            },
+        )
     }
 
     private suspend fun fetchInfo(request: YoutubeDLRequest): VideoInfo {
@@ -1763,6 +1829,7 @@ context.getString(R.string.err_link_unreadable),
         format: String,
         gen: Int,
         categoryOverride: ContentCategory?,
+        qualityLabelOverride: String? = null,
     ): String {
         val audioFile = findAudioFile(videoId, format)
             ?: throw DownloadFailure(
@@ -1886,7 +1953,7 @@ context.getString(R.string.err_file_missing_song),
                     ?: integrity.durationSec,
                 filePath = (published ?: finalAudio).absolutePath,
                 thumbnailPath = thumb?.absolutePath,
-                qualityLabel = qualityLabel(),
+                qualityLabel = qualityLabelOverride ?: qualityLabel(),
                 sourceHash = sourceHashFor(videoId),
                 category = category.name,
             ),
@@ -2136,6 +2203,8 @@ context.getString(R.string.err_file_missing_song),
                     R.string.err_download_format
                 DownloadErrorKind.POSTPROCESSING ->
                     R.string.err_download_postprocess
+                DownloadErrorKind.STORAGE ->
+                    R.string.err_download_storage
                 DownloadErrorKind.NETWORK ->
                     R.string.err_download_network
                 DownloadErrorKind.GENERIC ->
@@ -2146,6 +2215,10 @@ context.getString(R.string.err_file_missing_song),
 
     companion object {
         private const val OWNER = "youtube"
+
+        /** Free-space floor for a song + conversion temp. */
+        private const val MIN_FREE_BYTES: Long =
+            20L * 1024L * 1024L
 
         /** Usage-ledger tracker key for podcast episodes. */
         private const val PODCAST_OWNER = "podcast"

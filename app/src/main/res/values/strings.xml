@@ -530,6 +530,10 @@
     <string name="err_could_not_download_song">Could not download this song — try again, or try another song. Details has the technical reason.</string>
     <string name="err_download_failed_connection">Download failed — try again. Details has the technical reason.</string>
     <string name="err_download_generic">Download could not finish — try again, or try another song. Details has the technical reason.</string>
+    <string name="err_download_storage">Phone storage is full or unavailable, so the song could not be saved. Free some space, then try again — your connection is not the problem.</string>
+    <string name="err_update_no_space_detail">Not enough free space for the update: it needs %1$s more, but only %2$s is free. Free some space, then tap Retry — the part already downloaded is kept.</string>
+    <string name="err_update_retrying_from">Connection dropped — retrying automatically from %1$s of %2$s. The downloaded part is kept.</string>
+    <string name="quality_original_audio">Original audio</string>
     <string name="err_yt_bot_download">YouTube asked to confirm you are not a bot, so this download stopped. Wait a few minutes and try again.</string>
     <string name="err_download_forbidden">YouTube refused this download (403). Try again in a few minutes, or try another song.</string>
     <string name="err_download_format">YouTube did not offer a downloadable audio format for this song. Try another song.</string>
@@ -593,7 +597,6 @@
     <string name="err_update_download_interrupted">The update download was interrupted. Tap Retry.</string>
     <string name="err_update_gone">The downloaded update is gone — tap Retry to download it again.</string>
     <string name="err_update_installer_failed">Could not open the installer — tap Retry.</string>
-    <string name="err_update_could_not_start_download">Could not start the update download. Tap Retry.</string>
     <string name="update_downloading_desc">Downloading update…</string>
     <string name="download_queued_title">Queued — waiting to download</string>
     <string name="download_queued_status">Queued</string>

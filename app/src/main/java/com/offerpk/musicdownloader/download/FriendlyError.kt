@@ -18,9 +18,13 @@ internal fun friendlyDownloadErrorMessage(
     unableToDownloadMessage: String,
     blankMessage: String,
     fallbackMessage: String,
+    storageMessage: String = fallbackMessage,
 ): String {
     val lower = raw.lowercase()
     return when {
+        // A full/unwritable disk is not a connection problem
+        // and not a login problem (v3.21): name it first.
+        isStorageFailure(lower) -> storageMessage
         "login" in lower || "cookies" in lower || "log in" in lower ||
             "sign in" in lower || privateNeedle in lower ||
             "only available" in lower ->
@@ -57,9 +61,28 @@ internal enum class DownloadErrorKind {
     FORBIDDEN,
     FORMAT_UNAVAILABLE,
     POSTPROCESSING,
+    STORAGE,
     NETWORK,
     GENERIC,
 }
+
+/**
+ * True when yt-dlp's words say the disk stopped the
+ * download: full, read-only, permission, already-exists.
+ * Babar's report (twice): preview played, net was fine,
+ * yet the error said "could not finish" — these words were
+ * falling through to GENERIC, and every player client was
+ * retried against the same full disk.
+ */
+internal fun isStorageFailure(lowerRaw: String): Boolean =
+    listOf(
+        "no space left", "errno 28", "enospc", "disk full",
+        "not enough space", "insufficient storage",
+        "read-only file system", "errno 30", "erofs",
+        "permission denied", "errno 13", "eacces",
+        "unable to write", "cannot write", "could not write",
+        "file exists", "errno 17", "eexist",
+    ).any { it in lowerRaw }
 
 internal fun classifyDownloadError(raw: String): DownloadErrorKind {
     val lower = raw.lowercase()
@@ -88,6 +111,11 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
             "format is not available" in lower ||
             "sabr" in lower ->
             DownloadErrorKind.FORMAT_UNAVAILABLE
+        // Before POSTPROCESSING and NETWORK: a full disk
+        // during conversion is storage, never a connection
+        // drop and never a reason to retry conversion.
+        isStorageFailure(lower) ->
+            DownloadErrorKind.STORAGE
         "postprocessing" in lower || "ffmpeg" in lower ||
             "conversion failed" in lower ||
             "atomicparsley" in lower || "mutagen" in lower ->
@@ -119,6 +147,9 @@ internal fun shouldRetryDownload(raw: String): Boolean =
         DownloadErrorKind.VIDEO_UNAVAILABLE,
         DownloadErrorKind.RATE_LIMITED,
         DownloadErrorKind.NETWORK,
+        // Every client writes to the same disk: retrying
+        // them against a full disk only wastes data.
+        DownloadErrorKind.STORAGE,
         -> false
         else -> raw.isNotBlank()
     }

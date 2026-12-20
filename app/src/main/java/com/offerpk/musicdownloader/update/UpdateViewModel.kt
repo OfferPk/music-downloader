@@ -1,7 +1,6 @@
 package com.offerpk.musicdownloader.update
 
 import android.app.Application
-import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -9,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
@@ -17,13 +17,21 @@ import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.LocalizedMessage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 
 /** Where the update flow is. The dialog reads this. */
 sealed interface UpdateState {
@@ -107,7 +115,8 @@ class UpdateViewModel(
     private fun text(resId: Int): String =
         getApplication<Application>().getString(resId)
 
-    private var downloadId: Long = -1L
+    private var downloadJob: Job? = null
+    @Volatile private var activeConnection: HttpURLConnection? = null
     private var lastRelease: LatestRelease? = null
 
     init {
@@ -189,14 +198,30 @@ class UpdateViewModel(
             release.apkUrl, release.apkSha256, release.apkSizeBytes,
         )
 
-    /** Download the APK in the background, with progress. */
+    /**
+     * Download the APK with progress (v3.21: our own resumable
+     * transfer, not DownloadManager). A .part file in internal
+     * storage keeps every byte already fetched — a drop at
+     * 56% resumes from 56% with a Range request instead of
+     * starting over or dying on a fixed destination name in
+     * external storage. Free space is checked before the
+     * first byte, storage failures are named as storage, and
+     * the file is renamed to the installable APK only when
+     * it is complete (size + SHA-256 verified after).
+     */
     fun downloadUpdate(release: LatestRelease) {
         if (_state.value is UpdateState.Downloading) return
         lastRelease = release
         _downloadDialogHidden.value = false
-        viewModelScope.launch(Dispatchers.IO) {
+        startDownload(release)
+    }
+
+    private fun startDownload(release: LatestRelease) {
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch(Dispatchers.IO) {
             val context = getApplication<Application>()
             val file = updateFile(context)
+            val part = partFile(context)
 
             // Fail closed: only the pinned GitHub release URL with a
             // published SHA-256 + size may ever be downloaded.
@@ -210,10 +235,10 @@ class UpdateViewModel(
 
             // Already have a valid, newer APK on disk (downloaded
             // earlier, user tapped Later)? Reuse it — no re-download.
-            // It must still match this release's size + checksum.
             if (file.exists()) {
                 val check = validateApk(context, file, release)
                 if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
+                    clearPendingDownload()
                     _state.value = UpdateState.ReadyToInstall(
                         file,
                         check.versionName.ifEmpty { release.versionName },
@@ -223,69 +248,329 @@ class UpdateViewModel(
                 file.delete()
             }
 
-            val manager =
-                context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-
-            // Same version already downloading (e.g. resumed after the
-            // app was killed)? Track that job instead of a duplicate.
-            val pendingId = settings.updateDownloadId
-            if (pendingId > 0L &&
-                settings.updateDownloadVersionCode == release.versionCode &&
-                isDownloadActive(manager, pendingId)
-            ) {
-                downloadId = pendingId
-                _state.value = UpdateState.Downloading(
-                    percent = null,
-                    versionName = release.versionName,
-                )
-                pollLoop(manager, pendingId, file, release)
-                return@launch
+            // A .part longer than the published APK is a
+            // different asset (a newer release replaced it):
+            // never append to it.
+            if (part.exists() && part.length() > release.apkSizeBytes) {
+                part.delete()
             }
-            clearPendingDownload()
+            val alreadyHave = if (part.exists()) part.length() else 0L
+            val remaining = release.apkSizeBytes - alreadyHave
 
-            val request = DownloadManager.Request(Uri.parse(release.apkUrl))
-                .setTitle("Music Downloader ${release.versionName}")
-                .setDescription(text(R.string.update_downloading_desc))
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                .setDestinationInExternalFilesDir(
-                    context,
-                    Environment.DIRECTORY_DOWNLOADS,
-                    UPDATE_APK_NAME,
-                )
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(false)
-            val id = try {
-                manager.enqueue(request)
-            } catch (_: Exception) {
+            // Space first, honestly: the old flow discovered a
+            // full disk at 56% and called it "could not save".
+            val available = availableBytes(context)
+            if (!UpdateDownloadPolicy.hasSpaceFor(available, remaining)) {
                 _state.value = UpdateState.Failed(
-                    text(R.string.err_update_could_not_start_download),
+                    context.getString(
+                        R.string.err_update_no_space_detail,
+                        UpdateLogic.formatBytes(remaining),
+                        UpdateLogic.formatBytes(available),
+                    ),
                     canRetry = true,
                 )
                 return@launch
             }
-            downloadId = id
-            settings.updateDownloadId = id
+
+            settings.updateDownloadId = OWN_DOWNLOAD_ID
             settings.updateDownloadVersionCode = release.versionCode
             settings.updateDownloadVersionName = release.versionName
             settings.updateDownloadUrl = release.apkUrl
             settings.updateDownloadSha256 = release.apkSha256
             settings.updateDownloadSizeBytes = release.apkSizeBytes
             _state.value = UpdateState.Downloading(
-                percent = null,
+                percent = UpdateLogic.percent(
+                    alreadyHave, release.apkSizeBytes,
+                ),
+                doneBytes = alreadyHave,
+                totalBytes = release.apkSizeBytes,
                 versionName = release.versionName,
             )
-            pollLoop(manager, id, file, release)
+            runResumableDownload(release, file, part)
+        }
+    }
+
+    /** Free bytes on the internal-storage volume. */
+    private fun availableBytes(context: Context): Long = try {
+        StatFs(context.filesDir.absolutePath).availableBytes
+    } catch (_: Exception) {
+        Long.MAX_VALUE // unknown: let the write itself decide
+    }
+
+    /**
+     * The transfer loop: resume, retry transient failures
+     * with backoff (progress kept, dialog says it is
+     * retrying from where it stopped), and stop at once with
+     * the real cause on storage or server refusal. The .part
+     * survives every failure except a checksum mismatch, so
+     * Retry — or the next app launch — continues, not restarts.
+     */
+    private suspend fun runResumableDownload(
+        release: LatestRelease,
+        file: File,
+        part: File,
+    ) {
+        val context = getApplication<Application>()
+        var attempt = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val existing = if (part.exists()) part.length() else 0L
+            if (existing == release.apkSizeBytes && existing > 0L) {
+                finishDownloaded(release, file, part)
+                return
+            }
+            attempt++
+            try {
+                val status = transferOnce(release, part, existing)
+                val nowHave = if (part.exists()) part.length() else 0L
+                if (nowHave == release.apkSizeBytes) {
+                    finishDownloaded(release, file, part)
+                    return
+                }
+                // Stream ended early or a retryable status:
+                // resume after a pause, bytes kept.
+                if (attempt >= UpdateDownloadPolicy.MAX_ATTEMPTS) {
+                    _state.value = UpdateState.Failed(
+                        if (status != null && status in 400..599) {
+                            context.getString(
+                                R.string.err_update_server_refused,
+                                status,
+                            )
+                        } else {
+                            text(R.string.err_update_download_interrupted)
+                        },
+                        canRetry = true,
+                    )
+                    return
+                }
+                showRetrying(release, nowHave)
+                delay(UpdateDownloadPolicy.backoffMs(attempt))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                val kind = UpdateDownloadPolicy.classifyFailure(
+                    null, e.message,
+                )
+                if (kind == UpdateDownloadPolicy.FailureKind.STORAGE) {
+                    val remaining = release.apkSizeBytes -
+                        (if (part.exists()) part.length() else 0L)
+                    _state.value = UpdateState.Failed(
+                        context.getString(
+                            R.string.err_update_no_space_detail,
+                            UpdateLogic.formatBytes(remaining),
+                            UpdateLogic.formatBytes(
+                                availableBytes(context),
+                            ),
+                        ),
+                        canRetry = true,
+                    )
+                    return
+                }
+                if (attempt >= UpdateDownloadPolicy.MAX_ATTEMPTS) {
+                    _state.value = UpdateState.Failed(
+                        text(R.string.err_update_download_interrupted),
+                        canRetry = true,
+                    )
+                    return
+                }
+                showRetrying(
+                    release,
+                    if (part.exists()) part.length() else 0L,
+                )
+                delay(UpdateDownloadPolicy.backoffMs(attempt))
+            }
+        }
+    }
+
+    private fun showRetrying(release: LatestRelease, done: Long) {
+        _state.value = UpdateState.Downloading(
+            percent = UpdateLogic.percent(done, release.apkSizeBytes),
+            doneBytes = done,
+            totalBytes = release.apkSizeBytes,
+            pausedMessage = getApplication<Application>().getString(
+                R.string.err_update_retrying_from,
+                UpdateLogic.formatBytes(done),
+                UpdateLogic.formatBytes(release.apkSizeBytes),
+            ),
+            versionName = release.versionName,
+        )
+    }
+
+    /**
+     * One HTTP attempt. Follows https redirects by hand (the
+     * pinned github.com URL redirects to a signed asset URL;
+     * each retry re-follows it, so an expired signature can
+     * never strand a resume), sends Range when a .part
+     * exists, and appends or restarts exactly as
+     * [UpdateDownloadPolicy] decides. Returns the HTTP
+     * status when no body was transferred, else null.
+     */
+    private suspend fun transferOnce(
+        release: LatestRelease,
+        part: File,
+        existing: Long,
+    ): Int? {
+        var url = release.apkUrl
+        var redirects = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val connection = URL(url).openConnection()
+                as HttpURLConnection
+            activeConnection = connection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 20_000
+                connection.readTimeout = 30_000
+                connection.setRequestProperty(
+                    "User-Agent", "MusicDownloader-Update",
+                )
+                if (existing > 0L) {
+                    connection.setRequestProperty(
+                        "Range", "bytes=$existing-",
+                    )
+                }
+                val status = connection.responseCode
+                if (status in 301..308) {
+                    val location = connection
+                        .getHeaderField("Location")
+                    if (location.isNullOrBlank() ||
+                        !location.startsWith("https://") ||
+                        ++redirects > 5
+                    ) {
+                        return status
+                    }
+                    url = location
+                    continue
+                }
+                val action = UpdateDownloadPolicy.resumeAction(
+                    existingBytes = existing,
+                    expectedBytes = release.apkSizeBytes,
+                    httpStatus = status,
+                    contentRangeStart = UpdateDownloadPolicy
+                        .contentRangeStart(
+                            connection.getHeaderField("Content-Range"),
+                        ),
+                )
+                when (action) {
+                    UpdateDownloadPolicy.ResumeAction.COMPLETE ->
+                        return null
+                    UpdateDownloadPolicy.ResumeAction.RETRY,
+                    UpdateDownloadPolicy.ResumeAction.FAIL_SERVER ->
+                        return status
+                    UpdateDownloadPolicy.ResumeAction.APPEND,
+                    UpdateDownloadPolicy.ResumeAction.RESTART -> {
+                        val append = action ==
+                            UpdateDownloadPolicy.ResumeAction.APPEND
+                        var done = if (append) existing else 0L
+                        part.parentFile?.mkdirs()
+                        connection.inputStream.use { input ->
+                            FileOutputStream(part, append).use { out ->
+                                val buffer = ByteArray(64 * 1024)
+                                var lastShown = done
+                                while (true) {
+                                    currentCoroutineContext()
+                                        .ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    out.write(buffer, 0, read)
+                                    done += read
+                                    if (done - lastShown >=
+                                        256 * 1024L
+                                    ) {
+                                        lastShown = done
+                                        _state.value =
+                                            UpdateState.Downloading(
+                                                percent = UpdateLogic
+                                                    .percent(
+                                                        done,
+                                                        release
+                                                            .apkSizeBytes,
+                                                    ),
+                                                doneBytes = done,
+                                                totalBytes = release
+                                                    .apkSizeBytes,
+                                                versionName = release
+                                                    .versionName,
+                                            )
+                                    }
+                                }
+                                out.flush()
+                            }
+                        }
+                        return null
+                    }
+                }
+            } finally {
+                connection.disconnect()
+                if (activeConnection === connection) {
+                    activeConnection = null
+                }
+            }
+        }
+    }
+
+    /** Complete .part -> verified installable APK (or honest fail). */
+    private fun finishDownloaded(
+        release: LatestRelease,
+        file: File,
+        part: File,
+    ) {
+        val context = getApplication<Application>()
+        file.delete()
+        if (!part.renameTo(file)) {
+            // Same-volume rename should not fail; copy as the
+            // fallback so a complete download is never lost.
+            try {
+                part.copyTo(file, overwrite = true)
+                part.delete()
+            } catch (e: IOException) {
+                _state.value = UpdateState.Failed(
+                    if (UpdateDownloadPolicy.isStorageError(e.message)) {
+                        context.getString(
+                            R.string.err_update_no_space_detail,
+                            UpdateLogic.formatBytes(release.apkSizeBytes),
+                            UpdateLogic.formatBytes(
+                                availableBytes(context),
+                            ),
+                        )
+                    } else {
+                        text(R.string.err_update_could_not_save)
+                    },
+                    canRetry = true,
+                )
+                return
+            }
+        }
+        clearPendingDownload()
+        val check = validateApk(context, file, release)
+        _downloadDialogHidden.value = false
+        _state.value = if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
+            UpdateState.ReadyToInstall(
+                file,
+                check.versionName.ifEmpty { release.versionName },
+            )
+        } else {
+            file.delete()
+            UpdateState.Failed(
+                (check.verdict as UpdateLogic.ApkVerdict.Bad).message
+                    .resolve(context),
+                canRetry = true,
+            )
         }
     }
 
     /**
-     * On launch, pick up a download that was running when the app was
-     * last killed. DownloadManager kept transferring (and resumes
-     * after network loss) while we were gone; we only re-attach.
+     * On launch, pick up an update download that was running
+     * when the app was last killed: the .part kept its bytes,
+     * so the transfer resumes from there quietly (Settings
+     * shows progress; Ready/Failed surface the dialog). A
+     * legacy DownloadManager job from an older version is
+     * removed and its external partial discarded — its bytes
+     * were never verifiable mid-transfer.
      */
     private fun resumePendingDownload() {
         val pendingId = settings.updateDownloadId
-        if (pendingId <= 0L) return
+        if (pendingId == 0L) return
         val release = LatestRelease(
             versionCode = settings.updateDownloadVersionCode,
             versionName = settings.updateDownloadVersionName,
@@ -294,217 +579,48 @@ class UpdateViewModel(
             apkSizeBytes = settings.updateDownloadSizeBytes,
         )
         if (release.versionCode <= 0L || !isTrusted(release)) {
-            // No published checksum to verify against (e.g. the
-            // download was started by an older app version): never
-            // install it. Drop the job and the file; the next check
-            // offers a verified download instead.
+            clearPendingDownload()
+            return
+        }
+        if (release.versionCode <=
+            UpdateChecker.installedVersionCode(getApplication())
+        ) {
+            clearPendingDownload()
+            partFile(getApplication()).delete()
+            return
+        }
+        if (pendingId != OWN_DOWNLOAD_ID) {
+            // Pre-v3.21 DownloadManager job: stop it; the
+            // resumable download below starts from its own
+            // .part (usually empty the first time).
             try {
                 val manager = getApplication<Application>()
                     .getSystemService(Context.DOWNLOAD_SERVICE)
-                        as DownloadManager
+                        as android.app.DownloadManager
                 manager.remove(pendingId)
             } catch (_: Exception) {
-                // Already gone — dropping it is still complete.
+                // Already gone — migration is still complete.
             }
-            clearPendingDownload()
-            updateFile(getApplication()).delete()
-            return
+            legacyUpdateFile(getApplication()).delete()
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            val context = getApplication<Application>()
-            val manager =
-                context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val file = updateFile(context)
-            when (downloadStatus(manager, pendingId)) {
-                DownloadManager.STATUS_SUCCESSFUL -> {
-                    clearPendingDownload()
-                    lastRelease = release
-                    val check = validateApk(context, file, release)
-                    _state.value = if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
-                        UpdateState.ReadyToInstall(
-                            file,
-                            check.versionName.ifEmpty { release.versionName },
-                        )
-                    } else {
-                        file.delete()
-                        UpdateState.Available(release)
-                    }
-                }
-                DownloadManager.STATUS_RUNNING,
-                DownloadManager.STATUS_PAUSED,
-                DownloadManager.STATUS_PENDING -> {
-                    lastRelease = release
-                    downloadId = pendingId
-                    // Resume quietly: no dialog ambush on launch, the
-                    // Settings row shows progress; Ready/Failed will
-                    // surface the dialog when they happen.
-                    _downloadDialogHidden.value = true
-                    _state.value = UpdateState.Downloading(
-                        percent = null,
-                        versionName = release.versionName,
-                    )
-                    pollLoop(manager, pendingId, file, release)
-                }
-                else -> {
-                    // Failed or gone while we were away: quietly offer
-                    // the update again instead of an error popup.
-                    clearPendingDownload()
-                    if (release.versionCode >
-                        UpdateChecker.installedVersionCode(context)
-                    ) {
-                        lastRelease = release
-                        _state.value = UpdateState.Available(release)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun downloadStatus(manager: DownloadManager, id: Long): Int? {
-        val cursor = try {
-            manager.query(DownloadManager.Query().setFilterById(id))
-        } catch (_: Exception) {
-            null
-        } ?: return null
-        cursor.use {
-            if (!it.moveToFirst()) return null
-            return it.getInt(
-                it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS),
-            )
-        }
-    }
-
-    private fun isDownloadActive(manager: DownloadManager, id: Long): Boolean =
-        when (downloadStatus(manager, id)) {
-            DownloadManager.STATUS_RUNNING,
-            DownloadManager.STATUS_PAUSED,
-            DownloadManager.STATUS_PENDING -> true
-            else -> false
-        }
-
-    /** Poll one download job until it finishes, fails, or is cancelled. */
-    private suspend fun pollLoop(
-        manager: DownloadManager,
-        id: Long,
-        file: File,
-        release: LatestRelease,
-    ) {
-        while (downloadId == id) {
-            val cursor = try {
-                manager.query(DownloadManager.Query().setFilterById(id))
-            } catch (_: Exception) {
-                null
-            }
-            if (cursor == null || !cursor.moveToFirst()) {
-                cursor?.close()
-                if (downloadId == id) {
-                    clearPendingDownload()
-                    downloadId = -1L
-                    _downloadDialogHidden.value = false
-                    _state.value = UpdateState.Failed(
-                        text(R.string.err_update_download_interrupted),
-                        canRetry = true,
-                    )
-                }
-                return
-            }
-            var finished: UpdateState? = null
-            cursor.use {
-                val status = it.getInt(
-                    it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS),
-                )
-                when (status) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        clearPendingDownload()
-                        val check = validateApk(getApplication(), file, release)
-                        finished = if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
-                            UpdateState.ReadyToInstall(
-                                file,
-                                check.versionName.ifEmpty { release.versionName },
-                            )
-                        } else {
-                            file.delete()
-                            UpdateState.Failed(
-                                (check.verdict as UpdateLogic.ApkVerdict.Bad).message
-                                    .resolve(getApplication()),
-                                canRetry = true,
-                            )
-                        }
-                    }
-                    DownloadManager.STATUS_FAILED -> {
-                        val reason = it.getInt(
-                            it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON),
-                        )
-                        clearPendingDownload()
-                        finished = UpdateState.Failed(
-                            UpdateLogic.downloadErrorMessage(reason)
-                                .resolve(getApplication()),
-                            canRetry = true,
-                        )
-                    }
-                    DownloadManager.STATUS_RUNNING,
-                    DownloadManager.STATUS_PAUSED,
-                    DownloadManager.STATUS_PENDING -> {
-                        val total = it.getLong(
-                            it.getColumnIndexOrThrow(
-                                DownloadManager.COLUMN_TOTAL_SIZE_BYTES,
-                            ),
-                        )
-                        val done = it.getLong(
-                            it.getColumnIndexOrThrow(
-                                DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR,
-                            ),
-                        )
-                        val paused = if (status == DownloadManager.STATUS_PAUSED) {
-                            UpdateLogic.pausedMessage(
-                                it.getInt(
-                                    it.getColumnIndexOrThrow(
-                                        DownloadManager.COLUMN_REASON,
-                                    ),
-                                ),
-                            )?.resolve(getApplication())
-                        } else {
-                            null
-                        }
-                        if (downloadId == id) {
-                            _state.value = UpdateState.Downloading(
-                                percent = UpdateLogic.percent(done, total),
-                                doneBytes = done,
-                                totalBytes = total,
-                                pausedMessage = paused,
-                                versionName = release.versionName,
-                            )
-                        }
-                    }
-                    else -> Unit
-                }
-            }
-            if (finished != null) {
-                if (downloadId == id) {
-                    downloadId = -1L
-                    _downloadDialogHidden.value = false
-                    _state.value = finished
-                }
-                return
-            }
-            delay(POLL_MS)
-        }
+        lastRelease = release
+        _downloadDialogHidden.value = true
+        startDownload(release)
     }
 
     /** Stop a running APK download and forget it completely. */
     fun cancelDownload() {
         val context = getApplication<Application>()
-        if (downloadId != -1L) {
-            val manager =
-                context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            try {
-                manager.remove(downloadId)
-            } catch (_: Exception) {
-                // Already gone — cancelling is still complete.
-            }
-            downloadId = -1L
+        downloadJob?.cancel()
+        downloadJob = null
+        try {
+            activeConnection?.disconnect()
+        } catch (_: Exception) {
+            // Already gone — cancelling is still complete.
         }
+        activeConnection = null
         clearPendingDownload()
+        partFile(context).delete()
         updateFile(context).delete()
         _downloadDialogHidden.value = false
         _state.value = UpdateState.Idle
@@ -693,7 +809,21 @@ class UpdateViewModel(
         }
     }
 
+    /** Internal storage: always writable, no external-folder
+     *  surprises (v3.21). FileProvider serves it via the
+     *  updates_internal files-path. */
     private fun updateFile(context: Context): File = File(
+        File(context.filesDir, "updates").apply { mkdirs() },
+        UPDATE_APK_NAME,
+    )
+
+    private fun partFile(context: Context): File = File(
+        File(context.filesDir, "updates").apply { mkdirs() },
+        "$UPDATE_APK_NAME.part",
+    )
+
+    /** Where pre-v3.21 versions put the DownloadManager file. */
+    private fun legacyUpdateFile(context: Context): File = File(
         context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
         UPDATE_APK_NAME,
     )
@@ -825,6 +955,7 @@ class UpdateViewModel(
     companion object {
         const val UPDATE_APK_NAME = "music-downloader-update.apk"
         private const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
-        private const val POLL_MS = 700L
+        /** settings.updateDownloadId value for our own transfer. */
+        private const val OWN_DOWNLOAD_ID = 1L
     }
 }
