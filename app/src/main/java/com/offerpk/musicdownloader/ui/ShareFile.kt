@@ -68,6 +68,126 @@ object ShareFile {
     }
 }
 
+/**
+ * WhatsApp clip share decisions (v3.33, Gemini P6), pure so
+ * they are unit tested. The trimmer makes a brand-new clip
+ * file; sharing it never touches the original track, the
+ * library, or any category. WhatsApp is targeted directly
+ * when installed; otherwise the system chooser opens so the
+ * clip can still go anywhere — a missing WhatsApp is never
+ * a dead end.
+ */
+object WhatsAppClipShare {
+
+    const val WHATSAPP_PACKAGE = "com.whatsapp"
+
+    enum class Target { WHATSAPP, CHOOSER }
+
+    fun targetFor(whatsappInstalled: Boolean): Target =
+        if (whatsappInstalled) Target.WHATSAPP else Target.CHOOSER
+
+    /** Share title for a clip of [songTitle]. */
+    fun clipTitle(songTitle: String): String =
+        songTitle.trim().ifBlank { "Clip" } + " (Clip)"
+}
+
+/**
+ * Share a trimmed clip file to WhatsApp (or, when WhatsApp
+ * is not installed, through the system chooser with a plain
+ * note). Same grant machinery as [shareSongFile]: real mime
+ * type, ClipData uri, read grant. Failures show a message,
+ * never crash, and the clip file itself is kept either way.
+ */
+fun shareClipToWhatsApp(context: Context, clip: File, songTitle: String) {
+    if (!clip.isFile) {
+        Toast.makeText(
+            context,
+            R.string.share_file_missing,
+            Toast.LENGTH_SHORT,
+        ).show()
+        return
+    }
+    val uri: Uri? = runCatching {
+        FileProvider.getUriForFile(
+            context,
+            context.packageName + ".fileprovider",
+            clip,
+        )
+    }.getOrNull()
+    if (uri == null) {
+        Toast.makeText(
+            context,
+            R.string.share_file_failed,
+            Toast.LENGTH_SHORT,
+        ).show()
+        return
+    }
+    val title = WhatsAppClipShare.clipTitle(songTitle)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = ShareFile.mimeTypeFor(clip.name)
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TITLE, title)
+        putExtra(Intent.EXTRA_SUBJECT, title)
+        clipData = ClipData.newUri(
+            context.contentResolver,
+            title,
+            uri,
+        )
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val whatsappInstalled = runCatching {
+        context.packageManager.getPackageInfo(
+            WhatsAppClipShare.WHATSAPP_PACKAGE,
+            0,
+        )
+        true
+    }.getOrDefault(false)
+    when (WhatsAppClipShare.targetFor(whatsappInstalled)) {
+        WhatsAppClipShare.Target.WHATSAPP -> {
+            val direct = Intent(intent).apply {
+                setPackage(WhatsAppClipShare.WHATSAPP_PACKAGE)
+            }
+            val sent = runCatching {
+                context.startActivity(direct)
+                true
+            }.getOrDefault(false)
+            if (!sent) {
+                // WhatsApp refused the direct intent: fall
+                // back to the chooser instead of failing.
+                runCatching {
+                    context.startActivity(
+                        Intent.createChooser(intent, title),
+                    )
+                }.onFailure {
+                    Toast.makeText(
+                        context,
+                        R.string.share_file_failed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+        WhatsAppClipShare.Target.CHOOSER -> {
+            Toast.makeText(
+                context,
+                R.string.whatsapp_not_installed,
+                Toast.LENGTH_LONG,
+            ).show()
+            runCatching {
+                context.startActivity(
+                    Intent.createChooser(intent, title),
+                )
+            }.onFailure {
+                Toast.makeText(
+                    context,
+                    R.string.share_file_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+}
+
 /** Share the downloaded audio file itself via the system chooser. */
 fun shareSongFile(context: Context, song: Song) {
     val file = File(song.filePath)

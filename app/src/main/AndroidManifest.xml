@@ -28,6 +28,11 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- WhatsApp clip share (v3.33): lets the trimmer
+             see whether WhatsApp is installed so the clip
+             can go straight there; without it Android 11+
+             hides the package and only the chooser opens. -->
+        <package android:name="com.whatsapp" />
     </queries>
 
     <application

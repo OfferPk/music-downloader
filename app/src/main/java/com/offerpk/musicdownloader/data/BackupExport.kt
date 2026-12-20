@@ -219,6 +219,10 @@ data class BackupSettings(
     val eqNaatPreset: String? = null,
     val eqQawwaliPreset: String? = null,
     val transitionMode: String? = null,
+    // Added in v3.33 (Gemini P6): audio-focus duck/pause
+    // choice. Absent in older backups = leave the
+    // phone's choice alone, like every field here.
+    val focusDuckMode: String? = null,
     val crossfadeSeconds: Int? = null,
     val crossfadeAllowNaatQawwali: Boolean? = null,
     val loudnessEnabled: Boolean? = null,
@@ -708,6 +712,7 @@ object BackupFormat {
         settings.eqNaatPreset?.let { obj.put("eqNaatPreset", it) }
         settings.eqQawwaliPreset?.let { obj.put("eqQawwaliPreset", it) }
         settings.transitionMode?.let { obj.put("transitionMode", it) }
+        settings.focusDuckMode?.let { obj.put("focusDuckMode", it) }
         settings.crossfadeSeconds?.let { obj.put("crossfadeSeconds", it) }
         settings.crossfadeAllowNaatQawwali?.let {
             obj.put("crossfadeAllowNaatQawwali", it)
@@ -1068,6 +1073,9 @@ object BackupFormat {
             transitionMode = string("transitionMode")?.takeIf {
                 it == "OFF" || it == "GAPLESS" || it == "CROSSFADE"
             },
+            focusDuckMode = string("focusDuckMode")?.takeIf {
+                it == "DUCK" || it == "PAUSE"
+            },
             crossfadeSeconds = int("crossfadeSeconds")?.let {
                 com.offerpk.musicdownloader.playback.CrossfadePolicy
                     .sanitizeSeconds(it)
@@ -1308,6 +1316,7 @@ class BackupManager(
             eqQawwaliPreset =
                 store.eqCategoryPreset(ContentCategory.QAWWALI),
             transitionMode = store.transitionMode.name,
+            focusDuckMode = store.focusDuckMode.name,
             crossfadeSeconds = store.crossfadeSeconds,
             crossfadeAllowNaatQawwali = store.crossfadeAllowNaatQawwali,
             loudnessEnabled = store.loudnessNormalizationEnabled,
@@ -2298,6 +2307,10 @@ class BackupManager(
                     .fromName(string()),
                 store.crossfadeSeconds,
                 store.crossfadeAllowNaatQawwali,
+            )
+            "focusDuckMode" -> store.saveFocusDuckMode(
+                com.offerpk.musicdownloader.playback.FocusDuckMode
+                    .fromName(string()),
             )
             "crossfadeSeconds" -> store.saveTransitionSettings(
                 store.transitionMode, int(),

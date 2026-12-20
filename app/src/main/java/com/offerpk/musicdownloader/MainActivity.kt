@@ -75,7 +75,11 @@ import com.offerpk.musicdownloader.ui.NowPlayingScreen
 import com.offerpk.musicdownloader.ui.PlayerViewModel
 import com.offerpk.musicdownloader.ui.PreviewScreen
 import com.offerpk.musicdownloader.ui.SearchScreen
+import com.offerpk.musicdownloader.ui.BatteryGuideDialog
+import com.offerpk.musicdownloader.ui.BatteryGuidePolicy
 import com.offerpk.musicdownloader.ui.Tab
+import com.offerpk.musicdownloader.ui.isIgnoringBatteryOptimizations
+import com.offerpk.musicdownloader.ui.openBatterySettings
 import com.offerpk.musicdownloader.ui.ToolsDestination
 import com.offerpk.musicdownloader.ui.ToolsStudioScreen
 import com.offerpk.musicdownloader.ui.VoiceFeedback
@@ -443,6 +447,24 @@ private fun MainScreen(
     // Tools & Studio hub (v3.32): one more door to the
     // existing tools/settings; nothing moves or is removed.
     var showToolsHub by rememberSaveable { mutableStateOf(false) }
+    // Battery guide (v3.33, Gemini P6): shown exactly once,
+    // only while the phone restricts the app. Either button
+    // marks it seen forever; the Download-tab card remains.
+    var showBatteryGuide by rememberSaveable {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(Unit) {
+        val ignoring = isIgnoringBatteryOptimizations(app)
+        val seen = app.settings.batteryGuideSeen
+        when {
+            BatteryGuidePolicy.shouldShowGuide(seen, ignoring) ->
+                showBatteryGuide = true
+            BatteryGuidePolicy.shouldMarkSeenSilently(
+                seen,
+                ignoring,
+            ) -> app.settings.batteryGuideSeen = true
+        }
+    }
     val repeatBadge by playerViewModel.repeatBadge.collectAsState()
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var trimSong by remember { mutableStateOf<com.offerpk.musicdownloader.data.Song?>(null) }
@@ -1345,6 +1367,26 @@ private fun MainScreen(
             }
         }
         return
+    }
+
+    if (showBatteryGuide) {
+        BatteryGuideDialog(
+            onOpenSettings = {
+                app.settings.batteryGuideSeen = true
+                showBatteryGuide = false
+                if (!openBatterySettings(app)) {
+                    Toast.makeText(
+                        app,
+                        R.string.battery_guide_open_failed,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            },
+            onDismiss = {
+                app.settings.batteryGuideSeen = true
+                showBatteryGuide = false
+            },
+        )
     }
 
     Scaffold(

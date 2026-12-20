@@ -1529,4 +1529,24 @@
     <string name="tools_bluetooth_sub">Car Mode khulna aur auto-play ke ikhtiyar</string>
     <string name="tools_crossfade_title">Crossfade, loudness &amp; speed</string>
     <string name="tools_crossfade_sub">Gapless, fade, awaz ka tawazun aur har section ki raftaar</string>
+    <string name="audio_focus_title">Call / prompt par awaz (Audio focus)</string>
+    <string name="audio_focus_duck">Awaz halki kar do</string>
+    <string name="audio_focus_pause">Rok do, phir chalao</string>
+    <string name="audio_focus_note">Navigation ya voice note jaisi chhoti awaz par gaana halka ho jaye ga, ya ruk kar khud chal pare ga — jo aap chunein. Phone call par gaana hamesha rukta hai aur call ke baad khud chal parta hai.</string>
+    <string name="battery_guide_title">Battery setting ek dafa dekh lein</string>
+    <string name="battery_guide_body">Kuch phones battery bachane ke liye background downloads aur gaana band kar dete hain. Battery settings mein is app ko unrestricted (baghair pabandi) kar dein to downloads aur gaana band nahi honge. Ye rehnumai sirf ek dafa dikhai ja rahi hai; baad mein Download tab par Battery card se bhi ye setting khul sakti hai.</string>
+    <string name="battery_guide_open">Battery settings kholen</string>
+    <string name="battery_guide_dismiss">Samajh gaya</string>
+    <string name="battery_guide_open_failed">Battery settings nahi khul sakin. Phone ki Settings mein Apps, phir is app ki Battery setting dekhein.</string>
+    <string name="battery_card_title">Battery: downloads aur gaana band na hon</string>
+    <string name="battery_card_restricted">Phone abhi is app par battery pabandi laga raha hai; background downloads ya gaana ruk sakta hai. Settings mein is app ko unrestricted kar dein.</string>
+    <string name="battery_card_unrestricted">Theek hai: phone is app ko baghair battery pabandi chalne de raha hai, downloads aur gaana band nahi honge.</string>
+    <string name="trim_share_whatsapp">WhatsApp par clip bhejen</string>
+    <string name="whatsapp_not_installed">WhatsApp is phone par nahi mila; clip bhejne ke liye doosri app chunein.</string>
+    <string name="tools_audio_focus_title">Call / prompt par awaz</string>
+    <string name="tools_audio_focus_sub">Awaz halki ya rok kar dobara chalana (Equalizer)</string>
+    <string name="tools_battery_title">Battery guide</string>
+    <string name="tools_battery_sub">Downloads aur gaana band na hon (Download tab)</string>
+    <string name="tools_whatsapp_clip_title">WhatsApp clip share</string>
+    <string name="tools_whatsapp_clip_sub">Library mein gaana chunein, trim karke clip bhejen</string>
 </resources>

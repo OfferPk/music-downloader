@@ -209,6 +209,7 @@ fun backupSettingsFields(
     "eqNaatPreset" to settings.eqNaatPreset,
     "eqQawwaliPreset" to settings.eqQawwaliPreset,
     "transitionMode" to settings.transitionMode,
+    "focusDuckMode" to settings.focusDuckMode,
     "crossfadeSeconds" to settings.crossfadeSeconds,
     "crossfadeAllowNaatQawwali" to settings.crossfadeAllowNaatQawwali,
     "loudnessEnabled" to settings.loudnessEnabled,

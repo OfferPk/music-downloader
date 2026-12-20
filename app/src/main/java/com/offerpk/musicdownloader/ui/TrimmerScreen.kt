@@ -178,6 +178,25 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
                 ).show()
             }
         }) { Text(stringResource(R.string.trim_save_clip)) }
+        // WhatsApp clip share (v3.33, Gemini P6): the clip
+        // is a new file; the original track is never touched
+        // and the clip stays saved whatever WhatsApp does.
+        OutlinedButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                val clip = withContext(Dispatchers.IO) { saveClip() }
+                busy = false
+                if (clip != null) {
+                    shareClipToWhatsApp(context, clip, song.title)
+                } else {
+                    Toast.makeText(
+                        context,
+                        R.string.trim_clip_failed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }) { Text(stringResource(R.string.trim_share_whatsapp)) }
         OutlinedButton(enabled = !busy, onClick = {
             assignRingtone(RingtoneManager.TYPE_RINGTONE)
         }) { Text(stringResource(R.string.trim_set_ringtone)) }

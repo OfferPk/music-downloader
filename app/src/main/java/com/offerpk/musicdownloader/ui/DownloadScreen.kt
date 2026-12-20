@@ -898,6 +898,11 @@ fun DownloadScreen(
             )
         }
 
+        // Battery guide card (v3.33, Gemini P6): permanent
+        // door to the one-time guide's settings, with the
+        // phone's live restricted/unrestricted status.
+        BatteryGuideCard()
+
         NetworkBackupSection(settings = settings, backupManager = backupManager)
 
         StorageManagerSection(onCleanupBroken = onCleanupBroken)
