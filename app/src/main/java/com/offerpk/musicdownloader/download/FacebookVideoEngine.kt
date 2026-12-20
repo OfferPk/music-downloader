@@ -544,6 +544,49 @@ message = context.getString(
                                 // private video is listed and plays
                                 // as before.
                                 publishDownloaded(file, title, category)
+                                // Stale wrong-category copies
+                                // (v2.99): move (never delete) an
+                                // earlier copy from another
+                                // category folder to
+                                // MovedDuplicates so section
+                                // folders never mix. Only when
+                                // this download had a category.
+                                if (category != null) {
+                                    CategoryCopyGuard
+                                        .relocatePrivateCopies(
+                                            categoryDirs =
+                                                ContentCategory.entries
+                                                    .map {
+                                                        File(
+                                                            videoDir,
+                                                            it.folder,
+                                                        )
+                                                    },
+                                            correctDir = File(
+                                                videoDir,
+                                                category.folder,
+                                            ),
+                                            quarantineDir = File(
+                                                videoDir,
+                                                CategoryCopyGuard
+                                                    .QUARANTINE_FOLDER,
+                                            ),
+                                            idToken = info.id ?: "",
+                                            keepPath = file.absolutePath,
+                                        )
+                                    MediaStorePublisher
+                                        .relocateStaleCategoryCopies(
+                                            context = context,
+                                            isVideo = true,
+                                            idToken = info.id ?: "",
+                                            correctSubfolder =
+                                                category.folder,
+                                            categoryFolders =
+                                                ContentCategory.entries
+                                                    .map { it.folder },
+                                            keepPath = null,
+                                        )
+                                }
                                 refreshVideos()
                                 if (gate.isCurrent(gen)) {
                                     _state.value = DownloadState.Done(title)

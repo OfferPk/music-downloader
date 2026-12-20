@@ -1825,6 +1825,35 @@ context.getString(R.string.err_file_missing_song),
         if (published != null && published.absolutePath != finalAudio.absolutePath) {
             finalAudio.delete()
         }
+        // Stale wrong-category copies (v2.99): an earlier copy
+        // of this song in another category folder (private, or
+        // published public) used to stay there — a Naat in the
+        // Songs folder for car USB / folder browsers. Move it
+        // (never delete) to MovedDuplicates now that the row
+        // points at the correct-category copy.
+        withContext(Dispatchers.IO) {
+            CategoryCopyGuard.relocatePrivateCopies(
+                categoryDirs = ContentCategory.entries.map {
+                    File(musicDir, it.folder)
+                },
+                correctDir = categoryDir,
+                quarantineDir = File(
+                    musicDir, CategoryCopyGuard.QUARANTINE_FOLDER,
+                ),
+                idToken = videoId,
+                keepPath = song.filePath,
+            )
+            MediaStorePublisher.relocateStaleCategoryCopies(
+                context = context,
+                isVideo = false,
+                idToken = videoId,
+                correctSubfolder = category.folder,
+                categoryFolders = ContentCategory.entries.map {
+                    it.folder
+                },
+                keepPath = song.filePath,
+            )
+        }
         return song.title
     }
 

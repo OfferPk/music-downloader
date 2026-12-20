@@ -296,6 +296,244 @@ object MediaStorePublisher {
         }
     }
 
+    /**
+     * Move earlier published copies of this download out of the
+     * *other* category folders into
+     * MusicDownloader/[CategoryCopyGuard.QUARANTINE_FOLDER]
+     * (v2.99). A re-download into the correct category used to
+     * leave the old copy in e.g. Songs, mixing a Naat into the
+     * Songs folder for car USB / folder browsers. The copy is
+     * MOVED, never deleted — this background path has no
+     * confirmation UI and deleting user audio without
+     * permission is a hard line; quarantine is none of the
+     * Songs/Naat/Qawwali sections and the file stays
+     * recoverable. Only rows this app owns, not pending,
+     * matching the download's id token, and not the copy the
+     * library now points at ([keepPath]) are touched.
+     * Best-effort: any failure leaves the copy where it was.
+     * Returns how many copies were moved.
+     */
+    fun relocateStaleCategoryCopies(
+        context: Context,
+        isVideo: Boolean,
+        idToken: String,
+        correctSubfolder: String,
+        categoryFolders: List<String>,
+        keepPath: String?,
+    ): Int {
+        if (idToken.isBlank()) return 0
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                relocateScoped(
+                    context, isVideo, idToken, correctSubfolder,
+                    categoryFolders, keepPath,
+                )
+            } else {
+                relocateLegacy(
+                    isVideo, idToken, correctSubfolder,
+                    categoryFolders, keepPath,
+                )
+            }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun relativeBase(isVideo: Boolean): String =
+        (if (isVideo) {
+            Environment.DIRECTORY_MOVIES
+        } else {
+            Environment.DIRECTORY_MUSIC
+        }) + "/" + FOLDER
+
+    private fun relocateScoped(
+        context: Context,
+        isVideo: Boolean,
+        idToken: String,
+        correctSubfolder: String,
+        categoryFolders: List<String>,
+        keepPath: String?,
+    ): Int {
+        val resolver = context.applicationContext.contentResolver
+        val collection = if (isVideo) {
+            MediaStore.Video.Media.getContentUri(
+                MediaStore.VOLUME_EXTERNAL_PRIMARY,
+            )
+        } else {
+            MediaStore.Audio.Media.getContentUri(
+                MediaStore.VOLUME_EXTERNAL_PRIMARY,
+            )
+        }
+        val base = relativeBase(isVideo)
+        val correctPath = "$base/$correctSubfolder"
+        val quarantinePath =
+            "$base/${CategoryCopyGuard.QUARANTINE_FOLDER}"
+        val otherPaths = categoryFolders
+            .filter { it != correctSubfolder }
+            .map { "$base/$it" }
+        if (otherPaths.isEmpty()) return 0
+
+        // Collect candidates first; never mutate while iterating.
+        data class Row(
+            val id: Long,
+            val displayName: String,
+            val relativePath: String?,
+            val owner: String?,
+            val isPending: Boolean,
+            val dataPath: String?,
+        )
+        val rows = mutableListOf<Row>()
+        val placeholders = otherPaths.joinToString(",") { "?" }
+        resolver.query(
+            collection,
+            arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                MediaStore.MediaColumns.IS_PENDING,
+                MediaStore.MediaColumns.DATA,
+            ),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} IN " +
+                "($placeholders)",
+            otherPaths.toTypedArray(),
+            null,
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(
+                MediaStore.MediaColumns._ID,
+            )
+            val nameCol = cursor.getColumnIndexOrThrow(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+            )
+            val pathCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.RELATIVE_PATH,
+            )
+            val ownerCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            )
+            val pendingCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.IS_PENDING,
+            )
+            val dataCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.DATA,
+            )
+            while (cursor.moveToNext()) {
+                rows += Row(
+                    id = cursor.getLong(idCol),
+                    displayName = cursor.getString(nameCol) ?: "",
+                    relativePath = if (pathCol >= 0) {
+                        cursor.getString(pathCol)
+                    } else {
+                        null
+                    },
+                    owner = if (ownerCol >= 0) {
+                        cursor.getString(ownerCol)
+                    } else {
+                        null
+                    },
+                    // Unknown pending counts as pending: keep.
+                    isPending = pendingCol < 0 ||
+                        cursor.getInt(pendingCol) != 0,
+                    dataPath = if (dataCol >= 0) {
+                        cursor.getString(dataCol)
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+
+        // Names already in quarantine, so a move never
+        // overwrites an earlier moved copy.
+        val quarantineNames = mutableListOf<String>()
+        resolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+            arrayOf(quarantinePath, "$quarantinePath/"),
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.let { quarantineNames += it }
+            }
+        }
+
+        var moved = 0
+        for (row in rows) {
+            if (!CategoryCopyGuard.shouldRelocatePublic(
+                    displayName = row.displayName,
+                    relativePath = row.relativePath,
+                    ownerPackage = row.owner,
+                    isPending = row.isPending,
+                    dataPath = row.dataPath,
+                    idToken = idToken,
+                    correctRelativePath = correctPath,
+                    otherCategoryRelativePaths = otherPaths,
+                    quarantineRelativePath = quarantinePath,
+                    appPackage = context.packageName,
+                    keepPath = keepPath,
+                )
+            ) {
+                continue
+            }
+            val destName = DuplicateSafety.uniqueName(
+                row.displayName, quarantineNames,
+            )
+            val values = ContentValues().apply {
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    quarantinePath,
+                )
+                put(MediaStore.MediaColumns.DISPLAY_NAME, destName)
+            }
+            val uri = ContentUris.withAppendedId(collection, row.id)
+            val updated = try {
+                resolver.update(uri, values, null, null)
+            } catch (_: Exception) {
+                0
+            }
+            if (updated > 0) {
+                quarantineNames += destName
+                moved++
+            }
+        }
+        return moved
+    }
+
+    /** Android 8/9: plain file move in the public folders. */
+    private fun relocateLegacy(
+        isVideo: Boolean,
+        idToken: String,
+        correctSubfolder: String,
+        categoryFolders: List<String>,
+        keepPath: String?,
+    ): Int {
+        val publicRoot = File(
+            Environment.getExternalStoragePublicDirectory(
+                if (isVideo) {
+                    Environment.DIRECTORY_MOVIES
+                } else {
+                    Environment.DIRECTORY_MUSIC
+                },
+            ),
+            FOLDER,
+        )
+        val correctDir = File(publicRoot, correctSubfolder)
+        val categoryDirs = categoryFolders.map {
+            File(publicRoot, it)
+        }
+        return CategoryCopyGuard.relocatePrivateCopies(
+            categoryDirs = categoryDirs,
+            correctDir = correctDir,
+            quarantineDir = File(
+                publicRoot, CategoryCopyGuard.QUARANTINE_FOLDER,
+            ),
+            idToken = idToken,
+            keepPath = keepPath,
+        )
+    }
+
     /** Byte-identity proof for plain files (legacy path). */
     private fun filesIdentical(a: File, b: File): Boolean = try {
         a.length() > 0L && a.length() == b.length() &&

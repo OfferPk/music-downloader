@@ -1,0 +1,162 @@
+package com.offerpk.musicdownloader.download
+
+import java.io.File
+
+/**
+ * Stale category-copy relocation safety (v2.99).
+ *
+ * Audit finding: a re-download into the correct category left
+ * the earlier copy behind in the wrong category folder. A
+ * Naat first downloaded as Songs, then re-downloaded with the
+ * Naat chip, ended with the library row pointing at the new
+ * Naat copy — but the old public copy still sat in
+ * Music/MusicDownloader/Songs (and a private copy could remain
+ * in the Songs subfolder when publishing had failed), so car
+ * USB / folder browsers still mixed the Naat into Songs.
+ * Nothing cleaned it: stale-file cleanup only looked in the
+ * download root, and MediaStore duplicate cleanup only looks
+ * in the folder being published to.
+ *
+ * Safe fix chosen: never delete the old copy (no confirmation
+ * UI in this background path, and deleting user audio without
+ * permission is a hard line). Instead, a proven same-download
+ * copy in a *different* category folder is moved — bytes
+ * preserved, never overwritten — into a separate
+ * [QUARANTINE_FOLDER] folder that is none of the
+ * Songs/Naat/Qawwali sections, so section folders stay pure
+ * and the user can still recover the file. Identification is
+ * by the deterministic id token every engine writes into the
+ * file name ("<videoId>.<ext>" for YouTube,
+ * "<title>-<videoId>.<ext>" for Facebook/TikTok, plus the
+ * " (n)" renamed variants MediaStore creates).
+ */
+object CategoryCopyGuard {
+
+    /** Folder stale wrong-category copies are moved into. */
+    const val QUARANTINE_FOLDER = "MovedDuplicates"
+
+    /**
+     * True when [fileName] is a copy this app wrote for the
+     * download identified by [idToken]: exact "<id>.<ext>",
+     * "<title>-<id>.<ext>", or either with a MediaStore
+     * " (n)" rename suffix. A different download whose title
+     * merely contains the token never matches.
+     */
+    fun matchesDownload(fileName: String, idToken: String): Boolean {
+        if (idToken.isBlank()) return false
+        val base = fileName.substringBeforeLast('.', fileName)
+        val stem = stripRenameSuffix(base)
+        return stem == idToken || stem.endsWith("-$idToken")
+    }
+
+    /** "name (1)" -> "name"; anything else unchanged. */
+    private fun stripRenameSuffix(base: String): String {
+        val open = base.lastIndexOf(" (")
+        if (open <= 0 || !base.endsWith(")")) return base
+        val number = base.substring(open + 2, base.length - 1)
+        return if (number.isNotEmpty() && number.all { it.isDigit() }) {
+            base.substring(0, open)
+        } else {
+            base
+        }
+    }
+
+    /**
+     * Whether a public MediaStore row is a stale wrong-category
+     * copy that may be moved to quarantine. Only rows this app
+     * owns, not pending, matching the download id, sitting in
+     * one of the *other* category folders — never the correct
+     * folder, never quarantine itself, never the copy the
+     * library now points at ([keepPath]).
+     */
+    fun shouldRelocatePublic(
+        displayName: String,
+        relativePath: String?,
+        ownerPackage: String?,
+        isPending: Boolean,
+        dataPath: String?,
+        idToken: String,
+        correctRelativePath: String,
+        otherCategoryRelativePaths: Collection<String>,
+        quarantineRelativePath: String,
+        appPackage: String,
+        keepPath: String?,
+    ): Boolean {
+        if (ownerPackage != appPackage || isPending) return false
+        val path = relativePath?.trimEnd('/') ?: return false
+        if (path == correctRelativePath.trimEnd('/')) return false
+        if (path == quarantineRelativePath.trimEnd('/')) return false
+        if (otherCategoryRelativePaths.none {
+                it.trimEnd('/') == path
+            }
+        ) {
+            return false
+        }
+        if (keepPath != null && dataPath == keepPath) return false
+        return matchesDownload(displayName, idToken)
+    }
+
+    /**
+     * Move private copies of this download out of the *other*
+     * category folders in [categoryDirs] into [quarantineDir].
+     * The correct folder and [keepPath] are never touched,
+     * nothing is overwritten (a free "name (n).ext" is chosen),
+     * and a failed move leaves the file exactly where it was.
+     * Returns how many files were moved. No file is deleted:
+     * a copy-then-remove fallback only removes the source
+     * after the moved copy is verified byte-complete.
+     */
+    fun relocatePrivateCopies(
+        categoryDirs: List<File>,
+        correctDir: File,
+        quarantineDir: File,
+        idToken: String,
+        keepPath: String?,
+    ): Int {
+        var moved = 0
+        for (dir in categoryDirs) {
+            if (dir.absolutePath == correctDir.absolutePath) continue
+            if (dir.absolutePath == quarantineDir.absolutePath) continue
+            val stale = dir.listFiles()?.filter { file ->
+                file.isFile &&
+                    file.absolutePath != keepPath &&
+                    matchesDownload(file.name, idToken)
+            }.orEmpty()
+            for (file in stale) {
+                if (movePreserving(file, quarantineDir)) moved++
+            }
+        }
+        return moved
+    }
+
+    /** Move [file] into [targetDir] without ever overwriting. */
+    private fun movePreserving(file: File, targetDir: File): Boolean {
+        return try {
+            if (!targetDir.exists() && !targetDir.mkdirs()) return false
+            val destName = DuplicateSafety.uniqueName(
+                file.name,
+                targetDir.list()?.toList() ?: emptyList(),
+            )
+            val dest = File(targetDir, destName)
+            if (file.renameTo(dest)) return dest.isFile
+            // Cross-filesystem or rename refused: copy, verify
+            // byte-complete, only then remove the source. A
+            // short copy is removed and the source kept, so
+            // the audio is never lost to a half-finished move.
+            val copied = file.inputStream().use { input ->
+                dest.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (copied == file.length() && dest.length() == file.length()) {
+                file.delete()
+                dest.isFile
+            } else {
+                dest.delete()
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
