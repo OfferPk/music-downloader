@@ -31,6 +31,35 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.08
+
+- **Backup restore preview, size and undo; missing settings
+  audit** — picking a backup file used to import it at once
+  (plain backups with no confirmation at all), so the user never
+  saw the file's size, age, or how many songs, playlists and
+  settings it held, could not back out after picking the wrong
+  file, and had no undo. Now every restore (plain or
+  password-unlocked) first shows a preview computed with the
+  same merge policies as the import — file size, backup date,
+  songs on this phone vs missing, favourites, categories,
+  lyrics, bookmarks, playlists/links and settings that will
+  change — and imports only after explicit confirmation; cancel
+  changes nothing. Each restore records a guarded undo journal
+  (persisted across restarts): undo puts back only what that
+  restore changed and only while it still holds the restored
+  value, so later user changes are never stomped, no audio is
+  deleted, and a created playlist is removed only while it
+  holds nothing beyond the restore's links. The audit also
+  found whole settings groups missing from backups — download
+  scheduler, theme, automatic EQ presets, crossfade/transition,
+  loudness, shuffle/smart-shuffle/repeat, discover Wi-Fi-only,
+  lyrics alternate language/visibility, auto-backup
+  frequency/keep, saved searches, smart playlist rules and
+  listening goals — all now travel in the backup, validated on
+  import; device/session state (folder URIs, pending downloads,
+  playback session, usage ledger, recent searches, listening
+  history) stays on the phone by design.
+
 ## What's new in v3.07
 
 - **Search, download and podcast waits are bounded** — no

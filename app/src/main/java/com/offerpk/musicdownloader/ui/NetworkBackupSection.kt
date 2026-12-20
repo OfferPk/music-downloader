@@ -45,6 +45,9 @@ import com.offerpk.musicdownloader.data.AutoBackupPlan
 import com.offerpk.musicdownloader.data.AutoBackupScheduler
 import com.offerpk.musicdownloader.data.AutoBackupStatus
 import com.offerpk.musicdownloader.data.BackupManager
+import com.offerpk.musicdownloader.data.BackupPreview
+import com.offerpk.musicdownloader.data.EncryptedBackupCrypto
+import com.offerpk.musicdownloader.data.RestoreUndoJournal
 import com.offerpk.musicdownloader.data.EncryptedBackupError
 import com.offerpk.musicdownloader.data.EncryptedBackupException
 import com.offerpk.musicdownloader.data.EncryptedBackupFormat
@@ -117,6 +120,20 @@ fun NetworkBackupSection(
         runCatching { DownloadScheduleWork.sync(context) }
     }
     var summary by remember { mutableStateOf<String?>(null) }
+    // Restore preview + undo (v3.08): a picked file is previewed
+    // first and only imported after explicit confirmation; the
+    // undo journal of the last restore is offered in the summary
+    // and from the Backup section until it is used.
+    var pendingRestore by remember {
+        mutableStateOf<Pair<BackupPreview, String>?>(null)
+    }
+    var summaryUndoJournal by remember {
+        mutableStateOf<RestoreUndoJournal?>(null)
+    }
+    var undoAvailable by remember {
+        mutableStateOf(settings.restoreUndoJournalRaw.isNotBlank())
+    }
+    var showUndoConfirm by remember { mutableStateOf(false) }
     // Auto-backup (v2.59) state, refreshed from settings on change.
     var autoFrequency by remember {
         mutableStateOf(
@@ -169,6 +186,7 @@ fun NetworkBackupSection(
         mutableStateOf<CharArray?>(null)
     }
     var pendingEncryptedText by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedSize by remember { mutableStateOf(0L) }
     DisposableEffect(Unit) {
         onDispose { pendingExportPassword?.fill('\u0000') }
     }
@@ -190,9 +208,7 @@ fun NetworkBackupSection(
                 context.getString(R.string.backup_encrypted_malformed)
         }
 
-    fun showImportSummary(result: ImportResult) {
-        // Restored preferences take effect now, not next launch:
-        // refresh the switches above and the download queue.
+    fun refreshSettingsUi() {
         wifiOnly = settings.wifiOnlyDownloads
         maxConcurrent = settings.maxConcurrentDownloads
         autoRetry = settings.autoRetryDownloads
@@ -207,6 +223,21 @@ fun NetworkBackupSection(
         wifiUnlimited = settings.wifiUnlimitedDataSaver
         DownloadQueue.maxConcurrent = settings.maxConcurrentDownloads
         DownloadQueue.autoRetry = settings.autoRetryDownloads
+        schedule = settings.downloadScheduleConfig()
+        autoFrequency = AutoBackupPlan.parseFrequency(
+            settings.autoBackupFrequency,
+        )
+        autoKeep = settings.autoBackupKeep
+        undoAvailable = settings.restoreUndoJournalRaw.isNotBlank()
+        runCatching { DownloadScheduleWork.sync(context) }
+        runCatching { AutoBackupScheduler.sync(context) }
+    }
+
+    fun showImportSummary(result: ImportResult) {
+        // Restored preferences take effect now, not next launch:
+        // refresh the switches above and the download queue.
+        refreshSettingsUi()
+        summaryUndoJournal = result.undoJournal
         summary = listOf(
             context.getString(
                 R.string.backup_summary_playlists,
@@ -314,19 +345,41 @@ fun NetworkBackupSection(
                         context.contentResolver.openInputStream(uri)
                             ?.bufferedReader()?.readText() ?: ""
                     }
+                    // File size for the preview (v3.08): the
+                    // provider's SIZE when it offers one, else the
+                    // bytes actually read.
+                    val fileSize = runCatching {
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(
+                                android.provider.OpenableColumns.SIZE,
+                            ),
+                            null, null, null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                cursor.getLong(0)
+                            } else {
+                                -1L
+                            }
+                        } ?: -1L
+                    }.getOrDefault(-1L).takeIf { it > 0L }
+                        ?: text.toByteArray(Charsets.UTF_8).size.toLong()
                     if (EncryptedBackupFormat.isEncrypted(text)) {
                         // Check the envelope is intact and supported
                         // before asking for a password, so a damaged
                         // or newer file gets its real error at once.
                         try {
                             EncryptedBackupFormat.parseHeader(text)
+                            pendingEncryptedSize = fileSize
                             pendingEncryptedText = text
                         } catch (e: EncryptedBackupException) {
                             summary = encryptedErrorText(e.error)
                         }
                     } else {
-                        // Plain backup, exactly as before v2.71.
-                        showImportSummary(manager.importJson(text))
+                        // Plain backup (v3.08): preview first,
+                        // import only after explicit confirmation.
+                        pendingRestore =
+                            manager.previewJson(text, fileSize) to text
                     }
                 } catch (e: Exception) {
                     summary = context.getString(
@@ -925,6 +978,11 @@ fun NetworkBackupSection(
                 },
             ) { Text(stringResource(R.string.backup_import)) }
         }
+        if (undoAvailable && backupManager != null) {
+            OutlinedButton(onClick = { showUndoConfirm = true }) {
+                Text(stringResource(R.string.backup_undo_last))
+            }
+        }
         Text(
             stringResource(R.string.auto_backup_title),
             style = MaterialTheme.typography.titleMedium,
@@ -1291,15 +1349,21 @@ fun NetworkBackupSection(
                         error = null
                         scope.launch {
                             try {
-                                val result = withContext(
+                                // Unlock to a preview (v3.08):
+                                // nothing is imported until the
+                                // user confirms what is inside.
+                                val plainText = withContext(
                                     Dispatchers.Default,
                                 ) {
-                                    manager.importEncryptedJson(
+                                    EncryptedBackupCrypto.decrypt(
                                         envelopeText, attempt,
                                     )
                                 }
+                                val preview = manager.previewJson(
+                                    plainText, pendingEncryptedSize,
+                                )
                                 pendingEncryptedText = null
-                                showImportSummary(result)
+                                pendingRestore = preview to plainText
                             } catch (e: EncryptedBackupException) {
                                 if (
                                     e.error ==
@@ -1332,7 +1396,7 @@ fun NetworkBackupSection(
                 ) {
                     Text(
                         stringResource(
-                            R.string.backup_encrypted_unlock_import,
+                            R.string.backup_encrypted_unlock_preview,
                         ),
                     )
                 }
@@ -1362,6 +1426,233 @@ fun NetworkBackupSection(
             },
             confirmButton = {
                 TextButton(onClick = { summary = null }) { Text(stringResource(R.string.update_ok)) }
+            },
+            dismissButton = {
+                val journal = summaryUndoJournal
+                if (journal != null && backupManager != null) {
+                    TextButton(
+                        onClick = {
+                            val manager = backupManager
+                            summary = null
+                            summaryUndoJournal = null
+                            scope.launch {
+                                try {
+                                    val result =
+                                        manager.undoRestore(journal)
+                                    refreshSettingsUi()
+                                    summary = context.getString(
+                                        R.string.backup_undo_summary,
+                                        result.songsRestored,
+                                        result.lyricsRestored,
+                                        result.bookmarksRemoved,
+                                        result.librariesRemoved,
+                                        result.linksRemoved,
+                                        result.settingsRestored,
+                                        result.keptNewerChanges,
+                                    )
+                                } catch (e: Exception) {
+                                    summary = context.getString(
+                                        R.string.backup_import_failed,
+                                        e.message ?: "",
+                                    )
+                                }
+                            }
+                        },
+                    ) { Text(stringResource(R.string.backup_undo)) }
+                }
+            },
+        )
+    }
+
+    // Restore preview (v3.08): size, date and exact counts before
+    // anything changes; cancel leaves the phone untouched.
+    pendingRestore?.let { (preview, restoreText) ->
+        ResponsiveAlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = {
+                Text(stringResource(R.string.backup_preview_title))
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.backup_preview_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_size,
+                            formatFileSize(preview.fileSizeBytes),
+                        ),
+                    )
+                    Text(
+                        if (preview.exportedAt > 0L) {
+                            stringResource(
+                                R.string.backup_preview_exported,
+                                DateFormat.getDateTimeInstance()
+                                    .format(Date(preview.exportedAt)),
+                            )
+                        } else {
+                            stringResource(
+                                R.string
+                                    .backup_preview_exported_unknown,
+                            )
+                        },
+                    )
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_songs,
+                            preview.totalSongs,
+                            preview.presentSongs,
+                            preview.missingSongs,
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_favourites,
+                            preview.favouritesToRestore,
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_categories,
+                            preview.categoriesToApply,
+                            preview.categoryConflictsKept,
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_lyrics,
+                            preview.lyricsToRestore,
+                            preview.lyricsKeptExisting,
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_bookmarks,
+                            preview.bookmarksToAdd,
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_playlists,
+                            preview.totalLibraries,
+                            preview.librariesToCreate,
+                            preview.linksToAdd,
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string.backup_preview_settings,
+                            preview.settingsPresent,
+                            preview.settingsThatWillChange,
+                        ),
+                    )
+                    if (preview.changesNothing) {
+                        Text(
+                            stringResource(
+                                R.string.backup_preview_nothing,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = backupManager != null,
+                    onClick = {
+                        val manager = backupManager
+                            ?: return@TextButton
+                        pendingRestore = null
+                        scope.launch {
+                            try {
+                                showImportSummary(
+                                    manager.importJson(restoreText),
+                                )
+                            } catch (e: Exception) {
+                                summary = context.getString(
+                                    R.string.backup_import_failed,
+                                    e.message ?: "",
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.backup_preview_confirm),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestore = null }) {
+                    Text(stringResource(R.string.update_cancel))
+                }
+            },
+        )
+    }
+
+    if (showUndoConfirm) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { showUndoConfirm = false },
+            title = { Text(stringResource(R.string.backup_undo_title)) },
+            text = {
+                Text(
+                    stringResource(R.string.backup_undo_note),
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = backupManager != null,
+                    onClick = {
+                        val manager = backupManager
+                            ?: return@TextButton
+                        showUndoConfirm = false
+                        scope.launch {
+                            try {
+                                val journal = manager.pendingUndoJournal()
+                                if (journal != null) {
+                                    val result =
+                                        manager.undoRestore(journal)
+                                    refreshSettingsUi()
+                                    summaryUndoJournal = null
+                                    summary = context.getString(
+                                        R.string.backup_undo_summary,
+                                        result.songsRestored,
+                                        result.lyricsRestored,
+                                        result.bookmarksRemoved,
+                                        result.librariesRemoved,
+                                        result.linksRemoved,
+                                        result.settingsRestored,
+                                        result.keptNewerChanges,
+                                    )
+                                } else {
+                                    undoAvailable = false
+                                }
+                            } catch (e: Exception) {
+                                summary = context.getString(
+                                    R.string.backup_import_failed,
+                                    e.message ?: "",
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.backup_undo_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUndoConfirm = false }) {
+                    Text(stringResource(R.string.update_cancel))
+                }
             },
         )
     }

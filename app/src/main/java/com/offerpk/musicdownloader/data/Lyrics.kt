@@ -92,6 +92,9 @@ interface LyricsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(lyrics: TrackLyrics)
+
+    @Query("DELETE FROM track_lyrics WHERE songId = :songId")
+    suspend fun delete(songId: Long)
 }
 
 data class LrcLine(val timeMs: Long, val text: String)
@@ -424,6 +427,9 @@ object LyricsMatch {
 class LyricsRepository(private val dao: LyricsDao) {
 
     suspend fun cached(songId: Long): TrackLyrics? = dao.get(songId)
+
+    /** Remove a lyrics row entirely (restore undo, v3.08). */
+    suspend fun delete(songId: Long) = dao.delete(songId)
 
     /** Every cached lyric row, for backup export. */
     suspend fun all(): List<TrackLyrics> = dao.getAll()
