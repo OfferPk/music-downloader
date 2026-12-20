@@ -222,7 +222,9 @@ object DownloadQueue {
                 }
             }
         }
-        removed?.onRemovedFromQueue()
+        // Callbacks run outside the lock and isolated: one
+        // throwing callback must not skip the status publish.
+        removed?.let { runCatching { it.onRemovedFromQueue() } }
         publishStatus()
         return removed != null
     }
@@ -278,8 +280,10 @@ object DownloadQueue {
                 removed.add(it)
             }
         }
-        removed.forEach { it.onRemovedFromQueue() }
-        toCancel?.cancelActive()
+        removed.forEach {
+            runCatching { it.onRemovedFromQueue() }
+        }
+        toCancel?.let { runCatching { it.cancelActive() } }
         publishStatus()
         return removed.isNotEmpty() || toCancel != null
     }
@@ -287,7 +291,7 @@ object DownloadQueue {
     /** Cancel everything — the notification's Cancel button. */
     fun cancelAll() {
         val removed: List<Task>
-        val toCancel: Task?
+        val toCancel: List<Task>
         synchronized(lock) {
             removed = pending.toList() + retryWaiting.toList()
             retryWaiting.forEach {
@@ -295,11 +299,23 @@ object DownloadQueue {
             }
             retryWaiting.clear()
             pending.clear()
-            toCancel = activeTasks.firstOrNull()
-            activeTasks.drop(1).forEach { it.cancelActive() }
+            // Snapshot only — no engine callback runs under
+            // the lock (v2.98). The extra active tasks used to
+            // be cancelled inside synchronized(lock): their
+            // callbacks flip engine state to Idle, which wakes
+            // queue workers that immediately need this lock,
+            // and one throwing callback would have aborted
+            // cancelAll with pending already cleared — queued
+            // jobs dropped, the rest never cancelled, removed
+            // jobs never notified.
+            toCancel = activeTasks.toList()
         }
-        removed.forEach { it.onRemovedFromQueue() }
-        toCancel?.cancelActive()
+        removed.forEach {
+            runCatching { it.onRemovedFromQueue() }
+        }
+        toCancel.forEach {
+            runCatching { it.cancelActive() }
+        }
         publishStatus()
     }
 
@@ -345,7 +361,9 @@ object DownloadQueue {
                 // start: cancelling puts its state to Idle, which the
                 // wait below reads as finished.
                 startFailed = true
-                task.cancelActive()
+                // Isolated: a throwing cancel must not kill
+                // this worker and strand the queue.
+                runCatching { task.cancelActive() }
             }
             val terminal = task.state.first { state ->
                 publishStatus()

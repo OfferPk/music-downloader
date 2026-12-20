@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.download
 
+import kotlinx.coroutines.flow.MutableStateFlow
+
 /**
  * Pure queue-safety decisions (v2.96), split out of
  * [DownloadQueue] and the engines so each rule is unit-tested
@@ -18,6 +20,19 @@ package com.offerpk.musicdownloader.download
  *    resets the shared engine state when no other job of that
  *    engine is running or queued — an unconditional Idle was
  *    read by the queue as the running download being cancelled.
+ * 4. Reset race (v2.98): dismissing a Done/Error/held dialog
+ *    must clear only the exact state the user saw. The old
+ *    check-then-write reset could overwrite a brand-new
+ *    download's FetchingInfo/Downloading with Idle, which the
+ *    queue read as that download being cancelled while yt-dlp
+ *    kept running orphaned.
+ * 5. Cancel gate (v2.98): Facebook/TikTok start yt-dlp from a
+ *    background getInfo callback and only then store the job.
+ *    A cancel landing in between saw no job to cancel, and the
+ *    download then ran orphaned past its own cancellation.
+ *    Registering the job and invalidating on cancel now share
+ *    one lock, so either the cancel sees the job or the
+ *    registration is refused and the caller cancels it itself.
  */
 object DownloadQueueGuard {
 
@@ -65,4 +80,79 @@ object DownloadQueueGuard {
      */
     fun shouldResetEngineState(engineBusyWithOther: Boolean): Boolean =
         !engineBusyWithOther
+
+    /**
+     * Clear a dismissible state (Done/Error/held/Duplicate) to
+     * Idle, but only the exact state observed: if another
+     * thread already replaced it — a new download starting, a
+     * gate holding a fresh link — that newer state wins and
+     * nothing is cleared. A running download
+     * (Downloading/FetchingInfo) is never cleared: the queue
+     * reads Idle as "finished". Returns true when cleared.
+     */
+    fun resetStateIfUnchanged(
+        flow: MutableStateFlow<DownloadState>,
+    ): Boolean {
+        val current = flow.value
+        if (current is DownloadState.Downloading ||
+            current is DownloadState.FetchingInfo
+        ) {
+            return false
+        }
+        return flow.compareAndSet(current, DownloadState.Idle)
+    }
+
+    /**
+     * Generation counter whose increments and job registration
+     * are atomic against each other. [begin] starts a download
+     * attempt, [invalidateAndTake] is the cancel side: it bumps
+     * the generation and takes the registered job in the same
+     * locked step, so a job registering concurrently either
+     * lands before the cancel (and is taken and cancelled by
+     * it) or after (and [registerIfCurrent] refuses it, so the
+     * starter cancels it itself). No window leaves a running
+     * yt-dlp process nobody can cancel.
+     */
+    class CancelGate {
+        private val lock = Any()
+
+        @Volatile
+        private var generation = 0
+
+        /** Start a new attempt; returns its generation. */
+        fun begin(): Int = synchronized(lock) { ++generation }
+
+        /** True while [gen] is still the live attempt. */
+        fun isCurrent(gen: Int): Boolean = gen == generation
+
+        /**
+         * Store [job] via [assign] only if [gen] is still
+         * current. False means a cancel already landed: the
+         * caller must cancel [job] itself.
+         */
+        fun <T> registerIfCurrent(
+            gen: Int,
+            job: T,
+            assign: (T) -> Unit,
+        ): Boolean = synchronized(lock) {
+            if (gen != generation) {
+                false
+            } else {
+                assign(job)
+                true
+            }
+        }
+
+        /**
+         * Cancel side: invalidate the live attempt and take
+         * its registered job (via [take], which also clears
+         * the caller's reference) atomically. The caller
+         * cancels the returned job outside the lock.
+         */
+        fun <T> invalidateAndTake(take: () -> T): T =
+            synchronized(lock) {
+                generation++
+                take()
+            }
+    }
 }

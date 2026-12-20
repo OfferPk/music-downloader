@@ -378,12 +378,12 @@ class DownloadEngine(
     }
 
     fun reset() {
-        // Never reset out from under a running or queued download:
-        // the queue reads Idle as "finished".
-        if (_state.value is DownloadState.Downloading ||
-            _state.value is DownloadState.FetchingInfo
-        ) return
-        _state.value = DownloadState.Idle
+        // Clear only the exact state the user dismissed
+        // (v2.98): never a running download (the queue reads
+        // Idle as "finished"), and never a newer state another
+        // thread just set — the old check-then-write could
+        // Idle a brand-new download and orphan its process.
+        DownloadQueueGuard.resetStateIfUnchanged(_state)
     }
 
     fun cancelCurrent() {

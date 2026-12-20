@@ -76,9 +76,13 @@ class TikTokAudioEngine(
     @Volatile
     private var currentJob: Job? = null
 
-    /** See DownloadEngine: stale yt-dlp callbacks after a cancel are ignored. */
-    @Volatile
-    private var generation = 0
+    /**
+     * Stale yt-dlp callbacks after a cancel are ignored, and
+     * job registration is atomic against cancel (v2.98): a
+     * cancel landing between the getInfo callback and the
+     * job being stored used to orphan the download.
+     */
+    private val gate = DownloadQueueGuard.CancelGate()
 
     /** For the MediaStore publish copy after a download (IO work). */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -169,19 +173,24 @@ class TikTokAudioEngine(
     }
 
     fun reset() {
-        // Never reset out from under a running or queued download:
-        // the queue reads Idle as "finished".
-        if (_state.value is DownloadState.Downloading ||
-            _state.value is DownloadState.FetchingInfo
-        ) return
-        _state.value = DownloadState.Idle
+        // Clear only the exact state the user dismissed
+        // (v2.98): never a running download (the queue reads
+        // Idle as "finished"), and never a newer state another
+        // thread just set — the old check-then-write could
+        // Idle a brand-new download and orphan its process.
+        DownloadQueueGuard.resetStateIfUnchanged(_state)
     }
 
     fun cancelCurrent() {
         if (!DownloadQueue.cancel(OWNER)) {
-            generation++
-            currentJob?.cancel()
-            currentJob = null
+            // Invalidate + take the job atomically (v2.98),
+            // then cancel it outside the gate lock.
+            val job = gate.invalidateAndTake {
+                val taken = currentJob
+                currentJob = null
+                taken
+            }
+            job?.cancel()
             _state.value = DownloadState.Idle
             // Explicit cancel: partials go at once (a failure would
             // keep them for resume — see DownloadQueue).
@@ -191,9 +200,12 @@ class TikTokAudioEngine(
 
     /** Queue callback: cancel the download that is actually running. */
     private fun cancelActiveDownload() {
-        generation++
-        currentJob?.cancel()
-        currentJob = null
+        val job = gate.invalidateAndTake {
+            val taken = currentJob
+            currentJob = null
+            taken
+        }
+        job?.cancel()
         _state.value = DownloadState.Idle
     }
 
@@ -467,16 +479,16 @@ context.getString(R.string.err_not_tiktok_link),
     }
 
     private fun beginDownload(url: String, category: ContentCategory?) {
-        val gen = ++generation
+        val gen = gate.begin()
         _state.value = DownloadState.FetchingInfo(url)
         val infoRequest = YoutubeDLRequest(url).addOption("--no-playlist")
         YoutubeDL.getInfo(
             request = infoRequest,
             onSuccess = { info ->
-                if (gen == generation) startDownload(url, info, gen, category)
+                if (gate.isCurrent(gen)) startDownload(url, info, gen, category)
             },
             onError = { error ->
-                if (gen != generation) return@getInfo
+                if (!gate.isCurrent(gen)) return@getInfo
                 _state.value = DownloadState.Error(
                     message = friendlyError(error),
                     details = (error.message ?: "")
@@ -524,18 +536,18 @@ context.getString(R.string.err_not_tiktok_link),
             // Deterministic name: <title>-<videoId>.mp3 — the list shows the title.
             .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
         downloadEngine.applyDataSaverSpeedLimit(request)
-        currentJob = YoutubeDL.download(
+        val job = YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->
                 // Called on a background thread; StateFlow is thread-safe.
-                if (gen == generation) {
+                if (gate.isCurrent(gen)) {
                     downloadEngine.recordProgressUsage(OWNER, bytes)
                     _state.value = DownloadState.Downloading(title, percent, bytes, status)
                 }
             },
             onStartProcess = { },
             onEndProcess = { response ->
-                if (gen != generation) return@download
+                if (!gate.isCurrent(gen)) return@download
                 if (response.exitCode == 0) {
                     scope.launch {
                         // Integrity gate before publish/Done: exit
@@ -555,7 +567,7 @@ context.getString(R.string.err_not_tiktok_link),
                         when {
                             file == null || integrity == null -> {
                                 refreshSongs()
-                                if (gen == generation) {
+                                if (gate.isCurrent(gen)) {
                                     _state.value = DownloadState.Error(
 message = context.getString(
                                             R.string.err_file_missing_song,
@@ -567,7 +579,7 @@ message = context.getString(
                             !integrity.ok -> {
                                 DownloadIntegrity.quarantine(file)
                                 refreshSongs()
-                                if (gen == generation) {
+                                if (gate.isCurrent(gen)) {
                                     _state.value = DownloadState.Error(
                                         message = context.getString(
                                             integrity.userMessageRes(isVideo = false),
@@ -591,7 +603,7 @@ message = context.getString(
                                 // as before.
                                 publishDownloaded(file, title, category)
                                 refreshSongs()
-                                if (gen == generation) {
+                                if (gate.isCurrent(gen)) {
                                     _state.value = DownloadState.Done(title)
                                 }
                             }
@@ -606,7 +618,7 @@ message = context.getString(
                 }
             },
             onError = { error ->
-                if (gen != generation) return@download
+                if (!gate.isCurrent(gen)) return@download
                 val raw = error.message ?: ""
                 _state.value = DownloadState.Error(
                     message = friendlyError(error),
@@ -614,6 +626,13 @@ message = context.getString(
                 )
             },
         )
+        // Register atomically against cancel (v2.98): if a
+        // cancel landed while yt-dlp was starting, this job
+        // is refused and cancelled here instead of running
+        // orphaned past its own cancellation.
+        if (!gate.registerIfCurrent(gen, job) { currentJob = it }) {
+            job.cancel()
+        }
     }
 
     /**
