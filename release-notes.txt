@@ -1,4 +1,4 @@
-# version: 3.05
+# version: 3.06
 # What's new for the next release. Edit this file in the same pull
 # request as the version bump, and update the version marker above
 # to match: notes whose marker names another version are treated as
@@ -8,5 +8,5 @@
 # checks it, the publish job copies it into version.json and the
 # GitHub release, and the in-app update prompt shows it. Leave only
 # comments (or delete the file) for an update with no notes section.
-- Update ki jaanch ab dono jagah se hoti hai: purani published maloomat naye version ko chhupa nahi sakti.
-- Naya version aate hi update nazar aayega, checksum bhi asal file se milega.
+- Downloader (yt-dlp) update fail ho jaye to ab 24 ghantay intezaar nahi: aglay ghantay ke baad khud dobara koshish hogi.
+- Download screen par "Update downloader now" button aa gaya hai — kabhi bhi ek tap se downloader taza karein, haalat wahin nazar aayegi.

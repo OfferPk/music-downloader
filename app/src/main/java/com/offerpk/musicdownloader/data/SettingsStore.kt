@@ -810,10 +810,25 @@ class SettingsStore(context: Context) {
         prefs.edit().remove(KEY_QUEUE_HISTORY).apply()
     }
 
-    /** Last time yt-dlp was checked for an update (epoch ms). */
+    /**
+     * Last time a yt-dlp update COMPLETED (epoch ms, v3.06).
+     * Only success stamps this — before v3.06 the attempt
+     * itself stamped it, so one failure blocked retries for
+     * 24 hours.
+     */
     var lastYtdlpUpdateCheck: Long
         get() = prefs.getLong(KEY_YTDLP_UPDATE, 0L)
         set(value) = prefs.edit().putLong(KEY_YTDLP_UPDATE, value).apply()
+
+    /**
+     * Last time a yt-dlp update FAILED (epoch ms, 0 = none
+     * since the last success). Drives only the short
+     * auto-retry backoff; a manual tap ignores it.
+     */
+    var lastYtdlpUpdateFailure: Long
+        get() = prefs.getLong(KEY_YTDLP_UPDATE_FAILURE, 0L)
+        set(value) = prefs.edit()
+            .putLong(KEY_YTDLP_UPDATE_FAILURE, value).apply()
 
     /** Last time the app itself was checked for a newer version (epoch ms). */
     var lastUpdateCheck: Long
@@ -994,6 +1009,8 @@ class SettingsStore(context: Context) {
         const val KEY_PLAYBACK_SESSION = "playback_session"
         const val KEY_QUEUE_HISTORY = "queue_history_v1"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
+        const val KEY_YTDLP_UPDATE_FAILURE =
+            "last_ytdlp_update_failure"
         const val KEY_APP_UPDATE_CHECK = "last_app_update_check"
         const val KEY_UPDATE_DOWNLOAD_ID = "update_download_id"
         const val KEY_UPDATE_DOWNLOAD_CODE = "update_download_version_code"

@@ -16,6 +16,11 @@ class DownloadViewModel(
     val state: StateFlow<DownloadState> = engine.state
     val engineReady: StateFlow<Boolean> = engine.engineReady
     val ytdlpVersion: StateFlow<String?> = engine.ytdlpVersion
+    val ytdlpUpdateState: StateFlow<YtdlpUpdateState> =
+        engine.ytdlpUpdateState
+
+    /** Manual downloader (yt-dlp) update, ignores the clocks. */
+    fun updateYtdlpNow() = engine.updateYtdlpNow()
 
     private val _audioFormat = MutableStateFlow(settings.audioFormat)
     val audioFormat: StateFlow<String> = _audioFormat.asStateFlow()

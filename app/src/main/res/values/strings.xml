@@ -19,6 +19,13 @@
     <string name="download_offline_note">Your downloads live on this phone. Playback is fully offline — no internet, no streaming, no account.</string>
     <string name="download_preparing">Preparing the downloader… (first start takes a few seconds)</string>
     <string name="download_ready">Downloader ready</string>
+    <string name="download_ytdlp_title">Downloader</string>
+    <string name="download_ytdlp_title_version">Downloader (yt-dlp %1$s)</string>
+    <string name="download_ytdlp_desc">YouTube changes often. A fresh downloader fixes many download errors.</string>
+    <string name="download_ytdlp_update_button">Update downloader now</string>
+    <string name="download_ytdlp_updating">Updating downloader…</string>
+    <string name="download_ytdlp_updated">Downloader update complete.</string>
+    <string name="download_ytdlp_failed">Downloader update failed. Check your connection and try again.</string>
     <string name="download_fetching">Getting song details…</string>
     <string name="download_done">Downloaded — find it in your Library.</string>
     <string name="download_open_library">Open Library</string>

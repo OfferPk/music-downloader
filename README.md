@@ -31,6 +31,26 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.06
+
+- **A failed downloader self-update no longer locks you out
+  for 24 hours, and there is finally a manual button** — the
+  yt-dlp self-check stamped "last checked" before the update
+  even ran and swallowed every failure, so one attempt that
+  failed (no internet at app start, a hiccup, the process
+  killed) silently blocked every retry for a full day, with
+  no button anywhere to force one — exactly when a stale
+  yt-dlp makes downloads fail after a YouTube player change.
+  Now only a completed update stamps the 24-hour clock; a
+  failure stamps a one-hour backoff so an offline phone does
+  not retry on every open, then the next launch retries by
+  itself. The Download screen shows the downloader version,
+  its update state (updating / complete / failed), and an
+  "Update downloader now" button that ignores both clocks
+  (disabled only while an update or a download is running).
+  Clock-skew timestamps count as due instead of locking
+  updates out past the interval.
+
 ## What's new in v3.05
 
 - **Stale published version can no longer hide an update** —
