@@ -59,10 +59,19 @@ object UpdateDownloadPolicy {
         if (expectedBytes > 0L && existingBytes > expectedBytes) {
             // A .part longer than the published APK can only
             // be a different (older/newer) asset: never append.
-            return if (httpStatus in 200..299) {
-                ResumeAction.RESTART
-            } else {
-                ResumeAction.RETRY
+            // v3.24: a 416 here used to fall into RETRY, so the
+            // same impossible Range was resent until attempts
+            // ran out and manual retry repeated the trap. Any
+            // answer that proves the range unusable (200 full
+            // body, 206 wrong range, 416 range invalid) now
+            // restarts from zero instead.
+            return when {
+                httpStatus == 200 || httpStatus == 206 ||
+                    httpStatus == 416 -> ResumeAction.RESTART
+                httpStatus == 408 || httpStatus == 429 ||
+                    httpStatus in 500..599 -> ResumeAction.RETRY
+                httpStatus in 400..499 -> ResumeAction.FAIL_SERVER
+                else -> ResumeAction.RETRY
             }
         }
         return when {
@@ -88,6 +97,43 @@ object UpdateDownloadPolicy {
             httpStatus in 400..499 -> ResumeAction.FAIL_SERVER
             else -> ResumeAction.RETRY
         }
+    }
+
+    /**
+     * True when a RESTART cannot use the body already in
+     * hand and must re-request fresh without a Range header
+     * (v3.24). Only a 200 carries the whole file. A 206 with
+     * a wrong/missing Content-Range carries a suffix —
+     * writing it into a truncated .part poisons the partial
+     * so no later resume can ever match size/sha — and a 416
+     * has no usable body at all (reading it throws, which
+     * used to be misread as a network failure and retried
+     * with the same impossible Range forever).
+     */
+    fun restartNeedsFreshRequest(
+        action: ResumeAction,
+        httpStatus: Int,
+    ): Boolean = action == ResumeAction.RESTART && httpStatus != 200
+
+    /**
+     * How many of [read] fresh bytes may be written when
+     * [doneBytes] are already in the .part and the published
+     * size is [expectedBytes] (v3.24). Never write past the
+     * published size: an over-long body would fill disk
+     * beyond the quoted size and leave an oversized .part
+     * that no Range can resume. Unknown size (<= 0) writes
+     * everything, as before.
+     */
+    fun bytesToWrite(
+        doneBytes: Long,
+        expectedBytes: Long,
+        read: Int,
+    ): Int {
+        if (read <= 0) return 0
+        if (expectedBytes <= 0L) return read
+        val room = expectedBytes - doneBytes
+        if (room <= 0L) return 0
+        return minOf(read.toLong(), room).toInt()
     }
 
     /** Parse "bytes 123-456/789" Content-Range start, or null. */

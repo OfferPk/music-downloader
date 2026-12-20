@@ -469,6 +469,12 @@ class UpdateViewModel(
     ): Int? {
         var url = release.apkUrl
         var redirects = 0
+        // v3.24: a wrong-range 206 or a 416 cannot be written
+        // from the body in hand (see restartNeedsFreshRequest):
+        // truncate the poisoned .part and re-request fresh
+        // without Range, a bounded number of times.
+        var existingBytes = existing
+        var freshRestarts = 0
         while (true) {
             currentCoroutineContext().ensureActive()
             val connection = URL(url).openConnection()
@@ -481,9 +487,9 @@ class UpdateViewModel(
                 connection.setRequestProperty(
                     "User-Agent", "MusicDownloader-Update",
                 )
-                if (existing > 0L) {
+                if (existingBytes > 0L) {
                     connection.setRequestProperty(
-                        "Range", "bytes=$existing-",
+                        "Range", "bytes=$existingBytes-",
                     )
                 }
                 val status = connection.responseCode
@@ -500,7 +506,7 @@ class UpdateViewModel(
                     continue
                 }
                 val action = UpdateDownloadPolicy.resumeAction(
-                    existingBytes = existing,
+                    existingBytes = existingBytes,
                     expectedBytes = release.apkSizeBytes,
                     httpStatus = status,
                     contentRangeStart = UpdateDownloadPolicy
@@ -516,9 +522,31 @@ class UpdateViewModel(
                         return status
                     UpdateDownloadPolicy.ResumeAction.APPEND,
                     UpdateDownloadPolicy.ResumeAction.RESTART -> {
+                        if (UpdateDownloadPolicy
+                                .restartNeedsFreshRequest(
+                                    action, status,
+                                )
+                        ) {
+                            // Discard this body unread: it is
+                            // a suffix (wrong-range 206) or
+                            // nothing usable (416). The .part
+                            // it answered can never resume
+                            // into this asset, so truncate it
+                            // and ask again from zero.
+                            if (++freshRestarts > 2) {
+                                return status
+                            }
+                            part.parentFile?.mkdirs()
+                            FileOutputStream(part, false)
+                                .close()
+                            existingBytes = 0L
+                            url = release.apkUrl
+                            redirects = 0
+                            continue
+                        }
                         val append = action ==
                             UpdateDownloadPolicy.ResumeAction.APPEND
-                        var done = if (append) existing else 0L
+                        var done = if (append) existingBytes else 0L
                         part.parentFile?.mkdirs()
                         connection.inputStream.use { input ->
                             FileOutputStream(part, append).use { out ->
@@ -529,8 +557,20 @@ class UpdateViewModel(
                                         .ensureActive()
                                     val read = input.read(buffer)
                                     if (read < 0) break
-                                    out.write(buffer, 0, read)
-                                    done += read
+                                    // v3.24: never write past the
+                                    // published size, however much
+                                    // the server sends.
+                                    val allowed =
+                                        UpdateDownloadPolicy
+                                            .bytesToWrite(
+                                                done,
+                                                release.apkSizeBytes,
+                                                read,
+                                            )
+                                    if (allowed <= 0) break
+                                    out.write(buffer, 0, allowed)
+                                    done += allowed
+                                    if (allowed < read) break
                                     if (done - lastShown >=
                                         256 * 1024L
                                     ) {
