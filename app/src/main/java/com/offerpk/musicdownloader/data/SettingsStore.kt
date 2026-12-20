@@ -15,6 +15,7 @@ import com.offerpk.musicdownloader.download.ScheduleConfig
 import com.offerpk.musicdownloader.download.UsageLedger
 import java.util.Calendar
 import com.offerpk.musicdownloader.playback.CrossfadePolicy
+import com.offerpk.musicdownloader.playback.FocusDuckMode
 import com.offerpk.musicdownloader.playback.TransitionMode
 
 /** Small settings store (SharedPreferences — no account, no cloud, on-device only). */
@@ -472,6 +473,38 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_CROSSFADE_ALLOW_NAAT_QAWWALI, allowNaatQawwali)
             .commit()
     }
+
+    /**
+     * Audio focus (v3.33, Gemini P6): when another app needs
+     * the sound for a moment (navigation prompt, voice note),
+     * duck the music to 20% (the behaviour the app always
+     * had, and the default) or pause it and resume after.
+     * A phone call always pauses either way. Saved
+     * synchronously so the service never re-reads a
+     * half-written choice.
+     */
+    val focusDuckMode: FocusDuckMode
+        get() = FocusDuckMode.fromName(
+            prefs.getString(KEY_FOCUS_DUCK_MODE, null),
+        )
+
+    fun saveFocusDuckMode(mode: FocusDuckMode) {
+        prefs.edit().putString(KEY_FOCUS_DUCK_MODE, mode.name)
+            .commit()
+    }
+
+    /**
+     * The one-time battery-optimisation guide (v3.33) has
+     * been shown and dismissed, or the phone already lets
+     * the app run unrestricted. Either way it never shows
+     * again; the Download-tab card stays as the permanent
+     * door. Device-local on purpose: a new phone gets its
+     * own one-time guide, so this never travels in a backup.
+     */
+    var batteryGuideSeen: Boolean
+        get() = prefs.getBoolean(KEY_BATTERY_GUIDE_SEEN, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_BATTERY_GUIDE_SEEN, value).apply()
 
     /**
      * Loudness normalisation (v2.72): one global switch plus a
@@ -1001,6 +1034,9 @@ class SettingsStore(context: Context) {
         const val KEY_MUSIC_SPEED = "music_speed"
         const val KEY_SPEED_PREFIX = "music_speed_"
         const val KEY_TRANSITION_MODE = "transition_mode"
+        const val KEY_FOCUS_DUCK_MODE = "focus_duck_mode"
+        const val KEY_BATTERY_GUIDE_SEEN =
+            "battery_guide_seen"
         const val KEY_CROSSFADE_SECONDS = "crossfade_seconds"
         const val KEY_CROSSFADE_ALLOW_NAAT_QAWWALI =
             "crossfade_allow_naat_qawwali"

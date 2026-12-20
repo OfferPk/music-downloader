@@ -5,11 +5,14 @@ import android.content.Context
 import android.content.IntentFilter
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -56,8 +59,11 @@ import java.util.Calendar
  * notification itself (DefaultMediaNotificationProvider), so the music
  * keeps playing with the screen off, in the background, and over car
  * Bluetooth — with Play/Pause/Next/Previous on the lock screen and the
- * car. Audio focus is handled by ExoPlayer (pause on a call, duck on
- * navigation prompts).
+ * car. Audio focus is handled here (v3.33, Gemini P6): a call
+ * always pauses; a short prompt either ducks the music to 20%
+ * (default, the old ExoPlayer behaviour) or pauses and resumes,
+ * as the user chose in the equalizer screen. Decisions live in
+ * [AudioFocusPolicy] so they are unit tested.
  *
  * Android Auto: this is a MediaLibraryService, so the car shows the
  * library itself — one node per section (Songs / Naat / Qawwali,
@@ -124,6 +130,18 @@ class PlaybackService : MediaLibraryService() {
     // (nothing applied yet), which applies directly.
     private var lastAppliedLevels: List<Int>? = null
     private var lastAppliedBass: Int? = null
+    // Audio focus (v3.33): our own request so the duck/pause
+    // choice is honoured. focusHeld tracks a granted (or
+    // delayed) request; focusPauseInFlight marks a pause we
+    // caused, so the playWhenReady callback does not mistake
+    // it for the user cancelling the resume.
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var focusModeApplied: FocusDuckMode? = null
+    private var focusHeld: Boolean = false
+    private var focusState: AudioFocusPolicy.State =
+        AudioFocusPolicy.State()
+    private var focusPauseInFlight: Boolean = false
+
     private var eqRampJob: Job? = null
     private var bassRampJob: Job? = null
 
@@ -345,7 +363,10 @@ class PlaybackService : MediaLibraryService() {
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .build(),
-                true, // handle audio focus
+                // Audio focus is handled by this service
+                // (v3.33) so the duck/pause choice applies;
+                // ExoPlayer must not also fight for it.
+                false,
             )
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
@@ -405,6 +426,149 @@ class PlaybackService : MediaLibraryService() {
             noisyReceiver,
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
         )
+    }
+
+    // ---- audio focus (v3.33, Gemini P6) ----
+
+    private val audioFocusListener =
+        AudioManager.OnAudioFocusChangeListener { change ->
+            if (!::player.isInitialized) return@OnAudioFocusChangeListener
+            val mapped = when (change) {
+                AudioManager.AUDIOFOCUS_GAIN ->
+                    AudioFocusPolicy.Change.GAIN
+                AudioManager.AUDIOFOCUS_LOSS ->
+                    AudioFocusPolicy.Change.LOSS
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ->
+                    AudioFocusPolicy.Change.LOSS_TRANSIENT
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
+                    AudioFocusPolicy.Change.LOSS_TRANSIENT_CAN_DUCK
+                else -> return@OnAudioFocusChangeListener
+            }
+            applyFocusDecision(
+                AudioFocusPolicy.onChange(
+                    state = focusState,
+                    change = mapped,
+                    mode = app.settings.focusDuckMode,
+                    // Buffering with play wanted counts as
+                    // playing for pause decisions (a call must
+                    // not let the track start under it), but
+                    // ducking only lowers sound that is
+                    // actually sounding.
+                    isPlaying = player.isPlaying ||
+                        (player.playWhenReady &&
+                            mapped != AudioFocusPolicy.Change
+                                .LOSS_TRANSIENT_CAN_DUCK),
+                    currentVolume = player.volume,
+                ),
+            )
+        }
+
+    private fun applyFocusDecision(
+        decision: AudioFocusPolicy.Decision,
+    ) {
+        focusState = decision.state
+        decision.setVolume?.let { player.volume = it }
+        if (decision.pause &&
+            (player.isPlaying || player.playWhenReady)
+        ) {
+            focusPauseInFlight = true
+            player.pause()
+        }
+        if (decision.abandonFocus) abandonAudioFocus()
+        if (decision.resume && !player.playWhenReady) {
+            // Focus came back (call/prompt ended): resume the
+            // very queue that was interrupted — never a new
+            // one, so section isolation is untouched.
+            player.play()
+        }
+    }
+
+    /**
+     * Ask Android for the sound before/with playback. Granted
+     * or already held: nothing to do. Delayed (call running):
+     * pause and resume on gain. Failed: pause, no resume.
+     */
+    private fun requestAudioFocus() {
+        if (!::player.isInitialized) return
+        val mode = app.settings.focusDuckMode
+        if (focusHeld && focusModeApplied == mode) return
+        val audioManager =
+            getSystemService(AUDIO_SERVICE) as AudioManager
+        val request = AudioFocusRequest.Builder(
+            AudioManager.AUDIOFOCUS_GAIN,
+        )
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(
+                        android.media.AudioAttributes.USAGE_MEDIA,
+                    )
+                    .setContentType(
+                        android.media.AudioAttributes
+                            .CONTENT_TYPE_MUSIC,
+                    )
+                    .build(),
+            )
+            // Pause mode: tell Android we pause instead of
+            // ducking, so prompts arrive as transient loss.
+            .setWillPauseWhenDucked(mode == FocusDuckMode.PAUSE)
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener(
+                audioFocusListener,
+                Handler(Looper.getMainLooper()),
+            )
+            .build()
+        audioFocusRequest = request
+        focusModeApplied = mode
+        val result = runCatching {
+            audioManager.requestAudioFocus(request)
+        }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        focusHeld =
+            result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ||
+                result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+        applyFocusDecision(
+            AudioFocusPolicy.onRequestResult(
+                state = focusState,
+                granted =
+                    result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED,
+                delayed =
+                    result == AudioManager.AUDIOFOCUS_REQUEST_DELAYED,
+                isPlaying = player.isPlaying || player.playWhenReady,
+            ),
+        )
+    }
+
+    private fun abandonAudioFocus() {
+        val request = audioFocusRequest ?: run {
+            focusHeld = false
+            return
+        }
+        runCatching {
+            (getSystemService(AUDIO_SERVICE) as AudioManager)
+                .abandonAudioFocusRequest(request)
+        }
+        audioFocusRequest = null
+        focusModeApplied = null
+        focusHeld = false
+    }
+
+    /**
+     * The duck/pause choice changed in Settings: restore any
+     * duck, hand the old request back, and re-ask with the
+     * new choice if playback is running or wanted.
+     */
+    private fun refreshAudioFocusMode() {
+        if (!::player.isInitialized) return
+        if (focusModeApplied == app.settings.focusDuckMode) return
+        AudioFocusPolicy.restoreVolumeFor(focusState, player.volume)
+            ?.let { player.volume = it }
+        focusState = focusState.copy(
+            duckedVolume = null,
+            volumeBeforeDuck = null,
+        )
+        abandonAudioFocus()
+        if (player.playWhenReady || focusState.resumeOnGain) {
+            requestAudioFocus()
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
@@ -1187,6 +1351,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        abandonAudioFocus()
         // The session is going away: the widget must not keep
         // showing (or offering to play) a stale track.
         NowPlayingWidgetBridge.unregister(this)
@@ -1557,6 +1722,29 @@ class PlaybackService : MediaLibraryService() {
             applyEqualizer()
         }
 
+        override fun onPlayWhenReadyChanged(
+            playWhenReady: Boolean,
+            reason: Int,
+        ) {
+            if (playWhenReady) {
+                // Ask for the sound before it starts, so a
+                // running call pauses us instead of mixing.
+                requestAudioFocus()
+            } else if (focusPauseInFlight) {
+                // Our own focus pause: the resume stays armed.
+                focusPauseInFlight = false
+            } else {
+                // User / sleep timer / noisy output paused:
+                // cancel any focus resume and hand focus back.
+                applyFocusDecision(
+                    AudioFocusPolicy.onUserPause(
+                        focusState,
+                        player.volume,
+                    ),
+                )
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             // Pause/stop cancels a running crossfade at once:
             // the overlap must never keep playing on its own.
@@ -1750,6 +1938,14 @@ class PlaybackService : MediaLibraryService() {
                 maybeRecordPlay()
             }
             if (playbackState == Player.STATE_ENDED) {
+                // Queue finished: hand the sound back and
+                // restore any duck for the next play.
+                applyFocusDecision(
+                    AudioFocusPolicy.onUserPause(
+                        focusState,
+                        player.volume,
+                    ),
+                )
                 // Final counted play at the end of the queue with the
                 // fallback off: it completes without an AUTO advance.
                 applyRepeatAction(repeatCounter.onPlaybackEnded())
@@ -2172,6 +2368,8 @@ class PlaybackService : MediaLibraryService() {
                 // retry a previously failed EQ bind.
                 cancelCrossfade(blockRetry = true)
                 applyEqualizer(explicitRetry = true, smooth = true)
+                // A duck/pause choice applies at once too.
+                refreshAudioFocusMode()
                 // A loudness toggle applies to the playing track
                 // at once, and switching it on wakes measurement.
                 applyLoudnessGainForCurrent()

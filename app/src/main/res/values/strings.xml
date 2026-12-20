@@ -1529,4 +1529,24 @@
     <string name="tools_bluetooth_sub">Open Car Mode and auto-play choices</string>
     <string name="tools_crossfade_title">Crossfade, loudness &amp; speed</string>
     <string name="tools_crossfade_sub">Gapless, fade, volume balance and speed per section</string>
+    <string name="audio_focus_title">Sound during calls / prompts (Audio focus)</string>
+    <string name="audio_focus_duck">Lower the music</string>
+    <string name="audio_focus_pause">Pause, then resume</string>
+    <string name="audio_focus_note">When a short sound plays (navigation prompt, voice note), the music either goes quiet or pauses and resumes by itself — your choice. A phone call always pauses the music, and it resumes after the call.</string>
+    <string name="battery_guide_title">One battery setting to check</string>
+    <string name="battery_guide_body">Some phones stop background downloads and even playback to save battery. In battery settings, set this app to unrestricted so downloads and music are not stopped. This guide is shown only once; later, the Battery card on the Download tab opens the same setting.</string>
+    <string name="battery_guide_open">Open battery settings</string>
+    <string name="battery_guide_dismiss">Got it</string>
+    <string name="battery_guide_open_failed">Battery settings could not be opened. In the phone Settings, open Apps, then this app\'s Battery setting.</string>
+    <string name="battery_card_title">Battery: keep downloads and music running</string>
+    <string name="battery_card_restricted">The phone is battery-restricting this app; background downloads or playback may stop. Set this app to unrestricted in settings.</string>
+    <string name="battery_card_unrestricted">Good: the phone lets this app run without battery restriction, so downloads and music will not be stopped.</string>
+    <string name="trim_share_whatsapp">Share clip on WhatsApp</string>
+    <string name="whatsapp_not_installed">WhatsApp was not found on this phone; choose another app to send the clip.</string>
+    <string name="tools_audio_focus_title">Sound during calls / prompts</string>
+    <string name="tools_audio_focus_sub">Lower the music, or pause and resume (Equalizer)</string>
+    <string name="tools_battery_title">Battery guide</string>
+    <string name="tools_battery_sub">Keep downloads and music running (Download tab)</string>
+    <string name="tools_whatsapp_clip_title">WhatsApp clip share</string>
+    <string name="tools_whatsapp_clip_sub">Pick a song in Library, trim it, send the clip</string>
 </resources>

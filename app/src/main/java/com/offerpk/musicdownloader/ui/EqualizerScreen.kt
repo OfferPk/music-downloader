@@ -37,6 +37,7 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.playback.AudioFxPolicy
 import com.offerpk.musicdownloader.playback.EqOutputRoute
 import com.offerpk.musicdownloader.playback.EqualizerPresets
+import com.offerpk.musicdownloader.playback.FocusDuckMode
 import com.offerpk.musicdownloader.playback.TransitionMode
 
 /**
@@ -121,6 +122,19 @@ fun EqualizerScreen(
         )
         // Applies to the playing track at once and wakes
         // background measurement when switched on.
+        onApply()
+    }
+
+    // Audio focus (v3.33, Gemini P6): duck or pause when
+    // another app needs the sound for a moment.
+    var focusDuckMode by remember {
+        mutableStateOf(settings.focusDuckMode)
+    }
+
+    fun saveFocusDuckMode() {
+        settings.saveFocusDuckMode(focusDuckMode)
+        // The service re-asks for focus with the new choice
+        // at once (same apply command as EQ/transition).
         onApply()
     }
 
@@ -533,6 +547,39 @@ fun EqualizerScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        // Audio focus (v3.33): a call always pauses; this
+        // choice is only for short prompts and alerts.
+        Text(
+            stringResource(R.string.audio_focus_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = focusDuckMode == FocusDuckMode.DUCK,
+                onClick = {
+                    focusDuckMode = FocusDuckMode.DUCK
+                    saveFocusDuckMode()
+                },
+                label = {
+                    Text(stringResource(R.string.audio_focus_duck))
+                },
+            )
+            FilterChip(
+                selected = focusDuckMode == FocusDuckMode.PAUSE,
+                onClick = {
+                    focusDuckMode = FocusDuckMode.PAUSE
+                    saveFocusDuckMode()
+                },
+                label = {
+                    Text(stringResource(R.string.audio_focus_pause))
+                },
+            )
+        }
+        Text(
+            stringResource(R.string.audio_focus_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Text(
             stringResource(R.string.eq_no_hardware_note),
             style = MaterialTheme.typography.bodySmall,

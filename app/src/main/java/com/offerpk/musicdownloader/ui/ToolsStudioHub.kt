@@ -209,6 +209,23 @@ object ToolsCatalog {
             ToolsDestination.EQUALIZER,
             "crossfade gapless transition loudness speed raftaar رفتار",
         ),
+        // Gemini P6 (v3.33): doors to the new settings; each
+        // still lives on its existing screen.
+        ToolsEntry(
+            "audio_focus", ToolsGroup.SETTINGS,
+            ToolsDestination.EQUALIZER,
+            "audio focus duck pause call prompt navigation awaz halki کال آواز",
+        ),
+        ToolsEntry(
+            "battery", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "battery optimization background download stop band بیٹری",
+        ),
+        ToolsEntry(
+            "whatsapp_clip", ToolsGroup.STUDIO,
+            ToolsDestination.LIBRARY_TAB,
+            "whatsapp clip share trim send bhejen واٹس ایپ کلپ",
+        ),
     )
 
     /**
@@ -268,6 +285,9 @@ private fun titleRes(id: String): Int = when (id) {
     "update" -> R.string.tools_update_title
     "bluetooth" -> R.string.tools_bluetooth_title
     "crossfade" -> R.string.tools_crossfade_title
+    "audio_focus" -> R.string.tools_audio_focus_title
+    "battery" -> R.string.tools_battery_title
+    "whatsapp_clip" -> R.string.tools_whatsapp_clip_title
     else -> R.string.tools_hub_title
 }
 
@@ -297,6 +317,9 @@ private fun subtitleRes(id: String): Int = when (id) {
     "update" -> R.string.tools_update_sub
     "bluetooth" -> R.string.tools_bluetooth_sub
     "crossfade" -> R.string.tools_crossfade_sub
+    "audio_focus" -> R.string.tools_audio_focus_sub
+    "battery" -> R.string.tools_battery_sub
+    "whatsapp_clip" -> R.string.tools_whatsapp_clip_sub
     else -> R.string.tools_hub_sub
 }
 

@@ -31,6 +31,28 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.33
+
+- **Audio focus ducking choice (Gemini P6)** — when another
+  app needs the sound for a moment (navigation prompt,
+  voice note), the music now follows your choice in the
+  equalizer screen: lower to 20% and come back (the
+  default, the behaviour the app always had), or pause and
+  resume by itself. A phone call always pauses and resumes
+  after, in both modes. The choice travels in backups.
+- **One-time battery guide** — shown exactly once, only
+  while the phone battery-restricts the app, with a button
+  to Android's own battery settings (no new permission).
+  Dismissing it ends it forever; a permanent Battery card
+  on the Download tab shows the live restricted /
+  unrestricted status and opens the same setting.
+- **WhatsApp clip share** — the trimmer can now send the
+  trimmed clip straight to WhatsApp (system chooser
+  fallback when WhatsApp is absent). The clip is a new
+  file; the original track, library and categories are
+  never touched. Tools hub gained doors to all three.
+  No database, signing or library change.
+
 ## What's new in v3.32
 
 - **Tools & Studio hub + Settings search (Gemini P5)** — one
