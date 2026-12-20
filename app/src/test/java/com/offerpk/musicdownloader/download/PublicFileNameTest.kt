@@ -257,4 +257,30 @@ class PublicFileNameTest {
             ),
         )
     }
+
+    @Test fun sharedPathIsNeverPlannedForRename() {
+        // v3.28: a duplicate row sharing the file — renaming
+        // and updating one row would break the other.
+        val plan = PublicRenamePlanner.plan(
+            listOf(song(id = 1L), song(id = 2L)),
+        )
+        assertTrue(plan.isEmpty())
+    }
+
+    @Test fun pathSharedWithTrashedRowIsNeverPlanned() {
+        // v3.28: the trashed copy still points at this path;
+        // it must be restorable after any rename round.
+        val plan = PublicRenamePlanner.plan(
+            listOf(
+                song(id = 1L),
+                song(id = 2L, trashedAt = 99L),
+            ),
+        )
+        assertTrue(plan.isEmpty())
+        // The same live song alone is still planned.
+        assertEquals(
+            1,
+            PublicRenamePlanner.plan(listOf(song(id = 1L))).size,
+        )
+    }
 }

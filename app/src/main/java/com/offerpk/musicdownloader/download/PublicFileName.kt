@@ -161,15 +161,21 @@ object PublicRenamePlanner {
      * app-private files, files in another section's folder or
      * the neutral root, files whose name carries no id of
      * this song (renamed by hand — the user's name wins), and
-     * files already carrying the desired name. One entry per
-     * file path even if duplicate rows point at it.
+     * files already carrying the desired name. A path more
+     * than one row points at (duplicate or trashed, v3.28) is
+     * also skipped entirely: renaming it and updating only
+     * this row would leave the other row pointing at the old
+     * name. Callers pass every row, trashed included.
      */
     fun plan(songs: List<Song>): List<PublicRename> {
+        val pathCounts = songs.groupingBy { it.filePath }
+            .eachCount()
         val seenPaths = HashSet<String>()
         val renames = mutableListOf<PublicRename>()
         for (song in songs) {
             if (song.trashedAt != null) continue
             if (song.filePath.startsWith("content://")) continue
+            if ((pathCounts[song.filePath] ?: 0) > 1) continue
             if (!seenPaths.add(song.filePath)) continue
             val category = ContentCategory.fromName(song.category)
             if (!isPublicSectionPath(song.filePath, category)) {
