@@ -21,6 +21,17 @@ class CategoryCopyGuardTest {
                 "Some Naat-123456789.mp3", "123456789",
             ),
         )
+        // Titled public form (v3.11) and its renamed variant.
+        assertTrue(
+            CategoryCopyGuard.matchesDownload(
+                "Some Naat [abc123XYZ_-].mp3", "abc123XYZ_-",
+            ),
+        )
+        assertTrue(
+            CategoryCopyGuard.matchesDownload(
+                "Some Naat [abc123XYZ_-] (1).mp3", "abc123XYZ_-",
+            ),
+        )
         // MediaStore renamed variants of the same copy.
         assertTrue(
             CategoryCopyGuard.matchesDownload("abc123XYZ_- (1).mp3", "abc123XYZ_-"),

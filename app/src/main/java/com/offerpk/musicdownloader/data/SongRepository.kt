@@ -215,6 +215,28 @@ class SongRepository(private val dao: SongDao) {
         return true
     }
 
+    /**
+     * Point a song's row at its renamed public file (v3.11).
+     * The rename already happened and was verified by the
+     * caller; this only moves the stored path, and only while
+     * the row still points at the exact old path and is not
+     * trashed — a row that changed meanwhile is never stomped.
+     * Returns true when the row now points at [newPath].
+     */
+    suspend fun updateFilePathAfterRename(
+        songId: Long,
+        oldPath: String,
+        newPath: String,
+    ): Boolean {
+        val current = dao.getSongById(songId) ?: return false
+        if (current.trashedAt != null) return false
+        if (current.filePath != oldPath) return false
+        val target = File(newPath)
+        if (!target.isFile || target.length() <= 0L) return false
+        dao.setFilePath(current.id, newPath)
+        return true
+    }
+
     fun getTrashedSongs(): Flow<List<Song>> = dao.getTrashedSongs()
 
     suspend fun getTrashedSongsOnce(): List<Song> =

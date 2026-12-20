@@ -384,6 +384,10 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val relinkMessage by libraryViewModel.relinkMessage
         .collectAsStateWithLifecycle()
+    val renameState by libraryViewModel.publicRename
+        .collectAsStateWithLifecycle()
+    val renameMessage by libraryViewModel.publicRenameMessage
+        .collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val positionMs by playerViewModel.positionMs.collectAsState()
@@ -1220,6 +1224,16 @@ private fun MainScreen(
                     onImportOrphans = { selectedPaths ->
                         libraryViewModel
                             .importOrphans(selectedPaths)
+                    },
+                    renameState = renameState,
+                    renameMessage = renameMessage,
+                    onScanRename = {
+                        libraryViewModel.scanPublicRename()
+                    },
+                    // Only the confirmation dialog calls this.
+                    onApplyRename = { selectedIds ->
+                        libraryViewModel
+                            .applyPublicRename(selectedIds)
                     },
                     trashedSongs = trashedSongs,
                     onRestoreTrashed = { song ->

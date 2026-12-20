@@ -31,6 +31,37 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.11
+
+- **Public folder file names carry the title** — a YouTube
+  download used to land in Music/MusicDownloader/<section> as
+  "<videoId>.mp3", so folder browsers, car USB sticks and other
+  players showed a library of random ids. New downloads are
+  now published as "<Title> [<videoId>].mp3" (extension kept):
+  the recognisable title, with the id in brackets so the file
+  still identifies its download exactly for relink (v3.10),
+  stale wrong-section copy relocation (v2.99, which now also
+  matches the bracket form) and byte-identical duplicate
+  cleanup (which checks both the titled and legacy names, so a
+  re-download replaces its own old-named copy only when proven
+  identical). Titles are made file-safe (illegal/control
+  characters out, no leading/trailing dots, Urdu script kept)
+  and capped by UTF-8 bytes with the bracket id always kept
+  whole, so same-title songs never collide. The app-private
+  file keeps its deterministic "<videoId>" name — download,
+  resume and cleanup are unchanged — and TikTok/Facebook public
+  names already carried their title and are unchanged.
+  Existing public files are renamed only through Library
+  Health: a read-only plan of files in their own section
+  folder whose name still carries this song's id, the exact
+  list, explicit confirmation, then one MediaStore rename at a
+  time (owner/pending/section re-checked live, never
+  overwriting a taken name) with the library row updated only
+  after the renamed file is verified. A hand-renamed file, a
+  private file and a wrong-section file are never renamed, and
+  nothing moves between sections or is deleted. Signing,
+  database schema and library data are untouched.
+
 ## What's new in v3.10
 
 - **Relink missing songs, orphan file review** — a song whose

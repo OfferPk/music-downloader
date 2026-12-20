@@ -45,13 +45,24 @@ object MediaStorePublisher {
         title: String? = null,
         artist: String? = null,
         subfolder: String? = null,
+        displayName: String? = null,
     ): File? {
         if (!source.isFile || source.length() == 0L) return null
+        // Public name (v3.11): the titled display name when the
+        // caller gives one, else the source file's own name
+        // (TikTok/Facebook sources already carry their title).
+        // A display name is a name only, never a path.
+        val name = displayName
+            ?.takeIf { it.isNotBlank() && '/' !in it }
+            ?: source.name
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                publishScoped(context, source, isVideo, title, artist, subfolder)
+                publishScoped(
+                    context, source, isVideo, title, artist,
+                    subfolder, name,
+                )
             } else {
-                publishLegacy(context, source, isVideo, subfolder)
+                publishLegacy(context, source, isVideo, subfolder, name)
             }
         } catch (_: Exception) {
             null
@@ -66,6 +77,7 @@ object MediaStorePublisher {
         title: String?,
         artist: String?,
         subfolder: String?,
+        displayName: String,
     ): File? {
         val resolver = context.applicationContext.contentResolver
         val collection = if (isVideo) {
@@ -85,12 +97,16 @@ object MediaStorePublisher {
         // or replaced file, a different quality — is never deleted
         // silently; it is kept and MediaStore renames the new copy
         // ("name (1).mp3"), which the returned path then reflects.
+        // Both names are checked: a re-download publishing
+        // under its titled name still replaces its own
+        // byte-identical legacy "<id>" copy, and vice versa.
         deleteOwnedDuplicates(
             context, collection, source, relativePath,
+            names = setOf(displayName, source.name),
         )
 
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeTypeOf(source, isVideo))
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -127,7 +143,7 @@ object MediaStorePublisher {
                 ),
                 FOLDER +
                     (subfolder?.takeIf { it.isNotBlank() }?.let { "/$it" } ?: "") +
-                    "/${source.name}",
+                    "/$displayName",
             ).absolutePath
         val published = File(path)
         // Published but path does not check out: report failure so the
@@ -142,7 +158,13 @@ object MediaStorePublisher {
      * private file is used. If the user granted it in Settings, copy the
      * file across and let the media scanner index it.
      */
-    private fun publishLegacy(context: Context, source: File, isVideo: Boolean, subfolder: String?): File? {
+    private fun publishLegacy(
+        context: Context,
+        source: File,
+        isVideo: Boolean,
+        subfolder: String?,
+        displayName: String,
+    ): File? {
         val granted = context.checkSelfPermission(
             Manifest.permission.WRITE_EXTERNAL_STORAGE,
         ) == PackageManager.PERMISSION_GRANTED
@@ -162,7 +184,7 @@ object MediaStorePublisher {
         // existing copy is already published — keep and return it.
         // A different same-named file is kept untouched and the new
         // copy goes to the first free "name (n).ext".
-        val existing = File(publicDir, source.name)
+        val existing = File(publicDir, displayName)
         if (existing.isFile && filesIdentical(existing, source)) {
             MediaScannerConnection.scanFile(
                 context.applicationContext,
@@ -173,7 +195,7 @@ object MediaStorePublisher {
             return existing
         }
         val destName = DuplicateSafety.uniqueName(
-            source.name,
+            displayName,
             publicDir.list()?.toList() ?: emptyList(),
         )
         val dest = File(publicDir, destName)
@@ -208,6 +230,7 @@ object MediaStorePublisher {
         collection: Uri,
         source: File,
         relativePath: String,
+        names: Set<String>,
     ) {
         try {
             val resolver = context.applicationContext.contentResolver
@@ -215,6 +238,7 @@ object MediaStorePublisher {
             // deleting anything — never mutate while iterating it.
             data class Row(val id: Long, val candidate: DuplicateSafety.Candidate)
             val rows = mutableListOf<Row>()
+            val namePlaceholders = names.joinToString(",") { "?" }
             resolver.query(
                 collection,
                 arrayOf(
@@ -223,10 +247,12 @@ object MediaStorePublisher {
                     MediaStore.MediaColumns.SIZE,
                     MediaStore.MediaColumns.IS_PENDING,
                 ),
-                "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
+                "${MediaStore.MediaColumns.DISPLAY_NAME} IN " +
+                    "($namePlaceholders) AND " +
                     "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
                     "${MediaStore.MediaColumns.RELATIVE_PATH} = ?)",
-                arrayOf(source.name, relativePath, "$relativePath/"),
+                (names + listOf(relativePath, "$relativePath/"))
+                    .toTypedArray(),
                 null,
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
@@ -693,6 +719,120 @@ object MediaStorePublisher {
             libraryPaths,
         )
         return music + video
+    }
+
+    /**
+     * Rename one public file to its titled name (v3.11), in
+     * place, in its own section folder. Call ONLY for a pair
+     * the user confirmed in Library Health; the planner has
+     * already decided this file may be renamed, and every
+     * fact is re-checked here against the live MediaStore
+     * row: still ours, not pending, still in a
+     * Music/MusicDownloader section folder. Returns the new
+     * absolute path only after the renamed file is verified
+     * present with the same length; null leaves the caller
+     * pointing at the old path (relink can recover a rename
+     * that landed without verification). Nothing is deleted
+     * and an existing same-named file is never overwritten —
+     * MediaStore picks a free "name (n)" and the verified
+     * actual path is what returns.
+     */
+    fun renamePublicFile(
+        context: Context,
+        oldPath: String,
+        desiredName: String,
+    ): String? {
+        if (desiredName.isBlank() || '/' in desiredName) {
+            return null
+        }
+        val oldFile = File(oldPath)
+        if (!oldFile.isFile || oldFile.length() <= 0L) return null
+        if (oldFile.name == desiredName) return oldPath
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                renamePublicScoped(context, oldFile, desiredName)
+            } else {
+                renamePublicLegacy(context, oldFile, desiredName)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun renamePublicScoped(
+        context: Context,
+        oldFile: File,
+        desiredName: String,
+    ): String? {
+        val oldLength = oldFile.length()
+        val resolver = context.applicationContext.contentResolver
+        val collection = MediaStore.Audio.Media.getContentUri(
+            MediaStore.VOLUME_EXTERNAL_PRIMARY,
+        )
+        var rowId: Long? = null
+        resolver.query(
+            collection,
+            arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                MediaStore.MediaColumns.IS_PENDING,
+            ),
+            "${MediaStore.MediaColumns.DATA} = ?",
+            arrayOf(oldFile.absolutePath),
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val relative = cursor.getString(1)?.trimEnd('/')
+                val owner = cursor.getString(2)
+                val pending = cursor.getInt(3) != 0
+                val base = relativeBase(isVideo = false)
+                val inSection = ContentCategory.entries.any {
+                    relative == "$base/${it.folder}"
+                }
+                if (owner == context.packageName &&
+                    !pending && inSection
+                ) {
+                    rowId = cursor.getLong(0)
+                }
+            }
+        }
+        val id = rowId ?: return null
+        val uri = ContentUris.withAppendedId(collection, id)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, desiredName)
+        }
+        if (resolver.update(uri, values, null, null) == 0) {
+            return null
+        }
+        val newPath = queryDataPath(context, uri)
+            ?: File(oldFile.parentFile, desiredName).absolutePath
+        val renamed = File(newPath)
+        return newPath.takeIf {
+            renamed.isFile && renamed.length() == oldLength
+        }
+    }
+
+    /** Android 8/9: plain rename, never overwriting. */
+    private fun renamePublicLegacy(
+        context: Context,
+        oldFile: File,
+        desiredName: String,
+    ): String? {
+        val dir = oldFile.parentFile ?: return null
+        val destName = DuplicateSafety.uniqueName(
+            desiredName, dir.list()?.toList() ?: emptyList(),
+        )
+        val dest = File(dir, destName)
+        if (!oldFile.renameTo(dest)) return null
+        if (!dest.isFile || dest.length() <= 0L) return null
+        MediaScannerConnection.scanFile(
+            context.applicationContext,
+            arrayOf(dest.absolutePath),
+            arrayOf(mimeTypeOf(dest, isVideo = false)),
+            null,
+        )
+        return dest.absolutePath
     }
 
     /**

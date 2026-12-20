@@ -38,15 +38,17 @@ object CategoryCopyGuard {
     /**
      * True when [fileName] is a copy this app wrote for the
      * download identified by [idToken]: exact "<id>.<ext>",
-     * "<title>-<id>.<ext>", or either with a MediaStore
-     * " (n)" rename suffix. A different download whose title
-     * merely contains the token never matches.
+     * "<title>-<id>.<ext>", the titled public form
+     * "<Title> [<id>].<ext>" (v3.11), or any of those with a
+     * MediaStore " (n)" rename suffix. A different download
+     * whose title merely contains the token never matches.
      */
     fun matchesDownload(fileName: String, idToken: String): Boolean {
         if (idToken.isBlank()) return false
         val base = fileName.substringBeforeLast('.', fileName)
         val stem = stripRenameSuffix(base)
-        return stem == idToken || stem.endsWith("-$idToken")
+        return stem == idToken || stem.endsWith("-$idToken") ||
+            stem.endsWith("[$idToken]")
     }
 
     /** "name (1)" -> "name"; anything else unchanged. */

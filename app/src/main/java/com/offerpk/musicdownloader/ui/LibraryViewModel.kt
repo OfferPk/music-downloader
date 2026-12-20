@@ -38,6 +38,8 @@ import com.offerpk.musicdownloader.download.MediaStorePublisher
 import com.offerpk.musicdownloader.download.MovedCopy
 import com.offerpk.musicdownloader.download.MovedCopyLocation
 import com.offerpk.musicdownloader.download.MovedDuplicates
+import com.offerpk.musicdownloader.download.PublicRename
+import com.offerpk.musicdownloader.download.PublicRenamePlanner
 import java.io.File
 import java.io.FileInputStream
 import kotlinx.coroutines.CancellationException
@@ -903,6 +905,97 @@ class LibraryViewModel(
         }
     }
 
+    /**
+     * Public title rename (v3.11): existing public files
+     * still named "<videoId>.mp3" can be renamed to
+     * "<Title> [<videoId>].mp3" in place. Scanning only
+     * plans; applying needs the confirmation dialog, rebuilds
+     * the plan fresh, renames one file at a time through
+     * MediaStore (never overwriting), and updates the row
+     * only after the renamed file is verified. Hand-renamed,
+     * private and wrong-section files are never in the plan.
+     */
+    private val _publicRename =
+        MutableStateFlow<PublicRenameState>(PublicRenameState.Idle)
+    val publicRename: StateFlow<PublicRenameState> =
+        _publicRename.asStateFlow()
+
+    private val _publicRenameMessage =
+        MutableStateFlow<String?>(null)
+    val publicRenameMessage: StateFlow<String?> =
+        _publicRenameMessage.asStateFlow()
+
+    fun scanPublicRename() {
+        if (_publicRename.value is PublicRenameState.Scanning) {
+            return
+        }
+        _publicRenameMessage.value = null
+        _publicRename.value = PublicRenameState.Scanning
+        viewModelScope.launch {
+            _publicRename.value = PublicRenameState.Ready(
+                PublicRenamePlanner.plan(
+                    repository.getAllSongsOnce(),
+                ),
+            )
+        }
+    }
+
+    /** Call ONLY from the confirmation dialog. */
+    fun applyPublicRename(selectedSongIds: Set<Long>) {
+        if (selectedSongIds.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val fresh = PublicRenamePlanner.plan(
+                    repository.getAllSongsOnce(),
+                )
+                var done = 0
+                for (rename in fresh) {
+                    if (rename.song.id !in selectedSongIds) continue
+                    val newPath = withContext(Dispatchers.IO) {
+                        MediaStorePublisher.renamePublicFile(
+                            context,
+                            rename.song.filePath,
+                            rename.desiredName,
+                        )
+                    } ?: continue
+                    if (repository.updateFilePathAfterRename(
+                            rename.song.id,
+                            rename.song.filePath,
+                            newPath,
+                        )
+                    ) {
+                        done++
+                    }
+                }
+                _publicRenameMessage.value = if (done > 0) {
+                    context.getString(
+                        R.string.health_rename_done, done,
+                    )
+                } else {
+                    context.getString(
+                        R.string.health_rename_none_done,
+                    )
+                }
+                _publicRename.value = PublicRenameState.Ready(
+                    PublicRenamePlanner.plan(
+                        repository.getAllSongsOnce(),
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _publicRenameMessage.value = context.getString(
+                    R.string.health_rename_none_done,
+                )
+                _publicRename.value = PublicRenameState.Ready(
+                    PublicRenamePlanner.plan(
+                        repository.getAllSongsOnce(),
+                    ),
+                )
+            }
+        }
+    }
+
     /** Songs in one custom library, newest added first. */
     fun librarySongs(libraryId: Long): Flow<List<Song>> =
         libraryRepository.getLibrarySongs(libraryId)
@@ -1514,6 +1607,16 @@ class LibraryViewModel(
             libraryRepository.removeSongFromLibrary(libraryId, song.id)
         }
     }
+}
+
+/** Public title-rename state shown by Library Health (v3.11). */
+sealed interface PublicRenameState {
+    data object Idle : PublicRenameState
+
+    data object Scanning : PublicRenameState
+
+    data class Ready(val renames: List<PublicRename>) :
+        PublicRenameState
 }
 
 /** Relink review state shown by Library Health (v3.10). */

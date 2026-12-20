@@ -1813,11 +1813,19 @@ context.getString(R.string.err_file_missing_song),
         // players see the song, sections never mix in external
         // browsers, and uninstalling the app does not delete it. On
         // any failure the publisher returns null and the private
-        // category file is used — the song is never lost.
+        // category file is used — the song is never lost. The
+        // public copy is named "<Title> [<videoId>]" (v3.11) so
+        // folder browsers and car USB show the song, not a bare
+        // id; the private file keeps its deterministic id name.
         val published = withContext(Dispatchers.IO) {
             MediaStorePublisher.publish(
                 context, finalAudio, isVideo = false,
                 title = title, artist = uploader, subfolder = category.folder,
+                displayName = PublicFileName.displayName(
+                    title = title,
+                    idToken = videoId,
+                    extension = finalAudio.extension,
+                ),
             )
         }
         // Re-download protection (v2.94): merge into the existing
