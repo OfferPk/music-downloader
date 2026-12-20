@@ -487,14 +487,14 @@ class DownloadEngine(
         category: ContentCategory? = null,
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
-    ) {
+    ): ShareDownloadOutcome {
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
                     context.getString(R.string.err_downloader_starting),
                 )
             }
-            return
+            return ShareDownloadOutcome.NOT_STARTED
         }
         val url = rawUrl.trim()
         if (url.isEmpty() || !isYouTubeUrl(url)) {
@@ -505,7 +505,10 @@ class DownloadEngine(
                     context.getString(R.string.err_not_youtube_download_link),
                 )
             }
-            return
+            return ShareDownloadOutcome.NOT_STARTED
+        }
+        if (DownloadQueue.isQueued(OWNER, url)) {
+            return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): outside the window / in
         // quiet hours / waiting for Wi-Fi or charging, hold the
@@ -514,9 +517,9 @@ class DownloadEngine(
         if (!ignoreScheduleGate) {
             val schedule = scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
-                if (!DownloadQueue.isBusy(OWNER) &&
+                val held = !DownloadQueue.isBusy(OWNER) &&
                     !holdsOtherLink(url)
-                ) {
+                if (held) {
                     _state.value = DownloadState.QueuedForSchedule(
                         url, category,
                         schedule.reason
@@ -531,7 +534,11 @@ class DownloadEngine(
                 runCatching {
                     DownloadScheduleWork.sync(context)
                 }
-                return
+                return if (held) {
+                    ShareDownloadOutcome.WAITING_SCHEDULE
+                } else {
+                    ShareDownloadOutcome.HELD_SAVED
+                }
             }
         }
         // Wi-Fi Only: on a metered connection, hold the download and
@@ -543,15 +550,19 @@ class DownloadEngine(
                 ignoreGate = ignoreWifiGate,
             )
         ) {
-            if (!DownloadQueue.isBusy(OWNER) &&
+            val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
-            ) {
+            if (held) {
                 _state.value = DownloadState.QueuedForWifi(url, category)
             } else {
                 saveHeldLink(OWNER, url, category)
             }
             watchForUnmeteredNetwork()
-            return
+            return if (held) {
+                ShareDownloadOutcome.WAITING_WIFI
+            } else {
+                ShareDownloadOutcome.HELD_SAVED
+            }
         }
         // Data saver: the mobile-data budget is used up and the
         // action is pause — hold the job like the Wi-Fi gate does,
@@ -560,15 +571,19 @@ class DownloadEngine(
         if (!ignoreBudgetGate &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE
         ) {
-            if (!DownloadQueue.isBusy(OWNER) &&
+            val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
-            ) {
+            if (held) {
                 _state.value = DownloadState.QueuedForBudget(url, category)
             } else {
                 saveHeldLink(OWNER, url, category)
             }
             watchForUnmeteredNetwork()
-            return
+            return if (held) {
+                ShareDownloadOutcome.WAITING_BUDGET
+            } else {
+                ShareDownloadOutcome.HELD_SAVED
+            }
         }
         // Duplicate check first (single songs; playlists already
         // skip owned songs). A stale row whose file was deleted
@@ -595,9 +610,9 @@ class DownloadEngine(
                     }
                 }
             }
-            return
+            return ShareDownloadOutcome.CHECKING_DUPLICATE
         }
-        enqueueDownload(url, category)
+        return enqueueDownload(url, category)
     }
 
     /** Download anyway from the duplicate dialog (keeps both rows' file). */
@@ -857,7 +872,10 @@ class DownloadEngine(
         enqueueDownload(url, category)
     }
 
-    private fun enqueueDownload(url: String, category: ContentCategory?) {
+    private fun enqueueDownload(
+        url: String,
+        category: ContentCategory?,
+    ): ShareDownloadOutcome {
         resetUsageTracker(OWNER)
         // One download at a time across all engines; this one waits
         // in line if another is running.
@@ -867,7 +885,7 @@ class DownloadEngine(
             downloadedBytes = 0L,
             status = context.getString(R.string.download_queued_status),
         )
-        DownloadQueue.enqueue(
+        val added = DownloadQueue.enqueue(
             context,
             DownloadQueue.Task(
                 owner = OWNER,
@@ -894,6 +912,11 @@ class DownloadEngine(
                 category = category,
             ),
         )
+        return if (added) {
+            ShareDownloadOutcome.QUEUED
+        } else {
+            ShareDownloadOutcome.ALREADY_QUEUED
+        }
     }
 
     /** Result of one downloaded podcast episode. */
@@ -1070,14 +1093,17 @@ class DownloadEngine(
         sourceLabel: String,
         category: ContentCategory? = null,
         ignoreWifiGate: Boolean = false,
-    ) {
+    ): ShareDownloadOutcome {
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
                     context.getString(R.string.err_downloader_starting),
                 )
             }
-            return
+            return ShareDownloadOutcome.NOT_STARTED
+        }
+        if (DownloadQueue.isQueued(OWNER, url)) {
+            return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Wi-Fi Only (v2.97): Instagram/web links used to spend
         // mobile data even with Wi-Fi Only on. Hold exactly
@@ -1091,15 +1117,19 @@ class DownloadEngine(
                 ignoreGate = ignoreWifiGate,
             )
         ) {
-            if (!DownloadQueue.isBusy(OWNER) &&
+            val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
-            ) {
+            if (held) {
                 _state.value = DownloadState.QueuedForWifi(url, category)
             } else {
                 saveHeldLink(OWNER, url, category)
             }
             watchForUnmeteredNetwork()
-            return
+            return if (held) {
+                ShareDownloadOutcome.WAITING_WIFI
+            } else {
+                ShareDownloadOutcome.HELD_SAVED
+            }
         }
         // Data saver budget pause. A shared link is not held in
         // QueuedForBudget: that state restores through the YouTube
@@ -1112,7 +1142,8 @@ class DownloadEngine(
                     context.getString(R.string.data_saver_budget_paused),
                 )
             }
-            return
+            // Truthful (v3.16): this link was NOT saved anywhere.
+            return ShareDownloadOutcome.PAUSED_NOT_SAVED
         }
         resetUsageTracker(OWNER)
         _state.value = DownloadState.Downloading(
@@ -1121,7 +1152,7 @@ class DownloadEngine(
             downloadedBytes = 0L,
             status = context.getString(R.string.download_queued_status),
         )
-        DownloadQueue.enqueue(
+        val added = DownloadQueue.enqueue(
             context,
             DownloadQueue.Task(
                 owner = OWNER,
@@ -1148,6 +1179,11 @@ class DownloadEngine(
                 category = category,
             ),
         )
+        return if (added) {
+            ShareDownloadOutcome.QUEUED
+        } else {
+            ShareDownloadOutcome.ALREADY_QUEUED
+        }
     }
 
     private fun beginSharedAudioDownload(

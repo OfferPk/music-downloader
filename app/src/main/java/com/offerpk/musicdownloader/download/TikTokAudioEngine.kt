@@ -357,14 +357,14 @@ class TikTokAudioEngine(
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
         ignoreWifiGate: Boolean = false,
-    ) {
+    ): ShareDownloadOutcome {
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
                     context.getString(R.string.err_downloader_starting),
                 )
             }
-            return
+            return ShareDownloadOutcome.NOT_STARTED
         }
         val url = extractTikTokUrl(rawUrl.trim())
         if (url == null) {
@@ -373,7 +373,10 @@ class TikTokAudioEngine(
 context.getString(R.string.err_not_tiktok_link),
                 )
             }
-            return
+            return ShareDownloadOutcome.NOT_STARTED
+        }
+        if (DownloadQueue.isQueued(OWNER, url)) {
+            return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): same window/quiet/Wi-Fi/
         // charging rules as the YouTube engine, category kept.
@@ -382,9 +385,9 @@ context.getString(R.string.err_not_tiktok_link),
             val schedule =
                 downloadEngine.scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
-                if (!DownloadQueue.isBusy(OWNER) &&
+                val held = !DownloadQueue.isBusy(OWNER) &&
                     !holdsOtherLink(url)
-                ) {
+                if (held) {
                     _state.value = DownloadState.QueuedForSchedule(
                         url, category,
                         schedule.reason
@@ -399,7 +402,11 @@ context.getString(R.string.err_not_tiktok_link),
                 runCatching {
                     DownloadScheduleWork.sync(context)
                 }
-                return
+                return if (held) {
+                    ShareDownloadOutcome.WAITING_SCHEDULE
+                } else {
+                    ShareDownloadOutcome.HELD_SAVED
+                }
             }
         }
         // Wi-Fi Only (v2.97): this source used to spend mobile
@@ -413,15 +420,19 @@ context.getString(R.string.err_not_tiktok_link),
                 ignoreGate = ignoreWifiGate,
             )
         ) {
-            if (!DownloadQueue.isBusy(OWNER) &&
+            val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
-            ) {
+            if (held) {
                 _state.value = DownloadState.QueuedForWifi(url, category)
             } else {
                 downloadEngine.saveHeldLink(OWNER, url, category)
             }
             watchForBudgetRelease()
-            return
+            return if (held) {
+                ShareDownloadOutcome.WAITING_WIFI
+            } else {
+                ShareDownloadOutcome.HELD_SAVED
+            }
         }
         // Data saver (v2.67): budget used up + pause action holds
         // the job like the YouTube Wi-Fi gate — not queued, no data
@@ -431,15 +442,19 @@ context.getString(R.string.err_not_tiktok_link),
             downloadEngine.budgetDecisionOrWarn() ==
             BudgetDecision.PAUSE
         ) {
-            if (!DownloadQueue.isBusy(OWNER) &&
+            val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
-            ) {
+            if (held) {
                 _state.value = DownloadState.QueuedForBudget(url, category)
             } else {
                 downloadEngine.saveHeldLink(OWNER, url, category)
             }
             watchForBudgetRelease()
-            return
+            return if (held) {
+                ShareDownloadOutcome.WAITING_BUDGET
+            } else {
+                ShareDownloadOutcome.HELD_SAVED
+            }
         }
         downloadEngine.resetUsageTracker(OWNER)
         _state.value = DownloadState.Downloading(
@@ -448,7 +463,7 @@ context.getString(R.string.err_not_tiktok_link),
             downloadedBytes = 0L,
             status = context.getString(R.string.download_queued_status),
         )
-        DownloadQueue.enqueue(
+        val added = DownloadQueue.enqueue(
             context,
             DownloadQueue.Task(
                 owner = OWNER,
@@ -475,6 +490,11 @@ context.getString(R.string.err_not_tiktok_link),
                 category = category,
             ),
         )
+        return if (added) {
+            ShareDownloadOutcome.QUEUED
+        } else {
+            ShareDownloadOutcome.ALREADY_QUEUED
+        }
     }
 
     /** Explicit override from the Wi-Fi/budget/schedule card. */

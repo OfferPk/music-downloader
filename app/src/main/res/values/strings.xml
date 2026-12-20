@@ -240,7 +240,15 @@
     <string name="share_category_hint">Auto-selected from the shared title — tap to change.</string>
     <string name="share_format_video">Video — MP4, best playable quality</string>
     <string name="share_format_tiktok">Song only — MP3 at TikTok quality (128 kbps)</string>
-    <string name="share_started">Download started — progress is in the notification</string>
+    <string name="share_started">Download queued — progress is in the notification</string>
+    <string name="share_already_queued">This link is already in the download queue</string>
+    <string name="share_waiting_wifi">Waiting for Wi-Fi (Wi-Fi Only is on) — it will start by itself on Wi-Fi</string>
+    <string name="share_waiting_budget">Mobile-data budget is used up — download is paused and will start on Wi-Fi</string>
+    <string name="share_waiting_schedule">Saved for the download schedule — it will start in the set time</string>
+    <string name="share_held_saved">Link saved — it will start after the current waiting download</string>
+    <string name="share_checking_duplicate">Checking if this is already in your library — if not, the download will queue by itself</string>
+    <string name="share_paused_not_saved">Data budget is used up, so this link was not saved — share it again on Wi-Fi</string>
+    <string name="share_not_started">Download could not start — open the app once and share the link again</string>
     <string name="share_no_network">No internet connection — connect and share the link again.</string>
     <string name="share_engine_failed">Downloader could not start — open the app once and try again.</string>
     <string name="share_unsupported_title">No download link found</string>

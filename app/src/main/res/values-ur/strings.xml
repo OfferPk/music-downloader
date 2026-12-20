@@ -238,7 +238,15 @@
     <string name="share_title">%1$s se download karo</string>
     <string name="share_format_video">Video — MP4, sab se achi chalti quality</string>
     <string name="share_format_tiktok">Sirf gaana — MP3, TikTok quality (128 kbps)</string>
-    <string name="share_started">Download shuru ho gaya — progress notification mein hai</string>
+    <string name="share_started">Download queue mein lag gaya — progress notification mein hai</string>
+    <string name="share_already_queued">Ye link pehle se download queue mein hai</string>
+    <string name="share_waiting_wifi">Wi-Fi ka intezaar hai (Wi-Fi Only on hai) — Wi-Fi aate hi khud shuru ho jayega</string>
+    <string name="share_waiting_budget">Mobile data budget khatam hai — download ruka hai, Wi-Fi par khud shuru ho jayega</string>
+    <string name="share_waiting_schedule">Download schedule ke liye save ho gaya — muqarrar waqt par khud shuru ho jayega</string>
+    <string name="share_held_saved">Link save ho gaya — maujooda rukay download ke baad khud shuru ho jayega</string>
+    <string name="share_checking_duplicate">Check ho raha hai ke ye pehle se library mein to nahi — na hua to download khud queue mein lag jayega</string>
+    <string name="share_paused_not_saved">Data budget khatam hai, is liye ye link save nahi hua — Wi-Fi par dobara share karein</string>
+    <string name="share_not_started">Download shuru nahi ho saka — app ek dafa khol kar link dobara share karein</string>
     <string name="share_no_network">Internet nahi hai — connect karke link dobara share karein.</string>
     <string name="share_engine_failed">Downloader shuru nahi ho saka — app ek dafa khol kar dobara try karein.</string>
     <string name="share_unsupported_title">Download link nahi mila</string>

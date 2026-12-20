@@ -37,7 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.download.ShareSource
+import com.offerpk.musicdownloader.download.ShareStartGate
 import com.offerpk.musicdownloader.download.SharedDownload
 import com.offerpk.musicdownloader.download.extractSharedDownload
 import com.offerpk.musicdownloader.download.preselectedShareCategory
@@ -63,6 +65,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 class ShareActivity : ComponentActivity() {
 
     private lateinit var app: MusicApp
+
+    // One tap = one hand-off (v3.16): the sheet stays up while
+    // the engine warms up, and a double tap used to enqueue the
+    // same link twice.
+    private val startGate = ShareStartGate()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,6 +123,7 @@ class ShareActivity : ComponentActivity() {
         shared: SharedDownload,
         category: ContentCategory?,
     ) {
+        if (!startGate.tryBegin()) return
         if (!hasNetwork()) {
             Toast.makeText(
                 this,
@@ -125,7 +133,8 @@ class ShareActivity : ComponentActivity() {
             finish()
             return
         }
-        Toast.makeText(this, R.string.share_started, Toast.LENGTH_SHORT).show()
+        // No "started" toast yet (v3.16): nothing has started
+        // until the engine answers with the real outcome below.
         lifecycleScope.launch {
             val ready = withTimeoutOrNull(ENGINE_WAIT_MS) {
                 app.downloadEngine.engineReady.first { it }
@@ -144,7 +153,7 @@ class ShareActivity : ComponentActivity() {
             // queued share cannot be re-routed by another download
             // finishing first. Folder, public subfolder and library
             // category all follow it; sections never mix.
-            when (shared.source) {
+            val outcome = when (shared.source) {
                 ShareSource.YOUTUBE ->
                     app.downloadEngine.download(shared.url, category = category)
                 ShareSource.FACEBOOK ->
@@ -160,6 +169,21 @@ class ShareActivity : ComponentActivity() {
                         category,
                     )
             }
+            // Say exactly what happened (v3.16): queued, already
+            // queued, waiting for Wi-Fi/budget/schedule, saved
+            // behind another job, duplicate check running, paused
+            // without saving, or not started.
+            Toast.makeText(
+                this@ShareActivity,
+                shareOutcomeMessage(outcome),
+                if (outcome == ShareDownloadOutcome.QUEUED ||
+                    outcome == ShareDownloadOutcome.ALREADY_QUEUED
+                ) {
+                    Toast.LENGTH_SHORT
+                } else {
+                    Toast.LENGTH_LONG
+                },
+            ).show()
             finish()
         }
     }
@@ -202,6 +226,7 @@ private fun ShareSheet(
     // from the real title. Tapping any chip (Songs included) or a
     // Naat/Qawwali pre-selection is an explicit routing choice.
     var categoryPicked by remember(shared) { mutableStateOf(false) }
+    var started by remember(shared) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -335,7 +360,7 @@ private fun ShareSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
-            } else if (!engineReady) {
+            } else if (!engineReady || started) {
                 Text(
                     text = stringResource(R.string.download_preparing),
                     style = MaterialTheme.typography.bodyMedium,
@@ -355,6 +380,7 @@ private fun ShareSheet(
                 }
                 Button(
                     onClick = {
+                        started = true
                         onDownload(
                             category.takeIf {
                                 categoryPicked ||
@@ -362,7 +388,7 @@ private fun ShareSheet(
                             },
                         )
                     },
-                    enabled = hasNetwork && engineReady,
+                    enabled = hasNetwork && engineReady && !started,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(stringResource(R.string.download_button))
@@ -370,4 +396,24 @@ private fun ShareSheet(
             }
         }
     }
+}
+
+/** Toast text for each truthful share outcome (v3.16). */
+private fun shareOutcomeMessage(
+    outcome: ShareDownloadOutcome,
+): Int = when (outcome) {
+    ShareDownloadOutcome.QUEUED -> R.string.share_started
+    ShareDownloadOutcome.ALREADY_QUEUED ->
+        R.string.share_already_queued
+    ShareDownloadOutcome.WAITING_WIFI -> R.string.share_waiting_wifi
+    ShareDownloadOutcome.WAITING_BUDGET ->
+        R.string.share_waiting_budget
+    ShareDownloadOutcome.WAITING_SCHEDULE ->
+        R.string.share_waiting_schedule
+    ShareDownloadOutcome.HELD_SAVED -> R.string.share_held_saved
+    ShareDownloadOutcome.CHECKING_DUPLICATE ->
+        R.string.share_checking_duplicate
+    ShareDownloadOutcome.PAUSED_NOT_SAVED ->
+        R.string.share_paused_not_saved
+    ShareDownloadOutcome.NOT_STARTED -> R.string.share_not_started
 }
