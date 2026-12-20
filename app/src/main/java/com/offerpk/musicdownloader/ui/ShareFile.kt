@@ -23,7 +23,7 @@ import java.io.File
  *    stores a content:// uri string as filePath; File(that).exists()
  *    is false, so sharing silently did nothing. A content uri is
  *    now shared as-is.
- * 3. The intent used a bare "audio/*" type, which some receivers
+ * 3. The intent used a bare audio-star type, which some receivers
  *    (WhatsApp included) treat as a generic document or refuse;
  *    the real type for the file extension is sent instead.
  * 4. FLAG_GRANT_READ_URI_PERMISSION alone does not reach the
@@ -48,7 +48,7 @@ object ShareFile {
         else -> Source.MISSING
     }
 
-    /** Real audio type for the extension; audio/* only if unknown. */
+    /** Real audio type for the extension; audio-star only if unknown. */
     fun mimeTypeFor(nameOrPath: String): String {
         val ext = nameOrPath.substringAfterLast('.', "")
             .substringBefore('?')

@@ -69,7 +69,7 @@ class ShareFileTest {
         assertFalse(ShareFile.isContentUri("/music/song.mp3"))
     }
 
-    // --- Real mime type instead of bare audio/* ---
+    // --- Real mime type instead of bare audio-star ---
 
     @Test
     fun mimeTypeByExtension() {
