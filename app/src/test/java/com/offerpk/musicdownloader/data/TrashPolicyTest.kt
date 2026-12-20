@@ -67,6 +67,61 @@ class TrashPolicyTest {
         )
     }
 
+    @Test fun freeFileNameNeverReusesAnExistingName() {
+        // v3.25: trash must never delete/overwrite its target —
+        // when source and target were the same file it deleted
+        // its own audio.
+        assertEquals(
+            "7_song.mp3",
+            TrashPolicy.freeFileName("7_song.mp3", emptySet()),
+        )
+        assertEquals(
+            "7_song (1).mp3",
+            TrashPolicy.freeFileName(
+                "7_song.mp3", setOf("7_song.mp3"),
+            ),
+        )
+        assertEquals(
+            "7_song (2).mp3",
+            TrashPolicy.freeFileName(
+                "7_song.mp3",
+                setOf("7_song.mp3", "7_song (1).mp3"),
+            ),
+        )
+        assertEquals(
+            "noext (1)",
+            TrashPolicy.freeFileName("noext", setOf("noext")),
+        )
+    }
+
+    @Test fun restoredNameKeepsBothCopiesSideBySide() {
+        // Original spot free: exact name back.
+        assertEquals(
+            "Song [abc].m4a",
+            TrashPolicy.restoredFileName(
+                "Song [abc].m4a", setOf("Other.m4a"),
+            ),
+        )
+        // Re-downloaded copy lives there: restored copy beside
+        // it, neither overwritten.
+        assertEquals(
+            "Song [abc] (restored).m4a",
+            TrashPolicy.restoredFileName(
+                "Song [abc].m4a", setOf("Song [abc].m4a"),
+            ),
+        )
+        assertEquals(
+            "Song [abc] (restored 2).m4a",
+            TrashPolicy.restoredFileName(
+                "Song [abc].m4a",
+                setOf(
+                    "Song [abc].m4a",
+                    "Song [abc] (restored).m4a",
+                ),
+            ),
+        )
+    }
+
     @Test fun expiredSubsetOnlyTrashedAndOld() {
         fun song(id: Long, trashed: Long?) = Song(
             id = id,

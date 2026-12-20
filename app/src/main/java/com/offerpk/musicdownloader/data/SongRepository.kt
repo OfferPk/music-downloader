@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.data
 
 import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -267,26 +268,38 @@ class SongRepository(private val dao: SongDao) {
                 val moved = withContext(Dispatchers.IO) {
                     runCatching {
                         trashDir.mkdirs()
-                        val target = File(
-                            trashDir,
-                            "${current.id}_${source.name}",
-                        )
-                        if (target.exists()) target.delete()
-                        if (source.renameTo(target)) {
-                            target
+                        // v3.25: a song restored while its
+                        // original spot was taken kept its
+                        // trash-folder file; trashing it again
+                        // made source and target the same file
+                        // and the old code deleted its own
+                        // audio. Already in the trash folder =
+                        // nothing to move, ever.
+                        val alreadyInTrash = runCatching {
+                            source.canonicalFile.parentFile ==
+                                trashDir.canonicalFile
+                        }.getOrDefault(false)
+                        if (alreadyInTrash) {
+                            source
                         } else {
-                            source.copyTo(target, overwrite = true)
-                            if (target.length() == source.length()) {
-                                source.delete()
-                                target
-                            } else {
-                                target.delete()
-                                null
-                            }
+                            // Never delete or overwrite an
+                            // existing trash file to make room:
+                            // take a free name instead.
+                            val target = File(
+                                trashDir,
+                                TrashPolicy.freeFileName(
+                                    "${current.id}_${source.name}",
+                                    trashDir.list()?.toSet()
+                                        ?: emptySet(),
+                                ),
+                            )
+                            moveWithoutOverwrite(source, target)
                         }
                     }.getOrNull()
                 }
-                if (moved != null) {
+                if (moved != null &&
+                    moved.absolutePath != current.filePath
+                ) {
                     newPath = moved.absolutePath
                     originalPath = current.filePath
                 }
@@ -305,8 +318,12 @@ class SongRepository(private val dao: SongDao) {
      * Restore a trashed song exactly (v3.09): clear the stamp and
      * move the audio back to its original path when that spot is
      * free. If a re-downloaded copy now lives there, the restored
-     * song keeps its trash-folder file (still fully playable) —
-     * nothing is overwritten. Returns true when restored.
+     * song moves beside it as "<name> (restored)" (v3.25) — both
+     * copies stay in the public category folder, nothing is
+     * overwritten, and the restored song no longer lives in the
+     * app-private trash folder. Only when the move itself fails
+     * does it keep its trash-folder file (still fully playable).
+     * Returns true when restored.
      */
     suspend fun restoreTrashedSong(song: Song): Boolean {
         val current = dao.getSongById(song.id) ?: return false
@@ -315,26 +332,37 @@ class SongRepository(private val dao: SongDao) {
         val original = current.trashOriginalPath
         if (original != null && original != current.filePath) {
             val source = File(current.filePath)
-            val target = File(original)
-            if (source.isFile && !target.exists()) {
-                val moved = withContext(Dispatchers.IO) {
+            val originalFile = File(original)
+            val targetDir = originalFile.parentFile
+            if (source.isFile && targetDir != null) {
+                val movedTo = withContext(Dispatchers.IO) {
                     runCatching {
-                        target.parentFile?.mkdirs()
-                        if (source.renameTo(target)) {
-                            true
+                        targetDir.mkdirs()
+                        val target = File(
+                            targetDir,
+                            TrashPolicy.restoredFileName(
+                                originalFile.name,
+                                targetDir.list()?.toSet()
+                                    ?: emptySet(),
+                            ),
+                        )
+                        // The free sibling can be the source
+                        // itself only if it already sits in
+                        // the original folder under that name.
+                        val sameFile = runCatching {
+                            target.canonicalFile ==
+                                source.canonicalFile
+                        }.getOrDefault(false)
+                        if (sameFile) {
+                            source
                         } else {
-                            source.copyTo(target, overwrite = false)
-                            if (target.length() == source.length()) {
-                                source.delete()
-                                true
-                            } else {
-                                target.delete()
-                                false
-                            }
+                            moveWithoutOverwrite(source, target)
                         }
-                    }.getOrDefault(false)
+                    }.getOrNull()
                 }
-                if (moved) restoredPath = original
+                if (movedTo != null) {
+                    restoredPath = movedTo.absolutePath
+                }
             }
         }
         dao.clearTrashed(current.id, restoredPath)
@@ -354,6 +382,42 @@ class SongRepository(private val dao: SongDao) {
         if (current.trashedAt == null) return false
         deleteSong(current)
         return true
+    }
+
+    /**
+     * Move [source] to [target] without ever overwriting
+     * (v3.25): a no-replace rename first; on a cross-filesystem
+     * refusal, copy to the still-free target, verify the copy
+     * is byte-complete, and only then remove the source. A
+     * short copy is removed and the source kept, so the audio
+     * is never lost to a half-finished move. Returns the
+     * target on success, null when the source stayed put.
+     */
+    private fun moveWithoutOverwrite(
+        source: File,
+        target: File,
+    ): File? {
+        val renamed = runCatching {
+            Files.move(source.toPath(), target.toPath())
+            true
+        }.getOrDefault(false)
+        if (renamed) {
+            return target.takeIf { it.isFile }
+        }
+        if (target.exists()) return null
+        val copied = runCatching {
+            source.copyTo(target, overwrite = false)
+            target.length() == source.length()
+        }.getOrDefault(false)
+        return if (copied) {
+            source.delete()
+            target
+        } else {
+            // Only the partial copy this call created (the
+            // target did not exist before it) is removed.
+            target.delete()
+            null
+        }
     }
 
     /** Deletes the record and the audio + thumbnail files from the phone. */
