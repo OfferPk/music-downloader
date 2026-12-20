@@ -72,10 +72,57 @@ object UpdateChecker {
      */
     fun checkForUpdate(context: Context): CheckResult {
         val installed = installedVersionCode(context)
-        val first = fetchFromVersionJson()
-        val latest = first.release ?: fetchFromReleaseApi().release
-            ?: return CheckResult.Unreachable(offline = first.offline)
-        return if (latest.versionCode > installed) {
+        // Both sources are consulted every check (v3.05). The
+        // old order — version.json first, releases API only
+        // when version.json failed to parse — let a stale but
+        // valid published version hide a newer release: Pages
+        // can serve yesterday's version.json after today's
+        // release is already published, and "not newer than
+        // installed" was reported as UpToDate without ever
+        // asking the releases API. A stale-but-newer
+        // version.json was just as bad: its checksum no longer
+        // matches the rolling APK asset, so the download
+        // failed verification. The auto check runs at most
+        // once per 6 hours, so one extra small request is
+        // cheap insurance.
+        val fromVersionJson = fetchFromVersionJson()
+        val fromReleaseApi = fetchFromReleaseApi()
+        return decide(
+            installedVersionCode = installed,
+            fromVersionJson = fromVersionJson.release,
+            fromReleaseApi = fromReleaseApi.release,
+            versionJsonOffline = fromVersionJson.offline,
+            releaseApiOffline = fromReleaseApi.offline,
+        )
+    }
+
+    /**
+     * Pick the newest release either source published (v3.05).
+     * On a version tie the releases API wins: its digest is
+     * GitHub's own for the actual rolling asset, so it can
+     * never be the stale checksum. UpToDate only when every
+     * source that answered agrees nothing newer exists;
+     * Unreachable only when neither source produced a release,
+     * offline only when both could not be reached at all.
+     * Pure function.
+     */
+    fun decide(
+        installedVersionCode: Long,
+        fromVersionJson: LatestRelease?,
+        fromReleaseApi: LatestRelease?,
+        versionJsonOffline: Boolean,
+        releaseApiOffline: Boolean,
+    ): CheckResult {
+        val latest = when {
+            fromVersionJson == null -> fromReleaseApi
+            fromReleaseApi == null -> fromVersionJson
+            fromReleaseApi.versionCode >=
+                fromVersionJson.versionCode -> fromReleaseApi
+            else -> fromVersionJson
+        } ?: return CheckResult.Unreachable(
+            offline = versionJsonOffline && releaseApiOffline,
+        )
+        return if (latest.versionCode > installedVersionCode) {
             CheckResult.Newer(latest)
         } else {
             CheckResult.UpToDate
