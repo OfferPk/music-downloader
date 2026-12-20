@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -38,7 +39,17 @@ sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
     data object UpToDate : UpdateState
-    data class Available(val release: LatestRelease) : UpdateState
+    data class Available(
+        val release: LatestRelease,
+        /** Size/data/space warning shown before download
+         *  (v3.22); defaults to size-only when live values
+         *  were not measured. */
+        val warning: UpdateLogic.UpdateSizeWarning =
+            UpdateLogic.sizeWarning(
+                release.apkSizeBytes, 0L, Long.MAX_VALUE,
+                metered = false, wifiOnlyDownloads = false,
+            ),
+    ) : UpdateState
 
     /**
      * [percent] is null while the total size is still unknown (the
@@ -159,7 +170,10 @@ class UpdateViewModel(
             _state.value = when (result) {
                 is CheckResult.Newer -> {
                     lastRelease = result.release
-                    UpdateState.Available(result.release)
+                    UpdateState.Available(
+                        result.release,
+                        sizeWarningFor(result.release),
+                    )
                 }
                 CheckResult.UpToDate ->
                     if (manual) UpdateState.UpToDate else UpdateState.Idle
@@ -288,6 +302,49 @@ class UpdateViewModel(
             )
             runResumableDownload(release, file, part)
         }
+    }
+
+    /**
+     * Measure the v3.22 pre-download warning for [release]:
+     * bytes already kept in the .part (only when the saved
+     * pending download is this exact release — a part from
+     * an older asset must not shrink the quoted size),
+     * free space, and whether the connection is metered
+     * mobile data right now.
+     */
+    private fun sizeWarningFor(
+        release: LatestRelease,
+    ): UpdateLogic.UpdateSizeWarning {
+        val context = getApplication<Application>()
+        val part = partFile(context)
+        val alreadyHave = if (
+            settings.updateDownloadVersionCode ==
+                release.versionCode &&
+            settings.updateDownloadSizeBytes ==
+                release.apkSizeBytes &&
+            part.exists()
+        ) {
+            part.length()
+        } else {
+            0L
+        }
+        return UpdateLogic.sizeWarning(
+            apkSizeBytes = release.apkSizeBytes,
+            alreadyHaveBytes = alreadyHave,
+            freeBytes = availableBytes(context),
+            metered = isMetered(context),
+            wifiOnlyDownloads = settings.wifiOnlyDownloads,
+        )
+    }
+
+    /** True on a metered (mobile data) connection. */
+    private fun isMetered(context: Context): Boolean = try {
+        val manager = context.getSystemService(
+            Context.CONNECTIVITY_SERVICE,
+        ) as? ConnectivityManager
+        manager?.isActiveNetworkMetered == true
+    } catch (_: Exception) {
+        false
     }
 
     /** Free bytes on the internal-storage volume. */

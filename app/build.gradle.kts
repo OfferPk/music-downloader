@@ -14,8 +14,12 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 124
-        versionName = "3.21"
+        versionCode = 125
+        versionName = "3.22"
+        // App speaks English + Urdu only (v3.22 size audit):
+        // drop every library translation we never show from
+        // the APK instead of shipping ~40 unused locales.
+        resConfigs("en", "ur")
     }
 
     // All debug builds share ONE signature, so a new version installs
@@ -95,7 +99,8 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
+    // ui-tooling-preview removed in v3.22 size audit: no
+    // @Preview exists in the app, so it shipped unused.
     implementation(libs.androidx.compose.material3)
     // material-icons-extended stays: of the 28 Filled icons the UI uses,
     // most (Cloud, Download, LibraryMusic, MusicNote, Pause, Podcasts,

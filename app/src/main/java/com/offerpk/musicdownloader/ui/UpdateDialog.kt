@@ -54,6 +54,71 @@ fun UpdateDialog(
                             s.release.versionName,
                         ),
                     )
+                    // v3.22: size first, before any tap. The
+                    // APK is ~71 MB; nobody should learn that
+                    // from their data package at 56%.
+                    Text(
+                        text = stringResource(
+                            R.string.update_size_line,
+                            UpdateLogic.formatBytes(
+                                s.warning.totalBytes,
+                            ),
+                        ),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (s.warning.alreadyHaveBytes > 0L) {
+                        Text(
+                            text = stringResource(
+                                R.string.update_size_remaining,
+                                UpdateLogic.formatBytes(
+                                    s.warning.alreadyHaveBytes,
+                                ),
+                                UpdateLogic.formatBytes(
+                                    s.warning.remainingBytes,
+                                ),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (s.warning.wifiOnlyConflict) {
+                        Text(
+                            text = stringResource(
+                                R.string.update_size_wifi_only,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else if (s.warning.meteredWarning) {
+                        Text(
+                            text = stringResource(
+                                R.string.update_size_metered,
+                                UpdateLogic.formatBytes(
+                                    s.warning.remainingBytes,
+                                ),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else if (s.warning.isLarge) {
+                        Text(
+                            text = stringResource(
+                                R.string.update_size_large,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (s.warning.lowSpace) {
+                        Text(
+                            text = stringResource(
+                                R.string.update_size_low_space,
+                                UpdateLogic.formatBytes(
+                                    s.warning.freeBytes,
+                                ),
+                                UpdateLogic.formatBytes(
+                                    s.warning.remainingBytes,
+                                ),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     if (s.release.notes.isNotBlank()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -226,6 +291,7 @@ fun updateStatusText(state: UpdateState, installedVersionName: String): String {
         is UpdateState.Available -> stringResource(
             R.string.settings_updates_available,
             state.release.versionName,
+            UpdateLogic.formatBytes(state.warning.remainingBytes),
         )
         is UpdateState.Downloading -> if (state.percent != null) {
             stringResource(
