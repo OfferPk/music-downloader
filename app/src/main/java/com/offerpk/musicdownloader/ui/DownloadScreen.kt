@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.playback.parseSmartShuffleSeed
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.data.ContentCategory
@@ -892,9 +893,11 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
             orphanSummary = runCatching {
                 val app = context.applicationContext as? MusicApp
                     ?: return@runCatching null
-                val referenced = app.repository.getAllSongsOnce()
-                    .flatMap { listOfNotNull(it.thumbnailPath, it.customArtworkPath) }
-                    .toSet()
+                // v3.27: trashed rows included, so a restorable
+                // song's cover is never offered as an orphan.
+                val referenced = SharedFileGuard.referencedCoverPaths(
+                    app.repository.getAllSongsIncludingTrashedOnce(),
+                )
                 ThumbnailCache.summarize(
                     ThumbnailCache.findOrphans(
                         listOf(music),
@@ -1054,10 +1057,13 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
                             runCatching {
                                 val app = context.applicationContext
                                     as? MusicApp ?: return@runCatching 0L
-                                val referenced = app.repository
-                                    .getAllSongsOnce()
-                                    .flatMap { listOfNotNull(it.thumbnailPath, it.customArtworkPath) }
-                                    .toSet()
+                                // v3.27: re-read including
+                                // trashed rows at delete time.
+                                val referenced =
+                                    SharedFileGuard.referencedCoverPaths(
+                                        app.repository
+                                            .getAllSongsIncludingTrashedOnce(),
+                                    )
                                 ThumbnailCache.cleanOrphans(
                                     listOf(app.downloadEngine.musicDir),
                                     referenced,

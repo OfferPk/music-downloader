@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.data
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -82,6 +83,44 @@ class SharedFileGuardTest {
         )
         assertTrue(
             SharedFileGuard.isShared("/music/a.jpg", 1L, all),
+        )
+    }
+
+    @Test fun referencedCoverPathsIncludeTrashedRows() {
+        // v3.27: the orphan-cover cleanup set must contain a
+        // trashed song's cover, or the sweep deletes it while
+        // the song is still restorable.
+        val trashed = song(
+            1L, "/trash/1_song.m4a",
+            thumbnailPath = "/music/abc.jpg",
+            customArtworkPath = "/files/custom_artwork/song-1.jpg",
+            trashedAt = 1_700_000_000_000L,
+        )
+        val live = song(
+            2L, "/music/Song [def].m4a",
+            thumbnailPath = "/music/def.jpg",
+        )
+        assertEquals(
+            setOf(
+                "/music/abc.jpg",
+                "/files/custom_artwork/song-1.jpg",
+                "/music/def.jpg",
+            ),
+            SharedFileGuard.referencedCoverPaths(
+                listOf(trashed, live),
+            ),
+        )
+    }
+
+    @Test fun referencedCoverPathsDropBlanksAndNulls() {
+        val songs = listOf(
+            song(1L, "/music/a.m4a", thumbnailPath = ""),
+            song(2L, "/music/b.m4a", thumbnailPath = "  "),
+            song(3L, "/music/c.m4a"),
+        )
+        assertEquals(
+            emptySet<String>(),
+            SharedFileGuard.referencedCoverPaths(songs),
         )
     }
 }

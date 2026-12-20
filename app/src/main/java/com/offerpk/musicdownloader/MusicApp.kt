@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import com.offerpk.musicdownloader.data.AutoBackupScheduler
+import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.MusicDatabase
@@ -146,9 +147,12 @@ class MusicApp : Application(), ImageLoaderFactory {
                 )
             }
             runCatching {
-                val referenced = repository.getAllSongsOnce()
-                    .flatMap { listOfNotNull(it.thumbnailPath, it.customArtworkPath) }
-                    .toSet()
+                // v3.27: trashed rows included — their covers
+                // are still referenced and restorable, never
+                // orphans for the automatic sweep.
+                val referenced = SharedFileGuard.referencedCoverPaths(
+                    repository.getAllSongsIncludingTrashedOnce(),
+                )
                 ThumbnailCache.cleanOrphans(
                     listOf(downloadEngine.musicDir),
                     referenced,
