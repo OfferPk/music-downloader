@@ -123,6 +123,8 @@ fun LibraryScreen(
     onOpenStorageAnalyzer: () -> Unit = {},
     /** Big-controls car dashboard (v2.75); navigation only. */
     onOpenCarMode: () -> Unit = {},
+    /** Tools & Studio hub (v3.32); navigation only. */
+    onOpenToolsHub: () -> Unit = {},
     /** Folder import (v2.76): inserts one imported row. */
     onAddImportedSong: suspend (Song) -> Long = { 0L },
     /** Multi-select bulk actions (v2.53). No bulk delete exists. */
@@ -284,6 +286,19 @@ fun LibraryScreen(
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
         ) {
+        // Tools & Studio hub (v3.32): searchable door to
+        // every tool/setting. Additive — nothing below moves.
+        val toolsHubLabel = stringResource(R.string.tools_hub_button)
+        OutlinedButton(
+            onClick = onOpenToolsHub,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, end = 16.dp)
+                .semantics { contentDescription = toolsHubLabel },
+        ) {
+            Text(text = toolsHubLabel)
+        }
+
         // Car Mode: big section tabs and transport for driving,
         // no typing. Opening it never starts playback.
         val carModeLabel = stringResource(R.string.car_open)

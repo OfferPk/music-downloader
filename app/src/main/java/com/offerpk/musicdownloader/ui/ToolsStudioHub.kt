@@ -1,0 +1,422 @@
+package com.offerpk.musicdownloader.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.offerpk.musicdownloader.R
+
+/**
+ * Tools & Studio hub + Settings search (v3.32, Gemini P5).
+ *
+ * Zero deletion: this hub is one more door, never a replacement.
+ * Every tool and setting below still lives exactly where it
+ * always did (Download tab cards, Library buttons, Now Playing,
+ * the equalizer overlay, ...) and those entry points are
+ * untouched. The hub only gathers them in one searchable list
+ * and routes a tap to the existing screen — it owns no state,
+ * stores nothing, and changes no setting by itself.
+ *
+ * Search is the Settings search: one box over every entry,
+ * matching English, Roman Urdu and Urdu-script words through
+ * the same normalization as library search
+ * ([LibrarySearchText]), so "wifi", "وائی فائی" and "data
+ * budget" all find their setting. Songs / Naat / Qawwali
+ * isolation is not involved: routing never starts, stops or
+ * switches playback.
+ */
+
+/** Where a hub row leads — always an existing screen. */
+enum class ToolsDestination {
+    EQUALIZER,
+    DOWNLOADS_QUEUE,
+    DIAGNOSTICS,
+    LIBRARY_HEALTH,
+    STORAGE_ANALYZER,
+    CAR_MODE,
+    DOWNLOAD_TAB,
+    LIBRARY_TAB,
+    NOW_PLAYING_OR_LIBRARY,
+}
+
+enum class ToolsGroup { STUDIO, TOOLS, SETTINGS }
+
+data class ToolsEntry(
+    val id: String,
+    val group: ToolsGroup,
+    val destination: ToolsDestination,
+    /** Search words: English + Roman Urdu + Urdu script. */
+    val keywords: String,
+)
+
+object ToolsCatalog {
+
+    val entries: List<ToolsEntry> = listOf(
+        // ---- Studio: sound and look ----
+        ToolsEntry(
+            "equalizer", ToolsGroup.STUDIO,
+            ToolsDestination.EQUALIZER,
+            "equalizer eq bass treble sound awaz آواز باس",
+        ),
+        ToolsEntry(
+            "trimmer", ToolsGroup.STUDIO,
+            ToolsDestination.LIBRARY_TAB,
+            "trim trimmer ringtone cut clip katai کاٹنا رنگ ٹون",
+        ),
+        ToolsEntry(
+            "theme", ToolsGroup.STUDIO,
+            ToolsDestination.DOWNLOAD_TAB,
+            "theme studio color colour dark light rang rangat تھیم رنگ",
+        ),
+        ToolsEntry(
+            "artwork", ToolsGroup.STUDIO,
+            ToolsDestination.LIBRARY_TAB,
+            "cover artwork picture image photo tasveer کور تصویر",
+        ),
+        ToolsEntry(
+            "lyrics", ToolsGroup.STUDIO,
+            ToolsDestination.NOW_PLAYING_OR_LIBRARY,
+            "lyrics words bol alfaaz بول الفاظ",
+        ),
+        ToolsEntry(
+            "bookmarks", ToolsGroup.STUDIO,
+            ToolsDestination.NOW_PLAYING_OR_LIBRARY,
+            "bookmark bookmarks chapters notes nishan نشان باب",
+        ),
+        ToolsEntry(
+            "sleep", ToolsGroup.STUDIO,
+            ToolsDestination.NOW_PLAYING_OR_LIBRARY,
+            "sleep timer fade band neend نیند ٹائمر",
+        ),
+        ToolsEntry(
+            "car", ToolsGroup.STUDIO,
+            ToolsDestination.CAR_MODE,
+            "car mode drive bluetooth gari گاڑی بلوٹوتھ",
+        ),
+        // ---- Tools: library and downloads care ----
+        ToolsEntry(
+            "queue", ToolsGroup.TOOLS,
+            ToolsDestination.DOWNLOADS_QUEUE,
+            "downloads queue waiting failed retry qatar قطار ناکام",
+        ),
+        ToolsEntry(
+            "health", ToolsGroup.TOOLS,
+            ToolsDestination.LIBRARY_HEALTH,
+            "library health missing duplicate trash sehat صحت کوڑا",
+        ),
+        ToolsEntry(
+            "storage", ToolsGroup.TOOLS,
+            ToolsDestination.STORAGE_ANALYZER,
+            "storage space cache size jagah جگہ کیش",
+        ),
+        ToolsEntry(
+            "diagnostics", ToolsGroup.TOOLS,
+            ToolsDestination.DIAGNOSTICS,
+            "diagnostics errors report health score ghalti رپورٹ غلطی",
+        ),
+        ToolsEntry(
+            "backup", ToolsGroup.TOOLS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "backup restore export import mehfooz بیک اپ بحال",
+        ),
+        ToolsEntry(
+            "smart", ToolsGroup.TOOLS,
+            ToolsDestination.LIBRARY_TAB,
+            "smart playlist collections goals stats fehrist فہرست ہدف",
+        ),
+        ToolsEntry(
+            "voice", ToolsGroup.TOOLS,
+            ToolsDestination.LIBRARY_TAB,
+            "voice control speak mic bolna آواز سے بولیں",
+        ),
+        // ---- Settings: find any setting by name ----
+        ToolsEntry(
+            "wifi", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "wifi wi fi only mobile data وائی فائی موبائل ڈیٹا",
+        ),
+        ToolsEntry(
+            "data_saver", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "data saver budget limit speed cap bachat بجٹ حد رفتار",
+        ),
+        ToolsEntry(
+            "schedule", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "schedule time window night raat waqt شیڈول وقت رات",
+        ),
+        ToolsEntry(
+            "cookies", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "cookies login sign in age bot کوکیز لاگ ان",
+        ),
+        ToolsEntry(
+            "quality", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "quality bitrate kbps audio mayar معیار",
+        ),
+        ToolsEntry(
+            "auto_backup", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "auto backup automatic daily weekly khudkar خودکار بیک اپ",
+        ),
+        ToolsEntry(
+            "encrypted_backup", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "encrypted backup password lock mehfooz پاس ورڈ خفیہ",
+        ),
+        ToolsEntry(
+            "update", ToolsGroup.SETTINGS,
+            ToolsDestination.DOWNLOAD_TAB,
+            "update version new check taza اپ ڈیٹ نیا ورژن",
+        ),
+        ToolsEntry(
+            "bluetooth", ToolsGroup.SETTINGS,
+            ToolsDestination.CAR_MODE,
+            "bluetooth autoplay car connect khud chale بلوٹوتھ خود چلے",
+        ),
+        ToolsEntry(
+            "crossfade", ToolsGroup.SETTINGS,
+            ToolsDestination.EQUALIZER,
+            "crossfade gapless transition loudness speed raftaar رفتار",
+        ),
+    )
+
+    /**
+     * Entries matching [query] in catalog order. A blank query
+     * returns everything (the full hub). Every query word must
+     * appear in the entry's keywords or id — any order — or the
+     * whole query typed without spaces must appear joined,
+     * mirroring library search. Matching only; nothing is
+     * stored or changed.
+     */
+    fun search(query: String): List<ToolsEntry> {
+        val tokens = LibrarySearchText.tokens(query)
+        if (tokens.isEmpty()) return entries
+        return entries.filter { entry ->
+            val haystack = LibrarySearchText.normalize(
+                entry.id.replace('_', ' ') + " " + entry.keywords,
+            )
+            tokens.all { it in haystack } ||
+                tokens.joinToString("") in haystack.replace(" ", "")
+        }
+    }
+
+    /** Matched entries grouped for display, empty groups dropped. */
+    fun grouped(query: String): List<Pair<ToolsGroup, List<ToolsEntry>>> {
+        val matched = search(query)
+        return ToolsGroup.entries.mapNotNull { group ->
+            matched.filter { it.group == group }
+                .takeIf { it.isNotEmpty() }
+                ?.let { group to it }
+        }
+    }
+}
+
+private fun titleRes(id: String): Int = when (id) {
+    "equalizer" -> R.string.tools_equalizer_title
+    "trimmer" -> R.string.tools_trimmer_title
+    "theme" -> R.string.tools_theme_title
+    "artwork" -> R.string.tools_artwork_title
+    "lyrics" -> R.string.tools_lyrics_title
+    "bookmarks" -> R.string.tools_bookmarks_title
+    "sleep" -> R.string.tools_sleep_title
+    "car" -> R.string.tools_car_title
+    "queue" -> R.string.tools_queue_title
+    "health" -> R.string.tools_health_title
+    "storage" -> R.string.tools_storage_title
+    "diagnostics" -> R.string.tools_diagnostics_title
+    "backup" -> R.string.tools_backup_title
+    "smart" -> R.string.tools_smart_title
+    "voice" -> R.string.tools_voice_title
+    "wifi" -> R.string.tools_wifi_title
+    "data_saver" -> R.string.tools_data_saver_title
+    "schedule" -> R.string.tools_schedule_title
+    "cookies" -> R.string.tools_cookies_title
+    "quality" -> R.string.tools_quality_title
+    "auto_backup" -> R.string.tools_auto_backup_title
+    "encrypted_backup" -> R.string.tools_encrypted_backup_title
+    "update" -> R.string.tools_update_title
+    "bluetooth" -> R.string.tools_bluetooth_title
+    "crossfade" -> R.string.tools_crossfade_title
+    else -> R.string.tools_hub_title
+}
+
+private fun subtitleRes(id: String): Int = when (id) {
+    "equalizer" -> R.string.tools_equalizer_sub
+    "trimmer" -> R.string.tools_trimmer_sub
+    "theme" -> R.string.tools_theme_sub
+    "artwork" -> R.string.tools_artwork_sub
+    "lyrics" -> R.string.tools_lyrics_sub
+    "bookmarks" -> R.string.tools_bookmarks_sub
+    "sleep" -> R.string.tools_sleep_sub
+    "car" -> R.string.tools_car_sub
+    "queue" -> R.string.tools_queue_sub
+    "health" -> R.string.tools_health_sub
+    "storage" -> R.string.tools_storage_sub
+    "diagnostics" -> R.string.tools_diagnostics_sub
+    "backup" -> R.string.tools_backup_sub
+    "smart" -> R.string.tools_smart_sub
+    "voice" -> R.string.tools_voice_sub
+    "wifi" -> R.string.tools_wifi_sub
+    "data_saver" -> R.string.tools_data_saver_sub
+    "schedule" -> R.string.tools_schedule_sub
+    "cookies" -> R.string.tools_cookies_sub
+    "quality" -> R.string.tools_quality_sub
+    "auto_backup" -> R.string.tools_auto_backup_sub
+    "encrypted_backup" -> R.string.tools_encrypted_backup_sub
+    "update" -> R.string.tools_update_sub
+    "bluetooth" -> R.string.tools_bluetooth_sub
+    "crossfade" -> R.string.tools_crossfade_sub
+    else -> R.string.tools_hub_sub
+}
+
+private fun groupTitleRes(group: ToolsGroup): Int = when (group) {
+    ToolsGroup.STUDIO -> R.string.tools_group_studio
+    ToolsGroup.TOOLS -> R.string.tools_group_tools
+    ToolsGroup.SETTINGS -> R.string.tools_group_settings
+}
+
+@Composable
+fun ToolsStudioScreen(
+    onOpen: (ToolsDestination) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val groups = ToolsCatalog.grouped(query)
+    val matchCount = groups.sumOf { it.second.size }
+    val clearLabel = stringResource(R.string.tools_search_clear)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.tools_hub_title),
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text = stringResource(R.string.tools_hub_sub),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text(stringResource(R.string.tools_search_hint)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                )
+            },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = clearLabel,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (query.isNotBlank()) {
+            Text(
+                text = stringResource(
+                    R.string.tools_search_count, matchCount,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+        }
+        if (groups.isEmpty()) {
+            Text(
+                text = stringResource(R.string.tools_search_none),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        groups.forEach { (group, groupEntries) ->
+            Text(
+                text = stringResource(groupTitleRes(group)),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            groupEntries.forEach { entry ->
+                val title = stringResource(titleRes(entry.id))
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable { onOpen(entry.destination) }
+                        .semantics { contentDescription = title },
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(16.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = stringResource(
+                                    subtitleRes(entry.id),
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.tools_open),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
