@@ -67,6 +67,25 @@ class PlayerController(
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    /**
+     * How many REPEAT media-item transitions the player has
+     * reported (v3.34): the same track wrapping under
+     * repeat-one, an N-times repeat, or a one-track repeat-all
+     * queue. The song id does not change on a wrap, so the
+     * end-of-track sleep watcher needs this real signal.
+     */
+    private val _repeatWrapCount = MutableStateFlow(0L)
+    val repeatWrapCount: StateFlow<Long> = _repeatWrapCount.asStateFlow()
+
+    /**
+     * True while the player sits in STATE_ENDED (the queue
+     * finished on its last track, whose id stays current).
+     * End-of-track sleep reads this instead of guessing from
+     * position; cleared on any other playback state.
+     */
+    private val _playbackEnded = MutableStateFlow(false)
+    val playbackEnded: StateFlow<Boolean> = _playbackEnded.asStateFlow()
+
     private val _positionMs = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
@@ -889,6 +908,8 @@ class PlayerController(
     private fun refreshFromController() {
         val c = controller ?: return
         _isPlaying.value = c.isPlaying
+        _playbackEnded.value =
+            c.playbackState == Player.STATE_ENDED
         // The service may have kept counting while the UI was gone:
         // adopt its counter state as-is.
         applyRepeatExtras(c.sessionExtras)
@@ -970,6 +991,9 @@ class PlayerController(
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                _repeatWrapCount.value += 1
+            }
             val c = controller ?: return
             _currentIndex.value = c.currentMediaItemIndex.coerceAtLeast(0)
             _positionMs.value = 0L
@@ -1011,6 +1035,8 @@ class PlayerController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            _playbackEnded.value =
+                playbackState == Player.STATE_ENDED
             if (playbackState == Player.STATE_READY) {
                 _durationMs.value = controller?.duration?.coerceAtLeast(0L) ?: 0L
                 _playerError.value = null

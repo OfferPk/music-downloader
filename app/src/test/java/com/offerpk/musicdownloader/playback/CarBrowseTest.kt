@@ -235,6 +235,56 @@ class CarBrowseTest {
         )
     }
 
+    @Test fun playSongsListsRecentSongsOnly() {
+        // "play songs" / "gaane chalao" mean the Songs section,
+        // exactly like "play naat" means Naat (v3.34: both used
+        // to return nothing, the words were plain filler).
+        assertEquals(
+            listOf(4L, 1L),
+            searchCarSongs(mixed, "play songs").map { it.id },
+        )
+        assertEquals(
+            listOf(4L, 1L),
+            searchCarSongs(mixed, "gaane chalao").map { it.id },
+        )
+        assertEquals(
+            listOf(4L, 1L),
+            searchCarSongs(mixed, "گانے چلاؤ").map { it.id },
+        )
+        assertEquals(
+            ContentCategory.SONGS,
+            parseCarQuery("play song").category,
+        )
+    }
+
+    @Test fun genericSongWordWithTitleStillSearchesEverySection() {
+        // With a title spoken, gaana/song is generic filler: it
+        // must not hide a Naat title behind a Songs scope.
+        assertEquals(
+            listOf(5L),
+            searchCarSongs(mixed, "play gaana Ya Nabi").map { it.id },
+        )
+        assertEquals(
+            listOf(5L),
+            searchCarSongs(mixed, "play song Ya Nabi").map { it.id },
+        )
+        val parsed = parseCarQuery("gaane chalao Ya Nabi")
+        assertEquals(null, parsed.category)
+        assertEquals(listOf("ya", "nabi"), parsed.tokens)
+    }
+
+    @Test fun explicitSectionHintWinsOverGenericSongWord() {
+        assertEquals(
+            listOf(5L, 2L),
+            searchCarSongs(mixed, "play naat song").map { it.id },
+        )
+        assertEquals(
+            listOf(6L, 3L),
+            searchCarSongs(mixed, "qawwali gaane chalao")
+                .map { it.id },
+        )
+    }
+
     @Test fun parseLiftsFirstSectionHintOnly() {
         val parsed = parseCarQuery("play naat mustafa naat")
         assertEquals(ContentCategory.NAAT, parsed.category)

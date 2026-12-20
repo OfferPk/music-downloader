@@ -123,12 +123,23 @@ data class CarSearchQuery(
  * title information, so they are dropped wherever they appear.
  */
 private val VOICE_FILLER = setOf(
-    "play", "playing", "song", "songs", "track", "music",
+    "play", "playing", "track", "music",
     "please", "the", "a", "an", "me", "for",
     "chalao", "chala", "chalado", "sunao", "suna", "lagao", "laga",
-    "gaana", "gana", "geet",
-    "چلاؤ", "چلا", "سناؤ", "سنا", "لگاؤ", "لگا", "گانا", "براہ", "مہربانی",
+    "چلاؤ", "چلا", "سناؤ", "سنا", "لگاؤ", "لگا", "براہ", "مہربانی",
 ).map(::normalizeCarText).toSet() // compare in normalised form (ؤ -> و)
+
+/**
+ * Generic words for a track that double as the Songs section's
+ * name: "play songs", "gaane chalao", "گانے چلاؤ". They only
+ * mean the Songs section when nothing else was spoken — with a
+ * title after them ("play gaana Ya Nabi") the word is generic
+ * filler and must not hide a Naat/Qawwali title from search.
+ */
+private val GENERIC_SONG_WORDS = setOf(
+    "song", "songs", "gaana", "gana", "gaane", "gane", "geet",
+    "گانا", "گانے",
+).map(::normalizeCarText).toSet()
 
 /** Spoken section names (English, Roman Urdu, Urdu script). */
 private val SECTION_HINTS: Map<String, ContentCategory> = mapOf(
@@ -175,20 +186,30 @@ fun normalizeCarText(text: String): String {
  * Parse a raw car query: drop voice filler, lift out a spoken
  * section hint (the first one wins; later hint words stay as
  * title tokens so a title containing "naat" still matches).
+ * A generic song word ("songs", "gaane", "گانے") becomes the
+ * Songs hint only when no title tokens and no explicit section
+ * hint remain, so "play songs" lists recent Songs exactly like
+ * "play naat" lists recent Naat, while "play gaana Ya Nabi"
+ * still searches every section for that title.
  */
 fun parseCarQuery(query: String): CarSearchQuery {
     val words = normalizeCarText(query)
         .split(' ')
         .filter { it.isNotEmpty() }
     var category: ContentCategory? = null
+    var genericSongWord = false
     val tokens = mutableListOf<String>()
     for (word in words) {
         val hint = SECTION_HINTS[word]
         when {
             word in VOICE_FILLER -> Unit
+            word in GENERIC_SONG_WORDS -> genericSongWord = true
             hint != null && category == null -> category = hint
             else -> tokens += word
         }
+    }
+    if (category == null && tokens.isEmpty() && genericSongWord) {
+        category = ContentCategory.SONGS
     }
     return CarSearchQuery(tokens, category)
 }
@@ -201,8 +222,9 @@ fun parseCarQuery(query: String): CarSearchQuery {
  * all-tokens-in-title, then artist matches; favourites and
  * newer tracks break ties. A filler-only query ("play music")
  * returns nothing instead of dumping the whole library on the
- * car screen — unless a section was spoken ("play naat"),
- * which lists that section's recent tracks.
+ * car screen — unless a section was spoken ("play naat",
+ * "play songs", "gaane chalao"), which lists that section's
+ * recent tracks.
  */
 fun searchCarSongs(
     songs: List<Song>,

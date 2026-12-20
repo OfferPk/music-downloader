@@ -303,6 +303,26 @@ class QueueHistoryTest {
         assertNull(dead.currentTitle)
     }
 
+    @Test fun summarizeCountsOnlyPlayableSurvivors() {
+        // Rows whose audio file is gone are skipped by restore,
+        // so the summary must not count (or name) them (v3.34).
+        val library = listOf(song(1), song(2), song(3))
+        val summary = QueueHistoryPolicy.summarize(
+            entry(listOf(1, 2, 3), currentIndex = 1),
+            library,
+        ) { it.id != 2L }
+        assertEquals(2, summary.survivingCount)
+        assertEquals(1, summary.skippedCount)
+        assertEquals("Track 3", summary.currentTitle)
+
+        val allMissing = QueueHistoryPolicy.summarize(
+            entry(listOf(1, 2, 3)),
+            library,
+        ) { false }
+        assertEquals(0, allMissing.survivingCount)
+        assertNull(allMissing.currentTitle)
+    }
+
     @Test fun removeDropsOnlyThatEntry() {
         val a = entry(listOf(1, 2))
         val b = entry(listOf(3, 4), category = "NAAT")

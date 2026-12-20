@@ -205,11 +205,15 @@ object QueueHistoryPolicy {
      * List-row facts for [entry] against today's library: how
      * many tracks survive, how many were deleted or changed
      * section, and the title the queue was left on (the next
-     * surviving track when that one is gone).
+     * surviving track when that one is gone). A track whose
+     * audio file is gone does not survive either — the restore
+     * planner skips it, so counting it here promised tracks
+     * (and enabled the restore row) that could never play.
      */
     fun summarize(
         entry: QueueHistoryEntry,
         library: List<Song>,
+        isPlayable: (Song) -> Boolean = { true },
     ): QueueHistorySummary {
         val byId = library.associateBy { it.id }
         val surviving = entry.queueIds.mapIndexedNotNull { index, id ->
@@ -217,6 +221,7 @@ object QueueHistoryPolicy {
             if (song.category != entry.category) {
                 return@mapIndexedNotNull null
             }
+            if (!isPlayable(song)) return@mapIndexedNotNull null
             index to song
         }
         val current = surviving.firstOrNull {

@@ -18,6 +18,7 @@ import com.offerpk.musicdownloader.playback.QueueHistoryEntry
 import com.offerpk.musicdownloader.playback.QueueHistoryPolicy
 import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.playback.SleepEndOfTrackPolicy
 import com.offerpk.musicdownloader.playback.SleepFade
 import com.offerpk.musicdownloader.playback.buildDefaultSectionQueue
 import com.offerpk.musicdownloader.playback.buildIntentionalListQueue
@@ -392,7 +393,11 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun refreshQueueHistory(songs: List<Song>) {
         _queueHistory.value = settings
             .queueHistory(System.currentTimeMillis())
-            .map { QueueHistoryPolicy.summarize(it, songs) }
+            .map {
+                QueueHistoryPolicy.summarize(it, songs) { song ->
+                    repository.audioFileExists(song)
+                }
+            }
     }
 
     /**
@@ -814,7 +819,16 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         }
     }
 
-    /** Pause (with the same gentle fade) when the current track ends. */
+    /**
+     * Pause (with the same gentle fade) when the current track
+     * ends. The end is recognised by [SleepEndOfTrackPolicy]
+     * from real player signals, so a repeat-one / N-times wrap
+     * of the same track and a queue ending on the same id both
+     * stop playback (the old song-id check saw neither), arming
+     * with nothing playing adopts the first track instead of
+     * pausing it at once, and a preview/podcast the user starts
+     * meanwhile is never paused by the timer.
+     */
     fun setSleepEndOfTrack() {
         notifySleepArmed(true)
         sleepTimerJob?.cancel()
@@ -823,14 +837,45 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         _sleepEndOfTrack.value = true
         _sleepRemainingMs.value = null
         resetSleepFade()
-        val startSongId = controller.currentSong.value?.id
+        val policy = SleepEndOfTrackPolicy(
+            startSongId = controller.currentSong.value?.id,
+            startRepeatWrapCount = controller.repeatWrapCount.value,
+        )
         sleepTimerJob = viewModelScope.launch {
             // Fixed once the track length is first known: the last
             // 30 seconds, or everything left if the track is nearly
             // over when this is chosen (proportional fade).
             var fadeWindowMs: Long? = null
+            var pauseAtEnd = false
             while (true) {
                 delay(250L)
+                val currentId = controller.currentSong.value?.id
+                when (
+                    policy.onSample(
+                        currentSongId = currentId,
+                        repeatWrapCount =
+                            controller.repeatWrapCount.value,
+                        playbackEnded =
+                            controller.playbackEnded.value,
+                        isPlaying = controller.isPlaying.value,
+                    )
+                ) {
+                    SleepEndOfTrackPolicy.Decision.CONTINUE -> Unit
+                    SleepEndOfTrackPolicy.Decision.PAUSE_AND_FINISH -> {
+                        pauseAtEnd = true
+                        break
+                    }
+                    SleepEndOfTrackPolicy.Decision
+                        .FINISH_WITHOUT_PAUSE -> break
+                }
+                // Fade only the armed track itself: while pending,
+                // or while a stream is current, the volume and the
+                // countdown belong to something else.
+                if (currentId == null ||
+                    currentId != policy.armedSongId
+                ) {
+                    continue
+                }
                 val duration = controller.durationMs.value
                 val position = controller.positionMs.value
                 if (duration > 0) {
@@ -842,9 +887,8 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
                     // base volume via the factor returning to 1.
                     applySleepFade(left, window)
                 }
-                if (controller.currentSong.value?.id != startSongId) break
             }
-            controller.pause()
+            if (pauseAtEnd) controller.pause()
             resetSleepFade()
             notifySleepArmed(false)
             _sleepEndOfTrack.value = false
