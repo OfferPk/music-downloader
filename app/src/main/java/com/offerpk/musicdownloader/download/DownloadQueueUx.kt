@@ -166,14 +166,22 @@ object DownloadQueueUx {
             when {
                 parts.size == 3 &&
                     (parts[1].isEmpty() ||
-                        ContentCategory.entries.any { it.name == parts[1] }) &&
-                    parts[2].isNotBlank() ->
-                    PendingJob(
-                        parts[0],
-                        parts[2],
-                        ContentCategory.entries
-                            .firstOrNull { it.name == parts[1] },
-                    )
+                        ContentCategory.entries.any { it.name == parts[1] }) ->
+                    // New-format line: a blank URL is corrupt and
+                    // the line drops. It must never fall through
+                    // to the legacy branch, which would resurrect
+                    // it as a job whose URL is "CATEGORY|" (v3.30
+                    // regression test caught exactly that).
+                    if (parts[2].isBlank()) {
+                        null
+                    } else {
+                        PendingJob(
+                            parts[0],
+                            parts[2],
+                            ContentCategory.entries
+                                .firstOrNull { it.name == parts[1] },
+                        )
+                    }
                 parts.size >= 2 && parts[1].isNotBlank() ->
                     PendingJob(parts[0], line.substringAfter("|"), null)
                 else -> null
