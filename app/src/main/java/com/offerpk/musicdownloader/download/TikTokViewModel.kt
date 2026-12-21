@@ -27,6 +27,10 @@ class TikTokViewModel(
         options: String? = null,
     ) = engine.downloadNowAnyway(url, category, options)
     fun cancel() = engine.cancelCurrent()
+    fun startHeldLink(job: DownloadQueueUx.PendingJob) =
+        engine.startHeldLink(job)
+    fun cancelWaiting() = engine.cancelWaiting()
+    fun cancelActiveOnly() = engine.cancelActiveOnly()
     fun deleteSong(song: DownloadedSong) = engine.deleteSong(song)
     fun clearState() = engine.reset()
     fun refreshSongs() = engine.refreshSongs()

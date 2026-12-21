@@ -677,6 +677,23 @@ class DownloadEngine(
      * the gates open, or restored on next launch (MusicApp).
      * Facebook/TikTok share the same store via these helpers.
      */
+    /**
+     * Saved held-overflow links, live for the queue screen
+     * (v3.44). They used to be invisible there: the screen
+     * could say empty while saved links waited behind a
+     * held/running job, with no way to start or cancel one.
+     */
+    private val _heldJobs = MutableStateFlow(
+        DownloadQueueUx.decodePending(settings.heldDownloads),
+    )
+    val heldJobs: StateFlow<List<DownloadQueueUx.PendingJob>> =
+        _heldJobs.asStateFlow()
+
+    private fun refreshHeldJobs() {
+        _heldJobs.value =
+            DownloadQueueUx.decodePending(settings.heldDownloads)
+    }
+
     internal fun saveHeldLink(
         owner: String,
         url: String,
@@ -690,6 +707,7 @@ class DownloadEngine(
                     owner, url, category, options,
                 ),
             )
+            refreshHeldJobs()
         }
     }
 
@@ -701,7 +719,89 @@ class DownloadEngine(
             settings.heldDownloads, owner,
         )
         if (mine.isNotEmpty()) settings.heldDownloads = rest
+        refreshHeldJobs()
         mine
+    }
+
+    /**
+     * Remove exactly [job]'s pair from the held store
+     * (queue-screen Cancel on one overflow card). The same
+     * link held with another category/snapshot stays.
+     */
+    internal fun removeHeldLink(
+        job: DownloadQueueUx.PendingJob,
+    ): Boolean = synchronized(this) {
+        val before = settings.heldDownloads
+        val after = DownloadQueueUx.removeHeld(before, job)
+        if (after != before) settings.heldDownloads = after
+        refreshHeldJobs()
+        after != before
+    }
+
+    /** Clear the held store (launch restore submits them). */
+    internal fun clearHeldLinks() {
+        synchronized(this) {
+            settings.heldDownloads = ""
+            refreshHeldJobs()
+        }
+    }
+
+    /**
+     * Start one saved overflow link now (v3.44, explicit
+     * tap on its queue card): gates are bypassed for this
+     * job only, its own category/snapshot ride along, and
+     * the held slot of another waiting job is untouched.
+     * The saved line is removed only when the job really
+     * queued; already-queued / not-started keeps it saved
+     * and visible instead of losing the link.
+     */
+    fun startHeldLink(job: DownloadQueueUx.PendingJob): Boolean {
+        if (job.owner != OWNER) return false
+        val outcome = if (WifiOnlyGate.isSharedAudioUrl(job.url)) {
+            downloadSharedAudio(
+                job.url,
+                WifiOnlyGate.sharedSourceLabel(job.url),
+                job.category,
+                ignoreWifiGate = true,
+                options = job.options,
+            )
+        } else {
+            download(
+                job.url,
+                ignoreWifiGate = true,
+                category = job.category,
+                options = job.options,
+                ignoreBudgetGate = true,
+                ignoreScheduleGate = true,
+            )
+        }
+        val accepted = outcome == ShareDownloadOutcome.QUEUED ||
+            outcome == ShareDownloadOutcome.CHECKING_DUPLICATE
+        if (accepted) removeHeldLink(job)
+        return accepted
+    }
+
+    /**
+     * Cancel this engine's gate-held job (queue screen),
+     * then re-check overflow links saved behind it: if the
+     * gates are open now they start instead of sitting
+     * saved until a network/schedule wake or a restart.
+     */
+    fun cancelWaiting() {
+        val held = _state.value is DownloadState.QueuedForWifi ||
+            _state.value is DownloadState.QueuedForBudget ||
+            _state.value is DownloadState.QueuedForSchedule
+        reset()
+        if (held) drainHeldLinks()
+    }
+
+    /**
+     * Cancel only the running download (queue screen active
+     * card); queued jobs behind it stay. Falls back to the
+     * old cancel when nothing runs in the queue.
+     */
+    fun cancelActiveOnly() {
+        if (!DownloadQueue.cancelActive(OWNER)) cancelCurrent()
     }
 
     /** True while this engine already holds a different link. */
@@ -922,6 +1022,10 @@ class DownloadEngine(
                 ignoreScheduleGate = true,
             )
         }
+        // Overflow links behind this job (v3.44): if every
+        // gate is open now they start too; while a gate
+        // still waits they stay saved, exactly as before.
+        drainHeldLinks()
     }
 
     @Volatile
@@ -1102,6 +1206,10 @@ class DownloadEngine(
      * network watcher / scheduler wake calls back here.
      */
     private fun drainHeldLinks() {
+        // Engine not ready (v3.44): links stay saved. Taking
+        // them out and submitting into a dead engine used to
+        // lose every overflow link on that wake.
+        if (!_engineReady.value) return
         if (scheduleStatus(ScheduleKind.SONG).decision ==
             ScheduleDecision.WAIT
         ) {
@@ -1112,7 +1220,9 @@ class DownloadEngine(
         }
         if (budgetStatus().decision == BudgetDecision.PAUSE) return
         takeHeldLinks(OWNER).forEach { held ->
-            if (WifiOnlyGate.isSharedAudioUrl(held.url)) {
+            val outcome = if (
+                WifiOnlyGate.isSharedAudioUrl(held.url)
+            ) {
                 downloadSharedAudio(
                     held.url,
                     WifiOnlyGate.sharedSourceLabel(held.url),
@@ -1120,16 +1230,28 @@ class DownloadEngine(
                     ignoreWifiGate = true,
                     options = held.options,
                 )
-                return@forEach
+            } else {
+                download(
+                    held.url,
+                    ignoreWifiGate = true,
+                    category = held.category,
+                    options = held.options,
+                    ignoreBudgetGate = true,
+                    ignoreScheduleGate = true,
+                )
             }
-            download(
-                held.url,
-                ignoreWifiGate = true,
-                category = held.category,
-                options = held.options,
-                ignoreBudgetGate = true,
-                ignoreScheduleGate = true,
-            )
+            // Refused (v3.44): the same link's other pair
+            // variant is already live, or the engine would
+            // not start it. Save it back — visible on the
+            // queue screen — instead of dropping it.
+            if (outcome == ShareDownloadOutcome.ALREADY_QUEUED ||
+                outcome == ShareDownloadOutcome.NOT_STARTED
+            ) {
+                saveHeldLink(
+                    held.owner, held.url,
+                    held.category, held.options,
+                )
+            }
         }
     }
 

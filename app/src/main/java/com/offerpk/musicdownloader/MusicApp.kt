@@ -240,7 +240,7 @@ class MusicApp : Application(), ImageLoaderFactory {
             // Wi-Fi-waiting job restores through download(), which
             // re-applies the Wi-Fi gate or starts it on Wi-Fi.
             fun submitRestored(pending: DownloadQueueUx.PendingJob) {
-                when (pending.owner) {
+                val outcome = when (pending.owner) {
                     "facebook" -> facebookVideoEngine.download(
                         pending.url, pending.category,
                         options = pending.options,
@@ -272,6 +272,19 @@ class MusicApp : Application(), ImageLoaderFactory {
                         )
                     }
                 }
+                // Refused on restore (v3.44): the same link's
+                // other pair variant is already live, so this
+                // ask goes back to the held store — visible
+                // on the queue screen — instead of vanishing.
+                if (outcome ==
+                    com.offerpk.musicdownloader.download
+                        .ShareDownloadOutcome.ALREADY_QUEUED
+                ) {
+                    downloadEngine.saveHeldLink(
+                        pending.owner, pending.url,
+                        pending.category, pending.options,
+                    )
+                }
             }
             savedJobs.forEach(::submitRestored)
             notYetRestored.set(emptyList())
@@ -280,11 +293,9 @@ class MusicApp : Application(), ImageLoaderFactory {
             // re-enters through its engine's gates, and one
             // that still cannot run is saved again by the
             // overflow path — never silently dropped.
-            val held = DownloadQueueUx.decodePending(
-                settings.heldDownloads,
-            )
+            val held = downloadEngine.heldJobs.value
             if (held.isNotEmpty()) {
-                settings.heldDownloads = ""
+                downloadEngine.clearHeldLinks()
                 held.forEach(::submitRestored)
             }
         }

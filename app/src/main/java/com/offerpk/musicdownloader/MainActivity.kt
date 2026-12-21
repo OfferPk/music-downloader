@@ -428,6 +428,7 @@ private fun MainScreen(
         .collectAsState()
     val searchState by searchViewModel.state.collectAsStateWithLifecycle()
     val downloadState by downloadViewModel.state.collectAsStateWithLifecycle()
+    val heldJobs by downloadViewModel.heldJobs.collectAsStateWithLifecycle()
     val facebookState by facebookViewModel.state.collectAsStateWithLifecycle()
     val tiktokState by tiktokViewModel.state.collectAsStateWithLifecycle()
 
@@ -1158,11 +1159,17 @@ private fun MainScreen(
                             )
                         }
                     },
+                    // Active card only (v3.44): cancelling the
+                    // running job must not drop that owner's
+                    // queued jobs behind it.
                     onCancelOwner = { owner ->
                         when (owner) {
-                            "facebook" -> facebookViewModel.cancel()
-                            "tiktok" -> tiktokViewModel.cancel()
-                            else -> downloadViewModel.cancel()
+                            "facebook" ->
+                                facebookViewModel.cancelActiveOnly()
+                            "tiktok" ->
+                                tiktokViewModel.cancelActiveOnly()
+                            else ->
+                                downloadViewModel.cancelActiveOnly()
                         }
                     },
                     // Held jobs from every engine (v3.43), each
@@ -1186,15 +1193,35 @@ private fun MainScreen(
                             else ->
                                 downloadViewModel.downloadNowAnyway(
                                     waiting.url, waiting.category,
+                                    waiting.options,
                                 )
                         }
                     },
                     onCancelWaiting = { waiting ->
                         when (waiting.owner) {
-                            "facebook" -> facebookViewModel.clearState()
-                            "tiktok" -> tiktokViewModel.clearState()
-                            else -> downloadViewModel.clearState()
+                            "facebook" ->
+                                facebookViewModel.cancelWaiting()
+                            "tiktok" ->
+                                tiktokViewModel.cancelWaiting()
+                            else ->
+                                downloadViewModel.cancelWaiting()
                         }
+                    },
+                    // Saved held-overflow links (v3.44), each
+                    // routed to its own engine/pair.
+                    heldJobs = heldJobs,
+                    onStartHeld = { held ->
+                        when (held.owner) {
+                            "facebook" ->
+                                facebookViewModel.startHeldLink(held)
+                            "tiktok" ->
+                                tiktokViewModel.startHeldLink(held)
+                            else ->
+                                downloadViewModel.startHeldLink(held)
+                        }
+                    },
+                    onCancelHeld = { held ->
+                        downloadViewModel.removeHeldLink(held)
                     },
                 )
             }
@@ -1217,6 +1244,7 @@ private fun MainScreen(
                     engineReady = downloadViewModel.engineReady,
                     ytdlpVersion = downloadViewModel.ytdlpVersion,
                     librarySongCount = songs.size,
+                    heldSavedCount = heldJobs.size,
                 )
             }
         }

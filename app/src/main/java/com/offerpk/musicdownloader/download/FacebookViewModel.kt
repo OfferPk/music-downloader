@@ -38,5 +38,9 @@ class FacebookViewModel(
     ) = engine.downloadNowAnyway(url, category, options)
     fun cancel() = engine.cancelCurrent()
     fun clearState() = engine.reset()
+    fun startHeldLink(job: DownloadQueueUx.PendingJob) =
+        engine.startHeldLink(job)
+    fun cancelWaiting() = engine.cancelWaiting()
+    fun cancelActiveOnly() = engine.cancelActiveOnly()
     fun refreshVideos() = engine.refreshVideos()
 }
