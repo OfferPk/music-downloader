@@ -63,7 +63,7 @@ android {
             // readable through every PackageManager path.
             isV1SigningEnabled = true
             isV2SigningEnabled = true
-            isV3SigningEnabled = true
+            enableV3Signing = true
         }
     }
 
