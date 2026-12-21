@@ -300,6 +300,32 @@ public class UpdateSaveProofTest {
     // ---- phase 2: verify after update ----------------------------
 
     public void verifyLibrarySurvivedUpdate() throws Exception {
+        // v3.47: signing identity + save path, on device.
+        // The candidate must carry the one pinned certificate
+        // every published build carries, so updates install
+        // over this copy; and the app's own save folders must
+        // accept a real write with no storage permission
+        // (Chief's fresh install showed no storage option in
+        // App permissions, which is correct on Android 10+,
+        // yet downloads claimed the disk was full).
+        android.content.pm.PackageInfo info = context()
+                .getPackageManager().getPackageInfo(
+                        context().getPackageName(),
+                        android.content.pm.PackageManager
+                                .GET_SIGNING_CERTIFICATES);
+        android.content.pm.Signature[] signers = info.signingInfo
+                .getApkContentsSigners();
+        assertEquals(1, signers.length);
+        assertEquals(
+                "facb0ba660db0ce70a9073d4dcbd5241a1d0f3d4a5930651309449c801c3b06a",
+                sha256(signers[0].toByteArray()));
+        File externalBase = context().getExternalFilesDir(
+                android.os.Environment.DIRECTORY_MUSIC);
+        assertNotNull("external files dir null", externalBase);
+        assertSaveProbe(new File(externalBase, "MusicDownloader"));
+        assertSaveProbe(
+                new File(context().getFilesDir(), "MusicDownloader"));
+        System.out.println("PROOF_SIGNER_SAVE_OK");
         MusicDatabase db = MusicDatabase.Companion.getInstance(context());
         for (int i = 0; i < VIDEO_IDS.length; i++) {
             final int index = i;
@@ -367,6 +393,21 @@ public class UpdateSaveProofTest {
         assertEquals(Long.valueOf(1500L), bookmark.getEndPositionMs());
         assertEquals("NAAT", bookmark.getCategory());
         System.out.println("PROOF_UPDATE_SAVE_OK");
+    }
+
+    /** Write, read back and remove a probe file in [dir]. */
+    private void assertSaveProbe(File dir) throws Exception {
+        if (!dir.exists()) {
+            assertTrue("mkdirs " + dir, dir.mkdirs());
+        }
+        File probe = new File(dir, ".proof-save-probe");
+        try (FileOutputStream out = new FileOutputStream(probe)) {
+            out.write(toneWav(0));
+        }
+        assertTrue("probe empty " + probe, probe.length() > 0);
+        assertEquals(
+                sha256(toneWav(0)), sha256(readAll(probe)));
+        assertTrue("probe delete " + probe, probe.delete());
     }
 
     // ---- phase 3: real download without aria2c -------------------

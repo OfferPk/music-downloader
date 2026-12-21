@@ -552,6 +552,7 @@
     <string name="err_download_failed_connection">ڈاؤن لوڈ نہیں ہو سکا — دوبارہ کوشش کریں۔ تکنیکی وجہ Details میں ہے۔</string>
     <string name="err_download_generic">ڈاؤن لوڈ مکمل نہیں ہو سکا — دوبارہ کوشش کریں یا دوسرا گانا دیکھیں۔ تکنیکی وجہ Details میں ہے۔</string>
     <string name="err_download_storage">فون کی جگہ بھری ہوئی ہے یا دستیاب نہیں، اس لیے گانا محفوظ نہیں ہو سکا۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں — مسئلہ انٹرنیٹ کا نہیں ہے۔</string>
+    <string name="err_download_save_path">گانا ڈاؤن لوڈ ہو گیا مگر ایپ کے فولڈر میں محفوظ نہیں ہو سکا۔ آپ کی خالی جگہ مسئلہ نہیں ہے — Details کھول کر وہ سطر بھیج دیں تاکہ اصل وجہ ٹھیک ہو سکے۔</string>
     <string name="err_update_no_space_detail">اپڈیٹ کے لیے جگہ کم ہے: مزید %1$s چاہیے، لیکن صرف %2$s خالی ہے۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں — جو حصہ ڈاؤن لوڈ ہو چکا ہے وہ محفوظ رہے گا۔</string>
     <string name="err_update_retrying_from">رابطہ ٹوٹ گیا — %2$s میں سے %1$s سے خودکار طور پر دوبارہ کوشش ہو رہی ہے۔ ڈاؤن لوڈ شدہ حصہ محفوظ ہے۔</string>
     <string name="quality_original_audio">اصل آڈیو</string>
@@ -640,7 +641,10 @@
     <string name="diagnostics_engine_ready">ڈاؤن لوڈ انجن: تیار ہے</string>
     <string name="diagnostics_engine_not_ready">ڈاؤن لوڈ انجن: ابھی تیار نہیں</string>
     <string name="diagnostics_ytdlp">yt-dlp %1$s</string>
+    <string name="diagnostics_signer_match">اپ ڈیٹ دستخط: %1$s (شائع شدہ %2$s سے ملتا ہے — اپ ڈیٹ اسی ایپ کے اوپر نصب ہوگی)</string>
+    <string name="diagnostics_signer_mismatch">اپ ڈیٹ دستخط: %1$s (شائع شدہ ورژن %2$s ہیں — دوبارہ نصب سے پہلے ایپ کے اندر backup بنا لیں)</string>
     <string name="diagnostics_library_songs">لائبریری کے گانے: %1$d</string>
+    <string name="diagnostics_storage_permission">اسٹوریج اجازت: درکار نہیں — گانے ایپ کے فولڈر اور عوامی Music میں اس کے بغیر محفوظ ہوتے ہیں</string>
     <string name="diagnostics_device_free">ڈیوائس اسٹوریج خالی: %2$s میں سے %1$s</string>
     <string name="diagnostics_queue">ڈاؤن لوڈ قطار</string>
     <string name="diagnostics_queue_counts">جاری %1$d · قطار میں %2$d · مکمل %3$d · ناکام %4$d · منسوخ %5$d · محفوظ رکے %6$d</string>

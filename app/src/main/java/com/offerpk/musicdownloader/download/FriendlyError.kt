@@ -23,9 +23,16 @@ internal fun friendlyDownloadErrorMessage(
 ): String {
     val lower = raw.lowercase()
     return when {
-        // A full/unwritable disk is not a connection problem
-        // and not a login problem (v3.21): name it first.
-        isStorageFailure(lower) -> storageMessage
+        // A truly full disk is not a connection problem and
+        // not a login problem (v3.21): name it first. Only
+        // the strong needles earn that message (v3.47):
+        // "permission denied" from ffmpeg on a fresh install
+        // used to read as "storage full" with gigabytes free.
+        isStrongStorageFailure(lower) -> storageMessage
+        isWeakSaveFailure(lower) &&
+            ("ffmpeg" in lower || "postprocessing" in lower) ->
+            unableToDownloadMessage
+        isWeakSaveFailure(lower) -> storageMessage
         // The engine bundle itself is broken/missing
         // (v3.36): not the song, not the network.
         EngineInitPolicy.isEngineBrokenError(raw) ->
@@ -68,10 +75,21 @@ internal enum class DownloadErrorKind {
     FORMAT_UNAVAILABLE,
     POSTPROCESSING,
     STORAGE,
+    SAVE_PATH,
     ENGINE_BROKEN,
     NETWORK,
     GENERIC,
 }
+
+/** Anchored HTTP status shapes (v3.47), never bare digits. */
+private val HTTP_403 = Regex(
+    "(?i)http(?: error)?[ :]+403\\b|\\b403 forbidden\\b|" +
+        "status(?: code)?[ :]+403\\b",
+)
+private val HTTP_429 = Regex(
+    "(?i)http(?: error)?[ :]+429\\b|\\b429 too many\\b|" +
+        "status(?: code)?[ :]+429\\b",
+)
 
 /**
  * True when yt-dlp's words say the disk stopped the
@@ -82,10 +100,28 @@ internal enum class DownloadErrorKind {
  * retried against the same full disk.
  */
 internal fun isStorageFailure(lowerRaw: String): Boolean =
+    isStrongStorageFailure(lowerRaw) ||
+        isWeakSaveFailure(lowerRaw)
+
+/**
+ * Words that only a genuinely full/read-only disk produces.
+ * These alone may say "storage is full" (v3.47).
+ */
+internal fun isStrongStorageFailure(lowerRaw: String): Boolean =
     listOf(
         "no space left", "errno 28", "enospc", "disk full",
         "not enough space", "insufficient storage",
         "read-only file system", "errno 30", "erofs",
+    ).any { it in lowerRaw }
+
+/**
+ * Save-path words (v3.47): permission/exists/write failures.
+ * On a fresh install these come from ffmpeg exec permission
+ * or an unwritable app folder while gigabytes are free, so
+ * they must never be reported as a full disk.
+ */
+internal fun isWeakSaveFailure(lowerRaw: String): Boolean =
+    listOf(
         "permission denied", "errno 13", "eacces",
         "unable to write", "cannot write", "could not write",
         "file exists", "errno 17", "eexist",
@@ -106,7 +142,11 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
             "log in to" in lower ||
             "sign in to view" in lower ||
             "sign in to confirm your age" in lower ||
-            "--cookies" in lower ||
+            // Narrowed (v3.47): yt-dlp warnings that merely
+            // mention cookies used to read as a login wall.
+            "use --cookies" in lower ||
+            "pass --cookies" in lower ||
+            "cookies-from-browser" in lower ||
             "cookies from your browser" in lower ->
             DownloadErrorKind.LOGIN_REQUIRED
         "playlist does not exist" in lower ||
@@ -118,33 +158,49 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
             "this video is not available" in lower ||
             "removed by the uploader" in lower ->
             DownloadErrorKind.VIDEO_UNAVAILABLE
-        "429" in raw || "too many requests" in lower ->
+        // Anchored (v3.47): a bare "429"/"403" substring also
+        // matches byte counts and ids in unrelated errors and
+        // used to reroute postprocessing failures into the
+        // client loop.
+        HTTP_429.containsMatchIn(raw) ||
+            "too many requests" in lower ->
             DownloadErrorKind.RATE_LIMITED
         "not a bot" in lower ||
             ("sign in" in lower && "confirm" in lower) ->
             DownloadErrorKind.BOT_CHECK
-        "403" in raw || "forbidden" in lower ->
+        HTTP_403.containsMatchIn(raw) ||
+            "forbidden" in lower ->
             DownloadErrorKind.FORBIDDEN
         "requested format is not available" in lower ||
             "no video formats found" in lower ||
             "format is not available" in lower ||
             "sabr" in lower ->
             DownloadErrorKind.FORMAT_UNAVAILABLE
-        // Before POSTPROCESSING and NETWORK: a full disk
-        // during conversion is storage, never a connection
-        // drop and never a reason to retry conversion.
-        isStorageFailure(lower) ->
+        // Truly full/read-only disk first (v3.47): strong
+        // needles only, so conversion dying on a full disk
+        // still names storage, never the connection.
+        isStrongStorageFailure(lower) ->
             DownloadErrorKind.STORAGE
-        // Before POSTPROCESSING/NETWORK (v3.36): a broken
-        // engine bundle mentions ffmpeg/python and used to
-        // be retried through every client and fallback,
-        // failing identically each time.
+        // Engine-broken next: a broken bundle's wording
+        // re-initialises the engine, the one recovery that
+        // can fix it.
         EngineInitPolicy.isEngineBrokenError(raw) ->
             DownloadErrorKind.ENGINE_BROKEN
+        // Postprocessing BEFORE the weak save needles
+        // (v3.47, Chief's fresh install): ffmpeg refused
+        // with "permission denied" while gigabytes were
+        // free, and the old order called that a full disk
+        // and stopped — plain/native fallbacks, which save
+        // the song without ffmpeg, never ran.
         "postprocessing" in lower || "ffmpeg" in lower ||
             "conversion failed" in lower ||
             "atomicparsley" in lower || "mutagen" in lower ->
             DownloadErrorKind.POSTPROCESSING
+        // Weak save-path words with no conversion context:
+        // the folder could not be written. That is not a
+        // full disk and must not say so.
+        isWeakSaveFailure(lower) ->
+            DownloadErrorKind.SAVE_PATH
         // Only these words are a real connection problem.
         "timed out" in lower || "timeout" in lower ||
             "connection" in lower || "network" in lower ||
@@ -166,6 +222,12 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
  */
 internal fun shouldRetryDownload(raw: String): Boolean =
     when (classifyDownloadError(raw)) {
+        // Postprocessing (v3.47): every player client runs
+        // the same ffmpeg, so the client loop cannot fix a
+        // conversion failure — it only re-downloads the
+        // song per client. The plain/native fallbacks are
+        // the recovery; see shouldTryPlainFallback.
+        DownloadErrorKind.POSTPROCESSING -> false
         DownloadErrorKind.AGE_RESTRICTED,
         DownloadErrorKind.LOGIN_REQUIRED,
         DownloadErrorKind.PLAYLIST_PRIVATE,
@@ -176,9 +238,62 @@ internal fun shouldRetryDownload(raw: String): Boolean =
         // Every client writes to the same disk: retrying
         // them against a full disk only wastes data.
         DownloadErrorKind.STORAGE,
+        // Same save folder on every client/fallback.
+        DownloadErrorKind.SAVE_PATH,
         // Every client runs the same broken engine (v3.36);
         // re-initialising it is the fix, not another client.
         DownloadErrorKind.ENGINE_BROKEN,
         -> false
         else -> raw.isNotBlank()
     }
+
+/**
+ * True when the plain (no thumbnail/embed) and native (no
+ * conversion) last resorts may still land the song (v3.47).
+ * Wider than [shouldRetryDownload]: a postprocessing failure
+ * must skip the client loop yet still reach those fallbacks,
+ * because dropping conversion is exactly its fix.
+ */
+internal fun shouldTryPlainFallback(raw: String): Boolean =
+    when (classifyDownloadError(raw)) {
+        DownloadErrorKind.POSTPROCESSING -> raw.isNotBlank()
+        else -> shouldRetryDownload(raw)
+    }
+
+/**
+ * The part of a raw yt-dlp log worth showing in Details
+ * (v3.47). The old code kept the FIRST 1000 characters:
+ * SABR/JS-runtime warnings come first and the real ERROR
+ * line comes last, so the cause was cut off every time and
+ * the same fault kept being reported without evidence.
+ * Keep every ERROR line plus the tail, capped.
+ */
+internal fun summariseErrorDetails(
+    raw: String,
+    maxChars: Int = 1000,
+): String {
+    val clean = raw.trim()
+    if (clean.length <= maxChars) return clean
+    val errorLines = clean.lines()
+        .filter { it.contains("ERROR", ignoreCase = true) }
+        .joinToString("\n")
+    val tail = clean.takeLast(maxChars)
+    val combined = if (errorLines.isBlank() ||
+        tail.contains(errorLines)
+    ) {
+        tail
+    } else {
+        errorLines + "\n" + tail
+    }
+    return if (combined.length <= maxChars) {
+        combined
+    } else {
+        val head = errorLines.take(maxChars)
+        if (head.length >= maxChars) {
+            head
+        } else {
+            head + "\n" +
+                tail.takeLast(maxChars - head.length - 1)
+        }
+    }
+}

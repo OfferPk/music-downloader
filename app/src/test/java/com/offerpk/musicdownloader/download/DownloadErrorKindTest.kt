@@ -38,8 +38,14 @@ class DownloadErrorKindTest {
                 "ERROR: Postprocessing: Conversion failed!",
             ),
         )
-        assertTrue(
+        // v3.47: postprocessing skips the client loop (same
+        // ffmpeg everywhere) but still reaches plain/native.
+        assertFalse(
             shouldRetryDownload("ERROR: Postprocessing: " +
+                "ffmpeg exited with code 1"),
+        )
+        assertTrue(
+            shouldTryPlainFallback("ERROR: Postprocessing: " +
                 "ffmpeg exited with code 1"),
         )
     }
@@ -87,7 +93,6 @@ class DownloadErrorKindTest {
             "ERROR: unable to write data: [Errno 28] " +
                 "No space left on device",
             "OSError: [Errno 30] Read-only file system",
-            "ERROR: Postprocessing: ffmpeg: Permission denied",
         )) {
             assertEquals(
                 DownloadErrorKind.STORAGE,
