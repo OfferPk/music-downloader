@@ -43,6 +43,7 @@ import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.StorageSafety
+import com.offerpk.musicdownloader.download.YtdlpUpdatePolicy
 import com.offerpk.musicdownloader.update.SignerIdentity
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
@@ -364,8 +365,35 @@ fun DiagnosticsScreen(
                     },
                 ),
             )
-            DiagnosticsReport.safeVersion(ytdlp)?.let { version ->
-                Text(stringResource(R.string.diagnostics_ytdlp, version))
+            // Version always shown (v3.48): unknown or stale
+            // is said plainly, never silently omitted — a
+            // stale extractor is the first thing to check
+            // when downloads fail while preview plays.
+            val safeYtdlp =
+                DiagnosticsReport.safeVersion(ytdlp)
+            if (safeYtdlp != null) {
+                Text(
+                    stringResource(
+                        R.string.diagnostics_ytdlp, safeYtdlp,
+                    ),
+                )
+                if (YtdlpUpdatePolicy.isVersionStale(
+                        safeYtdlp,
+                        System.currentTimeMillis(),
+                    )
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.diagnostics_ytdlp_stale,
+                        ),
+                    )
+                }
+            } else {
+                Text(
+                    stringResource(
+                        R.string.diagnostics_ytdlp_unknown,
+                    ),
+                )
             }
             Text(
                 stringResource(

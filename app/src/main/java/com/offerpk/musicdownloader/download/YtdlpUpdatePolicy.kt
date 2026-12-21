@@ -97,6 +97,150 @@ object YtdlpUpdatePolicy {
         alreadyRunning: Boolean,
         activeDownloads: Int = 0,
     ): Boolean = !alreadyRunning && activeDownloads <= 0
+
+    /**
+     * May an update start from inside a download task itself
+     * (v3.48)? downloadOne() always runs inside an ACTIVE
+     * queue task, so activeDownloads is at least 1 there and
+     * the plain [canStart] guard refused every first-download
+     * and block-triggered update — dead code, while the phone
+     * kept retrying with the stale bundled extractor. At the
+     * moment this is asked (before the first attempt, or
+     * between attempts) no yt-dlp process of THIS task is
+     * running, so only OTHER active downloads block it.
+     */
+    fun canStartForOwnTask(
+        alreadyRunning: Boolean,
+        activeDownloads: Int,
+        ownTaskActive: Boolean,
+    ): Boolean {
+        if (alreadyRunning) return false
+        val others = activeDownloads -
+            if (ownTaskActive) 1 else 0
+        return others.coerceAtLeast(0) <= 0
+    }
+
+    /** A yt-dlp build older than this is stale (v3.48). */
+    const val STALE_AFTER_DAYS: Long = 30L
+
+    private const val DAY_MS: Long = 24L * 60L * 60L * 1000L
+
+    /**
+     * Must one bounded update run before this download
+     * (v3.48)? Yes when no update has EVER succeeded — a
+     * past failure stamp must not close the path, which is
+     * exactly how the v3.47 first-download update died: the
+     * app-open auto-update failed, stamped the failure, and
+     * the "both stamps zero" condition never held again.
+     * Also yes when the extractor version itself is stale
+     * or unknown. A success within the last day suppresses
+     * it even then: the extractor is already the newest the
+     * update channel offered, and forcing an update before
+     * every download would loop forever on a channel whose
+     * latest build is itself old.
+     */
+    fun needsUpdateBeforeDownload(
+        lastSuccessMs: Long,
+        version: String?,
+        nowMs: Long,
+    ): Boolean {
+        if (lastSuccessMs <= 0L) return true
+        // Clock moved backwards past the stamp: refresh
+        // once rather than trusting a future-dated success.
+        if (nowMs < lastSuccessMs) return true
+        if (nowMs - lastSuccessMs < AUTO_INTERVAL_MS) {
+            return false
+        }
+        return isVersionStale(version, nowMs)
+    }
+
+    /**
+     * Is this yt-dlp version stale at [nowMs] (v3.48)?
+     * yt-dlp versions are dates ("2025.01.01", sometimes
+     * with a suffix). Unknown or unparseable counts as
+     * stale — update and find out — never a crash. A
+     * future-dated build (phone clock behind) is not
+     * stale, so it cannot cause an update loop.
+     */
+    fun isVersionStale(version: String?, nowMs: Long): Boolean {
+        val versionDay = parseVersionEpochDay(version)
+            ?: return true
+        if (nowMs <= 0L) return true
+        val nowDay = Math.floorDiv(nowMs, DAY_MS)
+        return nowDay - versionDay > STALE_AFTER_DAYS
+    }
+
+    /** Epoch day of a date-shaped yt-dlp version, or null. */
+    fun parseVersionEpochDay(version: String?): Long? {
+        val clean = version?.trim().orEmpty()
+        val match = VERSION_DATE.matchEntire(clean)
+            ?: return null
+        val year = match.groupValues[1].toIntOrNull()
+            ?: return null
+        val month = match.groupValues[2].toIntOrNull()
+            ?: return null
+        val day = match.groupValues[3].toIntOrNull()
+            ?: return null
+        if (year !in 2000..2100 || month !in 1..12) {
+            return null
+        }
+        val leap = year % 4 == 0 &&
+            (year % 100 != 0 || year % 400 == 0)
+        val daysInMonth = when (month) {
+            2 -> if (leap) 29 else 28
+            4, 6, 9, 11 -> 30
+            else -> 31
+        }
+        if (day !in 1..daysInMonth) return null
+        return daysFromCivil(year, month, day)
+    }
+
+    private val VERSION_DATE = Regex(
+        "(\\d{4})\\.(\\d{1,2})\\.(\\d{1,2})" +
+            "(?:[.\\-_].*)?",
+    )
+
+    /** Days since 1970-01-01 for a civil date (Hinnant). */
+    private fun daysFromCivil(
+        yearIn: Int,
+        month: Int,
+        day: Int,
+    ): Long {
+        val year = if (month <= 2) yearIn - 1 else yearIn
+        val era = Math.floorDiv(year, 400)
+        val yearOfEra = year - era * 400
+        val monthPrime = (month + 9) % 12
+        val dayOfYear = (153 * monthPrime + 2) / 5 + day - 1
+        val dayOfEra = yearOfEra * 365 + yearOfEra / 4 -
+            yearOfEra / 100 + dayOfYear
+        return era * 146097L + dayOfEra - 719468L
+    }
+
+    /**
+     * The two lines every download error's Details must
+     * carry (v3.48): which extractor and which player
+     * client actually failed, above the real ERROR line.
+     * Missing parts say "unknown" plainly instead of
+     * leaving a blank. Only these two values are taken —
+     * cookies, links and paths can never ride in here.
+     */
+    fun errorDetailsHeader(
+        version: String?,
+        client: String?,
+    ): String {
+        fun clean(value: String?, fallback: String): String {
+            val kept = value.orEmpty().trim()
+                .lineSequence().firstOrNull().orEmpty()
+                .filter {
+                    it.isLetterOrDigit() || it in "._-"
+                }
+                .take(32)
+            return kept.ifBlank { fallback }
+        }
+        return "yt-dlp version: " +
+            clean(version, "unknown") +
+            "\nclient: " + clean(client, "default")
+    }
 }
 
 /** What the Download screen shows about the downloader update. */

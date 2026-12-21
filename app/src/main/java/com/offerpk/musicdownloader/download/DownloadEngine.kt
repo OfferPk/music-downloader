@@ -207,6 +207,13 @@ class DownloadEngine(
      *  stuck must not stamp success/failure over the next one. */
     private var ytdlpUpdateGeneration = 0
 
+    /** Completes with the running update's outcome (v3.48),
+     *  so a download that starts while the app-open
+     *  auto-update is still replacing the extractor can wait
+     *  for it (bounded) instead of racing it. */
+    private var ytdlpUpdateCompletion:
+        kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+
     /** Engine init/recovery state (v3.36, EngineInitPolicy). */
     @Volatile
     private var initRunning = false
@@ -1916,8 +1923,25 @@ context.getString(R.string.err_link_unreadable),
     )
 
     /** One failed attempt: plain [message] for the user, raw log in [details]. */
-    private class DownloadFailure(message: String, val details: String?) :
-        Exception(message)
+    private class DownloadFailure(
+        message: String,
+        val details: String?,
+        /** Player client that produced this failure (v3.48). */
+        val clientLabel: String? = null,
+    ) : Exception(message) {
+        /** Same failure, tagged with its client for Details. */
+        fun withClient(clientIndex: Int): DownloadFailure =
+            if (clientLabel != null) {
+                this
+            } else {
+                DownloadFailure(
+                    message ?: "",
+                    details,
+                    YoutubeClients.ORDERED
+                        .getOrNull(clientIndex) ?: "default",
+                )
+            }
+    }
 
     private fun DownloadFailure.toErrorState(): DownloadState.Error =
         DownloadState.Error(
@@ -1931,9 +1955,24 @@ context.getString(R.string.err_link_unreadable),
             // ERROR lines + tail (v3.47): the first 1000
             // chars were warnings; the cause sat at the end
             // and was cut off every time.
-            details = details?.let { SecretScrub.scrub(it) }
-                ?.let { summariseErrorDetails(it, DETAILS_MAX_CHARS) }
-                ?.takeIf { it.isNotBlank() },
+            // Version + client first (v3.48), then the real
+            // ERROR line: a Details screenshot must prove
+            // which extractor failed, not invite a guess.
+            details = run {
+                val header = YtdlpUpdatePolicy
+                    .errorDetailsHeader(
+                        _ytdlpVersion.value, clientLabel,
+                    )
+                val body = details
+                    ?.let { SecretScrub.scrub(it) }
+                    ?.let {
+                        summariseErrorDetails(
+                            it, DETAILS_MAX_CHARS,
+                        )
+                    }
+                    ?.takeIf { it.isNotBlank() }
+                if (body == null) header else "$header\n$body"
+            },
         )
 
     /**
@@ -2068,18 +2107,21 @@ context.getString(R.string.err_link_unreadable),
                 "storage freeBytes=$free neededAtLeast=$MIN_FREE_BYTES",
             )
         }
-        // First download on a fresh install (v3.47): the
-        // bundled yt-dlp may already be stale, and the daily
-        // auto-update races this download (it may not start
-        // while a download is active), so the very first tap
-        // used the oldest extractor. One bounded update
-        // first, only when no update has ever succeeded or
-        // failed — after that the daily/block rules govern.
-        if (settings.lastYtdlpUpdateCheck <= 0L &&
-            settings.lastYtdlpUpdateFailure <= 0L
-        ) {
-            updateYtdlpForBlock(FIRST_DOWNLOAD_UPDATE_CAP_MS)
-        }
+        // Fresh extractor before the download (v3.48).
+        // v3.47 tried this only when BOTH update stamps
+        // were zero, and its update call was refused by
+        // the active-download guard anyway (this task is
+        // itself active), so the stale bundled extractor
+        // ran every attempt. Now: an update already
+        // running is waited out (bounded — never race the
+        // replacement), and when no update has ever
+        // succeeded, or the version is stale/unknown, one
+        // bounded update runs first even if a past attempt
+        // failed. A clean update failure still lets the
+        // download try the old extractor; only an update
+        // still running at the cap stops it, with the real
+        // reason on screen instead of a guessed one.
+        ensureDownloaderFreshBeforeDownload(url, gen)
         var lastFailure: DownloadFailure? = null
         var engineRecovered = false
         // The client that got furthest (info read OK) is the
@@ -2097,7 +2139,7 @@ context.getString(R.string.err_link_unreadable),
                     },
                 )
             } catch (e: DownloadFailure) {
-                lastFailure = e
+                lastFailure = e.withClient(clientIndex)
                 val raw = e.details ?: e.message ?: ""
                 // Broken engine bundle (v3.36): no client or
                 // fallback can succeed, but re-initialising
@@ -2117,11 +2159,12 @@ context.getString(R.string.err_link_unreadable),
                                 snapshot,
                             )
                         } catch (e2: DownloadFailure) {
-                            lastFailure = e2
-                            throw e2
+                            lastFailure =
+                                e2.withClient(clientIndex)
+                            throw lastFailure!!
                         }
                     }
-                    throw e
+                    throw lastFailure!!
                 }
                 // v2.91: not only the narrow player-client list
                 // retries — a bot check, a 403 or a format the
@@ -2140,7 +2183,7 @@ context.getString(R.string.err_link_unreadable),
                 }
                 val canRetry = clientIndex + 1 < YoutubeClients.ORDERED.size &&
                     shouldRetryDownload(raw)
-                if (!canRetry) throw e
+                if (!canRetry) throw lastFailure!!
                 // Anti-block pause (v3.31): hammering the next
                 // client instantly makes a bot-check/429 worse.
                 // Bounded, and delay() honours cancellation.
@@ -2173,24 +2216,40 @@ context.getString(R.string.err_link_unreadable),
                 classifyDownloadError(lastRaw),
                 System.currentTimeMillis(),
                 settings.lastYtdlpUpdateCheck,
-            ) && updateYtdlpForBlock()
+            )
         ) {
-            try {
-                return attemptDownload(
-                    url,
-                    fallbackClientIndex,
-                    progressPrefix,
-                    gen,
-                    category,
-                    snapshot,
-                    onInfoSuccess = { },
-                )
-            } catch (e: DownloadFailure) {
-                lastFailure = e
-                if (!shouldTryPlainFallback(
-                        e.details ?: e.message ?: "",
+            when (updateYtdlpForBlock()) {
+                YtdlpUpdateOutcome.UPDATED -> {
+                    try {
+                        return attemptDownload(
+                            url,
+                            fallbackClientIndex,
+                            progressPrefix,
+                            gen,
+                            category,
+                            snapshot,
+                            onInfoSuccess = { },
+                        )
+                    } catch (e: DownloadFailure) {
+                        lastFailure =
+                            e.withClient(fallbackClientIndex)
+                        if (!shouldTryPlainFallback(
+                                e.details ?: e.message ?: "",
+                            )
+                        ) throw lastFailure!!
+                    }
+                }
+                // Still replacing the extractor at the cap:
+                // plain/native would race it, so stop with
+                // the real reason (v3.48).
+                YtdlpUpdateOutcome.STILL_RUNNING ->
+                    throw downloaderUpdatingFailure(
+                        fallbackClientIndex,
                     )
-                ) throw e
+                // Clean failure / another download active:
+                // the old extractor is intact, fall through
+                // to plain/native as before.
+                else -> Unit
             }
         }
         if (shouldTryPlainFallback(
@@ -2209,7 +2268,9 @@ context.getString(R.string.err_link_unreadable),
                 )
             } catch (e: DownloadFailure) {
                 val raw = e.details ?: e.message ?: ""
-                if (!shouldTryPlainFallback(raw)) throw e
+                if (!shouldTryPlainFallback(raw)) {
+                    throw e.withClient(fallbackClientIndex)
+                }
                 return attemptDownload(
                     url,
                     fallbackClientIndex,
@@ -2717,6 +2778,24 @@ context.getString(R.string.err_file_missing_song),
      * retries by itself instead of being locked out for a
      * day with no way to force it.
      */
+    /**
+     * Tasks using the extractor right now (v3.48): queue
+     * downloads plus a podcast episode, which does not ride
+     * the queue — an update must not replace yt-dlp under
+     * either.
+     */
+    private fun extractorUsersCount(): Int =
+        DownloadQueue.activeCount() +
+            if (_podcastDownloadState.value is
+                DownloadState.FetchingInfo ||
+                _podcastDownloadState.value is
+                DownloadState.Downloading
+            ) {
+                1
+            } else {
+                0
+            }
+
     private fun maybeUpdateYtdlp() {
         val due = YtdlpUpdatePolicy.autoUpdateDue(
             nowMs = System.currentTimeMillis(),
@@ -2737,61 +2816,208 @@ context.getString(R.string.err_file_missing_song),
         runYtdlpUpdate()
     }
 
+    /** How a bounded in-download update attempt ended. */
+    private enum class YtdlpUpdateOutcome {
+        UPDATED, FAILED_CLEAN, BLOCKED, STILL_RUNNING,
+    }
+
+    private fun downloaderUpdatingFailure(
+        clientIndex: Int,
+    ): DownloadFailure = DownloadFailure(
+        context.getString(
+            R.string.err_downloader_updating_try_again,
+        ),
+        "yt-dlp update still running at cap; " +
+            "download not started on a half-replaced " +
+            "extractor",
+    ).withClient(clientIndex)
+
     /**
-     * Block-triggered refresh (v3.31): run one update and
-     * wait for it (bounded), so the blocked download can
-     * retry on the fresh extractor. False when an update
-     * is already running or it fails/times out — the
-     * caller then falls through to its normal fallbacks.
+     * Before a download (v3.48): wait out a running update
+     * and, when the extractor is stale/unknown or has
+     * never updated, run one bounded update first. Shows
+     * the updating state at 360px in the user's language;
+     * a clean failure proceeds on the old extractor, an
+     * update still running at the cap stops the download
+     * with the real reason.
+     */
+    private suspend fun ensureDownloaderFreshBeforeDownload(
+        url: String,
+        gen: Int,
+    ) {
+        val running = synchronized(this) { ytdlpUpdateRunning }
+        val version = _ytdlpVersion.value ?: runCatching {
+            YoutubeDL.version(context.applicationContext)
+        }.getOrNull()?.also { _ytdlpVersion.value = it }
+        val needs = YtdlpUpdatePolicy
+            .needsUpdateBeforeDownload(
+                lastSuccessMs = settings.lastYtdlpUpdateCheck,
+                version = version,
+                nowMs = System.currentTimeMillis(),
+            )
+        if (!running && !needs) return
+        if (gen == generation) {
+            _state.value = DownloadState.Downloading(
+                title = context.getString(
+                    R.string.download_ytdlp_updating,
+                ),
+                percent = -1f,
+                downloadedBytes = 0L,
+                status = "",
+            )
+        }
+        val cap = if (settings.lastYtdlpUpdateCheck <= 0L) {
+            FIRST_DOWNLOAD_UPDATE_CAP_MS
+        } else {
+            UPDATE_FOR_BLOCK_CAP_MS
+        }
+        val outcome = updateYtdlpForBlock(cap)
+        if (outcome == YtdlpUpdateOutcome.STILL_RUNNING) {
+            throw downloaderUpdatingFailure(0)
+        }
+        if (gen == generation) {
+            _state.value = DownloadState.FetchingInfo(url)
+        }
+    }
+
+    /**
+     * Block/first-download refresh (v3.31, fixed v3.48):
+     * run one update from inside this download task and
+     * wait for it (bounded). This task's own active slot
+     * no longer blocks it — only another active download
+     * does, because no yt-dlp process of this task runs
+     * between attempts. An update already running (the
+     * app-open auto-update) is waited out instead of
+     * raced; its outcome is the answer, with no second
+     * attempt stacked on a clean failure.
      */
     private suspend fun updateYtdlpForBlock(
         capMs: Long = UPDATE_FOR_BLOCK_CAP_MS,
-    ): Boolean {
-        val done = kotlinx.coroutines.CompletableDeferred<Boolean>()
-        runYtdlpUpdate { ok -> done.complete(ok) }
-        return withTimeoutOrNull(capMs) {
+    ): YtdlpUpdateOutcome {
+        val existing = synchronized(this) {
+            if (ytdlpUpdateRunning) {
+                ytdlpUpdateCompletion
+            } else {
+                null
+            }
+        }
+        if (existing != null) {
+            val ok = withTimeoutOrNull(capMs) {
+                existing.await()
+            } ?: return YtdlpUpdateOutcome.STILL_RUNNING
+            return if (ok) {
+                YtdlpUpdateOutcome.UPDATED
+            } else {
+                YtdlpUpdateOutcome.FAILED_CLEAN
+            }
+        }
+        // Another download is using the extractor: do not
+        // replace it underneath that task.
+        if (!YtdlpUpdatePolicy.canStartForOwnTask(
+                alreadyRunning = false,
+                activeDownloads = extractorUsersCount(),
+                ownTaskActive = true,
+            )
+        ) {
+            return YtdlpUpdateOutcome.BLOCKED
+        }
+        val done =
+            kotlinx.coroutines.CompletableDeferred<Boolean>()
+        runYtdlpUpdate(
+            onDone = { ok -> done.complete(ok) },
+            ownTaskActive = true,
+        )
+        if (done.isCompleted) {
+            // Synchronous completion can only be a refusal
+            // at the gate (a real outcome arrives async).
+            // If another starter won the race, wait for
+            // that update instead of racing it; otherwise
+            // this attempt was simply blocked.
+            val raced = synchronized(this) {
+                if (ytdlpUpdateRunning) {
+                    ytdlpUpdateCompletion
+                } else {
+                    null
+                }
+            } ?: return YtdlpUpdateOutcome.BLOCKED
+            val ok = withTimeoutOrNull(capMs) {
+                raced.await()
+            } ?: return YtdlpUpdateOutcome.STILL_RUNNING
+            return if (ok) {
+                YtdlpUpdateOutcome.UPDATED
+            } else {
+                YtdlpUpdateOutcome.FAILED_CLEAN
+            }
+        }
+        val ok = withTimeoutOrNull(capMs) {
             done.await()
-        } ?: false
+        } ?: return YtdlpUpdateOutcome.STILL_RUNNING
+        return if (ok) {
+            YtdlpUpdateOutcome.UPDATED
+        } else {
+            YtdlpUpdateOutcome.FAILED_CLEAN
+        }
     }
 
     private fun runYtdlpUpdate(
         onDone: ((Boolean) -> Unit)? = null,
+        ownTaskActive: Boolean = false,
     ) {
         val generation: Int
         synchronized(this) {
-            // v3.37: never replace the extractor underneath a
-            // running download, and never two updates at once.
-            if (!YtdlpUpdatePolicy.canStart(
+            // v3.37: never replace the extractor underneath
+            // another running download, and never two
+            // updates at once. v3.48: the calling task's own
+            // slot is not "another download" — between its
+            // attempts no yt-dlp process of it is running.
+            val allowed = if (ownTaskActive) {
+                YtdlpUpdatePolicy.canStartForOwnTask(
                     ytdlpUpdateRunning,
-                    DownloadQueue.activeCount(),
+                    extractorUsersCount(),
+                    ownTaskActive = true,
                 )
-            ) {
+            } else {
+                YtdlpUpdatePolicy.canStart(
+                    ytdlpUpdateRunning,
+                    extractorUsersCount(),
+                )
+            }
+            if (!allowed) {
                 onDone?.invoke(false)
                 return
             }
             ytdlpUpdateRunning = true
             generation = ++ytdlpUpdateGeneration
+            ytdlpUpdateCompletion =
+                kotlinx.coroutines.CompletableDeferred()
         }
         _ytdlpUpdateState.value = YtdlpUpdateState.Updating
 
         // Exactly one outcome per generation wins; a callback
         // arriving after the watchdog fired is ignored.
         fun finish(ok: Boolean) {
-            synchronized(this) {
+            val completion = synchronized(this) {
                 if (!ytdlpUpdateRunning ||
                     generation != ytdlpUpdateGeneration
                 ) {
                     return
                 }
                 ytdlpUpdateRunning = false
+                ytdlpUpdateCompletion.also {
+                    ytdlpUpdateCompletion = null
+                }
             }
+            completion?.complete(ok)
             if (ok) {
                 settings.lastYtdlpUpdateCheck =
                     System.currentTimeMillis()
                 settings.lastYtdlpUpdateFailure = 0L
                 settings.ytdlpUpdateFailureCount = 0
-                _ytdlpVersion.value =
-                    YoutubeDL.version(context.applicationContext)
+                _ytdlpVersion.value = runCatching {
+                    YoutubeDL.version(
+                        context.applicationContext,
+                    )
+                }.getOrNull()
                 _ytdlpUpdateState.value = YtdlpUpdateState.Updated
             } else {
                 // The bundled version keeps working, but the

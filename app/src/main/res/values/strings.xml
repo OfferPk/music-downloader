@@ -530,6 +530,7 @@
     <!-- Engine/ViewModel error messages (v2.41): every user-facing
          failure from engines and ViewModels lives here, EN + UR. -->
     <string name="err_downloader_starting">Downloader is still starting — wait a few seconds and try again.</string>
+    <string name="err_downloader_updating_try_again">Downloader is still updating — wait a little, then tap download again. Details has the technical reason.</string>
     <string name="err_downloader_could_not_start">Downloader could not start (%1$s). This app needs an ARM phone — it will not start on an x86 emulator.</string>
     <string name="err_downloader_start_storage">Downloader could not start because phone storage is full or unavailable. Free some space, then tap download again — it will start itself.</string>
     <string name="err_downloader_start_failed">Downloader could not start (%1$s). Tap download again and it will try to repair itself; if it keeps failing, restart the phone once.</string>
@@ -641,6 +642,8 @@
     <string name="diagnostics_engine_ready">Download engine: ready</string>
     <string name="diagnostics_engine_not_ready">Download engine: not ready yet</string>
     <string name="diagnostics_ytdlp">yt-dlp %1$s</string>
+    <string name="diagnostics_ytdlp_unknown">yt-dlp version: unknown — it will update before the next download</string>
+    <string name="diagnostics_ytdlp_stale">Downloader is old — it will update before the next download</string>
     <string name="diagnostics_signer_match">Update signature: %1$s (matches published %2$s — updates install over this app)</string>
     <string name="diagnostics_signer_mismatch">Update signature: %1$s (published builds are %2$s — back up inside the app before reinstalling)</string>
     <string name="diagnostics_library_songs">Library songs: %1$d</string>
