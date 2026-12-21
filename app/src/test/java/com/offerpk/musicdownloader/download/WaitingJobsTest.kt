@@ -42,7 +42,7 @@ class WaitingJobsTest {
             ),
             facebook = DownloadState.QueuedForSchedule(
                 "https://facebook.example/watch/2",
-                null, "VIDEO:P720",
+                null, options = "VIDEO:P720",
             ),
             tiktok = DownloadState.QueuedForWifi(
                 "https://tiktok.example/v/3",
