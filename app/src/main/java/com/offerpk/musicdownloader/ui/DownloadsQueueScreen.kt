@@ -37,6 +37,7 @@ import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.QueueCardLabel
+import com.offerpk.musicdownloader.download.WaitingJobs
 
 /**
  * Downloads / Queue screen (v2.49): a summary with the estimated
@@ -57,11 +58,9 @@ fun DownloadsQueueScreen(
     onRetry: (DownloadQueue.Snapshot) -> Unit,
     onCancelOwner: (String) -> Unit,
     modifier: Modifier = Modifier,
-    wifiWaiting: DownloadState.QueuedForWifi? = null,
-    onDownloadNowAnyway: (String, ContentCategory?) -> Unit = { _, _ -> },
-    onCancelWifiWaiting: () -> Unit = {},
-    budgetWaiting: DownloadState.QueuedForBudget? = null,
-    scheduleWaiting: DownloadState.QueuedForSchedule? = null,
+    waitingJobs: List<WaitingJobs.Job> = emptyList(),
+    onDownloadWaitingNow: (WaitingJobs.Job) -> Unit = {},
+    onCancelWaiting: (WaitingJobs.Job) -> Unit = {},
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -170,12 +169,12 @@ fun DownloadsQueueScreen(
                 modifier = Modifier.semantics { heading() },
             )
         }
-        if (snapshots.isEmpty() && wifiWaiting == null &&
-            budgetWaiting == null && scheduleWaiting == null
-        ) {
+        if (snapshots.isEmpty() && waitingJobs.isEmpty()) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
-        if (active.isNotEmpty() || queued.isNotEmpty()) {
+        if (active.isNotEmpty() || queued.isNotEmpty() ||
+            waitingJobs.isNotEmpty()
+        ) {
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -190,6 +189,15 @@ fun DownloadsQueueScreen(
                             ),
                             style = MaterialTheme.typography.titleSmall,
                         )
+                        if (waitingJobs.isNotEmpty()) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_waiting_count,
+                                    waitingJobs.size,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                         val estimated = summary.estimatedTotalBytes
                         if (estimated != null) {
                             Text(
@@ -218,122 +226,11 @@ fun DownloadsQueueScreen(
                 }
             }
         }
-        if (wifiWaiting != null) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.queued_wifi_title),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            wifiWaiting.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        QueueCardLabelText(
-                            owner = "youtube",
-                            options = wifiWaiting.options,
-                            category = wifiWaiting.category,
-                        )
-                        Text(
-                            stringResource(
-                                R.string.downloads_wifi_waiting_body,
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button(onClick = {
-                                onDownloadNowAnyway(
-                                    wifiWaiting.url,
-                                    wifiWaiting.category,
-                                )
-                            }) {
-                                Text(
-                                    stringResource(
-                                        R.string.download_now_anyway,
-                                    ),
-                                )
-                            }
-                            OutlinedButton(onClick = onCancelWifiWaiting) {
-                                Text(
-                                    stringResource(
-                                        R.string.downloads_wifi_cancel,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (budgetWaiting != null) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.queued_budget_title),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            budgetWaiting.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        QueueCardLabelText(
-                            owner = "youtube",
-                            options = budgetWaiting.options,
-                            category = budgetWaiting.category,
-                        )
-                        Text(
-                            stringResource(
-                                R.string.downloads_budget_waiting_body,
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Button(onClick = {
-                                onDownloadNowAnyway(
-                                    budgetWaiting.url,
-                                    budgetWaiting.category,
-                                )
-                            }) {
-                                Text(
-                                    stringResource(
-                                        R.string.download_now_anyway,
-                                    ),
-                                )
-                            }
-                            OutlinedButton(onClick = onCancelWifiWaiting) {
-                                Text(
-                                    stringResource(
-                                        R.string.downloads_wifi_cancel,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (scheduleWaiting != null) {
-            item {
+        // Gate-held jobs from EVERY engine (v3.43): a held
+        // Facebook/TikTok job used to be invisible here.
+        waitingJobs.forEach { waiting ->
+            item(key = "waiting-${waiting.owner}-${waiting.gate}-" +
+                "${waiting.url}-${waiting.category}-${waiting.options}") {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -341,12 +238,19 @@ fun DownloadsQueueScreen(
                     ) {
                         Text(
                             stringResource(
-                                R.string.queued_schedule_title,
+                                when (waiting.gate) {
+                                    WaitingJobs.Gate.WIFI ->
+                                        R.string.queued_wifi_title
+                                    WaitingJobs.Gate.BUDGET ->
+                                        R.string.queued_budget_title
+                                    WaitingJobs.Gate.SCHEDULE ->
+                                        R.string.queued_schedule_title
+                                },
                             ),
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            scheduleWaiting.url,
+                            waiting.url,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
@@ -354,14 +258,20 @@ fun DownloadsQueueScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         QueueCardLabelText(
-                            owner = "youtube",
-                            options = scheduleWaiting.options,
-                            category = scheduleWaiting.category,
+                            owner = waiting.owner,
+                            options = waiting.options,
+                            category = waiting.category,
                         )
                         Text(
                             stringResource(
-                                R.string
-                                    .downloads_schedule_waiting_body,
+                                when (waiting.gate) {
+                                    WaitingJobs.Gate.WIFI -> R.string
+                                        .downloads_wifi_waiting_body
+                                    WaitingJobs.Gate.BUDGET -> R.string
+                                        .downloads_budget_waiting_body
+                                    WaitingJobs.Gate.SCHEDULE -> R.string
+                                        .downloads_schedule_waiting_body
+                                },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -372,10 +282,7 @@ fun DownloadsQueueScreen(
                                 Arrangement.spacedBy(8.dp),
                         ) {
                             Button(onClick = {
-                                onDownloadNowAnyway(
-                                    scheduleWaiting.url,
-                                    scheduleWaiting.category,
-                                )
+                                onDownloadWaitingNow(waiting)
                             }) {
                                 Text(
                                     stringResource(
@@ -383,9 +290,9 @@ fun DownloadsQueueScreen(
                                     ),
                                 )
                             }
-                            OutlinedButton(
-                                onClick = onCancelWifiWaiting,
-                            ) {
+                            OutlinedButton(onClick = {
+                                onCancelWaiting(waiting)
+                            }) {
                                 Text(
                                     stringResource(
                                         R.string.downloads_wifi_cancel,

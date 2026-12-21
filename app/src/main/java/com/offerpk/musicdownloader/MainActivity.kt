@@ -42,6 +42,7 @@ import com.offerpk.musicdownloader.download.FacebookViewModel
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.TikTokViewModel
+import com.offerpk.musicdownloader.download.WaitingJobs
 import com.offerpk.musicdownloader.download.extractFacebookUrl
 import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
@@ -427,6 +428,8 @@ private fun MainScreen(
         .collectAsState()
     val searchState by searchViewModel.state.collectAsStateWithLifecycle()
     val downloadState by downloadViewModel.state.collectAsStateWithLifecycle()
+    val facebookState by facebookViewModel.state.collectAsStateWithLifecycle()
+    val tiktokState by tiktokViewModel.state.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableStateOf(Tab.DOWNLOAD) }
     var showCarMode by rememberSaveable { mutableStateOf(false) }
@@ -1162,16 +1165,37 @@ private fun MainScreen(
                             else -> downloadViewModel.cancel()
                         }
                     },
-                    wifiWaiting = downloadState as?
-                        DownloadState.QueuedForWifi,
-                    budgetWaiting = downloadState as?
-                        DownloadState.QueuedForBudget,
-                    scheduleWaiting = downloadState as?
-                        DownloadState.QueuedForSchedule,
-                    onDownloadNowAnyway = { url, category ->
-                        downloadViewModel.downloadNowAnyway(url, category)
+                    // Held jobs from every engine (v3.43), each
+                    // action routed to its own engine with its
+                    // own category + options snapshot.
+                    waitingJobs = WaitingJobs.fromStates(
+                        downloadState, facebookState, tiktokState,
+                    ),
+                    onDownloadWaitingNow = { waiting ->
+                        when (waiting.owner) {
+                            "facebook" ->
+                                facebookViewModel.downloadNowAnyway(
+                                    waiting.url, waiting.category,
+                                    waiting.options,
+                                )
+                            "tiktok" ->
+                                tiktokViewModel.downloadNowAnyway(
+                                    waiting.url, waiting.category,
+                                    waiting.options,
+                                )
+                            else ->
+                                downloadViewModel.downloadNowAnyway(
+                                    waiting.url, waiting.category,
+                                )
+                        }
                     },
-                    onCancelWifiWaiting = { downloadViewModel.clearState() },
+                    onCancelWaiting = { waiting ->
+                        when (waiting.owner) {
+                            "facebook" -> facebookViewModel.clearState()
+                            "tiktok" -> tiktokViewModel.clearState()
+                            else -> downloadViewModel.clearState()
+                        }
+                    },
                 )
             }
         }

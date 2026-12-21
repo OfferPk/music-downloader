@@ -758,6 +758,7 @@
     <string name="downloads_fb_video_720">Facebook · Video · 720p</string>
     <string name="downloads_fb_video_480">Facebook · Video · 480p</string>
     <string name="downloads_summary_counts">%1$d active · %2$d queued</string>
+    <string name="downloads_waiting_count">%1$d waiting (Wi-Fi / budget / schedule)</string>
     <string name="downloads_estimated_total">Estimated total: ~%1$s (%2$s downloaded, ~%3$s left)</string>
     <string name="downloads_estimated_unknown">%1$d job(s) size unknown yet (queued or just starting)</string>
     <string name="downloads_size_unknown">Size unknown yet</string>
