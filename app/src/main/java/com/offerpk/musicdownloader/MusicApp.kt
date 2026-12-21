@@ -247,6 +247,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                     )
                     "tiktok" -> tiktokAudioEngine.download(
                         pending.url, pending.category,
+                        options = pending.options,
                     )
                     // Instagram/web links ride the youtube
                     // owner (v2.97 Wi-Fi hold): route them back
@@ -261,11 +262,13 @@ class MusicApp : Application(), ImageLoaderFactory {
                                 pending.url,
                             ),
                             pending.category,
+                            options = pending.options,
                         )
                     } else {
                         downloadEngine.download(
                             pending.url,
                             category = pending.category,
+                            options = pending.options,
                         )
                     }
                 }
