@@ -219,8 +219,7 @@ class UpdateViewModel(
                     keptInstallFile = kept
                     _state.value = UpdateState.Failed(
                         text(
-                            R.string
-                                .err_update_install_not_completed,
+                            R.string.err_update_install_not_completed,
                         ),
                         canRetry = true,
                     )
@@ -1107,8 +1106,7 @@ class UpdateViewModel(
                         keptInstallFile = file
                         _state.value = UpdateState.Failed(
                             text(
-                                R.string
-                                    .err_update_installer_failed,
+                                R.string.err_update_installer_failed,
                             ),
                             canRetry = true,
                         )
@@ -1259,8 +1257,7 @@ class UpdateViewModel(
                         keptInstallFile = pending.file
                         _state.value = UpdateState.Failed(
                             text(
-                                R.string
-                                    .err_update_installer_failed,
+                                R.string.err_update_installer_failed,
                             ),
                             canRetry = true,
                         )
