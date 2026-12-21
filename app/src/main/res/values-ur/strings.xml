@@ -758,6 +758,7 @@
     <string name="downloads_fb_video_720">Facebook · ویڈیو · 720p</string>
     <string name="downloads_fb_video_480">Facebook · ویڈیو · 480p</string>
     <string name="downloads_summary_counts">%1$d chal rahe · %2$d queue mein</string>
+    <string name="downloads_waiting_count">%1$d intezaar mein (Wi-Fi / budget / schedule)</string>
     <string name="downloads_estimated_total">Andazan kul size: ~%1$s (%2$s download ho gaya, ~%3$s baqi)</string>
     <string name="downloads_estimated_unknown">%1$d job ka size abhi maloom nahi (queue mein ya abhi shuru)</string>
     <string name="downloads_size_unknown">Size abhi maloom nahi</string>
