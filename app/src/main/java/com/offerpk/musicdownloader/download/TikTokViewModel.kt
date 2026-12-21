@@ -16,8 +16,11 @@ class TikTokViewModel(
         engine.refreshSongs()
     }
 
-    fun download(url: String, category: ContentCategory? = null) =
-        engine.download(url, category)
+    fun download(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) = engine.download(url, category, options = options)
     fun downloadNowAnyway(url: String, category: ContentCategory? = null) =
         engine.downloadNowAnyway(url, category)
     fun cancel() = engine.cancelCurrent()

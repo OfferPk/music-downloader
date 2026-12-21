@@ -745,6 +745,13 @@
     <string name="downloads_owner_youtube">YouTube</string>
     <string name="downloads_owner_facebook">Facebook</string>
     <string name="downloads_owner_tiktok">TikTok</string>
+    <string name="downloads_yt_mp3_128">YouTube · صرف آواز · MP3 128k</string>
+    <string name="downloads_yt_mp3_320">YouTube · صرف آواز · MP3 320k</string>
+    <string name="downloads_yt_m4a_best">YouTube · صرف آواز · M4A بہترین</string>
+    <string name="downloads_shared_mp3_128">صرف آواز · MP3 128k</string>
+    <string name="downloads_shared_mp3_320">صرف آواز · MP3 320k</string>
+    <string name="downloads_shared_m4a_best">صرف آواز · M4A بہترین</string>
+    <string name="downloads_tt_mp3_128">TikTok · صرف آواز · MP3 128k</string>
     <string name="downloads_fb_audio">Facebook · صرف آواز (MP3 128k)</string>
     <string name="downloads_fb_video_best">Facebook · ویڈیو · بہترین کوالٹی</string>
     <string name="downloads_fb_video_720">Facebook · ویڈیو · 720p</string>

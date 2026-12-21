@@ -107,6 +107,8 @@ sealed interface DownloadState {
         val songId: Long,
         val url: String,
         val category: ContentCategory? = null,
+        /** Per-job quality snapshot (v3.40), opaque here. */
+        val options: String? = null,
     ) : DownloadState
     /**
      * Short plain-language [message] for the user; the raw yt-dlp log
@@ -717,7 +719,20 @@ class DownloadEngine(
         category: ContentCategory? = null,
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
+        options: String? = null,
     ): ShareDownloadOutcome {
+        // Quality snapshot (v3.40): taken now, at submit time,
+        // or restored from the job's own saved snapshot — a
+        // later global quality change never rewrites this job.
+        val snapshot = QueueDownloadOptions.decodeSnapshot(options)
+            ?.takeIf {
+                it.source == QueueDownloadOptions.Source.YOUTUBE
+            }
+            ?: QueueDownloadOptions.snapshot(
+                QueueDownloadOptions.Source.YOUTUBE,
+                settings.downloadQuality,
+            )
+        val encodedOptions = snapshot.encode()
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -754,11 +769,12 @@ class DownloadEngine(
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                        encodedOptions,
                     )
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    saveHeldLink(OWNER, url, category)
+                    saveHeldLink(OWNER, url, category, encodedOptions)
                 }
                 watchForUnmeteredNetwork()
                 runCatching {
@@ -783,9 +799,11 @@ class DownloadEngine(
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
             if (held) {
-                _state.value = DownloadState.QueuedForWifi(url, category)
+                _state.value = DownloadState.QueuedForWifi(
+                    url, category, encodedOptions,
+                )
             } else {
-                saveHeldLink(OWNER, url, category)
+                saveHeldLink(OWNER, url, category, encodedOptions)
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -804,9 +822,11 @@ class DownloadEngine(
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
             if (held) {
-                _state.value = DownloadState.QueuedForBudget(url, category)
+                _state.value = DownloadState.QueuedForBudget(
+                    url, category, encodedOptions,
+                )
             } else {
-                saveHeldLink(OWNER, url, category)
+                saveHeldLink(OWNER, url, category, encodedOptions)
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -823,10 +843,11 @@ class DownloadEngine(
             scope.launch {
                 val existing = repository.getSongByVideoId(videoId)
                 when {
-                    existing == null -> enqueueDownload(url, category)
+                    existing == null -> enqueueDownload(url, category, snapshot)
                     repository.audioFileExists(existing) ->
                         _state.value = DownloadState.Duplicate(
                             existing.title, existing.id, url, category,
+                            encodedOptions,
                         )
                     else -> {
                         // The file is gone but the row stays
@@ -836,13 +857,13 @@ class DownloadEngine(
                         // with favourite/play-count/cover reset.
                         // finishDownload merges into this row and
                         // points it at the new file instead.
-                        enqueueDownload(url, category)
+                        enqueueDownload(url, category, snapshot)
                     }
                 }
             }
             return ShareDownloadOutcome.CHECKING_DUPLICATE
         }
-        return enqueueDownload(url, category)
+        return enqueueDownload(url, category, snapshot)
     }
 
     /** Download anyway from the duplicate dialog (keeps both rows' file). */
@@ -850,7 +871,11 @@ class DownloadEngine(
     @Volatile
     var nextDownloadCategory: ContentCategory? = null
 
-    fun downloadNowAnyway(url: String, category: ContentCategory? = null) {
+    fun downloadNowAnyway(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) {
         // Only from the Wi-Fi/budget-waiting dialog/card. If the
         // network watcher already auto-started this job, the owner
         // is busy and a late tap must not enqueue the same link
@@ -860,6 +885,15 @@ class DownloadEngine(
                 is DownloadState.QueuedForWifi -> s.url
                 is DownloadState.QueuedForBudget -> s.url
                 is DownloadState.QueuedForSchedule -> s.url
+                else -> null
+            }
+            // The held job's own snapshot wins (v3.40).
+            val waitingOptions = options ?: when (
+                val s = _state.value
+            ) {
+                is DownloadState.QueuedForWifi -> s.options
+                is DownloadState.QueuedForBudget -> s.options
+                is DownloadState.QueuedForSchedule -> s.options
                 else -> null
             }
             if (waitingUrl != null && waitingUrl != url) return
@@ -873,6 +907,7 @@ class DownloadEngine(
                     WifiOnlyGate.sharedSourceLabel(url),
                     category,
                     ignoreWifiGate = true,
+                    options = waitingOptions,
                 )
                 return
             }
@@ -880,6 +915,7 @@ class DownloadEngine(
                 url,
                 ignoreWifiGate = true,
                 category = category,
+                options = waitingOptions,
                 ignoreBudgetGate = true,
                 // Manual override: the explicit tap beats the
                 // scheduler window, quiet hours and conditions.
@@ -969,18 +1005,22 @@ class DownloadEngine(
         // Wi-Fi-unlimited on releases both at once).
         val waitingUrl: String
         val waitingCategory: ContentCategory?
+        val waitingOptions: String?
         when (val s = _state.value) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             else -> {
                 // No job in the waiting slot, but overflow links
@@ -1001,6 +1041,7 @@ class DownloadEngine(
                 waitingUrl, waitingCategory,
                 schedule.reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                waitingOptions,
             )
             runCatching { DownloadScheduleWork.sync(context) }
             return
@@ -1011,7 +1052,7 @@ class DownloadEngine(
             // unlimited off): show the real reason it is waiting.
             if (_state.value is DownloadState.QueuedForWifi) {
                 _state.value = DownloadState.QueuedForBudget(
-                    waitingUrl, waitingCategory,
+                    waitingUrl, waitingCategory, waitingOptions,
                 )
             }
             return
@@ -1032,11 +1073,13 @@ class DownloadEngine(
                     WifiOnlyGate.sharedSourceLabel(waitingUrl),
                     waitingCategory,
                     ignoreWifiGate = true,
+                    options = waitingOptions,
                 )
             } else download(
                 waitingUrl,
                 ignoreWifiGate = true,
                 category = waitingCategory,
+                options = waitingOptions,
                 // Already checked above: not PAUSE. Skipping the
                 // gate here also avoids a warning toast for a
                 // download the user did not just tap.
@@ -1075,6 +1118,7 @@ class DownloadEngine(
                     WifiOnlyGate.sharedSourceLabel(held.url),
                     held.category,
                     ignoreWifiGate = true,
+                    options = held.options,
                 )
                 return@forEach
             }
@@ -1082,6 +1126,7 @@ class DownloadEngine(
                 held.url,
                 ignoreWifiGate = true,
                 category = held.category,
+                options = held.options,
                 ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
             )
@@ -1097,14 +1142,27 @@ class DownloadEngine(
         false
     }
 
-    fun downloadAnyway(url: String, category: ContentCategory? = null) {
+    fun downloadAnyway(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) {
         _state.value = DownloadState.Idle
-        enqueueDownload(url, category)
+        val snapshot = QueueDownloadOptions.decodeSnapshot(options)
+            ?.takeIf {
+                it.source == QueueDownloadOptions.Source.YOUTUBE
+            }
+            ?: QueueDownloadOptions.snapshot(
+                QueueDownloadOptions.Source.YOUTUBE,
+                settings.downloadQuality,
+            )
+        enqueueDownload(url, category, snapshot)
     }
 
     private fun enqueueDownload(
         url: String,
         category: ContentCategory?,
+        snapshot: QueueDownloadOptions.Snapshot,
     ): ShareDownloadOutcome {
         resetUsageTracker(OWNER)
         // One download at a time across all engines; this one waits
@@ -1122,7 +1180,7 @@ class DownloadEngine(
                 label = "YouTube download",
                 state = _state,
                 cleanupDirs = downloadDirs(),
-                start = { beginDownload(url, category) },
+                start = { beginDownload(url, category, snapshot) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = {
                     // Queued-cancel isolation (v2.96): only
@@ -1140,6 +1198,7 @@ class DownloadEngine(
                 },
                 url = url,
                 category = category,
+                options = snapshot.encode(),
             ),
         )
         return if (added) {
@@ -1328,7 +1387,17 @@ class DownloadEngine(
         sourceLabel: String,
         category: ContentCategory? = null,
         ignoreWifiGate: Boolean = false,
+        options: String? = null,
     ): ShareDownloadOutcome {
+        val snapshot = QueueDownloadOptions.decodeSnapshot(options)
+            ?.takeIf {
+                it.source == QueueDownloadOptions.Source.SHARED
+            }
+            ?: QueueDownloadOptions.snapshot(
+                QueueDownloadOptions.Source.SHARED,
+                settings.downloadQuality,
+            )
+        val encodedOptions = snapshot.encode()
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -1355,9 +1424,11 @@ class DownloadEngine(
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
             if (held) {
-                _state.value = DownloadState.QueuedForWifi(url, category)
+                _state.value = DownloadState.QueuedForWifi(
+                    url, category, encodedOptions,
+                )
             } else {
-                saveHeldLink(OWNER, url, category)
+                saveHeldLink(OWNER, url, category, encodedOptions)
             }
             watchForUnmeteredNetwork()
             return if (held) {
@@ -1394,7 +1465,11 @@ class DownloadEngine(
                 label = "$sourceLabel download",
                 state = _state,
                 cleanupDirs = downloadDirs(),
-                start = { beginSharedAudioDownload(url, sourceLabel, category) },
+                start = {
+                    beginSharedAudioDownload(
+                        url, sourceLabel, category, snapshot,
+                    )
+                },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = {
                     // Queued-cancel isolation (v2.96): only
@@ -1412,6 +1487,7 @@ class DownloadEngine(
                 },
                 url = url,
                 category = category,
+                options = encodedOptions,
             ),
         )
         return if (added) {
@@ -1425,6 +1501,7 @@ class DownloadEngine(
         url: String,
         sourceLabel: String,
         category: ContentCategory?,
+        snapshot: QueueDownloadOptions.Snapshot,
     ) {
         val gen = ++generation
         activeDownloadStartedAtMs = System.currentTimeMillis()
@@ -1449,7 +1526,9 @@ context.getString(R.string.err_link_unreadable),
                 val prefix = if (sourceLabel == "Instagram") "ig" else "web"
                 val libraryId = "$prefix-$rawId"
                 val title = info.fulltitle ?: info.title ?: "$sourceLabel audio"
-                val format = settings.audioFormat
+                // The job's snapshot format/quality (v3.40),
+                // not whatever the global setting says now.
+                val format = snapshot.quality.audioFormat
                 val request = YoutubeDLRequest(url)
                     .addOption("--no-playlist")
                     .addOption("-f", "bestaudio/best")
@@ -1458,7 +1537,9 @@ context.getString(R.string.err_link_unreadable),
                     // instead of restarting from zero (see DownloadQueue).
                     .addOption("--continue")
                     .addOption("--audio-format", format)
-                    .addOption("--audio-quality", qualityBitrate())
+                    .addOption(
+                        "--audio-quality", snapshot.quality.bitrate,
+                    )
                     .addOption("--write-thumbnail")
                     .addOption("--convert-thumbnails", "jpg")
                     .apply {
@@ -1482,8 +1563,11 @@ context.getString(R.string.err_link_unreadable),
                 if (exitCode != 0) {
                     throw DownloadFailure(friendlyErrorMessage(rawError, url), rawError)
                 }
-                val doneTitle =
-                    finishDownload(libraryId, info, format, gen, category)
+                val doneTitle = finishDownload(
+                    libraryId, info, format, gen, category,
+                    qualityLabelOverride =
+                        snapshot.quality.libraryLabel,
+                )
                 if (gen == generation) _state.value = DownloadState.Done(doneTitle)
             } catch (_: CancellationException) {
                 // cancelCurrent() already put the state back to Idle.
@@ -1493,7 +1577,11 @@ context.getString(R.string.err_link_unreadable),
         }
     }
 
-    private fun beginDownload(url: String, category: ContentCategory?) {
+    private fun beginDownload(
+        url: String,
+        category: ContentCategory?,
+        snapshot: QueueDownloadOptions.Snapshot,
+    ) {
         val gen = ++generation
         activeDownloadStartedAtMs = System.currentTimeMillis()
         // Synchronous (v2.96), like Facebook/TikTok: set before
@@ -1509,9 +1597,9 @@ context.getString(R.string.err_link_unreadable),
         activeJob = scope.launch {
             try {
                 if (playlistId != null) {
-                    downloadPlaylist(playlistId, gen, category)
+                    downloadPlaylist(playlistId, gen, category, snapshot)
                 } else {
-                    downloadSingle(url, gen, category)
+                    downloadSingle(url, gen, category, snapshot)
                 }
             } catch (_: CancellationException) {
                 // cancelCurrent() already put the state back to Idle.
@@ -1523,11 +1611,13 @@ context.getString(R.string.err_link_unreadable),
         url: String,
         gen: Int,
         category: ContentCategory?,
+        snapshot: QueueDownloadOptions.Snapshot,
     ) {
         _state.value = DownloadState.FetchingInfo(url)
         try {
             val title = downloadOne(
-                url, progressPrefix = null, gen = gen, category = category,
+                url, progressPrefix = null, gen = gen,
+                category = category, snapshot = snapshot,
             )
             if (gen == generation) _state.value = DownloadState.Done(title)
         } catch (e: DownloadFailure) {
@@ -1547,6 +1637,7 @@ context.getString(R.string.err_link_unreadable),
         playlistId: String,
         gen: Int,
         category: ContentCategory?,
+        snapshot: QueueDownloadOptions.Snapshot,
     ) {
         val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
         _state.value = DownloadState.FetchingInfo(playlistUrl)
@@ -1608,6 +1699,7 @@ context.getString(R.string.err_link_unreadable),
                     progressPrefix = prefix,
                     gen = gen,
                     category = category,
+                    snapshot = snapshot,
                 )
                 downloaded++
             } catch (_: DownloadFailure) {
@@ -1785,6 +1877,7 @@ context.getString(R.string.err_link_unreadable),
         progressPrefix: String?,
         gen: Int,
         category: ContentCategory?,
+        snapshot: QueueDownloadOptions.Snapshot,
     ): String {
         val free = freeBytesHere()
         if (free in 0 until MIN_FREE_BYTES) {
@@ -1797,7 +1890,10 @@ context.getString(R.string.err_link_unreadable),
         var engineRecovered = false
         for (clientIndex in YoutubeClients.ORDERED.indices) {
             try {
-                return attemptDownload(url, clientIndex, progressPrefix, gen, category)
+                return attemptDownload(
+                    url, clientIndex, progressPrefix, gen,
+                    category, snapshot,
+                )
             } catch (e: DownloadFailure) {
                 lastFailure = e
                 val raw = e.details ?: e.message ?: ""
@@ -1816,6 +1912,7 @@ context.getString(R.string.err_link_unreadable),
                             return attemptDownload(
                                 url, clientIndex,
                                 progressPrefix, gen, category,
+                                snapshot,
                             )
                         } catch (e2: DownloadFailure) {
                             lastFailure = e2
@@ -1873,6 +1970,7 @@ context.getString(R.string.err_link_unreadable),
                     progressPrefix,
                     gen,
                     category,
+                    snapshot,
                 )
             } catch (e: DownloadFailure) {
                 lastFailure = e
@@ -1893,6 +1991,7 @@ context.getString(R.string.err_link_unreadable),
                     progressPrefix,
                     gen,
                     category,
+                    snapshot,
                     plain = true,
                 )
             } catch (e: DownloadFailure) {
@@ -1904,6 +2003,7 @@ context.getString(R.string.err_link_unreadable),
                     progressPrefix,
                     gen,
                     category,
+                    snapshot,
                     plain = true,
                     native = true,
                 )
@@ -1933,6 +2033,7 @@ context.getString(R.string.err_link_unreadable),
         progressPrefix: String?,
         gen: Int,
         category: ContentCategory?,
+        snapshot: QueueDownloadOptions.Snapshot,
         plain: Boolean = false,
         native: Boolean = false,
     ): String {
@@ -1954,7 +2055,9 @@ context.getString(R.string.err_link_unreadable),
             )
         }
         val title = info.fulltitle ?: info.title ?: "Unknown song"
-        val format = settings.audioFormat
+        // Snapshot format (v3.40): the format/quality pair the
+        // user had chosen when this job was submitted.
+        val format = snapshot.quality.audioFormat
         val request = applyCookies(
             YoutubeDLRequest(url), url,
         )
@@ -1987,7 +2090,9 @@ context.getString(R.string.err_link_unreadable),
             .apply {
                 if (!native) {
                     addOption("--audio-format", format)
-                    addOption("--audio-quality", qualityBitrate())
+                    addOption(
+                        "--audio-quality", snapshot.quality.bitrate,
+                    )
                 }
             }
             .apply {
@@ -2040,7 +2145,7 @@ context.getString(R.string.err_link_unreadable),
             qualityLabelOverride = if (native) {
                 context.getString(R.string.quality_original_audio)
             } else {
-                null
+                snapshot.quality.libraryLabel
             },
         )
     }
