@@ -104,13 +104,23 @@ object DownloadQueueUx {
             it.status == DownloadQueue.JobStatus.ACTIVE ||
                 it.status == DownloadQueue.JobStatus.QUEUED
         }.map { it.owner to it.url }.toSet()
-        val seen = mutableSetOf<Pair<String, String>>()
+        // Pair identity (v3.39): the same link failed as
+        // Naat/Audio and as Songs/Video-480 is two jobs, not
+        // one — dedupe on owner+url+category+options, while
+        // the busy check stays owner+url because enqueue
+        // itself refuses a second live copy of one link.
+        val seen = mutableSetOf<List<String?>>()
         val groups = linkedMapOf<String, MutableList<Job>>()
         for (job in jobs) {
             if (job.status != DownloadQueue.JobStatus.FAILED) continue
             if (job.url.isBlank()) continue
-            val key = job.owner to job.url
-            if (key in busy || !seen.add(key)) continue
+            val key = listOf(
+                job.owner, job.url,
+                job.category?.name, job.options,
+            )
+            if ((job.owner to job.url) in busy ||
+                !seen.add(key)
+            ) continue
             groups.getOrPut(job.owner) { mutableListOf() }.add(job)
         }
         return groups

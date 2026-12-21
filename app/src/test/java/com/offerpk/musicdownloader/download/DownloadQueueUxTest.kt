@@ -89,6 +89,39 @@ class DownloadQueueUxTest {
     }
 
     @Test
+    fun failedGroupsKeepSameLinkPairVariants() {
+        // v3.39: one link failed as Naat/Audio and as
+        // Songs/Video-480 is two jobs; exact duplicates of
+        // one pair still collapse to one.
+        val naatAudio = Job(
+            "facebook", "f1", JobStatus.FAILED,
+            category = ContentCategory.NAAT,
+            options = "AUDIO:P480",
+        )
+        val songsVideo = Job(
+            "facebook", "f1", JobStatus.FAILED,
+            category = ContentCategory.SONGS,
+            options = "VIDEO:P480",
+        )
+        val groups = DownloadQueueUx.failedGroups(
+            listOf(naatAudio, songsVideo, naatAudio.copy()),
+        )
+        assertEquals(
+            listOf(naatAudio, songsVideo),
+            groups.getValue("facebook"),
+        )
+        // A live copy of the link still blocks both retries:
+        // enqueue refuses a second live copy of one link.
+        val busy = DownloadQueueUx.failedGroups(
+            listOf(
+                naatAudio, songsVideo,
+                Job("facebook", "f1", JobStatus.QUEUED),
+            ),
+        )
+        assertTrue(busy.isEmpty())
+    }
+
+    @Test
     fun pendingRoundTripKeepsCategoryAndDedupes() {
         val encoded = DownloadQueueUx.encodePending(
             listOf(

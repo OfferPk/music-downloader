@@ -745,6 +745,10 @@
     <string name="downloads_owner_youtube">YouTube</string>
     <string name="downloads_owner_facebook">Facebook</string>
     <string name="downloads_owner_tiktok">TikTok</string>
+    <string name="downloads_fb_audio">Facebook · صرف آواز (MP3 128k)</string>
+    <string name="downloads_fb_video_best">Facebook · ویڈیو · بہترین کوالٹی</string>
+    <string name="downloads_fb_video_720">Facebook · ویڈیو · 720p</string>
+    <string name="downloads_fb_video_480">Facebook · ویڈیو · 480p</string>
     <string name="downloads_summary_counts">%1$d chal rahe · %2$d queue mein</string>
     <string name="downloads_estimated_total">Andazan kul size: ~%1$s (%2$s download ho gaya, ~%3$s baqi)</string>
     <string name="downloads_estimated_unknown">%1$d job ka size abhi maloom nahi (queue mein ya abhi shuru)</string>

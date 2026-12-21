@@ -36,6 +36,7 @@ import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.FacebookDownloadOptions
 
 /**
  * Downloads / Queue screen (v2.49): a summary with the estimated
@@ -103,8 +104,12 @@ fun DownloadsQueueScreen(
         group: List<DownloadQueueUx.Job>,
     ): List<DownloadQueue.Snapshot> =
         group.mapNotNull { wanted ->
+            // Pair identity (v3.39): same link, different
+            // category/options is a different job.
             failed.firstOrNull {
-                it.owner == wanted.owner && it.url == wanted.url
+                it.owner == wanted.owner && it.url == wanted.url &&
+                    it.category == wanted.category &&
+                    it.options == wanted.options
             }
         }.filter { diagnosisFor(it).retryable }
 
@@ -395,7 +400,10 @@ fun DownloadsQueueScreen(
             itemsIndexed(
                 rows,
                 key = { i, row ->
-                    "$title-$i-" + row.joinToString("|") { "${it.owner}-${it.url}" }
+                    "$title-$i-" + row.joinToString("|") {
+                        "${it.owner}-${it.url}-${it.category}" +
+                            "-${it.options}-${it.status}"
+                    }
                 },
             ) { _, row ->
               Row(
@@ -423,6 +431,39 @@ fun DownloadsQueueScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        // Saved Facebook choice, visible (v3.39):
+                        // the label is the job's own snapshot,
+                        // never the tab's current choice.
+                        FacebookDownloadOptions
+                            .queueLabel(job.owner, job.options)
+                            ?.let { label ->
+                                Text(
+                                    text = stringResource(
+                                        when (label) {
+                                            FacebookDownloadOptions
+                                                .QueueLabel.AUDIO ->
+                                                R.string
+                                                    .downloads_fb_audio
+                                            FacebookDownloadOptions
+                                                .QueueLabel.VIDEO_BEST ->
+                                                R.string
+                                                    .downloads_fb_video_best
+                                            FacebookDownloadOptions
+                                                .QueueLabel.VIDEO_720 ->
+                                                R.string
+                                                    .downloads_fb_video_720
+                                            FacebookDownloadOptions
+                                                .QueueLabel.VIDEO_480 ->
+                                                R.string
+                                                    .downloads_fb_video_480
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .labelMedium,
+                                    color = MaterialTheme.colorScheme
+                                        .primary,
+                                )
+                            }
                         (job.state as? DownloadState.Error)?.let { error ->
                             if (job.status == DownloadQueue.JobStatus.FAILED) {
                                 Text(
