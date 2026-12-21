@@ -106,6 +106,8 @@ fun PodcastScreen(
     val subscriptions by viewModel.subscriptions.collectAsState()
     val subscriptionChecking by viewModel.subscriptionChecking
         .collectAsState()
+    val subscriptionProgress by viewModel
+        .subscriptionCheckProgress.collectAsState()
     val episodeError by viewModel.episodeError.collectAsState()
     val ready by viewModel.engineReady.collectAsState()
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
@@ -663,8 +665,8 @@ fun PodcastScreen(
             Button(
                 onClick = {
                     if (viewModel.subscribe(subscriptionUrl)) {
+                        // subscribe() checks only the new one.
                         subscriptionUrl = ""
-                        viewModel.checkSubscriptionsNow()
                     } else {
                         subscriptionBadLink = true
                     }
@@ -710,9 +712,39 @@ fun PodcastScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
+            val nowMs = System.currentTimeMillis()
+            val summary = PodcastSubscriptionPlanner
+                .checkSummary(subscriptions, nowMs)
+            Text(
+                text = stringResource(
+                    R.string.pc_subs_summary,
+                    summary.total, summary.failed, summary.due,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            subscriptionProgress?.let { progress ->
+                Text(
+                    text = stringResource(
+                        R.string.pc_subs_checking_one,
+                        progress.title.ifBlank { progress.url },
+                        progress.index, progress.total,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             subscriptions.forEach { subscription ->
                 PodcastSubscriptionCard(
                     subscription = subscription,
+                    checkingThis = subscriptionProgress?.url ==
+                        subscription.url,
+                    checkEnabled = ready && !subscriptionChecking,
+                    onCheckNow = {
+                        viewModel.checkSubscriptionNow(
+                            subscription.url,
+                        )
+                    },
                     onAutoDownload = { enabled ->
                         viewModel.setSubscriptionAutoDownload(
                             subscription.url, enabled,
@@ -1155,9 +1187,13 @@ private fun PodcastEpisodeCard(
 }
 
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PodcastSubscriptionCard(
     subscription: PodcastSubscription,
+    checkingThis: Boolean,
+    checkEnabled: Boolean,
+    onCheckNow: () -> Unit,
     onAutoDownload: (Boolean) -> Unit,
     onAutoWifiOnly: (Boolean) -> Unit,
     onRemove: () -> Unit,
@@ -1208,6 +1244,40 @@ private fun PodcastSubscriptionCard(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            // Honest next-check truth (v3.46): failure retries
+            // after an hour, success after roughly 12 hours;
+            // Android may still delay the background moment.
+            val nowMs = System.currentTimeMillis()
+            val nextMs = PodcastSubscriptionPlanner
+                .nextCheckMs(subscription, nowMs)
+            Text(
+                text = when {
+                    checkingThis -> stringResource(
+                        R.string.pc_subs_checking,
+                    )
+                    nextMs <= nowMs -> stringResource(
+                        R.string.pc_subs_check_due,
+                    )
+                    !subscription.lastError.isNullOrBlank() ->
+                        stringResource(
+                            R.string.pc_subs_retry_at,
+                            java.text.DateFormat
+                                .getDateTimeInstance(
+                                    java.text.DateFormat.SHORT,
+                                    java.text.DateFormat.SHORT,
+                                ).format(java.util.Date(nextMs)),
+                        )
+                    else -> stringResource(
+                        R.string.pc_subs_next_check,
+                        java.text.DateFormat.getDateTimeInstance(
+                            java.text.DateFormat.SHORT,
+                            java.text.DateFormat.SHORT,
+                        ).format(java.util.Date(nextMs)),
+                    )
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1239,8 +1309,27 @@ private fun PodcastSubscriptionCard(
                     enabled = subscription.autoDownload,
                 )
             }
-            OutlinedButton(onClick = onRemove) {
-                Text(stringResource(R.string.pc_subs_remove))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onCheckNow,
+                    enabled = checkEnabled,
+                ) {
+                    Text(
+                        stringResource(
+                            if (checkingThis) {
+                                R.string.pc_subs_checking
+                            } else {
+                                R.string.pc_subs_check_now
+                            },
+                        ),
+                    )
+                }
+                OutlinedButton(onClick = onRemove) {
+                    Text(stringResource(R.string.pc_subs_remove))
+                }
             }
         }
     }

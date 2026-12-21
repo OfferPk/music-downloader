@@ -176,9 +176,24 @@ class PodcastViewModel(
     val subscriptionChecking: StateFlow<Boolean> =
         PodcastSubscriptionManager.checking
 
-    /** False when the pasted link is not a channel/playlist. */
-    fun subscribe(rawUrl: String): Boolean =
-        PodcastSubscriptionManager.subscribe(rawUrl)
+    val subscriptionCheckProgress:
+        StateFlow<PodcastSubscriptionManager.CheckProgress?> =
+        PodcastSubscriptionManager.checkProgress
+
+    /**
+     * False when the pasted link is not a channel/playlist.
+     * A good link checks only itself at once (baseline seed),
+     * never every other subscription again.
+     */
+    fun subscribe(rawUrl: String): Boolean {
+        val ok = PodcastSubscriptionManager.subscribe(rawUrl)
+        if (ok) {
+            PodcastSubscriptionPlanner
+                .normalizeSubscriptionUrl(rawUrl)
+                ?.let { checkSubscriptionNow(it) }
+        }
+        return ok
+    }
 
     fun unsubscribe(url: String) =
         PodcastSubscriptionManager.unsubscribe(url)
@@ -193,6 +208,13 @@ class PodcastViewModel(
     fun checkSubscriptionsNow() {
         viewModelScope.launch {
             PodcastSubscriptionManager.checkNow()
+        }
+    }
+
+    /** Check exactly one subscription from its own card. */
+    fun checkSubscriptionNow(url: String) {
+        viewModelScope.launch {
+            PodcastSubscriptionManager.checkOneNow(url)
         }
     }
 

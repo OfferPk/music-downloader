@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -49,6 +51,19 @@ object PodcastSubscriptionManager {
     private val _checking = MutableStateFlow(false)
     val checking: StateFlow<Boolean> = _checking.asStateFlow()
 
+    /** Which subscription is being checked, 1-based progress. */
+    data class CheckProgress(
+        val url: String,
+        val title: String,
+        val index: Int,
+        val total: Int,
+    )
+
+    private val _checkProgress =
+        MutableStateFlow<CheckProgress?>(null)
+    val checkProgress: StateFlow<CheckProgress?> =
+        _checkProgress.asStateFlow()
+
     @Synchronized
     fun init(
         context: Context,
@@ -72,12 +87,14 @@ object PodcastSubscriptionManager {
 
     private fun save(list: List<PodcastSubscription>) {
         _subscriptions.value = list
+        // commit(), not apply(): a toggle, failure time or
+        // unsubscribe must survive an immediate process kill.
         prefs()?.edit()
             ?.putString(
                 KEY_SUBSCRIPTIONS,
                 PodcastSubscriptionStoreCodec.encode(list),
             )
-            ?.apply()
+            ?.commit()
         appContext?.let { PodcastCheckWork.sync(it, list.isNotEmpty()) }
     }
 
@@ -124,21 +141,64 @@ object PodcastSubscriptionManager {
      * subscription in plain words and never lose the baseline.
      */
     suspend fun checkNow() {
+        checkUrls(_subscriptions.value.map { it.url })
+    }
+
+    /** Check exactly one subscription (its own card button). */
+    suspend fun checkOneNow(url: String) {
+        checkUrls(listOf(url))
+    }
+
+    private suspend fun checkUrls(urls: List<String>) {
         val search = searchEngine ?: return
         val engine = downloadEngine ?: return
-        if (_subscriptions.value.isEmpty()) return
+        val wanted = urls.distinct()
+        if (wanted.isEmpty()) return
         // Atomic guard (v3.15): manual tap + background worker
         // racing used to both pass the plain boolean check and
         // check/auto-download everything twice.
         if (!checkGuard.compareAndSet(false, true)) return
         _checking.value = true
         try {
-            for (sub in _subscriptions.value) {
-                checkOne(search, engine, sub)
+            wanted.forEachIndexed { index, url ->
+                // Fresh row each turn: unsubscribing or toggling
+                // auto-download while an earlier check ran must
+                // be honoured, never overwritten by a stale copy.
+                val sub = _subscriptions.value
+                    .firstOrNull { it.url == url }
+                    ?: return@forEachIndexed
+                _checkProgress.value = CheckProgress(
+                    url = sub.url,
+                    title = sub.title,
+                    index = index + 1,
+                    total = wanted.size,
+                )
+                // One subscription blowing up must never stop
+                // the rest of the check or leave progress stuck.
+                runCatching { checkOne(search, engine, sub) }
+                    .onFailure { error ->
+                        recordFailure(
+                            sub, search.friendlyError(error),
+                        )
+                    }
             }
         } finally {
+            _checkProgress.value = null
             _checking.value = false
             checkGuard.set(false)
+            // A failure gets one bounded background retry after
+            // an hour (network required), instead of silently
+            // waiting for the next 12-hour periodic run.
+            appContext?.let { context ->
+                val summary = PodcastSubscriptionPlanner
+                    .checkSummary(
+                        _subscriptions.value,
+                        System.currentTimeMillis(),
+                    )
+                if (summary.failed > 0) {
+                    PodcastCheckWork.scheduleRetry(context)
+                }
+            }
         }
     }
 
@@ -158,6 +218,10 @@ object PodcastSubscriptionManager {
             sub.url, PodcastSubscriptionPlanner.FETCH_LIMIT,
         )
         result.onSuccess { entries ->
+            // Removed while the network call ran: add nothing,
+            // queue nothing, resurrect nothing.
+            val current = _subscriptions.value
+                .firstOrNull { it.url == sub.url } ?: return@onSuccess
             val fetched = entries.map { entry ->
                 PodcastFeedEntry(
                     id = entry.videoId,
@@ -169,9 +233,12 @@ object PodcastSubscriptionManager {
             }
             val existingIds = PodcastDownloadManager.episodes.value
                 .map { it.id }.toSet()
+            // Apply onto the CURRENT row so toggles changed
+            // during the check keep their new value, and the
+            // auto-download decision below uses them too.
             val (updated, newEntries) =
                 PodcastSubscriptionPlanner.applyCheck(
-                    sub, fetched, existingIds,
+                    current, fetched, existingIds,
                     System.currentTimeMillis(),
                 )
             save(_subscriptions.value.map {
@@ -217,9 +284,14 @@ object PodcastSubscriptionManager {
         message: String?,
     ) {
         val text = message?.takeIf { it.isNotBlank() } ?: return
+        // Current row only: a removed subscription stays
+        // removed, and toggles changed mid-check survive.
+        if (_subscriptions.value.none { it.url == sub.url }) return
         save(_subscriptions.value.map {
             if (it.url == sub.url) {
-                PodcastSubscriptionPlanner.applyCheckFailure(it, text)
+                PodcastSubscriptionPlanner.applyCheckFailure(
+                    it, text, System.currentTimeMillis(),
+                )
             } else {
                 it
             }
@@ -280,11 +352,34 @@ class PodcastCheckWorker(
 object PodcastCheckWork {
 
     private const val UNIQUE_WORK = "podcast-subscription-check"
+    private const val RETRY_WORK = "podcast-subscription-retry"
+
+    /**
+     * One bounded retry an hour after a failed check, network
+     * required. KEEP: repeated failures never stack wake-ups.
+     */
+    fun scheduleRetry(context: Context) {
+        val request = OneTimeWorkRequestBuilder<PodcastCheckWorker>()
+            .setInitialDelay(
+                PodcastSubscriptionPlanner.FAILURE_RETRY_HOURS,
+                TimeUnit.HOURS,
+            )
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            RETRY_WORK, ExistingWorkPolicy.KEEP, request,
+        )
+    }
 
     fun sync(context: Context, hasSubscriptions: Boolean) {
         val workManager = WorkManager.getInstance(context)
         if (!hasSubscriptions) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
+            workManager.cancelUniqueWork(RETRY_WORK)
             return
         }
         val request = PeriodicWorkRequestBuilder<PodcastCheckWorker>(

@@ -37,6 +37,7 @@ import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.PodcastQueueJobs
+import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.QueueCardLabel
 import com.offerpk.musicdownloader.download.WaitingJobs
 
@@ -73,6 +74,13 @@ fun DownloadsQueueScreen(
     onPodcastDownloadNowAnyway: (String) -> Unit = {},
     onPodcastCancel: (String) -> Unit = {},
     onPodcastRetry: (String) -> Unit = {},
+    // Subscription check truth (v3.46): counts + next check,
+    // with a manual check from here too.
+    subscriptionSummary: PodcastSubscriptionPlanner.CheckSummary =
+        PodcastSubscriptionPlanner.CheckSummary(),
+    subscriptionChecking: Boolean = false,
+    subscriptionCheckingLabel: String? = null,
+    onCheckSubscriptions: () -> Unit = {},
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -222,7 +230,8 @@ fun DownloadsQueueScreen(
             )
         }
         if (snapshots.isEmpty() && waitingJobs.isEmpty() &&
-            heldJobs.isEmpty() && podcastJobs.isEmpty()
+            heldJobs.isEmpty() && podcastJobs.isEmpty() &&
+            subscriptionSummary.total == 0
         ) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
@@ -302,6 +311,91 @@ fun DownloadsQueueScreen(
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (subscriptionSummary.total > 0) {
+            item(key = "podcast-subscription-checks") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.downloads_subs_title,
+                            ),
+                            style = MaterialTheme.typography
+                                .titleMedium,
+                            modifier = Modifier.semantics {
+                                heading()
+                            },
+                        )
+                        Text(
+                            stringResource(
+                                R.string.downloads_subs_counts,
+                                subscriptionSummary.total,
+                                subscriptionSummary.failed,
+                                subscriptionSummary.due,
+                                subscriptionSummary.never,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                        )
+                        Text(
+                            text = when {
+                                subscriptionChecking ->
+                                    subscriptionCheckingLabel
+                                        ?: stringResource(
+                                            R.string.pc_subs_checking,
+                                        )
+                                subscriptionSummary.due > 0 ->
+                                    stringResource(
+                                        R.string.pc_subs_check_due,
+                                    )
+                                subscriptionSummary.nextCheckMs > 0 ->
+                                    stringResource(
+                                        R.string.pc_subs_next_check,
+                                        java.text.DateFormat
+                                            .getDateTimeInstance(
+                                                java.text.DateFormat
+                                                    .SHORT,
+                                                java.text.DateFormat
+                                                    .SHORT,
+                                            ).format(
+                                                java.util.Date(
+                                                    subscriptionSummary
+                                                        .nextCheckMs,
+                                                ),
+                                            ),
+                                    )
+                                else -> stringResource(
+                                    R.string.pc_subs_check_due,
+                                )
+                            },
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        OutlinedButton(
+                            onClick = onCheckSubscriptions,
+                            enabled = !subscriptionChecking,
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (subscriptionChecking) {
+                                        R.string.pc_subs_checking
+                                    } else {
+                                        R.string.pc_subs_check_now
+                                    },
+                                ),
                             )
                         }
                     }

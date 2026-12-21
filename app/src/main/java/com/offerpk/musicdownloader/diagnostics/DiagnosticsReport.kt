@@ -35,6 +35,11 @@ object DiagnosticsReport {
         val podcastQueued: Int = 0,
         val podcastWaiting: Int = 0,
         val podcastFailed: Int = 0,
+        /** Subscription checks (v3.46), counts only. */
+        val subscriptionTotal: Int = 0,
+        val subscriptionFailed: Int = 0,
+        val subscriptionDue: Int = 0,
+        val subscriptionNever: Int = 0,
     )
 
     data class ErrorEntry(
@@ -80,6 +85,10 @@ object DiagnosticsReport {
         podcastQueued: Int = 0,
         podcastWaiting: Int = 0,
         podcastFailed: Int = 0,
+        subscriptionTotal: Int = 0,
+        subscriptionFailed: Int = 0,
+        subscriptionDue: Int = 0,
+        subscriptionNever: Int = 0,
     ): QueueCounts {
         fun count(name: String) = statusNames.count { it == name }
         return QueueCounts(
@@ -93,6 +102,14 @@ object DiagnosticsReport {
             podcastQueued = podcastQueued.coerceAtLeast(0),
             podcastWaiting = podcastWaiting.coerceAtLeast(0),
             podcastFailed = podcastFailed.coerceAtLeast(0),
+            subscriptionTotal = subscriptionTotal
+                .coerceAtLeast(0),
+            subscriptionFailed = subscriptionFailed
+                .coerceIn(0, subscriptionTotal.coerceAtLeast(0)),
+            subscriptionDue = subscriptionDue
+                .coerceIn(0, subscriptionTotal.coerceAtLeast(0)),
+            subscriptionNever = subscriptionNever
+                .coerceIn(0, subscriptionTotal.coerceAtLeast(0)),
         )
     }
 
@@ -252,6 +269,11 @@ object DiagnosticsReport {
             "${q.podcastQueued.coerceAtLeast(0)}, waiting " +
             "${q.podcastWaiting.coerceAtLeast(0)}, failed " +
             "${q.podcastFailed.coerceAtLeast(0)}"
+        lines += "Podcast subscriptions: total " +
+            "${q.subscriptionTotal.coerceAtLeast(0)}, failed " +
+            "${q.subscriptionFailed.coerceAtLeast(0)}, due " +
+            "${q.subscriptionDue.coerceAtLeast(0)}, never checked " +
+            "${q.subscriptionNever.coerceAtLeast(0)}"
         val owners = input.activeOwners.map { safeOwner(it) }.distinct()
         lines += "Active engines: " +
             if (owners.isEmpty()) "none" else owners.joinToString(", ")

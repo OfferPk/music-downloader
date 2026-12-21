@@ -645,6 +645,7 @@
     <string name="diagnostics_queue">Download queue</string>
     <string name="diagnostics_queue_counts">Active %1$d · Queued %2$d · Done %3$d · Failed %4$d · Cancelled %5$d · Held saved %6$d</string>
     <string name="diagnostics_podcast_queue_counts">Podcast: downloading %1$d · queued %2$d · waiting %3$d · failed %4$d</string>
+    <string name="diagnostics_subs_counts">Subscriptions: %1$d total · %2$d failed · %3$d due · %4$d never checked</string>
     <string name="diagnostics_active_engines">Active engines: %1$s</string>
     <string name="diagnostics_none">none</string>
     <string name="diagnostics_last_errors">Last errors</string>
@@ -774,6 +775,8 @@
     <string name="downloads_podcast_auto_wifi">Subscription rule: Wi-Fi only for this episode</string>
     <string name="downloads_podcast_failed_body">This episode download failed. Retry keeps the saved partial file, so it can resume instead of starting from zero. Wi-Fi, budget and schedule rules still apply.</string>
     <string name="downloads_podcast_clear_failed">Remove from queue</string>
+    <string name="downloads_subs_title">Podcast subscription checks</string>
+    <string name="downloads_subs_counts">%1$d subscription(s) · %2$d failed · %3$d due · %4$d never checked</string>
     <string name="downloads_estimated_total">Estimated total: ~%1$s (%2$s downloaded, ~%3$s left)</string>
     <string name="downloads_estimated_unknown">%1$d job(s) size unknown yet (queued or just starting)</string>
     <string name="downloads_size_unknown">Size unknown yet</string>
@@ -911,6 +914,11 @@
     <string name="pc_subs_last_checked">Last checked %1$s</string>
     <string name="pc_subs_new_found">%1$d new episode(s) found</string>
     <string name="pc_subs_check_failed">Last check failed: %1$s</string>
+    <string name="pc_subs_summary">%1$d subscription(s) · %2$d failed · %3$d due for a check</string>
+    <string name="pc_subs_checking_one">Checking %1$s (%2$d of %3$d)…</string>
+    <string name="pc_subs_check_due">A check is due now. Tap Check now, or the background check will run when Android allows.</string>
+    <string name="pc_subs_retry_at">Background retry after %1$s if the phone has network; Android may delay it. You can also tap Check now.</string>
+    <string name="pc_subs_next_check">Next background check after %1$s; Android picks the exact moment and may delay it.</string>
     <string name="pc_cleanup_played">Clean played downloads (%1$s)</string>
     <string name="pc_cleanup_confirm_title">Delete played downloads?</string>
     <string name="pc_cleanup_confirm_body">This deletes %1$d played episode file(s), freeing %2$s. The episodes stay in your list and can be downloaded again. Unplayed episodes and your Songs, Naat and Qawwali library are never touched.</string>
