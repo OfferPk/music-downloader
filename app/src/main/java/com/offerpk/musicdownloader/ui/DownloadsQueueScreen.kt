@@ -36,8 +36,7 @@ import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
-import com.offerpk.musicdownloader.download.FacebookDownloadOptions
-import com.offerpk.musicdownloader.download.QueueDownloadOptions
+import com.offerpk.musicdownloader.download.QueueCardLabel
 
 /**
  * Downloads / Queue screen (v2.49): a summary with the estimated
@@ -237,6 +236,11 @@ fun DownloadsQueueScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        QueueCardLabelText(
+                            owner = "youtube",
+                            options = wifiWaiting.options,
+                            category = wifiWaiting.category,
+                        )
                         Text(
                             stringResource(
                                 R.string.downloads_wifi_waiting_body,
@@ -288,6 +292,11 @@ fun DownloadsQueueScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        QueueCardLabelText(
+                            owner = "youtube",
+                            options = budgetWaiting.options,
+                            category = budgetWaiting.category,
                         )
                         Text(
                             stringResource(
@@ -343,6 +352,11 @@ fun DownloadsQueueScreen(
                                 .onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        QueueCardLabelText(
+                            owner = "youtube",
+                            options = scheduleWaiting.options,
+                            category = scheduleWaiting.category,
                         )
                         Text(
                             stringResource(
@@ -432,104 +446,19 @@ fun DownloadsQueueScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        // Saved YouTube/TikTok/shared quality +
-                        // category, visible (v3.40): the label
-                        // is the job's own snapshot, never the
-                        // current global quality setting. A
-                        // job with no valid snapshot (saved
-                        // before v3.40) shows no quality label
-                        // rather than a guessed one; category
+                        // Saved choice + category, visible for
+                        // every source (v3.41): the label is the
+                        // job's own snapshot, never a current
+                        // tab/global choice. A job with no valid
+                        // snapshot shows owner + category only;
+                        // quality is never guessed. Category
                         // shows Auto when none was chosen, so
                         // Songs/Naat/Qawwali routing is clear.
-                        QueueDownloadOptions
-                            .queueLabel(job.owner, job.options)
-                            ?.let { label ->
-                                val qualityText = stringResource(
-                                    when (label) {
-                                        QueueDownloadOptions
-                                            .QueueLabel
-                                            .YOUTUBE_MP3_128 ->
-                                            R.string
-                                                .downloads_yt_mp3_128
-                                        QueueDownloadOptions
-                                            .QueueLabel
-                                            .YOUTUBE_MP3_320 ->
-                                            R.string
-                                                .downloads_yt_mp3_320
-                                        QueueDownloadOptions
-                                            .QueueLabel
-                                            .YOUTUBE_M4A_BEST ->
-                                            R.string
-                                                .downloads_yt_m4a_best
-                                        QueueDownloadOptions
-                                            .QueueLabel
-                                            .SHARED_MP3_128 ->
-                                            R.string
-                                                .downloads_shared_mp3_128
-                                        QueueDownloadOptions
-                                            .QueueLabel
-                                            .SHARED_MP3_320 ->
-                                            R.string
-                                                .downloads_shared_mp3_320
-                                        QueueDownloadOptions
-                                            .QueueLabel
-                                            .SHARED_M4A_BEST ->
-                                            R.string
-                                                .downloads_shared_m4a_best
-                                        QueueDownloadOptions
-                                            .QueueLabel
-                                            .TIKTOK_MP3_128 ->
-                                            R.string
-                                                .downloads_tt_mp3_128
-                                    },
-                                )
-                                val categoryText = job.category
-                                    ?.let { categoryLabel(it) }
-                                    ?: stringResource(
-                                        R.string.batch_category_auto,
-                                    )
-                                Text(
-                                    text = "$qualityText · " +
-                                        categoryText,
-                                    style = MaterialTheme.typography
-                                        .labelMedium,
-                                    color = MaterialTheme.colorScheme
-                                        .primary,
-                                )
-                            }
-                        // Saved Facebook choice, visible (v3.39):
-                        // the label is the job's own snapshot,
-                        // never the tab's current choice.
-                        FacebookDownloadOptions
-                            .queueLabel(job.owner, job.options)
-                            ?.let { label ->
-                                Text(
-                                    text = stringResource(
-                                        when (label) {
-                                            FacebookDownloadOptions
-                                                .QueueLabel.AUDIO ->
-                                                R.string
-                                                    .downloads_fb_audio
-                                            FacebookDownloadOptions
-                                                .QueueLabel.VIDEO_BEST ->
-                                                R.string
-                                                    .downloads_fb_video_best
-                                            FacebookDownloadOptions
-                                                .QueueLabel.VIDEO_720 ->
-                                                R.string
-                                                    .downloads_fb_video_720
-                                            FacebookDownloadOptions
-                                                .QueueLabel.VIDEO_480 ->
-                                                R.string
-                                                    .downloads_fb_video_480
-                                        },
-                                    ),
-                                    style = MaterialTheme.typography
-                                        .labelMedium,
-                                    color = MaterialTheme.colorScheme
-                                        .primary,
-                                )
-                            }
+                        QueueCardLabelText(
+                            owner = job.owner,
+                            options = job.options,
+                            category = job.category,
+                        )
                         (job.state as? DownloadState.Error)?.let { error ->
                             if (job.status == DownloadQueue.JobStatus.FAILED) {
                                 Text(
@@ -846,3 +775,57 @@ private fun categoryLabel(category: ContentCategory): String =
             ContentCategory.QAWWALI -> R.string.auto_section_qawwali
         },
     )
+
+/**
+ * Queue-card / waiting-card label (v3.41): saved quality when
+ * the job has a valid snapshot, owner only when it does not,
+ * always with the job's category (Auto when none chosen).
+ */
+@Composable
+private fun QueueCardLabelText(
+    owner: String,
+    options: String?,
+    category: ContentCategory?,
+) {
+    val label = QueueCardLabel.label(owner, options, category)
+        ?: return
+    val qualityText = stringResource(
+        when (label.kind) {
+            QueueCardLabel.Kind.FACEBOOK_AUDIO ->
+                R.string.downloads_fb_audio
+            QueueCardLabel.Kind.FACEBOOK_VIDEO_BEST ->
+                R.string.downloads_fb_video_best
+            QueueCardLabel.Kind.FACEBOOK_VIDEO_720 ->
+                R.string.downloads_fb_video_720
+            QueueCardLabel.Kind.FACEBOOK_VIDEO_480 ->
+                R.string.downloads_fb_video_480
+            QueueCardLabel.Kind.YOUTUBE_MP3_128 ->
+                R.string.downloads_yt_mp3_128
+            QueueCardLabel.Kind.YOUTUBE_MP3_320 ->
+                R.string.downloads_yt_mp3_320
+            QueueCardLabel.Kind.YOUTUBE_M4A_BEST ->
+                R.string.downloads_yt_m4a_best
+            QueueCardLabel.Kind.SHARED_MP3_128 ->
+                R.string.downloads_shared_mp3_128
+            QueueCardLabel.Kind.SHARED_MP3_320 ->
+                R.string.downloads_shared_mp3_320
+            QueueCardLabel.Kind.SHARED_M4A_BEST ->
+                R.string.downloads_shared_m4a_best
+            QueueCardLabel.Kind.TIKTOK_MP3_128 ->
+                R.string.downloads_tt_mp3_128
+            QueueCardLabel.Kind.OWNER_ONLY -> when (owner) {
+                "facebook" -> R.string.downloads_owner_facebook
+                "tiktok" -> R.string.downloads_owner_tiktok
+                else -> R.string.downloads_owner_youtube
+            }
+        },
+    )
+    val categoryText = label.category
+        ?.let { categoryLabel(it) }
+        ?: stringResource(R.string.batch_category_auto)
+    Text(
+        text = "$qualityText · $categoryText",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
