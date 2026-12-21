@@ -422,6 +422,83 @@ object UpdateLogic {
         return clean.take(8)
     }
 
+    // ---- Install handoff (v3.49) ----
+    // Chief's phone: download 100%, Ready, system "Installing",
+    // then the version never changed and the app never knew —
+    // the old ACTION_VIEW handoff had no result callback at
+    // all, so every refusal was silent and Retry reopened the
+    // same dead door. Installs now go through a
+    // PackageInstaller session whose status comes back here:
+    // these pure decisions turn that status (and a persisted
+    // attempt found on the next launch) into honest state.
+
+    /** What a PackageInstaller status means for the UI. */
+    enum class InstallStatusKind {
+        SUCCESS, NEEDS_CONFIRMATION, CANCELLED, BLOCKED,
+        STORAGE, CONFLICT, INCOMPATIBLE, INVALID, FAILED,
+    }
+
+    /**
+     * Map a PackageInstaller STATUS_* value (passed as a raw
+     * Int so this stays Android-free and unit-testable):
+     * SUCCESS 0, FAILURE 1, FAILURE_BLOCKED 2,
+     * FAILURE_ABORTED 3, FAILURE_INVALID 4,
+     * FAILURE_CONFLICT 5, FAILURE_STORAGE 6,
+     * FAILURE_INCOMPATIBLE 7, PENDING_USER_ACTION -1.
+     * Unknown values are a plain failure, never a success.
+     */
+    fun installStatusKind(status: Int): InstallStatusKind =
+        when (status) {
+            0 -> InstallStatusKind.SUCCESS
+            -1 -> InstallStatusKind.NEEDS_CONFIRMATION
+            3 -> InstallStatusKind.CANCELLED
+            2 -> InstallStatusKind.BLOCKED
+            6 -> InstallStatusKind.STORAGE
+            5 -> InstallStatusKind.CONFLICT
+            7 -> InstallStatusKind.INCOMPATIBLE
+            4 -> InstallStatusKind.INVALID
+            else -> InstallStatusKind.FAILED
+        }
+
+    /** What a persisted install attempt means on launch. */
+    enum class InstallAttemptAction {
+        /** No attempt recorded: nothing to reconcile. */
+        NONE,
+        /** The version moved: the install landed, clear it. */
+        LANDED,
+        /** Still the old version: it never completed — say
+         *  so plainly and offer Retry from the kept APK. */
+        NOT_COMPLETED,
+    }
+
+    fun installAttemptAction(
+        installedVersionCode: Long,
+        attemptVersionCode: Long,
+    ): InstallAttemptAction = when {
+        attemptVersionCode <= 0L -> InstallAttemptAction.NONE
+        installedVersionCode >= attemptVersionCode ->
+            InstallAttemptAction.LANDED
+        else -> InstallAttemptAction.NOT_COMPLETED
+    }
+
+    /**
+     * Clean the system's install-failure message for the
+     * dialog and Diagnostics (v3.49): one line, capped, no
+     * control characters. The message is Android's own
+     * wording (e.g. an INSTALL_FAILED_* reason) — showing it
+     * verbatim is the whole point, so nothing else is
+     * stripped; it carries no link, path or personal data.
+     */
+    fun cleanInstallMessage(raw: String?): String =
+        raw.orEmpty()
+            .lineSequence()
+            .map { line ->
+                line.filter { !it.isISOControl() }.trim()
+            }
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
+            .take(200)
+
     /**
      * Clean release notes for the update dialog: normalise line
      * endings, drop control characters, collapse blank-line runs and

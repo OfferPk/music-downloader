@@ -96,6 +96,7 @@
     <string name="settings_updates_downloading">Downloading update… %1$d%%</string>
     <string name="settings_updates_downloading_unknown">Downloading update…</string>
     <string name="settings_updates_ready">Update downloaded — ready to install</string>
+    <string name="settings_updates_installing">Installing update… Android will ask you to confirm</string>
     <string name="settings_updates_permission">Allow installs from this app to finish the update</string>
     <string name="settings_updates_note">New versions arrive inside the app — no browser, no link. When one is ready, tap Download &amp; Install; Android asks you to confirm the install once.</string>
 
@@ -118,6 +119,9 @@
     <string name="update_ready_body">The new version is downloaded. Tap Install — Android will ask you to confirm once.</string>
     <string name="update_ready_body_version">Version %1$s is downloaded and checked — it will install over %2$s and keep your songs, libraries and favourites. Tap Install; Android will ask you to confirm once. Or tap Later and install it whenever you like.</string>
     <string name="update_install">Install</string>
+    <string name="update_installing_title">Installing…</string>
+    <string name="update_installing_body">Android is installing the update. If it asks, tap Install to confirm. Your songs, libraries and favourites stay exactly as they are.</string>
+    <string name="update_installing_body_version">Android is installing version %1$s. If it asks, tap Install to confirm. Your songs, libraries and favourites stay exactly as they are.</string>
     <string name="update_permission_title">Allow installs from this app</string>
     <string name="update_permission_body">Android needs your permission before this app can install its own update:\n\n1. Tap Open settings.\n2. Turn on “Allow from this source”.\n3. Come back here — the installer opens by itself, no need to download again.\n\nYou can also tap Later; nothing is forced and your current version keeps working.</string>
     <string name="update_open_settings">Open settings</string>
@@ -621,6 +625,8 @@
     <string name="err_update_download_interrupted">The update download was interrupted. Tap Retry.</string>
     <string name="err_update_gone">The downloaded update is gone — tap Retry to download it again.</string>
     <string name="err_update_installer_failed">Could not open the installer — tap Retry.</string>
+    <string name="err_update_install_failed_reason">Android did not install the update. Reason from Android: %1$s\n\nYour current version and songs are untouched. Tap Retry to try again from the already-downloaded file — no new download.</string>
+    <string name="err_update_install_not_completed">The last update did not finish installing, so you are still on the old version. Your songs and libraries are untouched. Tap Retry — it installs from the already-downloaded file, no new download.</string>
     <string name="update_downloading_desc">Downloading update…</string>
     <string name="download_queued_title">Queued — waiting to download</string>
     <string name="download_queued_status">Queued</string>
@@ -646,6 +652,7 @@
     <string name="diagnostics_ytdlp_stale">Downloader is old — it will update before the next download</string>
     <string name="diagnostics_signer_match">Update signature: %1$s (matches published %2$s — updates install over this app)</string>
     <string name="diagnostics_signer_mismatch">Update signature: %1$s (published builds are %2$s — back up inside the app before reinstalling)</string>
+    <string name="diagnostics_last_install">Last update install: %1$s</string>
     <string name="diagnostics_library_songs">Library songs: %1$d</string>
     <string name="diagnostics_storage_permission">Storage permission: not needed — songs save in the app folder and public Music without it</string>
     <string name="diagnostics_device_free">Device storage free: %1$s of %2$s</string>

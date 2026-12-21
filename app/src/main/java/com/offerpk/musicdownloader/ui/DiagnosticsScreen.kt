@@ -44,6 +44,7 @@ import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.YtdlpUpdatePolicy
+import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.update.SignerIdentity
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
@@ -98,6 +99,13 @@ fun DiagnosticsScreen(
     val signerDigests = remember {
         runCatching { SignerIdentity.installedDigests(context) }
             .getOrDefault(emptySet())
+    }
+    // Last update-install outcome (v3.49): the exact system
+    // reason when an install was refused, so one screenshot
+    // settles why the version did or did not change.
+    val lastInstallResult = remember {
+        runCatching { SettingsStore(context).lastInstallResult }
+            .getOrDefault("")
     }
 
     var refresh by rememberSaveable { mutableStateOf(0) }
@@ -410,6 +418,14 @@ fun DiagnosticsScreen(
                     ),
                 ),
             )
+            if (lastInstallResult.isNotBlank()) {
+                Text(
+                    stringResource(
+                        R.string.diagnostics_last_install,
+                        lastInstallResult,
+                    ),
+                )
+            }
             Text(
                 stringResource(
                     R.string.diagnostics_library_songs,
