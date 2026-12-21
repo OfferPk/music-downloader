@@ -531,6 +531,9 @@
          failure from engines and ViewModels lives here, EN + UR. -->
     <string name="err_downloader_starting">Downloader abhi start ho raha hai — kuch second ruk kar dobara try karein.</string>
     <string name="err_downloader_could_not_start">Downloader start nahi ho saka (%1$s). Yeh app ARM phone ke liye hai — x86 emulator par nahi chalegi.</string>
+    <string name="err_downloader_start_storage">ڈاؤن لوڈر شروع نہیں ہو سکا کیونکہ فون کی جگہ بھری ہوئی ہے یا دستیاب نہیں۔ کچھ جگہ خالی کر کے دوبارہ ڈاؤن لوڈ دبائیں — یہ خود شروع ہو جائے گا۔</string>
+    <string name="err_downloader_start_failed">ڈاؤن لوڈر شروع نہیں ہو سکا (%1$s)۔ دوبارہ ڈاؤن لوڈ دبائیں، یہ خود کو ٹھیک کرنے کی کوشش کرے گا؛ اگر بار بار ناکام ہو تو فون ایک بار دوبارہ شروع کریں۔</string>
+    <string name="err_download_engine_broken">اس فون پر ڈاؤن لوڈر انجن خراب ہے، اس لیے یہ ڈاؤن لوڈ رک گیا — آپ کا انٹرنیٹ اور گانا ٹھیک ہیں۔ دوبارہ ڈاؤن لوڈ دبائیں؛ ایپ پہلے انجن ٹھیک کرے گی۔</string>
     <string name="err_unknown_error">namaloom masla</string>
     <string name="err_not_youtube_download_link">Yeh YouTube link nahi lagta. Poora YouTube video ya playlist link paste karein.</string>
     <string name="err_not_youtube_podcast_link">Yeh YouTube link nahi lagta. Poora YouTube video link paste karein — watch, youtu.be, shorts ya live.</string>

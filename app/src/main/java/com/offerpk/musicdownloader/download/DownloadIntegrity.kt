@@ -334,6 +334,30 @@ object DownloadIntegrity {
     }
 
     /**
+     * Cancel sweep (v3.36): only partials this task itself
+     * touched may go. The old cancel sweep removed EVERY
+     * partial in the engine's folders, so cancelling one
+     * song silently threw away the kept resume bytes of an
+     * earlier failed song — its retry then restarted from
+     * zero. A partial last modified before [taskStartMs]
+     * belongs to another (kept) download and survives;
+     * quarantined/orphan rules are unchanged.
+     */
+    fun shouldSweepOnCancel(
+        name: String,
+        lastModifiedMs: Long,
+        nowMs: Long,
+        taskStartMs: Long,
+    ): Boolean = when {
+        isPartFile(name) -> lastModifiedMs >= taskStartMs
+        isQuarantineFile(name) ->
+            nowMs - lastModifiedMs > QUARANTINE_MAX_AGE_MS
+        isOrphanTempFile(name) ->
+            nowMs - lastModifiedMs > ORPHAN_TEMP_MAX_AGE_MS
+        else -> false
+    }
+
+    /**
      * Is auto-retrying this failure sensible? Permanent failures
      * (private/login/unsupported/removed) would only loop; network,
      * rate-limit and integrity failures can succeed on a retry,
@@ -342,6 +366,14 @@ object DownloadIntegrity {
     fun isRetryableError(message: String?, details: String?): Boolean {
         val combined = "${message.orEmpty()} ${details.orEmpty()}"
             .lowercase()
+        // A full disk and a broken engine bundle fail the
+        // same way on every auto-retry (v3.36): the queue
+        // used to requeue both three times, burning the
+        // slot and data, before showing the real cause.
+        if (isStorageFailure(combined)) return false
+        if (EngineInitPolicy.isEngineBrokenError(combined)) {
+            return false
+        }
         val permanent = listOf(
             "private", "login", "log in", "sign in", "cookies",
             "unsupported url", "not a tiktok video",

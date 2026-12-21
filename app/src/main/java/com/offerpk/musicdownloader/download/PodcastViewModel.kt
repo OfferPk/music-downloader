@@ -262,7 +262,7 @@ context.getString(R.string.err_not_youtube_podcast_link),
         }
         if (!downloadEngine.engineReady.value) {
             _state.value = PodcastState.Error(
-                context.getString(R.string.err_downloader_starting),
+                downloadEngine.engineNotReadyMessage(),
             )
             return
         }

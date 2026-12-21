@@ -299,4 +299,64 @@ class DownloadIntegrityTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun cancelSweepOnlyTouchesThisTasksPartials() {
+        // v3.36: cancelling one song used to delete every
+        // partial in the folder, including an earlier failed
+        // song's kept resume bytes.
+        val now = 1_000_000_000_000L
+        val taskStart = now - 60_000L
+        // This task's own partial: goes.
+        assertTrue(
+            DownloadIntegrity.shouldSweepOnCancel(
+                "song.mp3.part", now - 1_000L, now, taskStart,
+            ),
+        )
+        // Another song's kept partial from before: survives.
+        assertFalse(
+            DownloadIntegrity.shouldSweepOnCancel(
+                "other.mp3.part", taskStart - 1_000L, now,
+                taskStart,
+            ),
+        )
+        // Finished user audio: never, whenever touched.
+        assertFalse(
+            DownloadIntegrity.shouldSweepOnCancel(
+                "song.mp3", now, now, taskStart,
+            ),
+        )
+        // Fresh quarantine still kept a week on cancel.
+        assertFalse(
+            DownloadIntegrity.shouldSweepOnCancel(
+                "song.mp3.corrupt-123", now - 1_000L, now,
+                taskStart,
+            ),
+        )
+    }
+
+    @Test
+    fun storageAndBrokenEngineAreNotAutoRetried() {
+        // v3.36: the queue requeued both three times against
+        // the same full disk / broken engine.
+        assertFalse(
+            DownloadIntegrity.isRetryableError(
+                "Phone storage is full",
+                "ERROR: [Errno 28] No space left on device",
+            ),
+        )
+        assertFalse(
+            DownloadIntegrity.isRetryableError(
+                "The downloader engine is damaged",
+                "java.lang.NoClassDefFoundError: ExtraFieldUtils",
+            ),
+        )
+        // A genuine network drop still auto-retries.
+        assertTrue(
+            DownloadIntegrity.isRetryableError(
+                "The connection dropped",
+                "Connection reset by peer",
+            ),
+        )
+    }
 }

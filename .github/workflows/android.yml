@@ -373,7 +373,7 @@ jobs:
   # route: x86_64 google_apis image, whose ARM native bridge
   # (libndk_translation) runs the arm64 APK's native code.
   # Phases:
-  # install published v3.34 -> seed dummy library/playlist/
+  # install published build -> seed dummy library/playlist/
   # bookmark -> install candidate OVER it (install -r, same
   # signer, like the in-app update) -> verify every row/file
   # survived and categories stayed separate -> real yt-dlp
@@ -406,23 +406,28 @@ jobs:
           name: music-downloader-debug
 
       # The published build the candidate must update over. Its
-      # size + SHA-256 are pinned by version.json in this repo;
-      # a mismatch (main already moved on) fails loudly instead
-      # of silently proving against the wrong base.
-      - name: Fetch published v3.34 arm64 APK
+      # size + SHA-256 are pinned by version.json in this repo.
+      # The pin used to hardcode one versionCode, so every PR
+      # after that version published failed here before proving
+      # anything (v3.36): now the published build must simply
+      # be older than the candidate, and its exact size/hash
+      # must still match version.json or the job fails loudly.
+      - name: Fetch published arm64 APK
         run: |
           python3 - <<'PY'
-          import json, urllib.request, hashlib
+          import json, re, urllib.request, hashlib
           v = json.load(open("version.json"))
-          assert v["versionCode"] == 137, v["versionCode"]
+          gradle = open("app/build.gradle.kts").read()
+          candidate = int(re.search(r"versionCode = (\d+)", gradle).group(1))
+          assert v["versionCode"] < candidate, (v["versionCode"], candidate)
           info = v["apks"]["arm64-v8a"]
-          urllib.request.urlretrieve(info["apkUrl"], "v334-arm64.apk")
-          data = open("v334-arm64.apk", "rb").read()
+          urllib.request.urlretrieve(info["apkUrl"], "published-arm64.apk")
+          data = open("published-arm64.apk", "rb").read()
           assert len(data) == info["apkSize"], (len(data), info["apkSize"])
           assert hashlib.sha256(data).hexdigest() == info["apkSha256"]
-          print("v3.34 arm64 pinned OK", len(data))
+          print("published arm64 pinned OK", v["versionCode"], "->", candidate, len(data))
           PY
-          ls -la music-downloader-arm64-v8a.apk v334-arm64.apk
+          ls -la music-downloader-arm64-v8a.apk published-arm64.apk
           ls -la update-proof-test.apk
 
       # Without KVM the x86_64 emulator never boots on the
@@ -443,7 +448,7 @@ jobs:
           emulator-boot-timeout: 600
           script: |
             set -e
-            adb install -r v334-arm64.apk
+            adb install -r published-arm64.apk
             adb install -r update-proof-test.apk
             timeout 900 adb shell am instrument -w -r -e class com.offerpk.musicdownloader.UpdateSaveProofTest#seedDummyLibrary com.offerpk.musicdownloader.test/com.offerpk.musicdownloader.ProofRunner | tee seed.log
             cat seed.log

@@ -421,6 +421,23 @@ class UpdateViewModel(
                     finishDownloaded(release, file, part)
                     return
                 }
+                // A permanent refusal (v3.36) will not change
+                // by asking again: stop now with the real
+                // cause, .part kept for a later manual retry,
+                // instead of burning every attempt first.
+                if (status != null &&
+                    UpdateDownloadPolicy
+                        .isPermanentServerRefusal(status)
+                ) {
+                    _state.value = UpdateState.Failed(
+                        context.getString(
+                            R.string.err_update_server_refused,
+                            status,
+                        ),
+                        canRetry = true,
+                    )
+                    return
+                }
                 // Stream ended early or a retryable status:
                 // resume after a pause, bytes kept.
                 if (attempt >= UpdateDownloadPolicy.MAX_ATTEMPTS) {
@@ -441,6 +458,18 @@ class UpdateViewModel(
                 delay(UpdateDownloadPolicy.backoffMs(attempt))
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: WrongAssetBody) {
+                // The server sent a different file (v3.36):
+                // nothing was written and the kept .part is
+                // untouched, so Retry resumes honestly.
+                _state.value = UpdateState.Failed(
+                    context.getString(
+                        R.string.err_update_server_refused,
+                        e.status,
+                    ),
+                    canRetry = true,
+                )
+                return
             } catch (e: IOException) {
                 val kind = UpdateDownloadPolicy.classifyFailure(
                     null, e.message,
@@ -559,6 +588,23 @@ class UpdateViewModel(
                         return status
                     UpdateDownloadPolicy.ResumeAction.APPEND,
                     UpdateDownloadPolicy.ResumeAction.RESTART -> {
+                        // Wrong-asset guard (v3.36): a body
+                        // that is not the published APK must
+                        // never truncate or append to the
+                        // kept .part.
+                        if (!UpdateDownloadPolicy.bodyMatchesAsset(
+                                httpStatus = status,
+                                contentLength =
+                                    connection.contentLengthLong,
+                                existingBytes = existingBytes,
+                                expectedBytes =
+                                    release.apkSizeBytes,
+                                contentRangeHeader = connection
+                                    .getHeaderField("Content-Range"),
+                            )
+                        ) {
+                            throw WrongAssetBody(status)
+                        }
                         if (UpdateDownloadPolicy
                                 .restartNeedsFreshRequest(
                                     action, status,
@@ -1003,6 +1049,10 @@ class UpdateViewModel(
         settings.updateDownloadSha256 = ""
         settings.updateDownloadSizeBytes = -1L
     }
+
+    /** The server body is not the published asset (v3.36). */
+    private class WrongAssetBody(val status: Int) :
+        IOException("wrong asset body, http $status")
 
     private class ApkCheck(
         val verdict: UpdateLogic.ApkVerdict,

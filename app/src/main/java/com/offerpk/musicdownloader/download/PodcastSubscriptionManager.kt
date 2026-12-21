@@ -150,7 +150,7 @@ object PodcastSubscriptionManager {
         if (!engine.engineReady.value) {
             recordFailure(
                 sub,
-                appContext?.getString(R.string.err_downloader_starting),
+                engine.engineNotReadyMessage(),
             )
             return
         }
