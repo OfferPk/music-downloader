@@ -18,6 +18,7 @@ import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.diagnostics.SecretScrub
+import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -256,7 +257,19 @@ class DownloadEngine(
      * absolute paths either way; only new downloads land
      * here, and nothing already saved is moved or deleted.
      */
-    val musicDir: File by lazy {
+    /**
+     * Rescue override (v3.50): set when the chosen folder
+     * proved full/unwritable mid-download and the internal
+     * folder took over. Existing library rows keep their
+     * absolute paths; only new downloads land here.
+     */
+    @Volatile
+    private var musicDirOverride: File? = null
+
+    val musicDir: File
+        get() = musicDirOverride ?: chosenMusicDir
+
+    private val chosenMusicDir: File by lazy {
         val external = context.getExternalFilesDir(
             Environment.DIRECTORY_MUSIC,
         )?.let { File(it, "MusicDownloader") }
@@ -282,6 +295,35 @@ class DownloadEngine(
         }
     } catch (_: Exception) {
         false
+    }
+
+    /** Internal app folder: the save rescue target. */
+    private fun internalMusicDir(): File =
+        File(context.filesDir, "MusicDownloader")
+
+    private fun freeBytesIn(dir: File): Long = try {
+        android.os.StatFs(dir.absolutePath).availableBytes
+    } catch (_: Exception) {
+        -1L
+    }
+
+    /**
+     * The other folder, when it can actually take a song
+     * (v3.50): different from the current one, writable by
+     * probe, and not itself below the free-space floor.
+     */
+    private fun rescueSaveDir(): File? {
+        val internal = internalMusicDir()
+        if (internal.absolutePath == musicDir.absolutePath) {
+            return null
+        }
+        if (!isWritableDir(internal)) return null
+        val free = freeBytesIn(internal)
+        return if (free in 0 until MIN_FREE_BYTES) {
+            null
+        } else {
+            internal
+        }
     }
 
     /**
@@ -1943,6 +1985,27 @@ context.getString(R.string.err_link_unreadable),
             }
     }
 
+    /**
+     * One evidence line for Details (v3.50): app version,
+     * which save folder, free space there. A screenshot
+     * then proves the state instead of inviting a guess
+     * about storage. No path, no link, no cookie material.
+     */
+    private fun saveEvidenceLine(): String {
+        val version = runCatching {
+            UpdateChecker.installedVersionName(context)
+        }.getOrDefault("unknown")
+        val kind = if (musicDir.absolutePath ==
+            internalMusicDir().absolutePath
+        ) {
+            "internal"
+        } else {
+            "external"
+        }
+        val freeMb = freeBytesIn(musicDir) / (1024L * 1024L)
+        return "app=$version saveDir=$kind freeMB=$freeMb"
+    }
+
     private fun DownloadFailure.toErrorState(): DownloadState.Error =
         DownloadState.Error(
             // Unknown cause: plain "download failed", never
@@ -1962,7 +2025,7 @@ context.getString(R.string.err_link_unreadable),
                 val header = YtdlpUpdatePolicy
                     .errorDetailsHeader(
                         _ytdlpVersion.value, clientLabel,
-                    )
+                    ) + "\n" + saveEvidenceLine()
                 val body = details
                     ?.let { SecretScrub.scrub(it) }
                     ?.let {
@@ -2100,7 +2163,18 @@ context.getString(R.string.err_link_unreadable),
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
     ): String {
-        val free = freeBytesHere()
+        var free = freeBytesHere()
+        if (free in 0 until MIN_FREE_BYTES) {
+            // v3.50: a full chosen folder is not the end
+            // when the internal folder has room — switch
+            // and download there instead of failing every
+            // song with the storage message.
+            val rescue = rescueSaveDir()
+            if (rescue != null) {
+                musicDirOverride = rescue
+                free = freeBytesHere()
+            }
+        }
         if (free in 0 until MIN_FREE_BYTES) {
             throw DownloadFailure(
                 context.getString(R.string.err_download_storage),
@@ -2124,6 +2198,7 @@ context.getString(R.string.err_link_unreadable),
         ensureDownloaderFreshBeforeDownload(url, gen)
         var lastFailure: DownloadFailure? = null
         var engineRecovered = false
+        var saveRescueTried = false
         // The client that got furthest (info read OK) is the
         // one the last resorts run on (v3.47) — not the
         // default null client, whose web set needs a JS
@@ -2176,6 +2251,35 @@ context.getString(R.string.err_link_unreadable),
                 // go straight to plain/native below instead
                 // of re-downloading per client — and instead
                 // of throwing before those fallbacks run.
+                // Save-folder rescue (v3.50): the chosen
+                // folder stopped the save (full or
+                // unwritable). One plain/native try in the
+                // internal folder — no conversion, no
+                // thumbnail step — before reporting the
+                // storage/save-path failure. Nothing is
+                // deleted; partials in the old folder stay
+                // for resume.
+                val rescueDir = rescueSaveDir()
+                if (shouldRescueSaveFolder(
+                        classifyDownloadError(raw),
+                        saveRescueTried,
+                        rescueDir != null,
+                    )
+                ) {
+                    saveRescueTried = true
+                    musicDirOverride = rescueDir
+                    try {
+                        return attemptDownload(
+                            url, clientIndex,
+                            progressPrefix, gen, category,
+                            snapshot,
+                            plain = true,
+                            native = true,
+                        )
+                    } catch (e2: DownloadFailure) {
+                        throw e2.withClient(clientIndex)
+                    }
+                }
                 if (classifyDownloadError(raw) ==
                     DownloadErrorKind.POSTPROCESSING
                 ) {

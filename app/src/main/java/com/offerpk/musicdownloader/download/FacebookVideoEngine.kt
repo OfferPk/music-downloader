@@ -1158,6 +1158,7 @@ unsupportedUrlMessage = context.getString(R.string.err_fb_unsupported),
             blankMessage = context.getString(R.string.err_download_generic),
             fallbackMessage = context.getString(R.string.err_download_generic),
             storageMessage = context.getString(R.string.err_download_storage),
+            savePathMessage = context.getString(R.string.err_download_save_path),
             engineBrokenMessage = context.getString(R.string.err_download_engine_broken),
         )
         return if (AntiBlockPolicy.cookieHintApplies(
