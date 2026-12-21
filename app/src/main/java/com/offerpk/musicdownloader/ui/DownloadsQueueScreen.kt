@@ -37,6 +37,7 @@ import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.FacebookDownloadOptions
+import com.offerpk.musicdownloader.download.QueueDownloadOptions
 
 /**
  * Downloads / Queue screen (v2.49): a summary with the estimated
@@ -431,6 +432,71 @@ fun DownloadsQueueScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        // Saved YouTube/TikTok/shared quality +
+                        // category, visible (v3.40): the label
+                        // is the job's own snapshot, never the
+                        // current global quality setting. A
+                        // job with no valid snapshot (saved
+                        // before v3.40) shows no quality label
+                        // rather than a guessed one; category
+                        // shows Auto when none was chosen, so
+                        // Songs/Naat/Qawwali routing is clear.
+                        QueueDownloadOptions
+                            .queueLabel(job.owner, job.options)
+                            ?.let { label ->
+                                val qualityText = stringResource(
+                                    when (label) {
+                                        QueueDownloadOptions
+                                            .QueueLabel
+                                            .YOUTUBE_MP3_128 ->
+                                            R.string
+                                                .downloads_yt_mp3_128
+                                        QueueDownloadOptions
+                                            .QueueLabel
+                                            .YOUTUBE_MP3_320 ->
+                                            R.string
+                                                .downloads_yt_mp3_320
+                                        QueueDownloadOptions
+                                            .QueueLabel
+                                            .YOUTUBE_M4A_BEST ->
+                                            R.string
+                                                .downloads_yt_m4a_best
+                                        QueueDownloadOptions
+                                            .QueueLabel
+                                            .SHARED_MP3_128 ->
+                                            R.string
+                                                .downloads_shared_mp3_128
+                                        QueueDownloadOptions
+                                            .QueueLabel
+                                            .SHARED_MP3_320 ->
+                                            R.string
+                                                .downloads_shared_mp3_320
+                                        QueueDownloadOptions
+                                            .QueueLabel
+                                            .SHARED_M4A_BEST ->
+                                            R.string
+                                                .downloads_shared_m4a_best
+                                        QueueDownloadOptions
+                                            .QueueLabel
+                                            .TIKTOK_MP3_128 ->
+                                            R.string
+                                                .downloads_tt_mp3_128
+                                    },
+                                )
+                                val categoryText = job.category
+                                    ?.let { categoryLabel(it) }
+                                    ?: stringResource(
+                                        R.string.batch_category_auto,
+                                    )
+                                Text(
+                                    text = "$qualityText · " +
+                                        categoryText,
+                                    style = MaterialTheme.typography
+                                        .labelMedium,
+                                    color = MaterialTheme.colorScheme
+                                        .primary,
+                                )
+                            }
                         // Saved Facebook choice, visible (v3.39):
                         // the label is the job's own snapshot,
                         // never the tab's current choice.
