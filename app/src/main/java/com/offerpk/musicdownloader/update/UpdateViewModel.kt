@@ -127,6 +127,12 @@ class UpdateViewModel(
         getApplication<Application>().getString(resId)
 
     private var downloadJob: Job? = null
+
+    /** Verified APK kept after an installer-launch failure, so
+     *  Retry re-opens the installer instead of re-downloading
+     *  the whole update (v3.37). Cleared whenever the file is
+     *  deleted, replaced by a new download, or cancelled. */
+    @Volatile private var keptInstallFile: File? = null
     @Volatile private var activeConnection: HttpURLConnection? = null
     private var lastRelease: LatestRelease? = null
 
@@ -200,10 +206,19 @@ class UpdateViewModel(
      * as-is — the check must produce a verified one first). */
     fun retry() {
         val release = lastRelease
-        if (release != null && isTrusted(release)) {
-            downloadUpdate(release)
-        } else {
-            checkManually()
+        val kept = keptInstallFile?.takeIf { it.exists() }
+        if (kept == null) keptInstallFile = null
+        when (UpdateDownloadPolicy.retryAction(
+            keptInstallFileExists = kept != null,
+            hasTrustedRelease =
+                release != null && isTrusted(release),
+        )) {
+            UpdateDownloadPolicy.RetryAction.INSTALL_KEPT ->
+                installUpdate(kept!!)
+            UpdateDownloadPolicy.RetryAction.DOWNLOAD ->
+                downloadUpdate(release!!)
+            UpdateDownloadPolicy.RetryAction.CHECK ->
+                checkManually()
         }
     }
 
@@ -225,6 +240,7 @@ class UpdateViewModel(
      */
     fun downloadUpdate(release: LatestRelease) {
         if (_state.value is UpdateState.Downloading) return
+        keptInstallFile = null
         lastRelease = release
         _downloadDialogHidden.value = false
         startDownload(release)
@@ -285,6 +301,7 @@ class UpdateViewModel(
                 val check = validateApk(context, candidate, release)
                 if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
                     clearPendingDownload()
+                    keptInstallFile = candidate
                     _state.value = UpdateState.ReadyToInstall(
                         candidate,
                         check.versionName.ifEmpty { release.versionName },
@@ -721,15 +738,24 @@ class UpdateViewModel(
                 return
             }
         }
-        clearPendingDownload()
+        // v3.37: the pending record is cleared only AFTER
+        // validation passes. Clearing it first meant a process
+        // death between the rename and ReadyToInstall orphaned
+        // the finished APK — next launch forgot it and the
+        // whole update downloaded again. With the record kept,
+        // resumePendingDownload finds the final file and the
+        // reuse path above offers it with no transfer.
         val check = validateApk(context, file, release)
+        clearPendingDownload()
         _downloadDialogHidden.value = false
         _state.value = if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
+            keptInstallFile = file
             UpdateState.ReadyToInstall(
                 file,
                 check.versionName.ifEmpty { release.versionName },
             )
         } else {
+            keptInstallFile = null
             file.delete()
             UpdateState.Failed(
                 (check.verdict as UpdateLogic.ApkVerdict.Bad).message
@@ -766,12 +792,22 @@ class UpdateViewModel(
             clearPendingDownload()
             return
         }
-        if (release.versionCode <=
-            UpdateChecker.installedVersionCode(getApplication())
+        if (UpdateDownloadPolicy.pendingResumeAction(
+                installedVersionCode =
+                    UpdateChecker.installedVersionCode(
+                        getApplication(),
+                    ),
+                pendingVersionCode = release.versionCode,
+                finalFileExists =
+                    updateFile(getApplication(), release).exists(),
+            ) ==
+            UpdateDownloadPolicy.PendingResumeAction.DROP_INSTALLED
         ) {
             // Already installed (or older): drop only THIS
-            // variant's kept bytes, nothing else.
+            // variant's kept bytes — .part and final APK alike
+            // (v3.37: the final file used to linger forever).
             partFile(getApplication(), release).delete()
+            updateFile(getApplication(), release).delete()
             clearPendingDownload()
             return
         }
@@ -796,6 +832,7 @@ class UpdateViewModel(
 
     /** Stop a running APK download and forget it completely. */
     fun cancelDownload() {
+        keptInstallFile = null
         val context = getApplication<Application>()
         downloadJob?.cancel()
         downloadJob = null
@@ -838,6 +875,7 @@ class UpdateViewModel(
                     else -> lastRelease?.versionName.orEmpty()
                 }
                 if (!file.exists()) {
+                    keptInstallFile = null
                     _state.value = UpdateState.Failed(
                         text(R.string.err_update_gone),
                         canRetry = true,
@@ -846,6 +884,7 @@ class UpdateViewModel(
                 }
                 val check = validateApk(context, file, lastRelease)
                 if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
+                    keptInstallFile = null
                     file.delete()
                     _state.value = UpdateState.Failed(
                         check.verdict.message.resolve(context),
@@ -854,13 +893,19 @@ class UpdateViewModel(
                     return@launch
                 }
                 if (!context.packageManager.canRequestPackageInstalls()) {
+                    keptInstallFile = file
                     _state.value =
                         UpdateState.NeedsPermission(file, versionName)
                     return@launch
                 }
                 try {
+                    keptInstallFile = file
                     launchInstaller(context, file)
                 } catch (_: Exception) {
+                    // v3.37: the verified APK stays on disk;
+                    // Retry re-opens the installer from it
+                    // instead of downloading the update again.
+                    keptInstallFile = file
                     _state.value = UpdateState.Failed(
                         text(R.string.err_update_installer_failed),
                         canRetry = true,
@@ -929,8 +974,10 @@ class UpdateViewModel(
                     pending.file, pending.versionName,
                 )
                 try {
+                    keptInstallFile = pending.file
                     launchInstaller(context, pending.file)
                 } catch (_: Exception) {
+                    keptInstallFile = pending.file
                     _state.value = UpdateState.Failed(
                         text(R.string.err_update_installer_failed),
                         canRetry = true,

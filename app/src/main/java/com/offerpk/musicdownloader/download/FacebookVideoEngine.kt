@@ -1030,20 +1030,9 @@ message = context.getString(
      * half-finished move.
      */
     private fun moveToFolder(file: File, dir: File): File {
-        if (file.parentFile == dir) return file
-        val target = File(dir, file.name)
-        val moved = runCatching {
-            file.copyTo(target, overwrite = true)
-            check(target.length() == file.length()) {
-                "category copy size mismatch"
-            }
-            file.delete()
-        }.isSuccess
-        if (moved) return target
-        if (target.isFile && target.length() != file.length()) {
-            target.delete()
-        }
-        return file
+        // v3.37: temp-copy + verify + rename — a failed copy
+        // never truncates/deletes the previous copy.
+        return CategoryCopyGuard.safeMove(file, File(dir, file.name))
     }
 
     private fun isMergeRelatedError(raw: String): Boolean {

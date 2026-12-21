@@ -77,12 +77,26 @@ object YtdlpUpdatePolicy {
     }
 
     /**
+     * How long an update may run before it is declared stuck
+     * (v3.37). The library reports through callbacks; if
+     * neither ever fires, the running flag used to stay set
+     * for the life of the process and every later update —
+     * manual included — was refused forever.
+     */
+    const val WATCHDOG_MS: Long = 5L * 60L * 1000L
+
+    /**
      * May an update start right now? Manual taps ignore both
      * clocks; nothing may start while one is already running
-     * (the library unpacks/replaces files underneath).
+     * (the library unpacks/replaces files underneath), and
+     * (v3.37) never while a download is active either — the
+     * same underneath-replacement broke the running yt-dlp
+     * process the update was meant to help.
      */
-    fun canStart(alreadyRunning: Boolean): Boolean =
-        !alreadyRunning
+    fun canStart(
+        alreadyRunning: Boolean,
+        activeDownloads: Int = 0,
+    ): Boolean = !alreadyRunning && activeDownloads <= 0
 }
 
 /** What the Download screen shows about the downloader update. */

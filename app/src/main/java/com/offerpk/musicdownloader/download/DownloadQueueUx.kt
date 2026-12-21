@@ -188,6 +188,21 @@ object DownloadQueueUx {
             }
         }.toList()
 
+    /**
+     * Pending lines to persist while saved jobs from the last
+     * process have not been restored yet (v3.37): the mirror
+     * collector now starts immediately — before the engine is
+     * ready — so jobs queued in this process survive a death
+     * even when engine init failed, but its first emission
+     * (empty queue) must never erase the not-yet-restored
+     * saved lines. Duplicates collapse and an explicit
+     * category still wins, exactly as [encodePending].
+     */
+    fun mergePendingMirror(
+        notYetRestored: List<PendingJob>,
+        current: List<PendingJob>,
+    ): String = encodePending(notYetRestored + current)
+
     // ---- Held-links overflow store (v2.95) ----
     // Each engine's state can hold only ONE gate-held job
     // (Wi-Fi / budget / schedule). A second link arriving while

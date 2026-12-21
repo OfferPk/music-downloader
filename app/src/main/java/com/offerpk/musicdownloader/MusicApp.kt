@@ -221,6 +221,17 @@ class MusicApp : Application(), ImageLoaderFactory {
     private fun restorePendingDownloads() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val saved = settings.pendingDownloads
+        // v3.37: saved jobs not yet re-submitted. The mirror
+        // collector below starts at once (it used to wait for
+        // engineReady inside the restore coroutine, so when
+        // engine init failed, jobs queued in this process were
+        // never mirrored and a process death lost them); until
+        // restore submits these, every mirror write merges
+        // them in so the empty first emission cannot erase
+        // them from prefs.
+        val savedJobs = DownloadQueueUx.decodePending(saved)
+        val notYetRestored =
+            java.util.concurrent.atomic.AtomicReference(savedJobs)
         scope.launch {
             downloadEngine.engineReady.first { it }
             // Format lives in DownloadQueueUx (unit-tested): new
@@ -258,7 +269,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                     }
                 }
             }
-            DownloadQueueUx.decodePending(saved).forEach(::submitRestored)
+            savedJobs.forEach(::submitRestored)
+            notYetRestored.set(emptyList())
             // Held overflow links (v2.95): saved behind another
             // held/running job. Clear-then-submit: each link
             // re-enters through its engine's gates, and one
@@ -271,6 +283,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                 settings.heldDownloads = ""
                 held.forEach(::submitRestored)
             }
+        }
+        scope.launch {
             // Mirror active/queued jobs AND a Wi-Fi-waiting job to
             // prefs. Combining both flows matters: a snapshots-only
             // collector would erase the waiting job's line on its
@@ -325,7 +339,9 @@ class MusicApp : Application(), ImageLoaderFactory {
                 )
             }.collect { pending ->
                 settings.pendingDownloads =
-                    DownloadQueueUx.encodePending(pending)
+                    DownloadQueueUx.mergePendingMirror(
+                        notYetRestored.get(), pending,
+                    )
                 // Keep the scheduler wake-up matched to the jobs
                 // actually held (v2.74); sync cancels it when
                 // nothing is waiting.

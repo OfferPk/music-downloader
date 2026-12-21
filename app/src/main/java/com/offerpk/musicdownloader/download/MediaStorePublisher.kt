@@ -100,6 +100,7 @@ object MediaStorePublisher {
         // Both names are checked: a re-download publishing
         // under its titled name still replaces its own
         // byte-identical legacy "<id>" copy, and vice versa.
+        sweepStalePending(context, collection)
         deleteOwnedDuplicates(
             context, collection, source, relativePath,
             names = setOf(displayName, source.name),
@@ -215,6 +216,86 @@ object MediaStorePublisher {
             null,
         )
         return dest
+    }
+
+    /**
+     * Delete this app's own hour-old IS_PENDING rows in the
+     * MusicDownloader folders (v3.37): a process death during
+     * the publish copy left them invisible, holding bytes,
+     * skipped by duplicate cleanup forever. The rule (own
+     * package, our folders only, age) lives in
+     * [DuplicateSafety.isStaleOwnPending]; anything in doubt
+     * is kept. Best-effort, never throws.
+     */
+    private fun sweepStalePending(context: Context, collection: Uri) {
+        try {
+            val resolver = context.applicationContext.contentResolver
+            val nowSec = System.currentTimeMillis() / 1000L
+            val staleIds = mutableListOf<Long>()
+            resolver.query(
+                collection,
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                    MediaStore.MediaColumns.IS_PENDING,
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    MediaStore.MediaColumns.DATE_ADDED,
+                ),
+                "${MediaStore.MediaColumns.IS_PENDING} = 1",
+                null,
+                null,
+            )?.use { cursor ->
+                val idCol =
+                    cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val ownerCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                )
+                val pendingCol =
+                    cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                val pathCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                )
+                val addedCol =
+                    cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                while (cursor.moveToNext()) {
+                    val stale = DuplicateSafety.isStaleOwnPending(
+                        ownerPackage = if (ownerCol >= 0) {
+                            cursor.getString(ownerCol)
+                        } else {
+                            null
+                        },
+                        appPackage = context.packageName,
+                        isPending = pendingCol >= 0 &&
+                            cursor.getInt(pendingCol) != 0,
+                        relativePath = if (pathCol >= 0) {
+                            cursor.getString(pathCol)
+                        } else {
+                            null
+                        },
+                        dateAddedSec = if (addedCol >= 0) {
+                            cursor.getLong(addedCol)
+                        } else {
+                            0L
+                        },
+                        nowSec = nowSec,
+                    )
+                    if (stale) staleIds += cursor.getLong(idCol)
+                }
+            }
+            for (id in staleIds) {
+                try {
+                    resolver.delete(
+                        ContentUris.withAppendedId(collection, id),
+                        null, null,
+                    )
+                } catch (_: Exception) {
+                    // Not deletable — it stays, nothing is lost.
+                }
+            }
+        } catch (_: Exception) {
+            // Best-effort only; keeping an orphan is always
+            // safer than deleting on a guess.
+        }
     }
 
     /**
