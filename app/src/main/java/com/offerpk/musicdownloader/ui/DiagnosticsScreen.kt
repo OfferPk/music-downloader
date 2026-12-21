@@ -41,6 +41,7 @@ import com.offerpk.musicdownloader.diagnostics.DownloadHealth
 import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
 import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.PodcastQueueJobs
+import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
@@ -70,6 +71,8 @@ fun DiagnosticsScreen(
     modifier: Modifier = Modifier,
     heldSavedCount: Int = 0,
     podcastCounts: PodcastQueueJobs.Counts = PodcastQueueJobs.Counts(),
+    subscriptionSummary: PodcastSubscriptionPlanner.CheckSummary =
+        PodcastSubscriptionPlanner.CheckSummary(),
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -154,6 +157,10 @@ fun DiagnosticsScreen(
         podcastQueued = podcastCounts.queued,
         podcastWaiting = podcastCounts.waiting,
         podcastFailed = podcastCounts.failed,
+        subscriptionTotal = subscriptionSummary.total,
+        subscriptionFailed = subscriptionSummary.failed,
+        subscriptionDue = subscriptionSummary.due,
+        subscriptionNever = subscriptionSummary.never,
     )
     val activeOwners = snapshots
         .filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -441,6 +448,17 @@ fun DiagnosticsScreen(
                         queueCounts.podcastQueued,
                         queueCounts.podcastWaiting,
                         queueCounts.podcastFailed,
+                    ),
+                )
+            }
+            if (subscriptionSummary.total > 0) {
+                Text(
+                    stringResource(
+                        R.string.diagnostics_subs_counts,
+                        queueCounts.subscriptionTotal,
+                        queueCounts.subscriptionFailed,
+                        queueCounts.subscriptionDue,
+                        queueCounts.subscriptionNever,
                     ),
                 )
             }

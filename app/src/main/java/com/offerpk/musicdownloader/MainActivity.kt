@@ -40,6 +40,7 @@ import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.FacebookViewModel
 import com.offerpk.musicdownloader.download.PodcastQueueJobs
+import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.TikTokViewModel
@@ -432,6 +433,12 @@ private fun MainScreen(
     val heldJobs by downloadViewModel.heldJobs.collectAsStateWithLifecycle()
     val podcastEpisodes by podcastViewModel.episodes
         .collectAsStateWithLifecycle()
+    val podcastSubscriptions by podcastViewModel.subscriptions
+        .collectAsStateWithLifecycle()
+    val subscriptionChecking by podcastViewModel
+        .subscriptionChecking.collectAsStateWithLifecycle()
+    val subscriptionProgress by podcastViewModel
+        .subscriptionCheckProgress.collectAsStateWithLifecycle()
     val facebookState by facebookViewModel.state.collectAsStateWithLifecycle()
     val tiktokState by tiktokViewModel.state.collectAsStateWithLifecycle()
 
@@ -1245,6 +1252,22 @@ private fun MainScreen(
                     onPodcastRetry = { id ->
                         podcastViewModel.queueEpisodeDownload(id)
                     },
+                    subscriptionSummary =
+                        PodcastSubscriptionPlanner.checkSummary(
+                            podcastSubscriptions,
+                            System.currentTimeMillis(),
+                        ),
+                    subscriptionChecking = subscriptionChecking,
+                    subscriptionCheckingLabel =
+                        subscriptionProgress?.let { progress ->
+                            val name = progress.title
+                                .ifBlank { progress.url }
+                            "$name (${progress.index}/" +
+                                "${progress.total})"
+                        },
+                    onCheckSubscriptions = {
+                        podcastViewModel.checkSubscriptionsNow()
+                    },
                 )
             }
         }
@@ -1270,6 +1293,11 @@ private fun MainScreen(
                     podcastCounts = PodcastQueueJobs.counts(
                         PodcastQueueJobs.fromEpisodes(podcastEpisodes),
                     ),
+                    subscriptionSummary =
+                        PodcastSubscriptionPlanner.checkSummary(
+                            podcastSubscriptions,
+                            System.currentTimeMillis(),
+                        ),
                 )
             }
         }

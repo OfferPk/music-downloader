@@ -645,6 +645,7 @@
     <string name="diagnostics_queue">ڈاؤن لوڈ قطار</string>
     <string name="diagnostics_queue_counts">جاری %1$d · قطار میں %2$d · مکمل %3$d · ناکام %4$d · منسوخ %5$d · محفوظ رکے %6$d</string>
     <string name="diagnostics_podcast_queue_counts">پوڈکاسٹ: جاری %1$d · قطار میں %2$d · انتظار میں %3$d · ناکام %4$d</string>
+    <string name="diagnostics_subs_counts">سبسکرپشن: کل %1$d · ناکام %2$d · واجب %3$d · کبھی جانچ نہیں %4$d</string>
     <string name="diagnostics_active_engines">جاری انجن: %1$s</string>
     <string name="diagnostics_none">کوئی نہیں</string>
     <string name="diagnostics_last_errors">آخری خرابیاں</string>
@@ -774,6 +775,8 @@
     <string name="downloads_podcast_auto_wifi">Subscription ka usool: is episode ke liye sirf Wi-Fi</string>
     <string name="downloads_podcast_failed_body">Is episode ka download nakaam hua. Dobara koshish par mehfooz adhoori file se aagay barhega, shuru se nahi. Wi-Fi, budget aur schedule ke usool phir bhi laagu rahenge.</string>
     <string name="downloads_podcast_clear_failed">Queue se hatayein</string>
+    <string name="downloads_subs_title">پوڈکاسٹ سبسکرپشن جانچ</string>
+    <string name="downloads_subs_counts">%1$d سبسکرپشن · %2$d ناکام · %3$d واجب · %4$d کبھی جانچ نہیں ہوئی</string>
     <string name="downloads_estimated_total">Andazan kul size: ~%1$s (%2$s download ho gaya, ~%3$s baqi)</string>
     <string name="downloads_estimated_unknown">%1$d job ka size abhi maloom nahi (queue mein ya abhi shuru)</string>
     <string name="downloads_size_unknown">Size abhi maloom nahi</string>
@@ -911,6 +914,11 @@
     <string name="pc_subs_last_checked">Aakhri check %1$s</string>
     <string name="pc_subs_new_found">%1$d naya/naye episode mile</string>
     <string name="pc_subs_check_failed">Aakhri check nahi ho saka: %1$s</string>
+    <string name="pc_subs_summary">%1$d سبسکرپشن · %2$d ناکام · %3$d جانچ کے لیے تیار</string>
+    <string name="pc_subs_checking_one">%1$s کی جانچ ہو رہی ہے (%2$d از %3$d)…</string>
+    <string name="pc_subs_check_due">جانچ اب واجب ہے۔ ابھی جانچ کریں، یا پس منظر کی جانچ اینڈرائیڈ کی اجازت پر چلے گی۔</string>
+    <string name="pc_subs_retry_at">فون پر نیٹ ورک ہو تو %1$s کے بعد پس منظر میں دوبارہ کوشش ہوگی؛ اینڈرائیڈ اسے مؤخر کر سکتا ہے۔ آپ ابھی بھی جانچ کر سکتے ہیں۔</string>
+    <string name="pc_subs_next_check">اگلی پس منظر جانچ %1$s کے بعد ہوگی؛ درست وقت اینڈرائیڈ طے کرتا ہے اور مؤخر بھی کر سکتا ہے۔</string>
     <string name="pc_cleanup_played">Sune hue downloads saaf karo (%1$s)</string>
     <string name="pc_cleanup_confirm_title">Sune hue downloads delete karoon?</string>
     <string name="pc_cleanup_confirm_body">Is se %1$d sune hue episode file(s) delete honge aur %2$s jagah khali hogi. Episodes list mein rahenge aur dobara download ho sakenge. Na-sune episodes aur tumhari Songs, Naat aur Qawwali library kabhi nahi chhedi jati.</string>

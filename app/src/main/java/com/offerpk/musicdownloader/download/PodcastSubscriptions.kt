@@ -50,6 +50,10 @@ data class PodcastSubscription(
      */
     val seenIds: List<String> = emptyList(),
     val addedAtMs: Long = 0L,
+    /** Last check attempt, success or failure; 0 = never tried. */
+    val lastAttemptMs: Long = 0L,
+    /** Last failed attempt; 0 = no failure recorded. */
+    val lastFailureMs: Long = 0L,
 )
 
 /** One entry a subscription check found on the channel/playlist. */
@@ -85,6 +89,9 @@ object PodcastSubscriptionPlanner {
 
     /** Seen-id memory cap per subscription. */
     const val SEEN_CAP = 100
+
+    /** A failed check may retry in the background after this. */
+    const val FAILURE_RETRY_HOURS = 1L
 
     private val HANDLE = Regex("^@[A-Za-z0-9._-]{3,30}$")
     private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
@@ -201,6 +208,8 @@ object PodcastSubscriptionPlanner {
             lastCheckedMs = nowMs,
             lastNewCount = newEntries.size,
             lastError = null,
+            lastAttemptMs = nowMs,
+            lastFailureMs = 0L,
             seenIds = seen,
         ) to newEntries
     }
@@ -209,7 +218,87 @@ object PodcastSubscriptionPlanner {
     fun applyCheckFailure(
         subscription: PodcastSubscription,
         message: String,
-    ): PodcastSubscription = subscription.copy(lastError = message)
+        nowMs: Long = System.currentTimeMillis(),
+    ): PodcastSubscription = subscription.copy(
+        lastError = message,
+        lastAttemptMs = nowMs.coerceAtLeast(0L),
+        lastFailureMs = nowMs.coerceAtLeast(0L),
+    )
+
+    enum class CheckStatus { NEVER, FAILED, DUE, SCHEDULED }
+
+    data class CheckSummary(
+        val total: Int = 0,
+        val never: Int = 0,
+        val failed: Int = 0,
+        val due: Int = 0,
+        val scheduled: Int = 0,
+        /** Earliest future check; 0 when one is due now/none. */
+        val nextCheckMs: Long = 0L,
+    )
+
+    /**
+     * When the next background check is honestly due. Manual
+     * Check now is always allowed; this is only the background
+     * cadence: success +12h, failure +1h, never = now. A clock
+     * moved backwards never parks a check in the far future.
+     */
+    fun nextCheckMs(
+        subscription: PodcastSubscription,
+        nowMs: Long,
+    ): Long {
+        val hour = 60L * 60L * 1000L
+        if (!subscription.lastError.isNullOrBlank()) {
+            // Old saves have an error but no failure time:
+            // due now, never guessed from the success time.
+            val base = listOf(
+                subscription.lastFailureMs,
+                subscription.lastAttemptMs,
+            ).firstOrNull { it > 0L } ?: return 0L
+            if (base > nowMs) return nowMs
+            return base + FAILURE_RETRY_HOURS * hour
+        }
+        if (subscription.lastCheckedMs <= 0L) return 0L
+        if (subscription.lastCheckedMs > nowMs) return nowMs
+        return subscription.lastCheckedMs +
+            BACKGROUND_INTERVAL_HOURS * hour
+    }
+
+    fun checkStatus(
+        subscription: PodcastSubscription,
+        nowMs: Long,
+    ): CheckStatus = when {
+        !subscription.lastError.isNullOrBlank() ->
+            CheckStatus.FAILED
+        subscription.lastCheckedMs <= 0L &&
+            subscription.lastAttemptMs <= 0L -> CheckStatus.NEVER
+        nextCheckMs(subscription, nowMs) <= nowMs ->
+            CheckStatus.DUE
+        else -> CheckStatus.SCHEDULED
+    }
+
+    fun checkSummary(
+        subscriptions: List<PodcastSubscription>,
+        nowMs: Long,
+    ): CheckSummary {
+        val clean = subscriptions
+            .filter { it.url.isNotBlank() }
+            .distinctBy { it.url }
+        val next = clean.map { nextCheckMs(it, nowMs) }
+        return CheckSummary(
+            total = clean.size,
+            never = clean.count {
+                checkStatus(it, nowMs) == CheckStatus.NEVER
+            },
+            failed = clean.count {
+                checkStatus(it, nowMs) == CheckStatus.FAILED
+            },
+            due = next.count { it <= nowMs },
+            scheduled = next.count { it > nowMs },
+            nextCheckMs = next.filter { it > nowMs }
+                .minOrNull() ?: 0L,
+        )
+    }
 
     /**
      * What auto-download may do with a new episode. The Wi-Fi
@@ -248,7 +337,7 @@ object PodcastSubscriptionPlanner {
 
     /** True when a background check is due (honest cadence). */
     fun checkDue(lastCheckedMs: Long, nowMs: Long): Boolean =
-        lastCheckedMs == 0L ||
+        lastCheckedMs == 0L || lastCheckedMs > nowMs ||
             nowMs - lastCheckedMs >=
             BACKGROUND_INTERVAL_HOURS * 60L * 60L * 1000L
 }
@@ -273,6 +362,8 @@ object PodcastSubscriptionStoreCodec {
                 sub.lastError ?: "",
                 sub.seenIds.joinToString(","),
                 sub.addedAtMs.toString(),
+                sub.lastAttemptMs.toString(),
+                sub.lastFailureMs.toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -299,6 +390,12 @@ object PodcastSubscriptionStoreCodec {
                     seenIds = fields[7].split(',')
                         .filter { it.isNotBlank() },
                     addedAtMs = fields[8].toLongOrNull() ?: 0L,
+                    // Appended in v3.46; old 9-field saves read
+                    // as never-attempted, never as corrupt.
+                    lastAttemptMs = fields.getOrNull(9)
+                        ?.toLongOrNull() ?: 0L,
+                    lastFailureMs = fields.getOrNull(10)
+                        ?.toLongOrNull() ?: 0L,
                 )
             }.getOrNull()
         }
@@ -313,6 +410,10 @@ object PodcastSubscriptionStoreCodec {
                     seenIds = sub.seenIds.distinct()
                         .take(PodcastSubscriptionPlanner.SEEN_CAP),
                     addedAtMs = sub.addedAtMs.coerceAtLeast(0L),
+                    lastAttemptMs = sub.lastAttemptMs
+                        .coerceAtLeast(0L),
+                    lastFailureMs = sub.lastFailureMs
+                        .coerceAtLeast(0L),
                 )
             }
             .toList()
