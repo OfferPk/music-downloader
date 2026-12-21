@@ -19,6 +19,7 @@ internal fun friendlyDownloadErrorMessage(
     blankMessage: String,
     fallbackMessage: String,
     storageMessage: String = fallbackMessage,
+    savePathMessage: String = fallbackMessage,
     engineBrokenMessage: String = fallbackMessage,
 ): String {
     val lower = raw.lowercase()
@@ -32,7 +33,12 @@ internal fun friendlyDownloadErrorMessage(
         isWeakSaveFailure(lower) &&
             ("ffmpeg" in lower || "postprocessing" in lower) ->
             unableToDownloadMessage
-        isWeakSaveFailure(lower) -> storageMessage
+        // v3.50: weak save words are NOT a full disk. This
+        // shared Facebook/TikTok path still mapped them to
+        // the storage-full message after v3.47 fixed the
+        // YouTube path — the same false error Chief kept
+        // seeing with gigabytes free.
+        isWeakSaveFailure(lower) -> savePathMessage
         // The engine bundle itself is broken/missing
         // (v3.36): not the song, not the network.
         EngineInitPolicy.isEngineBrokenError(raw) ->
@@ -254,6 +260,23 @@ internal fun shouldRetryDownload(raw: String): Boolean =
  * must skip the client loop yet still reach those fallbacks,
  * because dropping conversion is exactly its fix.
  */
+/**
+ * True when a save failure earns one rescue try in the
+ * other app folder (v3.50). Before, STORAGE/SAVE_PATH
+ * stopped the client loop at once and no other folder
+ * was ever tried, so one unwritable/full chosen folder
+ * failed every song forever. One rescue only: a second
+ * failure is reported with its real cause.
+ */
+internal fun shouldRescueSaveFolder(
+    kind: DownloadErrorKind,
+    rescueTried: Boolean,
+    hasRescueDir: Boolean,
+): Boolean =
+    !rescueTried && hasRescueDir &&
+        (kind == DownloadErrorKind.STORAGE ||
+            kind == DownloadErrorKind.SAVE_PATH)
+
 internal fun shouldTryPlainFallback(raw: String): Boolean =
     when (classifyDownloadError(raw)) {
         DownloadErrorKind.POSTPROCESSING -> raw.isNotBlank()

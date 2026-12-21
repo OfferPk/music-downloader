@@ -136,4 +136,73 @@ class DownloadErrorKindTest {
         )
         assertFalse(shouldRetryDownload(""))
     }
+
+    @Test fun weakSaveWordsNeverSayStorageFullSharedPath() {
+        // v3.50: Facebook/TikTok shared mapping kept the
+        // false storage-full message for weak save words
+        // after v3.47 fixed YouTube.
+        fun msg(raw: String) = friendlyDownloadErrorMessage(
+            raw = raw,
+            privateNeedle = "private",
+            loginMessage = "login",
+            unsupportedUrlMessage = "unsupported",
+            unavailableMessage = "unavailable",
+            rateLimitMessage = "rate",
+            unableToDownloadMessage = "unable",
+            blankMessage = "blank",
+            fallbackMessage = "fallback",
+            storageMessage = "storage",
+            savePathMessage = "savepath",
+            engineBrokenMessage = "engine",
+        )
+        assertEquals("savepath", msg("Permission denied"))
+        assertEquals("savepath", msg("Unable to write file"))
+        assertEquals("savepath", msg("File exists"))
+        assertEquals(
+            "storage", msg("No space left on device"),
+        )
+        assertEquals(
+            "storage", msg("Read-only file system"),
+        )
+    }
+
+    @Test fun saveFolderRescueOnceOnlyForSaveKinds() {
+        assertTrue(
+            shouldRescueSaveFolder(
+                DownloadErrorKind.STORAGE,
+                rescueTried = false, hasRescueDir = true,
+            ),
+        )
+        assertTrue(
+            shouldRescueSaveFolder(
+                DownloadErrorKind.SAVE_PATH,
+                rescueTried = false, hasRescueDir = true,
+            ),
+        )
+        assertFalse(
+            shouldRescueSaveFolder(
+                DownloadErrorKind.STORAGE,
+                rescueTried = true, hasRescueDir = true,
+            ),
+        )
+        assertFalse(
+            shouldRescueSaveFolder(
+                DownloadErrorKind.SAVE_PATH,
+                rescueTried = false, hasRescueDir = false,
+            ),
+        )
+        for (kind in listOf(
+            DownloadErrorKind.NETWORK,
+            DownloadErrorKind.BOT_CHECK,
+            DownloadErrorKind.POSTPROCESSING,
+            DownloadErrorKind.GENERIC,
+        )) {
+            assertFalse(
+                shouldRescueSaveFolder(
+                    kind,
+                    rescueTried = false, hasRescueDir = true,
+                ),
+            )
+        }
+    }
 }

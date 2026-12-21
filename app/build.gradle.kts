@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 152
-        versionName = "3.49"
+        versionCode = 153
+        versionName = "3.50"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.
@@ -86,8 +86,21 @@ android {
             // proguard-rules.pro): first prove shrink alone on a
             // real phone, obfuscation is a later, separate step.
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // v3.50 SELECTIVE REVERSE (Chief's order): back
+            // to the unminified packaging of the era when
+            // downloads worked on his phone (~71 MB,
+            // Dec 16/17). R8 shrink arrived in v3.23 and
+            // already proved it can strip code the
+            // download path needs (commons-compress,
+            // v3.35). A full code reverse would break the
+            // library (DB 17 -> 10) and restore stale
+            // yt-dlp clients, so only packaging reverses:
+            // database, clients, categories, signing and
+            // ABI splits stay current. The APK grows;
+            // the arm64 split keeps Chief's download as
+            // small as this packaging allows.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
