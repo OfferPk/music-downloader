@@ -36,8 +36,11 @@ class DownloadViewModel(
 
     fun download(url: String, category: ContentCategory? = null) =
         engine.download(url, category = category)
-    fun downloadAnyway(url: String, category: ContentCategory? = null) =
-        engine.downloadAnyway(url, category)
+    fun downloadAnyway(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) = engine.downloadAnyway(url, category, options)
 
     fun downloadNowAnyway(url: String, category: ContentCategory? = null) =
         engine.downloadNowAnyway(url, category)
