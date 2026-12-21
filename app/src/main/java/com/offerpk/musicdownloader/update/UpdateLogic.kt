@@ -350,6 +350,18 @@ object UpdateLogic {
      * sees it; it complements, never replaces, the signer check (the
      * signing identity itself is intentionally unchanged, so updates
      * keep installing over the installed app).
+     *
+     * v3.42 (Chief's phone, 2026-12-21): size/SHA-256 are judged
+     * BEFORE the signer, and an unreadable signer (null) is its own
+     * honest message. Before this, a corrupt or mixed-resume file
+     * whose signing block no longer parsed was reported as "signed
+     * differently" — blaming the signing key for a damaged
+     * download, and hiding the real fix (download it again). Only
+     * a file that matches the published checksum exactly AND whose
+     * signer was read on both sides AND differs may say the update
+     * is signed differently; that message carries both short
+     * signer digests so a screenshot proves which key each side
+     * has. The signing identity itself is unchanged.
      */
     fun apkVerdict(
         archivePackage: String?,
@@ -361,6 +373,8 @@ object UpdateLogic {
         actualSizeBytes: Long = -1L,
         expectedSha256: String? = null,
         actualSha256: String? = null,
+        installedSignerShort: String = "",
+        archiveSignerShort: String = "",
     ): ApkVerdict = when {
         archivePackage == null || archiveVersionCode == null ->
             ApkVerdict.Bad(LocalizedMessage(R.string.err_update_file_damaged))
@@ -368,9 +382,8 @@ object UpdateLogic {
             ApkVerdict.Bad(LocalizedMessage(R.string.err_update_wrong_app))
         archiveVersionCode <= installedVersionCode ->
             ApkVerdict.Bad(LocalizedMessage(R.string.err_update_not_newer))
-        signerMatches != true -> ApkVerdict.Bad(
-            LocalizedMessage(R.string.err_update_signed_differently),
-        )
+        // Exact published bytes first (v3.42): a damaged/mixed
+        // download is a checksum problem, never a signing verdict.
         expectedSizeBytes > 0L && actualSizeBytes != expectedSizeBytes ->
             ApkVerdict.Bad(
                 LocalizedMessage(R.string.err_update_size_mismatch),
@@ -380,7 +393,33 @@ object UpdateLogic {
             ApkVerdict.Bad(
                 LocalizedMessage(R.string.err_update_checksum_mismatch),
             )
+        signerMatches == null -> ApkVerdict.Bad(
+            LocalizedMessage(R.string.err_update_signer_unreadable),
+        )
+        signerMatches != true -> ApkVerdict.Bad(
+            LocalizedMessage(
+                R.string.err_update_signed_differently,
+                listOf(
+                    installedSignerShort.ifEmpty { "?" },
+                    archiveSignerShort.ifEmpty { "?" },
+                ),
+            ),
+        )
         else -> ApkVerdict.Ok
+    }
+
+    /**
+     * First 8 hex chars of a signer certificate SHA-256 digest,
+     * for the signed-differently message (v3.42) — enough to tell
+     * two keys apart in a screenshot, never the whole digest.
+     * Anything that is not a clean hex digest yields "".
+     */
+    fun shortSignerDigest(digest: String?): String {
+        val clean = digest?.trim()?.lowercase(Locale.US).orEmpty()
+        if (clean.length < 8 || clean.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+            return ""
+        }
+        return clean.take(8)
     }
 
     /**

@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 144
-        versionName = "3.41"
+        versionCode = 145
+        versionName = "3.42"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.
@@ -53,6 +53,17 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
             storeType = "PKCS12"
+            // v3.42: same certificate, every scheme on. Builds
+            // shipped v2-only, and some phones then could not
+            // read the archive signer at all — the updater
+            // reported that as "signed differently" on Chief's
+            // phone. v1+v2+v3 with the SAME key keeps the
+            // identity (updates still install over the old app,
+            // library untouched) while making the signer
+            // readable through every PackageManager path.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 

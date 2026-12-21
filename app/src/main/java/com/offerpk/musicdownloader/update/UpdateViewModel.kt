@@ -1158,16 +1158,49 @@ class UpdateViewModel(
         } catch (_: Exception) {
             null
         }
-        val signerMatches = if (installed == null) {
+        // v3.42: read the signer through BOTH PackageManager
+        // paths. Some phones return no signingInfo for an
+        // archive APK (v2-only builds especially), which used
+        // to surface as a false "signed differently". The
+        // legacy GET_SIGNATURES read (v1 signing is on again
+        // from this version, same certificate) is the fallback
+        // for both the archive and the installed package.
+        val archiveSigners = signerDigests(archive).ifEmpty {
+            signerDigests(
+                try {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(
+                        file.absolutePath,
+                        PackageManager.GET_SIGNATURES,
+                    )
+                } catch (_: Exception) {
+                    null
+                },
+            )
+        }
+        val installedSigners = if (installed == null) {
+            emptySet()
+        } else {
+            signerDigests(installed).ifEmpty {
+                signerDigests(
+                    try {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(
+                            context.packageName,
+                            PackageManager.GET_SIGNATURES,
+                        )
+                    } catch (_: Exception) {
+                        null
+                    },
+                )
+            }
+        }
+        val signerMatches = if (
+            archiveSigners.isEmpty() || installedSigners.isEmpty()
+        ) {
             null
         } else {
-            val archiveSigners = signerDigests(archive)
-            val installedSigners = signerDigests(installed)
-            if (archiveSigners.isEmpty() || installedSigners.isEmpty()) {
-                null
-            } else {
-                archiveSigners == installedSigners
-            }
+            archiveSigners == installedSigners
         }
         return ApkCheck(
             UpdateLogic.apkVerdict(
@@ -1180,6 +1213,12 @@ class UpdateViewModel(
                 actualSizeBytes = file.length(),
                 expectedSha256 = release.apkSha256,
                 actualSha256 = sha256Of(file),
+                installedSignerShort = UpdateLogic.shortSignerDigest(
+                    installedSigners.firstOrNull(),
+                ),
+                archiveSignerShort = UpdateLogic.shortSignerDigest(
+                    archiveSigners.firstOrNull(),
+                ),
             ),
             versionName = archive.versionName.orEmpty(),
         )
@@ -1202,12 +1241,14 @@ class UpdateViewModel(
     }
 
     /** Hex digests of a package's signing certificates (compare-only). */
-    private fun signerDigests(info: PackageInfo): Set<String> {
+    private fun signerDigests(info: PackageInfo?): Set<String> {
+        if (info == null) return emptySet()
+        @Suppress("DEPRECATION")
+        val legacySignatures = info.signatures
         val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
+            info.signingInfo?.apkContentsSigners ?: legacySignatures
         } else {
-            @Suppress("DEPRECATION")
-            info.signatures
+            legacySignatures
         } ?: return emptySet()
         return signatures.map { signature ->
             java.security.MessageDigest.getInstance("SHA-256")

@@ -612,7 +612,8 @@
     <string name="err_update_file_damaged">The downloaded update file is damaged or incomplete. Tap Retry to download it again.</string>
     <string name="err_update_wrong_app">The downloaded file is not an update for this app, so it was not installed. Tap Retry to download it again.</string>
     <string name="err_update_not_newer">The downloaded file is not newer than the version you already have, so there is nothing to install.</string>
-    <string name="err_update_signed_differently">The downloaded update is signed differently from the app on your phone, so Android will not install it over this version. Your current app and songs are untouched.</string>
+    <string name="err_update_signed_differently">The downloaded update is signed differently from the app on your phone (phone %1$s, update %2$s), so Android will not install it over this version. Your current app and songs are untouched. Do not uninstall — make a backup inside the app first.</string>
+    <string name="err_update_signer_unreadable">The update file downloaded correctly but its signature could not be read on this phone, so it was not installed. Your current app and songs are untouched. Tap Retry to download it again.</string>
     <string name="err_update_check_offline">Could not check for updates — no internet. Connect and tap Retry.</string>
     <string name="err_update_check_server">Could not check for updates — the update server did not answer properly. Try again in a little while.</string>
     <string name="err_update_download_interrupted">The update download was interrupted. Tap Retry.</string>
