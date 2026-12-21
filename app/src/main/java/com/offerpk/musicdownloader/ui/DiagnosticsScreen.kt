@@ -43,6 +43,7 @@ import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.StorageSafety
+import com.offerpk.musicdownloader.update.SignerIdentity
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +89,14 @@ fun DiagnosticsScreen(
     val versionCode = remember {
         runCatching { UpdateChecker.installedVersionCode(context) }
             .getOrDefault(0L)
+    }
+    // Signing identity proof (v3.47): the short digest on
+    // this phone next to the pinned one every published
+    // build carries, so a screenshot settles whether
+    // updates can install over this copy.
+    val signerDigests = remember {
+        runCatching { SignerIdentity.installedDigests(context) }
+            .getOrDefault(emptySet())
     }
 
     var refresh by rememberSaveable { mutableStateOf(0) }
@@ -360,8 +369,31 @@ fun DiagnosticsScreen(
             }
             Text(
                 stringResource(
+                    if (SignerIdentity.matchesPinned(signerDigests)) {
+                        R.string.diagnostics_signer_match
+                    } else {
+                        R.string.diagnostics_signer_mismatch
+                    },
+                    SignerIdentity.short(
+                        signerDigests.firstOrNull(),
+                    ).ifEmpty { "?" },
+                    SignerIdentity.short(
+                        SignerIdentity.PINNED_CERT_SHA256,
+                    ),
+                ),
+            )
+            Text(
+                stringResource(
                     R.string.diagnostics_library_songs,
                     librarySongCount,
+                ),
+            )
+            // Chief's screenshot (v3.47): no storage option
+            // in App permissions is correct on Android 10+ —
+            // say so here instead of leaving him to guess.
+            Text(
+                stringResource(
+                    R.string.diagnostics_storage_permission,
                 ),
             )
         }

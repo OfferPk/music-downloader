@@ -238,22 +238,44 @@ class DownloadEngine(
     @Volatile
     private var activeJob: Job? = null
 
-    /** App-owned music folder — no storage permission needed on Android 10+. */
-    val musicDir: File
-        get() {
-            // External app folder normally; internal storage
-            // when external is unavailable (v3.21) — a null
-            // external dir used to make this a relative path
-            // yt-dlp could not write, reported as a generic
-            // "could not finish" while preview played fine.
-            // Existing library rows keep their absolute paths
-            // either way; only new downloads land here.
-            val base = context.getExternalFilesDir(
-                Environment.DIRECTORY_MUSIC,
-            ) ?: context.filesDir
-            return File(base, "MusicDownloader")
-                .apply { if (!exists()) mkdirs() }
+    /**
+     * App-owned music folder — no storage permission needed
+     * on Android 10+. Chosen once by an actual write probe
+     * (v3.47): the external app folder normally, internal
+     * storage when external is null OR not writable. Before,
+     * mkdirs() failure was ignored and every download then
+     * died writing there, reported as "storage full" with
+     * gigabytes free. Existing library rows keep their
+     * absolute paths either way; only new downloads land
+     * here, and nothing already saved is moved or deleted.
+     */
+    val musicDir: File by lazy {
+        val external = context.getExternalFilesDir(
+            Environment.DIRECTORY_MUSIC,
+        )?.let { File(it, "MusicDownloader") }
+        val internal = File(context.filesDir, "MusicDownloader")
+        when {
+            external != null && isWritableDir(external) -> external
+            isWritableDir(internal) -> internal
+            else -> external ?: internal
         }
+    }
+
+    /** True when [dir] exists and a probe file can be written. */
+    private fun isWritableDir(dir: File): Boolean = try {
+        if (!dir.exists()) dir.mkdirs()
+        if (!dir.isDirectory) {
+            false
+        } else {
+            val probe = File(dir, ".write-probe")
+            probe.writeBytes(byteArrayOf(1))
+            val ok = probe.length() == 1L
+            probe.delete()
+            ok
+        }
+    } catch (_: Exception) {
+        false
+    }
 
     /**
      * Podcast-only folder (v2.61 episode manager), private to the
@@ -518,10 +540,17 @@ class DownloadEngine(
                     )
                 },
             )
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             // A synchronous throw (missing class/library in a
             // damaged bundle) is an init failure like any
-            // other, not an app crash.
+            // other, not an app crash. Throwable, not just
+            // Exception (v3.47): NoClassDefFoundError and
+            // UnsatisfiedLinkError are Errors, and one escaping
+            // here left initRunning stuck true, so every tap
+            // said "still starting" for the whole session.
+            if (e is kotlinx.coroutines.CancellationException) {
+                throw e
+            }
             onInitFailure(attempt, publishState, onDone, e)
         }
     }
@@ -1361,10 +1390,20 @@ class DownloadEngine(
         _podcastDownloadState.value = DownloadState.FetchingInfo(url)
         podcastActiveJob = scope.launch {
             try {
+                // Same selector on info and download (v3.47):
+                // no -f meant yt-dlp's default video+audio
+                // selector, which fails on SABR sessions.
                 val info = fetchInfo(
                     applyCookies(
                         YoutubeDLRequest(url)
-                            .addOption("--no-playlist"),
+                            .addOption("--no-playlist")
+                            .addOption(
+                                "-f",
+                                DownloadFormatPolicy.selector(
+                                    native = false,
+                                    format = settings.audioFormat,
+                                ),
+                            ),
                         url,
                     ),
                 )
@@ -1378,6 +1417,12 @@ class DownloadEngine(
                 val request = applyDataSaverSpeedLimit(
                     YoutubeDLRequest(url)
                         .addOption("--no-playlist")
+                        .addOption(
+                            "-f",
+                            DownloadFormatPolicy.selector(
+                                native = false, format = format,
+                            ),
+                        )
                         .addOption("-x")
                         // Resume a kept .part instead of restarting.
                         .addOption("--continue")
@@ -1636,7 +1681,18 @@ class DownloadEngine(
                 val info = fetchInfo(
                     applyCookies(
                         YoutubeDLRequest(url)
-                            .addOption("--no-playlist"),
+                            .addOption("--no-playlist")
+                            // Same selector as the download
+                            // below (v3.47), never the default
+                            // video+audio selector.
+                            .addOption(
+                                "-f",
+                                DownloadFormatPolicy.selector(
+                                    native = false,
+                                    format = snapshot.quality
+                                        .audioFormat,
+                                ),
+                            ),
                         url,
                     ),
                 )
@@ -1872,8 +1928,12 @@ context.getString(R.string.err_link_unreadable),
                     R.string.err_download_failed_connection,
                 ),
             // Cookie material never reaches the Details view.
+            // ERROR lines + tail (v3.47): the first 1000
+            // chars were warnings; the cause sat at the end
+            // and was cut off every time.
             details = details?.let { SecretScrub.scrub(it) }
-                ?.take(DETAILS_MAX_CHARS)?.takeIf { it.isNotBlank() },
+                ?.let { summariseErrorDetails(it, DETAILS_MAX_CHARS) }
+                ?.takeIf { it.isNotBlank() },
         )
 
     /**
@@ -2008,13 +2068,33 @@ context.getString(R.string.err_link_unreadable),
                 "storage freeBytes=$free neededAtLeast=$MIN_FREE_BYTES",
             )
         }
+        // First download on a fresh install (v3.47): the
+        // bundled yt-dlp may already be stale, and the daily
+        // auto-update races this download (it may not start
+        // while a download is active), so the very first tap
+        // used the oldest extractor. One bounded update
+        // first, only when no update has ever succeeded or
+        // failed — after that the daily/block rules govern.
+        if (settings.lastYtdlpUpdateCheck <= 0L &&
+            settings.lastYtdlpUpdateFailure <= 0L
+        ) {
+            updateYtdlpForBlock(FIRST_DOWNLOAD_UPDATE_CAP_MS)
+        }
         var lastFailure: DownloadFailure? = null
         var engineRecovered = false
+        // The client that got furthest (info read OK) is the
+        // one the last resorts run on (v3.47) — not the
+        // default null client, whose web set needs a JS
+        // runtime/PO token this app cannot supply.
+        var fallbackClientIndex = 0
         for (clientIndex in YoutubeClients.ORDERED.indices) {
             try {
                 return attemptDownload(
                     url, clientIndex, progressPrefix, gen,
                     category, snapshot,
+                    onInfoSuccess = {
+                        fallbackClientIndex = clientIndex
+                    },
                 )
             } catch (e: DownloadFailure) {
                 lastFailure = e
@@ -2048,6 +2128,16 @@ context.getString(R.string.err_link_unreadable),
                 // first client cannot serve often works on the
                 // next client. Only a cause that fails the same
                 // way everywhere stops here (see shouldRetryDownload).
+                // Postprocessing (v3.47): same ffmpeg on
+                // every client, so stop the client loop and
+                // go straight to plain/native below instead
+                // of re-downloading per client — and instead
+                // of throwing before those fallbacks run.
+                if (classifyDownloadError(raw) ==
+                    DownloadErrorKind.POSTPROCESSING
+                ) {
+                    break
+                }
                 val canRetry = clientIndex + 1 < YoutubeClients.ORDERED.size &&
                     shouldRetryDownload(raw)
                 if (!canRetry) throw e
@@ -2088,28 +2178,29 @@ context.getString(R.string.err_link_unreadable),
             try {
                 return attemptDownload(
                     url,
-                    YoutubeClients.ORDERED.lastIndex,
+                    fallbackClientIndex,
                     progressPrefix,
                     gen,
                     category,
                     snapshot,
+                    onInfoSuccess = { },
                 )
             } catch (e: DownloadFailure) {
                 lastFailure = e
-                if (!shouldRetryDownload(
+                if (!shouldTryPlainFallback(
                         e.details ?: e.message ?: "",
                     )
                 ) throw e
             }
         }
-        if (shouldRetryDownload(
+        if (shouldTryPlainFallback(
                 lastFailure?.details ?: lastFailure?.message ?: "",
             )
         ) {
             try {
                 return attemptDownload(
                     url,
-                    YoutubeClients.ORDERED.lastIndex,
+                    fallbackClientIndex,
                     progressPrefix,
                     gen,
                     category,
@@ -2118,10 +2209,10 @@ context.getString(R.string.err_link_unreadable),
                 )
             } catch (e: DownloadFailure) {
                 val raw = e.details ?: e.message ?: ""
-                if (!shouldRetryDownload(raw)) throw e
+                if (!shouldTryPlainFallback(raw)) throw e
                 return attemptDownload(
                     url,
-                    YoutubeClients.ORDERED.lastIndex,
+                    fallbackClientIndex,
                     progressPrefix,
                     gen,
                     category,
@@ -2158,18 +2249,31 @@ context.getString(R.string.err_link_unreadable),
         snapshot: QueueDownloadOptions.Snapshot,
         plain: Boolean = false,
         native: Boolean = false,
+        onInfoSuccess: () -> Unit = {},
     ): String {
         val client = YoutubeClients.ORDERED[clientIndex]
+        // Snapshot format (v3.40): the format/quality pair the
+        // user had chosen when this job was submitted.
+        val format = snapshot.quality.audioFormat
+        val selector = DownloadFormatPolicy.selector(native, format)
         val infoRequest = applyCookies(
             YoutubeDLRequest(url), url,
         )
             .addOption("--no-playlist")
+            // Same selector as the download (v3.47): without
+            // -f, yt-dlp's default video+audio selector fails
+            // on SABR sessions ("Requested format is not
+            // available") before the download even starts,
+            // while preview — which always sent bestaudio —
+            // played fine. That was the reported fault shape.
+            .addOption("-f", selector)
             .apply {
                 YoutubeClients.extractorArgs(client)?.let { args ->
                     addOption("--extractor-args", args)
                 }
             }
         val info = fetchInfo(infoRequest, url)
+        onInfoSuccess()
         val videoId = info.id
         if (videoId.isNullOrBlank()) {
             throw DownloadFailure(
@@ -2177,9 +2281,6 @@ context.getString(R.string.err_link_unreadable),
             )
         }
         val title = info.fulltitle ?: info.title ?: "Unknown song"
-        // Snapshot format (v3.40): the format/quality pair the
-        // user had chosen when this job was submitted.
-        val format = snapshot.quality.audioFormat
         val request = applyCookies(
             YoutubeDLRequest(url), url,
         )
@@ -2193,14 +2294,7 @@ context.getString(R.string.err_link_unreadable),
             // pick a video+audio merge for a song download.
             // Native mode (v3.21 last resort) prefers the m4a
             // stream preview plays and skips conversion below.
-            .addOption(
-                "-f",
-                if (native || format.lowercase() == "m4a") {
-                    "bestaudio[ext=m4a]/bestaudio/best"
-                } else {
-                    "bestaudio/best"
-                },
-            )
+            .addOption("-f", selector)
             .apply {
                 if (!native) {
                     addOption("-x")
@@ -2650,10 +2744,12 @@ context.getString(R.string.err_file_missing_song),
      * is already running or it fails/times out — the
      * caller then falls through to its normal fallbacks.
      */
-    private suspend fun updateYtdlpForBlock(): Boolean {
+    private suspend fun updateYtdlpForBlock(
+        capMs: Long = UPDATE_FOR_BLOCK_CAP_MS,
+    ): Boolean {
         val done = kotlinx.coroutines.CompletableDeferred<Boolean>()
         runYtdlpUpdate { ok -> done.complete(ok) }
-        return withTimeoutOrNull(UPDATE_FOR_BLOCK_CAP_MS) {
+        return withTimeoutOrNull(capMs) {
             done.await()
         } ?: false
     }
@@ -2726,7 +2822,13 @@ context.getString(R.string.err_file_missing_song),
                     onSuccess = { finish(true) },
                     onError = { finish(false) },
                 )
-            } catch (_: Exception) {
+            } catch (e: Throwable) {
+                // Throwable (v3.47): a linkage Error from a
+                // damaged bundle must still finish the update
+                // state instead of sticking it at Updating.
+                if (e is kotlinx.coroutines.CancellationException) {
+                    throw e
+                }
                 finish(false)
             }
         }
@@ -2778,6 +2880,8 @@ context.getString(R.string.err_file_missing_song),
                     R.string.err_download_postprocess
                 DownloadErrorKind.STORAGE ->
                     R.string.err_download_storage
+                DownloadErrorKind.SAVE_PATH ->
+                    R.string.err_download_save_path
                 DownloadErrorKind.ENGINE_BROKEN ->
                     R.string.err_download_engine_broken
                 DownloadErrorKind.NETWORK ->
@@ -2820,11 +2924,14 @@ context.getString(R.string.err_file_missing_song),
         /** Cap on waiting for a block-triggered yt-dlp update. */
         private const val UPDATE_FOR_BLOCK_CAP_MS: Long = 120_000L
 
+        /** Shorter cap before the very first download (v3.47). */
+        private const val FIRST_DOWNLOAD_UPDATE_CAP_MS: Long = 45_000L
+
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
 
         /** Containers yt-dlp may leave for a song's audio file. */
-        private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "opus", "ogg")
+        private val AUDIO_EXTENSIONS = DownloadFormatPolicy.AUDIO_EXTENSIONS
 
         /** Thumbnail files yt-dlp may leave (converted jpg, or raw webp). */
         private val THUMBNAIL_EXTENSIONS = listOf("jpg", "webp")

@@ -552,6 +552,7 @@
     <string name="err_download_failed_connection">Download failed — try again. Details has the technical reason.</string>
     <string name="err_download_generic">Download could not finish — try again, or try another song. Details has the technical reason.</string>
     <string name="err_download_storage">Phone storage is full or unavailable, so the song could not be saved. Free some space, then try again — your connection is not the problem.</string>
+    <string name="err_download_save_path">The song downloaded but could not be saved in the app folder. Your free space is not the problem — open Details and share that line so the real cause can be fixed.</string>
     <string name="err_update_no_space_detail">Not enough free space for the update: it needs %1$s more, but only %2$s is free. Free some space, then tap Retry — the part already downloaded is kept.</string>
     <string name="err_update_retrying_from">Connection dropped — retrying automatically from %1$s of %2$s. The downloaded part is kept.</string>
     <string name="quality_original_audio">Original audio</string>
@@ -640,7 +641,10 @@
     <string name="diagnostics_engine_ready">Download engine: ready</string>
     <string name="diagnostics_engine_not_ready">Download engine: not ready yet</string>
     <string name="diagnostics_ytdlp">yt-dlp %1$s</string>
+    <string name="diagnostics_signer_match">Update signature: %1$s (matches published %2$s — updates install over this app)</string>
+    <string name="diagnostics_signer_mismatch">Update signature: %1$s (published builds are %2$s — back up inside the app before reinstalling)</string>
     <string name="diagnostics_library_songs">Library songs: %1$d</string>
+    <string name="diagnostics_storage_permission">Storage permission: not needed — songs save in the app folder and public Music without it</string>
     <string name="diagnostics_device_free">Device storage free: %1$s of %2$s</string>
     <string name="diagnostics_queue">Download queue</string>
     <string name="diagnostics_queue_counts">Active %1$d · Queued %2$d · Done %3$d · Failed %4$d · Cancelled %5$d · Held saved %6$d</string>

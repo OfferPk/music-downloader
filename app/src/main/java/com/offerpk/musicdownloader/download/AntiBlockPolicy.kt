@@ -48,6 +48,7 @@ internal object AntiBlockPolicy {
         DownloadErrorKind.VIDEO_UNAVAILABLE,
         DownloadErrorKind.POSTPROCESSING,
         DownloadErrorKind.STORAGE,
+        DownloadErrorKind.SAVE_PATH,
         // A broken engine bundle fails identically on
         // every attempt (v3.36); re-init is the fix.
         DownloadErrorKind.ENGINE_BROKEN,
