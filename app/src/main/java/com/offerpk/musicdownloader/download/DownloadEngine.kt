@@ -67,6 +67,8 @@ sealed interface DownloadState {
     data class QueuedForWifi(
         val url: String,
         val category: ContentCategory? = null,
+        /** Per-job options snapshot (v3.38), opaque here. */
+        val options: String? = null,
     ) : DownloadState
 
     /**
@@ -79,6 +81,8 @@ sealed interface DownloadState {
     data class QueuedForBudget(
         val url: String,
         val category: ContentCategory? = null,
+        /** Per-job options snapshot (v3.38), opaque here. */
+        val options: String? = null,
     ) : DownloadState
 
     /**
@@ -94,6 +98,8 @@ sealed interface DownloadState {
         val category: ContentCategory? = null,
         val reason: ScheduleWaitReason =
             ScheduleWaitReason.OUTSIDE_WINDOW,
+        /** Per-job options snapshot (v3.38), opaque here. */
+        val options: String? = null,
     ) : DownloadState
 
     data class Duplicate(
@@ -673,11 +679,14 @@ class DownloadEngine(
         owner: String,
         url: String,
         category: ContentCategory?,
+        options: String? = null,
     ) {
         synchronized(this) {
             settings.heldDownloads = DownloadQueueUx.addHeld(
                 settings.heldDownloads,
-                DownloadQueueUx.PendingJob(owner, url, category),
+                DownloadQueueUx.PendingJob(
+                    owner, url, category, options,
+                ),
             )
         }
     }

@@ -96,6 +96,39 @@ class FacebookDownloadOptionsTest {
         )
     }
 
+    @Test fun snapshotRoundTripsEveryChoice() {
+        for (mode in Mode.entries) {
+            for (quality in VideoQuality.entries) {
+                val snap = FacebookDownloadOptions
+                    .snapshot(mode, quality)
+                assertEquals(
+                    snap,
+                    FacebookDownloadOptions
+                        .decodeSnapshot(snap.encode()),
+                )
+            }
+        }
+        assertEquals(
+            "AUDIO:P480",
+            FacebookDownloadOptions
+                .snapshot(Mode.AUDIO, VideoQuality.P480)
+                .encode(),
+        )
+    }
+
+    @Test fun malformedSnapshotIsNullNeverGuessed() {
+        for (bad in listOf(
+            null, "", "AUDIO", "AUDIO:", ":P720",
+            "audio:P720", "AUDIO:P1080", "AUDIO:P720:extra",
+            "VIDEO|P720",
+        )) {
+            assertEquals(
+                null,
+                FacebookDownloadOptions.decodeSnapshot(bad),
+            )
+        }
+    }
+
     @Test fun libraryIdentityIsNamespaced() {
         assertEquals(
             "fb-10154383743583686",

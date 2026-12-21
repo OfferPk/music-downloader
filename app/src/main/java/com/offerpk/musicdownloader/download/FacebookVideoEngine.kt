@@ -58,8 +58,11 @@ data class DownloadedVideo(
  * cap) or Audio only — best audio extracted to MP3 at
  * Facebook's own ~128 kbps, added to the main library in its
  * Songs/Naat/Qawwali section like a TikTok song (v3.12). The
- * choice is remembered and also applies to shares, batch and
- * held/queued retries, which carry no choice of their own.
+ * The choice is remembered for the next submission, and each
+ * submitted job keeps its own snapshot (v3.38): changing the
+ * tab choice later never changes a queued, gate-held, failed
+ * or restored job. Shares and batch items snapshot the choice
+ * at the moment they are submitted.
  *
  * Public videos only: a video that needs login (private, friends-only,
  * or a short share link that hits Facebook's login wall) fails with a
@@ -107,14 +110,14 @@ class FacebookVideoEngine(
 
     fun setMode(mode: FacebookDownloadOptions.Mode) {
         _mode.value = mode
-        prefs.edit().putString(KEY_MODE, mode.name).apply()
+        prefs.edit().putString(KEY_MODE, mode.name).commit()
     }
 
     fun setVideoQuality(
         quality: FacebookDownloadOptions.VideoQuality,
     ) {
         _videoQuality.value = quality
-        prefs.edit().putString(KEY_QUALITY, quality.name).apply()
+        prefs.edit().putString(KEY_QUALITY, quality.name).commit()
     }
 
     @Volatile
@@ -260,7 +263,20 @@ class FacebookVideoEngine(
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
         ignoreWifiGate: Boolean = false,
+        options: String? = null,
     ): ShareDownloadOutcome {
+        // Snapshot THIS job's choice at submit time (v3.38).
+        // A restored/retried job passes its saved snapshot; a
+        // fresh submission snapshots the remembered tab choice.
+        // Either way the job never reads the global choice at
+        // start time again, and a saved snapshot never changes
+        // the remembered tab choice.
+        val snapshot = FacebookDownloadOptions
+            .decodeSnapshot(options)
+            ?: FacebookDownloadOptions.snapshot(
+                _mode.value, _videoQuality.value,
+            )
+        val encodedOptions = snapshot.encode()
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -295,11 +311,12 @@ context.getString(R.string.err_not_facebook_link),
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                        encodedOptions,
                     )
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    downloadEngine.saveHeldLink(OWNER, url, category)
+                    downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions)
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -326,9 +343,11 @@ context.getString(R.string.err_not_facebook_link),
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
             if (held) {
-                _state.value = DownloadState.QueuedForWifi(url, category)
+                _state.value = DownloadState.QueuedForWifi(
+                    url, category, encodedOptions,
+                )
             } else {
-                downloadEngine.saveHeldLink(OWNER, url, category)
+                downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions)
             }
             watchForBudgetRelease()
             return if (held) {
@@ -348,9 +367,11 @@ context.getString(R.string.err_not_facebook_link),
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
             if (held) {
-                _state.value = DownloadState.QueuedForBudget(url, category)
+                _state.value = DownloadState.QueuedForBudget(
+                    url, category, encodedOptions,
+                )
             } else {
-                downloadEngine.saveHeldLink(OWNER, url, category)
+                downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions)
             }
             watchForBudgetRelease()
             return if (held) {
@@ -373,7 +394,7 @@ context.getString(R.string.err_not_facebook_link),
                 label = "Facebook download",
                 state = _state,
                 cleanupDirs = videoDirs() + audioDirs(),
-                start = { beginDownload(url, category) },
+                start = { beginDownload(url, category, snapshot) },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = {
                     // Queued-cancel isolation (v2.96): only
@@ -391,6 +412,7 @@ context.getString(R.string.err_not_facebook_link),
                 },
                 url = url,
                 category = category,
+                options = encodedOptions,
             ),
         )
         return if (added) {
@@ -401,12 +423,26 @@ context.getString(R.string.err_not_facebook_link),
     }
 
     /** Explicit override from the Wi-Fi/budget/schedule card. */
-    fun downloadNowAnyway(url: String, category: ContentCategory? = null) {
+    fun downloadNowAnyway(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) {
         synchronized(this) {
             val waitingUrl = when (val s = _state.value) {
                 is DownloadState.QueuedForWifi -> s.url
                 is DownloadState.QueuedForBudget -> s.url
                 is DownloadState.QueuedForSchedule -> s.url
+                else -> null
+            }
+            // The held job's own snapshot wins (v3.38); the
+            // caller may also pass one explicitly.
+            val waitingOptions = options ?: when (
+                val s = _state.value
+            ) {
+                is DownloadState.QueuedForWifi -> s.options
+                is DownloadState.QueuedForBudget -> s.options
+                is DownloadState.QueuedForSchedule -> s.options
                 else -> null
             }
             if (waitingUrl != null && waitingUrl != url) return
@@ -418,6 +454,7 @@ context.getString(R.string.err_not_facebook_link),
                 // Manual override beats the scheduler too.
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
+                options = waitingOptions,
             )
         }
     }
@@ -439,18 +476,22 @@ context.getString(R.string.err_not_facebook_link),
     private fun maybeStartBudgetWaiting() {
         val waitingUrl: String
         val waitingCategory: ContentCategory?
+        val waitingOptions: String?
         when (val s = _state.value) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             else -> {
                 drainHeldLinks()
@@ -466,6 +507,7 @@ context.getString(R.string.err_not_facebook_link),
                 waitingUrl, waitingCategory,
                 schedule.reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                waitingOptions,
             )
             runCatching { DownloadScheduleWork.sync(context) }
             return
@@ -480,7 +522,7 @@ context.getString(R.string.err_not_facebook_link),
                 _state.value is DownloadState.QueuedForWifi
             ) {
                 _state.value = DownloadState.QueuedForBudget(
-                    waitingUrl, waitingCategory,
+                    waitingUrl, waitingCategory, waitingOptions,
                 )
             }
             return
@@ -495,6 +537,7 @@ context.getString(R.string.err_not_facebook_link),
                 // Scheduler rules were checked just above.
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
+                options = waitingOptions,
             )
         }
         // Release overflow links saved behind this job (v2.95).
@@ -524,6 +567,7 @@ context.getString(R.string.err_not_facebook_link),
                 ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
+                options = held.options,
             )
         }
     }
@@ -531,6 +575,7 @@ context.getString(R.string.err_not_facebook_link),
     private fun beginDownload(
         url: String,
         category: ContentCategory?,
+        snapshot: FacebookDownloadOptions.Snapshot,
         attempt: Int = 0,
     ) {
         val gen = gate.begin()
@@ -538,12 +583,11 @@ context.getString(R.string.err_not_facebook_link),
             activeDownloadStartedAtMs =
                 System.currentTimeMillis()
         }
-        // The remembered choice at the moment this job starts
-        // (v3.13): shares, batch items and held/queued
-        // retries carry no choice of their own, so they use
-        // exactly what the user last picked in the tab.
-        val mode = _mode.value
-        val quality = _videoQuality.value
+        // This job's own snapshot from submit time (v3.38):
+        // the remembered tab choice may have changed since,
+        // and that must never change this job.
+        val mode = snapshot.mode
+        val quality = snapshot.quality
         _state.value = DownloadState.FetchingInfo(url)
         val infoRequest = downloadEngine.applyCookies(
             YoutubeDLRequest(url), url,
@@ -564,7 +608,7 @@ context.getString(R.string.err_not_facebook_link),
             onError = { error ->
                 if (!gate.isCurrent(gen)) return@getInfo
                 val raw = error.message ?: ""
-                if (!maybeRetry(raw, url, category, attempt, gen)) {
+                if (!maybeRetry(raw, url, category, snapshot, attempt, gen)) {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
                         details = SecretScrub.scrub(raw)
@@ -591,6 +635,7 @@ context.getString(R.string.err_not_facebook_link),
         raw: String,
         url: String,
         category: ContentCategory?,
+        snapshot: FacebookDownloadOptions.Snapshot,
         attempt: Int,
         gen: Int,
     ): Boolean {
@@ -603,7 +648,7 @@ context.getString(R.string.err_not_facebook_link),
         scope.launch {
             delay(delayMs)
             if (gate.isCurrent(gen)) {
-                beginDownload(url, category, attempt + 1)
+                beginDownload(url, category, snapshot, attempt + 1)
             }
         }
         return true
@@ -853,7 +898,11 @@ message = context.getString(
                             quality = quality, attempt = attempt,
                         )
                     } else if (!maybeRetry(
-                            raw, url, category, attempt, gen,
+                            raw, url, category,
+                            FacebookDownloadOptions.snapshot(
+                                mode, quality,
+                            ),
+                            attempt, gen,
                         )
                     ) {
                         _state.value = DownloadState.Error(
@@ -877,7 +926,11 @@ message = context.getString(
                         quality = quality, attempt = attempt,
                     )
                 } else if (!maybeRetry(
-                        raw, url, category, attempt, gen,
+                        raw, url, category,
+                            FacebookDownloadOptions.snapshot(
+                                mode, quality,
+                            ),
+                            attempt, gen,
                     )
                 ) {
                     _state.value = DownloadState.Error(

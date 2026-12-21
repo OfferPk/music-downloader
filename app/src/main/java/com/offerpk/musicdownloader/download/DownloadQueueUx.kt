@@ -17,6 +17,8 @@ object DownloadQueueUx {
         val url: String,
         val status: DownloadQueue.JobStatus,
         val category: ContentCategory? = null,
+        /** Per-job options snapshot (v3.38), opaque here. */
+        val options: String? = null,
         /** Only meaningful for ACTIVE jobs; queued rows share the
          * engine's state flow, so their percent/bytes would really
          * describe the active job and must never be counted. */
@@ -127,6 +129,12 @@ object DownloadQueueUx {
         val owner: String,
         val url: String,
         val category: ContentCategory? = null,
+        /**
+         * Per-job options snapshot (v3.38), e.g. Facebook
+         * mode:quality chosen at submit time. Opaque to the
+         * queue; only the owning engine parses it.
+         */
+        val options: String? = null,
     )
 
     /**
@@ -145,19 +153,48 @@ object DownloadQueueUx {
             if (job.url.isBlank() || job.owner.isBlank()) continue
             val key = job.owner to job.url
             val kept = byKey[key]
-            if (kept == null ||
-                (kept.category == null && job.category != null)
-            ) {
+            // Category and options are one job's pair (v3.38):
+            // never pair one copy's category with another
+            // copy's snapshot. The copy carrying more of the
+            // pair wins whole; ties keep the first.
+            fun score(j: PendingJob) =
+                (if (j.category != null) 1 else 0) +
+                    (if (j.options != null) 1 else 0)
+            if (kept == null || score(job) > score(kept)) {
                 byKey[key] = job
             }
         }
-        return byKey.values.joinToString("\n") {
-            "${it.owner}|${it.category?.name.orEmpty()}|${it.url}"
+        return byKey.values.joinToString("\n") { job ->
+            val options = job.options
+                ?.takeIf { it.isNotBlank() && '|' !in it && '\n' !in it }
+            if (options == null) {
+                "${job.owner}|${job.category?.name.orEmpty()}|${job.url}"
+            } else {
+                // v2 line carries the snapshot; plain lines stay
+                // byte-identical to the old format.
+                "v2|${job.owner}|${job.category?.name.orEmpty()}|" +
+                    "$options|${job.url}"
+            }
         }
     }
 
     fun decodePending(saved: String): List<PendingJob> =
         saved.lineSequence().mapNotNull { line ->
+            if (line.startsWith("v2|")) {
+                val p = line.split("|", limit = 5)
+                if (p.size < 5 || p[1].isBlank() ||
+                    p[4].isBlank()
+                ) {
+                    return@mapNotNull null
+                }
+                return@mapNotNull PendingJob(
+                    owner = p[1],
+                    url = p[4],
+                    category = ContentCategory.entries
+                        .firstOrNull { it.name == p[2] },
+                    options = p[3].takeIf { it.isNotBlank() },
+                )
+            }
             val parts = line.split("|", limit = 3)
             // A line with no owner is corrupt; restoring it as a
             // YouTube job (the old else-branch) could download
@@ -243,6 +280,8 @@ object DownloadQueueUx {
         val url: String,
         val category: ContentCategory? = null,
         val message: String = "",
+        /** Per-job options snapshot (v3.38), opaque here. */
+        val options: String? = null,
     )
 
     fun encodeFailed(jobs: List<FailedJob>): String {
@@ -256,13 +295,36 @@ object DownloadQueueUx {
                 .replace('\n', ' ')
                 .replace('\r', ' ')
                 .take(MAX_FAILED_MESSAGE_CHARS)
-            "${job.owner}|${job.category?.name.orEmpty()}|" +
-                "$message|${job.url}"
+            val options = job.options
+                ?.takeIf { it.isNotBlank() && '|' !in it && '\n' !in it }
+            if (options == null) {
+                "${job.owner}|${job.category?.name.orEmpty()}|" +
+                    "$message|${job.url}"
+            } else {
+                "v2|${job.owner}|${job.category?.name.orEmpty()}|" +
+                    "$options|$message|${job.url}"
+            }
         }
     }
 
     fun decodeFailed(saved: String): List<FailedJob> =
         saved.lineSequence().mapNotNull { line ->
+            if (line.startsWith("v2|")) {
+                val p = line.split("|", limit = 6)
+                if (p.size < 6 || p[1].isBlank() ||
+                    p[5].isBlank()
+                ) {
+                    return@mapNotNull null
+                }
+                return@mapNotNull FailedJob(
+                    owner = p[1],
+                    url = p[5],
+                    category = ContentCategory.entries
+                        .firstOrNull { it.name == p[2] },
+                    message = p[4],
+                    options = p[3].takeIf { it.isNotBlank() },
+                )
+            }
             val parts = line.split("|", limit = 4)
             if (parts.size < 4 || parts[0].isBlank() ||
                 parts[3].isBlank()

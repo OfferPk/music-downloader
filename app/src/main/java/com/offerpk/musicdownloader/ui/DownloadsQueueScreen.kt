@@ -77,6 +77,7 @@ fun DownloadsQueueScreen(
             url = job.url,
             status = job.status,
             category = job.category,
+            options = job.options,
             percent = downloading?.percent ?: -1f,
             downloadedBytes = downloading?.downloadedBytes ?: 0L,
         )

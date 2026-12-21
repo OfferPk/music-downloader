@@ -1144,8 +1144,9 @@ private fun MainScreen(
                     onRetry = { job ->
                         // Retry keeps the job's category chip choice.
                         when (job.owner) {
-                            "facebook" ->
-                                facebookViewModel.download(job.url, job.category)
+                            "facebook" -> facebookViewModel.download(
+                                job.url, job.category, job.options,
+                            )
                             "tiktok" ->
                                 tiktokViewModel.download(job.url, job.category)
                             else -> downloadViewModel.downloadAnyway(

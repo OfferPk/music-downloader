@@ -60,6 +60,8 @@ object DownloadQueue {
          * Null = auto-classify as before.
          */
         val category: ContentCategory? = null,
+        /** Per-job options snapshot (v3.38), opaque here. */
+        val options: String? = null,
     )
 
     enum class JobStatus { ACTIVE, QUEUED, DONE, FAILED, CANCELLED }
@@ -71,6 +73,8 @@ object DownloadQueue {
         val status: JobStatus,
         val state: DownloadState,
         val category: ContentCategory? = null,
+        /** Per-job options snapshot (v3.38), opaque here. */
+        val options: String? = null,
     )
 
     data class Status(
@@ -136,6 +140,7 @@ object DownloadQueue {
                             JobStatus.FAILED,
                             DownloadState.Error(job.message),
                             job.category,
+                            job.options,
                         ),
                     )
                 }
@@ -410,6 +415,7 @@ object DownloadQueue {
                         },
                         terminal,
                         task.category,
+                        task.options,
                     ),
                 )
                 while (history.size > 50) history.removeLast()
@@ -525,17 +531,17 @@ object DownloadQueue {
             activeTasks.map {
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.ACTIVE,
-                    it.state.value, it.category,
+                    it.state.value, it.category, it.options,
                 )
             } + pending.map {
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.QUEUED,
-                    it.state.value, it.category,
+                    it.state.value, it.category, it.options,
                 )
             } + retryWaiting.map {
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.QUEUED,
-                    it.state.value, it.category,
+                    it.state.value, it.category, it.options,
                 )
             } + history.toList()
         }
@@ -576,6 +582,7 @@ object DownloadQueue {
                             category = it.category,
                             message = (it.state as?
                                 DownloadState.Error)?.message ?: "",
+                            options = it.options,
                         )
                     },
             )

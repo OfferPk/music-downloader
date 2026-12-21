@@ -44,6 +44,34 @@ object FacebookDownloadOptions {
             ?: VideoQuality.BEST
 
     /**
+     * The choice made when ONE job was submitted (v3.38).
+     * Before this, beginDownload read the remembered global
+     * choice at start time, so changing Video/Audio or the
+     * quality while a job sat queued, gate-held, failed or
+     * saved for restore silently changed that job too. The
+     * snapshot rides with the job (queue, held store, failed
+     * history, pending mirror) and never changes the
+     * remembered tab choice.
+     */
+    data class Snapshot(val mode: Mode, val quality: VideoQuality) {
+        fun encode(): String = "${mode.name}:${quality.name}"
+    }
+
+    fun snapshot(mode: Mode, quality: VideoQuality): Snapshot =
+        Snapshot(mode, quality)
+
+    /** Strict decode: anything malformed is null, never a guess. */
+    fun decodeSnapshot(encoded: String?): Snapshot? {
+        val parts = encoded?.split(":") ?: return null
+        if (parts.size != 2) return null
+        val mode = Mode.entries.firstOrNull { it.name == parts[0] }
+            ?: return null
+        val quality = VideoQuality.entries
+            .firstOrNull { it.name == parts[1] } ?: return null
+        return Snapshot(mode, quality)
+    }
+
+    /**
      * Merged format: H.264 video + AAC audio into one mp4,
      * height-capped when the user picked 720p/480p. Best
      * single-file H.264 mp4 next, then any mp4, then best —
