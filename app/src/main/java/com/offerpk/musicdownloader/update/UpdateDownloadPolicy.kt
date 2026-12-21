@@ -150,12 +150,15 @@ object UpdateDownloadPolicy {
      * never dies at 56% for want of the last megabytes.
      */
     fun hasSpaceFor(availableBytes: Long, remainingBytes: Long): Boolean =
-        // Nothing left to fetch (a complete .part, v3.36):
-        // finishing is a rename, so demanding the margin
-        // blocked a finished update on a nearly-full disk
-        // with a false "not enough space".
-        remainingBytes <= 0L ||
-            availableBytes >= remainingBytes + SPACE_MARGIN_BYTES
+        // Exactly nothing left to fetch (a complete .part,
+        // v3.36): finishing is a rename, so demanding the
+        // margin blocked a finished update on a nearly-full
+        // disk with a false "not enough space". A negative
+        // remainder (should not happen; oversized parts are
+        // discarded first) keeps the old margin demand.
+        remainingBytes == 0L ||
+            availableBytes >= remainingBytes.coerceAtLeast(0L) +
+            SPACE_MARGIN_BYTES
 
     /**
      * True when the server's answer will not change by

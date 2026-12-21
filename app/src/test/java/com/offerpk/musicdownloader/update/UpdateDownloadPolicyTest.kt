@@ -200,7 +200,6 @@ class UpdateDownloadPolicyTest {
         // v3.36: finishing a complete .part is a rename;
         // demanding 8 MB margin blocked it on a full disk.
         assertTrue(UpdateDownloadPolicy.hasSpaceFor(0L, 0L))
-        assertTrue(UpdateDownloadPolicy.hasSpaceFor(0L, -5L))
         assertFalse(UpdateDownloadPolicy.hasSpaceFor(0L, 1L))
     }
 
