@@ -2,15 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Saving songs needs NO storage permission on Android 10+:
-         downloads land in the app's own folder and publish to
-         public Music through MediaStore, both permission-free.
-         That is why no storage option appears in App permissions.
-         Only Android 8/9 public-folder publishing can use this,
-         capped at SDK 28 so modern phones never see it. -->
-    <uses-permission
-        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
