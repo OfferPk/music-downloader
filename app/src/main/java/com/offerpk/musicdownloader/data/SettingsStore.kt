@@ -916,6 +916,75 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_UPDATE_DOWNLOAD_SIZE, -1L)
         set(value) = prefs.edit().putLong(KEY_UPDATE_DOWNLOAD_SIZE, value).apply()
 
+    /**
+     * In-flight install attempt (v3.49): which verified APK was
+     * handed to the system installer, so a process restart can
+     * tell "installed" from "silently never completed" instead
+     * of forgetting the attempt entirely (the old handoff had
+     * no result and no record, so Chief's update failed with
+     * no trace). Device-local only, never in backup export.
+     * Written with commit() before the session commits: an
+     * apply() could still be in flight when Android kills the
+     * process for the update itself.
+     */
+    fun saveInstallAttempt(
+        versionCode: Long,
+        versionName: String,
+        apkUrl: String,
+        apkSha256: String,
+        apkSizeBytes: Long,
+        fileName: String,
+        atMs: Long,
+    ) {
+        prefs.edit()
+            .putLong(KEY_INSTALL_ATTEMPT_CODE, versionCode)
+            .putString(KEY_INSTALL_ATTEMPT_NAME, versionName)
+            .putString(KEY_INSTALL_ATTEMPT_URL, apkUrl)
+            .putString(KEY_INSTALL_ATTEMPT_SHA256, apkSha256)
+            .putLong(KEY_INSTALL_ATTEMPT_SIZE, apkSizeBytes)
+            .putString(KEY_INSTALL_ATTEMPT_FILE, fileName)
+            .putLong(KEY_INSTALL_ATTEMPT_AT, atMs)
+            .commit()
+    }
+
+    fun clearInstallAttempt() {
+        prefs.edit()
+            .remove(KEY_INSTALL_ATTEMPT_CODE)
+            .remove(KEY_INSTALL_ATTEMPT_NAME)
+            .remove(KEY_INSTALL_ATTEMPT_URL)
+            .remove(KEY_INSTALL_ATTEMPT_SHA256)
+            .remove(KEY_INSTALL_ATTEMPT_SIZE)
+            .remove(KEY_INSTALL_ATTEMPT_FILE)
+            .remove(KEY_INSTALL_ATTEMPT_AT)
+            .commit()
+    }
+
+    val installAttemptVersionCode: Long
+        get() = prefs.getLong(KEY_INSTALL_ATTEMPT_CODE, -1L)
+    val installAttemptVersionName: String
+        get() = prefs.getString(KEY_INSTALL_ATTEMPT_NAME, "") ?: ""
+    val installAttemptUrl: String
+        get() = prefs.getString(KEY_INSTALL_ATTEMPT_URL, "") ?: ""
+    val installAttemptSha256: String
+        get() = prefs.getString(KEY_INSTALL_ATTEMPT_SHA256, "") ?: ""
+    val installAttemptSizeBytes: Long
+        get() = prefs.getLong(KEY_INSTALL_ATTEMPT_SIZE, -1L)
+    val installAttemptFileName: String
+        get() = prefs.getString(KEY_INSTALL_ATTEMPT_FILE, "") ?: ""
+    val installAttemptAtMs: Long
+        get() = prefs.getLong(KEY_INSTALL_ATTEMPT_AT, 0L)
+
+    /**
+     * Last install outcome for Diagnostics (v3.49): version +
+     * status + the system's own reason, sanitised by the
+     * caller. Device-local only, never in backup export.
+     */
+    var lastInstallResult: String
+        get() = prefs.getString(KEY_LAST_INSTALL_RESULT, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_LAST_INSTALL_RESULT, value.take(300))
+            .apply()
+
     // ---- Scheduled auto-backup (v2.59) -------------------------------
     // Device-local schedule state only. None of this is written into
     // a backup document (BackupManager snapshots an explicit field
@@ -1080,6 +1149,14 @@ class SettingsStore(context: Context) {
         const val KEY_UPDATE_DOWNLOAD_URL = "update_download_url"
         const val KEY_UPDATE_DOWNLOAD_SHA256 = "update_download_sha256"
         const val KEY_UPDATE_DOWNLOAD_SIZE = "update_download_size_bytes"
+        const val KEY_INSTALL_ATTEMPT_CODE = "install_attempt_version_code"
+        const val KEY_INSTALL_ATTEMPT_NAME = "install_attempt_version_name"
+        const val KEY_INSTALL_ATTEMPT_URL = "install_attempt_url"
+        const val KEY_INSTALL_ATTEMPT_SHA256 = "install_attempt_sha256"
+        const val KEY_INSTALL_ATTEMPT_SIZE = "install_attempt_size_bytes"
+        const val KEY_INSTALL_ATTEMPT_FILE = "install_attempt_file_name"
+        const val KEY_INSTALL_ATTEMPT_AT = "install_attempt_at_ms"
+        const val KEY_LAST_INSTALL_RESULT = "last_install_result"
         const val KEY_AUTO_BACKUP_FREQUENCY = "auto_backup_frequency"
         const val KEY_AUTO_BACKUP_FOLDER_URI = "auto_backup_folder_uri"
         const val KEY_AUTO_BACKUP_FOLDER_NAME = "auto_backup_folder_name"

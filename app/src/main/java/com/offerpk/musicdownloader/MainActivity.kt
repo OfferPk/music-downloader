@@ -685,7 +685,8 @@ private fun MainScreen(
         // A hidden download keeps running without the dialog; it
         // reappears by itself only when ready or failed.
         state = if (updateDownloadHidden &&
-            updateState is UpdateState.Downloading
+            (updateState is UpdateState.Downloading ||
+                updateState is UpdateState.Installing)
         ) {
             UpdateState.Idle
         } else {

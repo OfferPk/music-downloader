@@ -229,6 +229,27 @@ fun UpdateDialog(
                 }
             },
         )
+        is UpdateState.Installing -> ResponsiveAlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.update_installing_title)) },
+            text = {
+                Text(
+                    if (s.versionName.isNotBlank()) {
+                        stringResource(
+                            R.string.update_installing_body_version,
+                            s.versionName,
+                        )
+                    } else {
+                        stringResource(R.string.update_installing_body)
+                    },
+                )
+            },
+            confirmButton = {
+                Button(onClick = onDismiss) {
+                    Text(stringResource(R.string.update_hide))
+                }
+            },
+        )
         is UpdateState.NeedsPermission -> ResponsiveAlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.update_permission_title)) },
@@ -302,6 +323,7 @@ fun updateStatusText(state: UpdateState, installedVersionName: String): String {
             stringResource(R.string.settings_updates_downloading_unknown)
         }
         is UpdateState.ReadyToInstall -> stringResource(R.string.settings_updates_ready)
+        is UpdateState.Installing -> stringResource(R.string.settings_updates_installing)
         is UpdateState.NeedsPermission -> stringResource(R.string.settings_updates_permission)
         is UpdateState.Failed -> state.message
     }
