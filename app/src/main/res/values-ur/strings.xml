@@ -612,7 +612,8 @@
     <string name="err_update_file_damaged">Download hui update file kharab ya adhoori hai. Dobara download ke liye Retry dabayein.</string>
     <string name="err_update_wrong_app">Download hui file is app ki update nahi hai, is liye install nahi hui. Dobara download ke liye Retry dabayein.</string>
     <string name="err_update_not_newer">Download hui file aapke maujooda version se nayi nahi hai, is liye install karne ko kuch nahi.</string>
-    <string name="err_update_signed_differently">Download hui update ki signature phone wali app se alag hai, is liye Android isay is version par install nahi karega. Aapki app aur gaane bilkul mehfooz hain.</string>
+    <string name="err_update_signed_differently">Download hui update ki signature phone wali app se alag hai (phone %1$s, update %2$s), is liye Android isay is version par install nahi karega. Aapki app aur gaane bilkul mehfooz hain. Uninstall na karein — pehle app ke andar backup bana lein.</string>
+    <string name="err_update_signer_unreadable">Update file sahi download hui lekin is phone par uski signature parhi nahi ja saki, is liye install nahi hui. Aapki app aur gaane bilkul mehfooz hain. Dobara download ke liye Retry dabayein.</string>
     <string name="err_update_check_offline">Updates check nahi ho sakin — internet nahi hai. Connect karke Retry dabayein.</string>
     <string name="err_update_check_server">Updates check nahi ho sakin — update server ne sahi jawab nahi diya. Thodi dair baad dobara try karein.</string>
     <string name="err_update_download_interrupted">Update download beech mein ruk gaya. Retry dabayein.</string>

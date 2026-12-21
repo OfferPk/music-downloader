@@ -95,6 +95,26 @@ jobs:
             fi
           done
           echo "all three APKs share signer $signer"
+          # v3.42: pin the identity itself, not just consistency
+          # among the three APKs. This is the certificate of the
+          # committed app/debug.keystore (unchanged since v2.1);
+          # any other signer cannot install over the app on
+          # Chief's phone, so the build must fail here instead
+          # of publishing an update his phone will refuse.
+          expected="facb0ba660db0ce70a9073d4dcbd5241a1d0f3d4a5930651309449c801c3b06a"
+          if [ "$signer" != "$expected" ]; then
+            echo "::error::signer $signer is not the pinned identity $expected"
+            exit 1
+          fi
+          # v3.42: v1+v2+v3 all on (same certificate) so every
+          # phone can read the archive signer.
+          for apk in music-downloader-debug.apk music-downloader-arm64-v8a.apk music-downloader-armeabi-v7a.apk; do
+            out="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify -v "$apk")"
+            echo "$out" | grep -E "Verified using v(1|2|3) scheme"
+            echo "$out" | grep -q "Verified using v1 scheme (JAR signing): true"
+            echo "$out" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+            echo "$out" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          done
 
       # v3.35: the unused aria2c bundle must be gone from every
       # APK, and the exact sizes are printed so the saving is

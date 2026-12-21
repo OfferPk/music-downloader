@@ -272,7 +272,128 @@ class UpdateLogicTest {
             R.string.err_update_signed_differently,
             (v as UpdateLogic.ApkVerdict.Bad).message.resId,
         )
-        assertTrue(verdict(signer = null) is UpdateLogic.ApkVerdict.Bad)
+        // v3.42: unreadable signer is its own honest message,
+        // never "signed differently".
+        val unknown = verdict(signer = null)
+        assertTrue(unknown is UpdateLogic.ApkVerdict.Bad)
+        assertEquals(
+            R.string.err_update_signer_unreadable,
+            (unknown as UpdateLogic.ApkVerdict.Bad).message.resId,
+        )
+    }
+
+    // --- v3.42: Chief's phone "signed differently" regression ---
+    // A corrupt/mixed-resume download must be blamed on the
+    // checksum, not the signing key, whatever the signer read
+    // returned; only exact published bytes + a read signer that
+    // truly differs may say signed differently, with both short
+    // digests in the message.
+
+    @Test
+    fun apkVerdict_corruptDownloadIsChecksumNotSigner() {
+        fun corrupt(signer: Boolean?) = UpdateLogic.apkVerdict(
+            archivePackage = "com.example.app",
+            archiveVersionCode = 145,
+            expectedPackage = "com.example.app",
+            installedVersionCode = 144,
+            signerMatches = signer,
+            expectedSizeBytes = 43637099,
+            actualSizeBytes = 43637099,
+            expectedSha256 = sha,
+            actualSha256 = "b".repeat(64),
+        )
+        for (signer in listOf<Boolean?>(null, false, true)) {
+            val v = corrupt(signer)
+            assertTrue(v is UpdateLogic.ApkVerdict.Bad)
+            assertEquals(
+                R.string.err_update_checksum_mismatch,
+                (v as UpdateLogic.ApkVerdict.Bad).message.resId,
+            )
+        }
+        // Wrong size likewise wins over the signer verdict.
+        val sizeBad = UpdateLogic.apkVerdict(
+            archivePackage = "com.example.app",
+            archiveVersionCode = 145,
+            expectedPackage = "com.example.app",
+            installedVersionCode = 144,
+            signerMatches = false,
+            expectedSizeBytes = 43637099,
+            actualSizeBytes = 26312884,
+            expectedSha256 = sha,
+            actualSha256 = sha,
+        )
+        assertEquals(
+            R.string.err_update_size_mismatch,
+            (sizeBad as UpdateLogic.ApkVerdict.Bad).message.resId,
+        )
+    }
+
+    @Test
+    fun apkVerdict_exactBytesUnreadableSignerIsNotMismatch() {
+        val v = UpdateLogic.apkVerdict(
+            archivePackage = "com.example.app",
+            archiveVersionCode = 145,
+            expectedPackage = "com.example.app",
+            installedVersionCode = 144,
+            signerMatches = null,
+            expectedSizeBytes = 43637099,
+            actualSizeBytes = 43637099,
+            expectedSha256 = sha,
+            actualSha256 = sha,
+        )
+        assertEquals(
+            R.string.err_update_signer_unreadable,
+            (v as UpdateLogic.ApkVerdict.Bad).message.resId,
+        )
+    }
+
+    @Test
+    fun apkVerdict_trueMismatchCarriesBothShortDigests() {
+        val v = UpdateLogic.apkVerdict(
+            archivePackage = "com.example.app",
+            archiveVersionCode = 145,
+            expectedPackage = "com.example.app",
+            installedVersionCode = 144,
+            signerMatches = false,
+            expectedSizeBytes = 43637099,
+            actualSizeBytes = 43637099,
+            expectedSha256 = sha,
+            actualSha256 = sha,
+            installedSignerShort = "0123abcd",
+            archiveSignerShort = "facb0ba6",
+        )
+        val bad = v as UpdateLogic.ApkVerdict.Bad
+        assertEquals(R.string.err_update_signed_differently, bad.message.resId)
+        assertEquals(listOf("0123abcd", "facb0ba6"), bad.message.args)
+        // Same signer + exact bytes still installs.
+        assertEquals(
+            UpdateLogic.ApkVerdict.Ok,
+            UpdateLogic.apkVerdict(
+                archivePackage = "com.example.app",
+                archiveVersionCode = 145,
+                expectedPackage = "com.example.app",
+                installedVersionCode = 144,
+                signerMatches = true,
+                expectedSizeBytes = 43637099,
+                actualSizeBytes = 43637099,
+                expectedSha256 = sha,
+                actualSha256 = sha,
+            ),
+        )
+    }
+
+    @Test
+    fun shortSignerDigest_takesEightHexCharsOnly() {
+        assertEquals(
+            "facb0ba6",
+            UpdateLogic.shortSignerDigest(
+                "facb0ba660db0ce70a9073d4dcbd5241a1d0f3d4a5930651309449c801c3b06a",
+            ),
+        )
+        assertEquals("facb0ba6", UpdateLogic.shortSignerDigest(" FACB0BA6 "))
+        assertEquals("", UpdateLogic.shortSignerDigest(null))
+        assertEquals("", UpdateLogic.shortSignerDigest("xyz"))
+        assertEquals("", UpdateLogic.shortSignerDigest("facb0ba"))
     }
 
     @Test
