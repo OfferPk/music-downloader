@@ -33,6 +33,15 @@
 # JSON parser or the native side touches.
 -keep class com.farimarwat.** { *; }
 -dontwarn com.farimarwat.**
+# v3.35 proof found this the hard way: first-run yt-dlp init
+# unzips its payload through commons-compress, but R8 had shrunk
+# ExtraFieldUtils (and friends) out of the release APK, so a
+# fresh init died with NoClassDefFoundError in CI run
+# 50686630547. Keep the whole unzip chain the library uses.
+-keep class org.apache.commons.compress.** { *; }
+-dontwarn org.apache.commons.compress.**
+-keep class org.tukaani.** { *; }
+-dontwarn org.tukaani.**
 
 # --- Room -------------------------------------------------------------
 # Room instantiates the generated "<Database>_Impl" (and DAO impls) by
