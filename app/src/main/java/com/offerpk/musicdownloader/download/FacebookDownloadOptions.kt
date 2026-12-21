@@ -60,6 +60,30 @@ object FacebookDownloadOptions {
     fun snapshot(mode: Mode, quality: VideoQuality): Snapshot =
         Snapshot(mode, quality)
 
+    /** Queue-card label for one job's snapshot (v3.39). */
+    enum class QueueLabel {
+        AUDIO, VIDEO_BEST, VIDEO_720, VIDEO_480,
+    }
+
+    /**
+     * Label shown on the queue card so the saved choice is
+     * visible, not just stored. Only a Facebook job with a
+     * valid snapshot gets a label; anything else is null —
+     * the card never guesses a mode or quality.
+     */
+    fun queueLabel(owner: String, options: String?): QueueLabel? {
+        if (owner != "facebook") return null
+        val snap = decodeSnapshot(options) ?: return null
+        return when (snap.mode) {
+            Mode.AUDIO -> QueueLabel.AUDIO
+            Mode.VIDEO -> when (snap.quality) {
+                VideoQuality.BEST -> QueueLabel.VIDEO_BEST
+                VideoQuality.P720 -> QueueLabel.VIDEO_720
+                VideoQuality.P480 -> QueueLabel.VIDEO_480
+            }
+        }
+    }
+
     /** Strict decode: anything malformed is null, never a guess. */
     fun decodeSnapshot(encoded: String?): Snapshot? {
         val parts = encoded?.split(":") ?: return null

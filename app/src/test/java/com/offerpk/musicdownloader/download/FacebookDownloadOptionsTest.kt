@@ -129,6 +129,49 @@ class FacebookDownloadOptionsTest {
         }
     }
 
+    @Test fun queueLabelShowsSavedChoiceOnly() {
+        val q = FacebookDownloadOptions.QueueLabel.entries
+        assertEquals(4, q.size)
+        assertEquals(
+            FacebookDownloadOptions.QueueLabel.AUDIO,
+            FacebookDownloadOptions.queueLabel(
+                "facebook", "AUDIO:P480",
+            ),
+        )
+        assertEquals(
+            FacebookDownloadOptions.QueueLabel.VIDEO_BEST,
+            FacebookDownloadOptions.queueLabel(
+                "facebook", "VIDEO:BEST",
+            ),
+        )
+        assertEquals(
+            FacebookDownloadOptions.QueueLabel.VIDEO_720,
+            FacebookDownloadOptions.queueLabel(
+                "facebook", "VIDEO:P720",
+            ),
+        )
+        assertEquals(
+            FacebookDownloadOptions.QueueLabel.VIDEO_480,
+            FacebookDownloadOptions.queueLabel(
+                "facebook", "VIDEO:P480",
+            ),
+        )
+        // Never guessed: other owners, missing or malformed.
+        for ((owner, options) in listOf(
+            "youtube" to "AUDIO:P480",
+            "tiktok" to "VIDEO:P720",
+            "facebook" to null,
+            "facebook" to "",
+            "facebook" to "junk",
+            "facebook" to "AUDIO:P1080",
+        )) {
+            assertEquals(
+                null,
+                FacebookDownloadOptions.queueLabel(owner, options),
+            )
+        }
+    }
+
     @Test fun libraryIdentityIsNamespaced() {
         assertEquals(
             "fb-10154383743583686",

@@ -185,13 +185,21 @@ object DownloadQueue {
      */
     fun removeHistoryForRetry(jobs: List<Snapshot>): Int {
         if (jobs.isEmpty()) return 0
-        val keys = jobs.map { it.owner to it.url }.toSet()
+        // Pair identity (v3.39): retrying the Naat/Audio copy
+        // of a link must not drop the Songs/Video failed row
+        // of the same link from history.
+        val keys = jobs.map {
+            listOf(it.owner, it.url, it.category?.name, it.options)
+        }.toSet()
         val removed = synchronized(lock) {
             val before = history.size
             history.removeAll {
                 (it.status == JobStatus.FAILED ||
                     it.status == JobStatus.CANCELLED) &&
-                    (it.owner to it.url) in keys
+                    listOf(
+                        it.owner, it.url,
+                        it.category?.name, it.options,
+                    ) in keys
             }
             before - history.size
         }
