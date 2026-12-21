@@ -367,7 +367,17 @@ class TikTokAudioEngine(
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
         ignoreWifiGate: Boolean = false,
+        options: String? = null,
     ): ShareDownloadOutcome {
+        // Fixed-quality snapshot (v3.40): this engine always
+        // extracts MP3 128K; the snapshot records exactly
+        // that so the queue card can show it honestly.
+        val encodedOptions = QueueDownloadOptions
+            .decodeSnapshot(options)
+            ?.takeIf {
+                it.source == QueueDownloadOptions.Source.TIKTOK
+            }?.encode()
+            ?: QueueDownloadOptions.tiktokSnapshot().encode()
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
@@ -402,11 +412,14 @@ context.getString(R.string.err_not_tiktok_link),
                         url, category,
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                        encodedOptions,
                     )
                 } else {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    downloadEngine.saveHeldLink(OWNER, url, category)
+                    downloadEngine.saveHeldLink(
+                        OWNER, url, category, encodedOptions,
+                    )
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -433,9 +446,13 @@ context.getString(R.string.err_not_tiktok_link),
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
             if (held) {
-                _state.value = DownloadState.QueuedForWifi(url, category)
+                _state.value = DownloadState.QueuedForWifi(
+                    url, category, encodedOptions,
+                )
             } else {
-                downloadEngine.saveHeldLink(OWNER, url, category)
+                downloadEngine.saveHeldLink(
+                    OWNER, url, category, encodedOptions,
+                )
             }
             watchForBudgetRelease()
             return if (held) {
@@ -455,9 +472,13 @@ context.getString(R.string.err_not_tiktok_link),
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url)
             if (held) {
-                _state.value = DownloadState.QueuedForBudget(url, category)
+                _state.value = DownloadState.QueuedForBudget(
+                    url, category, encodedOptions,
+                )
             } else {
-                downloadEngine.saveHeldLink(OWNER, url, category)
+                downloadEngine.saveHeldLink(
+                    OWNER, url, category, encodedOptions,
+                )
             }
             watchForBudgetRelease()
             return if (held) {
@@ -498,6 +519,7 @@ context.getString(R.string.err_not_tiktok_link),
                 },
                 url = url,
                 category = category,
+                options = encodedOptions,
             ),
         )
         return if (added) {
@@ -508,12 +530,24 @@ context.getString(R.string.err_not_tiktok_link),
     }
 
     /** Explicit override from the Wi-Fi/budget/schedule card. */
-    fun downloadNowAnyway(url: String, category: ContentCategory? = null) {
+    fun downloadNowAnyway(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) {
         synchronized(this) {
             val waitingUrl = when (val s = _state.value) {
                 is DownloadState.QueuedForWifi -> s.url
                 is DownloadState.QueuedForBudget -> s.url
                 is DownloadState.QueuedForSchedule -> s.url
+                else -> null
+            }
+            val waitingOptions = options ?: when (
+                val s = _state.value
+            ) {
+                is DownloadState.QueuedForWifi -> s.options
+                is DownloadState.QueuedForBudget -> s.options
+                is DownloadState.QueuedForSchedule -> s.options
                 else -> null
             }
             if (waitingUrl != null && waitingUrl != url) return
@@ -525,6 +559,7 @@ context.getString(R.string.err_not_tiktok_link),
                 // Manual override beats the scheduler too.
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
+                options = waitingOptions,
             )
         }
     }
@@ -546,18 +581,22 @@ context.getString(R.string.err_not_tiktok_link),
     private fun maybeStartBudgetWaiting() {
         val waitingUrl: String
         val waitingCategory: ContentCategory?
+        val waitingOptions: String?
         when (val s = _state.value) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
                 waitingCategory = s.category
+                waitingOptions = s.options
             }
             else -> {
                 drainHeldLinks()
@@ -573,6 +612,7 @@ context.getString(R.string.err_not_tiktok_link),
                 waitingUrl, waitingCategory,
                 schedule.reason
                     ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                waitingOptions,
             )
             runCatching { DownloadScheduleWork.sync(context) }
             return
@@ -587,7 +627,7 @@ context.getString(R.string.err_not_tiktok_link),
                 _state.value is DownloadState.QueuedForWifi
             ) {
                 _state.value = DownloadState.QueuedForBudget(
-                    waitingUrl, waitingCategory,
+                    waitingUrl, waitingCategory, waitingOptions,
                 )
             }
             return
@@ -602,6 +642,7 @@ context.getString(R.string.err_not_tiktok_link),
                 // Scheduler rules were checked just above.
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
+                options = waitingOptions,
             )
         }
         // Release overflow links saved behind this job (v2.95).
@@ -631,6 +672,7 @@ context.getString(R.string.err_not_tiktok_link),
                 ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
+                options = held.options,
             )
         }
     }
