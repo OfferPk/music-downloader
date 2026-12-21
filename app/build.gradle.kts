@@ -61,8 +61,8 @@ android {
             // identity (updates still install over the old app,
             // library untouched) while making the signer
             // readable through every PackageManager path.
-            isV1SigningEnabled = true
-            isV2SigningEnabled = true
+            enableV1Signing = true
+            enableV2Signing = true
             enableV3Signing = true
         }
     }
