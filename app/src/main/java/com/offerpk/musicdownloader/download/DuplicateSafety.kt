@@ -84,6 +84,38 @@ object DuplicateSafety {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    /** A pending publish older than this is an orphan. */
+    const val STALE_PENDING_AGE_SEC: Long = 60L * 60L
+
+    /**
+     * True for a MediaStore row this app left IS_PENDING when
+     * the process died mid-publish (v3.37): the row is
+     * invisible to other players, holds its bytes forever,
+     * and duplicate cleanup always skips pending rows, so
+     * every re-download piled another copy beside it. Only
+     * our own rows, only inside Music/MusicDownloader or
+     * Movies/MusicDownloader (never a user folder), only
+     * when pending for over an hour — a publish actually in
+     * flight is minutes old at most, and a future timestamp
+     * (clock moved) is kept, never deleted on doubt.
+     */
+    fun isStaleOwnPending(
+        ownerPackage: String?,
+        appPackage: String,
+        isPending: Boolean,
+        relativePath: String?,
+        dateAddedSec: Long,
+        nowSec: Long,
+    ): Boolean {
+        if (ownerPackage != appPackage || !isPending) return false
+        val path = relativePath?.trimEnd('/') ?: return false
+        val ours = listOf("Music/MusicDownloader", "Movies/MusicDownloader")
+            .any { path == it || path.startsWith("$it/") }
+        if (!ours) return false
+        if (dateAddedSec <= 0L || nowSec < dateAddedSec) return false
+        return nowSec - dateAddedSec > STALE_PENDING_AGE_SEC
+    }
+
     /**
      * First free "name (n).ext" variant of [desired] not present in
      * [existingNames] (compared case-insensitively, matching how

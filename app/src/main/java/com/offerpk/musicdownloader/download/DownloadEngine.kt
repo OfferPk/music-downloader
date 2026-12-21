@@ -194,6 +194,11 @@ class DownloadEngine(
     @Volatile
     private var ytdlpUpdateRunning = false
 
+    /** Generation of the current yt-dlp update (v3.37): a late
+     *  callback from an update the watchdog already declared
+     *  stuck must not stamp success/failure over the next one. */
+    private var ytdlpUpdateGeneration = 0
+
     /** Engine init/recovery state (v3.36, EngineInitPolicy). */
     @Volatile
     private var initRunning = false
@@ -2191,31 +2196,11 @@ context.getString(R.string.err_file_missing_song),
         // browsers never mix sections. Move is best-effort.
         val categoryDir = File(musicDir, category.folder).apply { mkdirs() }
         val movedAudio = File(categoryDir, audioFile.name)
-        val finalAudio = if (audioFile.parentFile != categoryDir) {
-            // Copy, verify the copy is byte-complete, and only then
-            // remove the source. A short/failed copy is a partial:
-            // remove the copy and keep using the verified source,
-            // so the song is never lost to a half-finished move.
-            val moved = runCatching {
-                audioFile.copyTo(movedAudio, overwrite = true)
-                check(movedAudio.length() == audioFile.length()) {
-                    "category copy size mismatch"
-                }
-                audioFile.delete()
-            }.isSuccess
-            if (moved) {
-                movedAudio
-            } else {
-                if (movedAudio.isFile &&
-                    movedAudio.length() != audioFile.length()
-                ) {
-                    movedAudio.delete()
-                }
-                audioFile
-            }
-        } else {
-            audioFile
-        }
+        // v3.37: temp-copy + verify + rename (see
+        // CategoryCopyGuard.safeMove) — a failed copy can no
+        // longer truncate/delete the previous category copy
+        // the library row still points at.
+        val finalAudio = CategoryCopyGuard.safeMove(audioFile, movedAudio)
         // Publish to public Music/MusicDownloader/<Category> so other
         // players see the song, sections never mix in external
         // browsers, and uninstalling the app does not delete it. On
@@ -2440,55 +2425,73 @@ context.getString(R.string.err_file_missing_song),
     private fun runYtdlpUpdate(
         onDone: ((Boolean) -> Unit)? = null,
     ) {
+        val generation: Int
         synchronized(this) {
-            if (!YtdlpUpdatePolicy.canStart(ytdlpUpdateRunning)) {
+            // v3.37: never replace the extractor underneath a
+            // running download, and never two updates at once.
+            if (!YtdlpUpdatePolicy.canStart(
+                    ytdlpUpdateRunning,
+                    DownloadQueue.activeCount(),
+                )
+            ) {
                 onDone?.invoke(false)
                 return
             }
             ytdlpUpdateRunning = true
+            generation = ++ytdlpUpdateGeneration
         }
         _ytdlpUpdateState.value = YtdlpUpdateState.Updating
-        scope.launch {
-            try {
-                YoutubeDL.updateYoutubeDL(
-                    context.applicationContext,
-                    UpdateChannel.STABLE,
-                    onSuccess = {
-                        settings.lastYtdlpUpdateCheck =
-                            System.currentTimeMillis()
-                        settings.lastYtdlpUpdateFailure = 0L
-                        settings.ytdlpUpdateFailureCount = 0
-                        _ytdlpVersion.value =
-                            YoutubeDL.version(
-                                context.applicationContext,
-                            )
-                        _ytdlpUpdateState.value =
-                            YtdlpUpdateState.Updated
-                        ytdlpUpdateRunning = false
-                        onDone?.invoke(true)
-                    },
-                    onError = {
-                        // The bundled version keeps working, but
-                        // the failure is no longer silent and no
-                        // longer consumes the 24 hours.
-                        settings.lastYtdlpUpdateFailure =
-                            System.currentTimeMillis()
-                        settings.ytdlpUpdateFailureCount =
-                            settings.ytdlpUpdateFailureCount + 1
-                        _ytdlpUpdateState.value =
-                            YtdlpUpdateState.Failed
-                        ytdlpUpdateRunning = false
-                        onDone?.invoke(false)
-                    },
-                )
-            } catch (_: Exception) {
+
+        // Exactly one outcome per generation wins; a callback
+        // arriving after the watchdog fired is ignored.
+        fun finish(ok: Boolean) {
+            synchronized(this) {
+                if (!ytdlpUpdateRunning ||
+                    generation != ytdlpUpdateGeneration
+                ) {
+                    return
+                }
+                ytdlpUpdateRunning = false
+            }
+            if (ok) {
+                settings.lastYtdlpUpdateCheck =
+                    System.currentTimeMillis()
+                settings.lastYtdlpUpdateFailure = 0L
+                settings.ytdlpUpdateFailureCount = 0
+                _ytdlpVersion.value =
+                    YoutubeDL.version(context.applicationContext)
+                _ytdlpUpdateState.value = YtdlpUpdateState.Updated
+            } else {
+                // The bundled version keeps working, but the
+                // failure is no longer silent and no longer
+                // consumes the 24 hours.
                 settings.lastYtdlpUpdateFailure =
                     System.currentTimeMillis()
                 settings.ytdlpUpdateFailureCount =
                     settings.ytdlpUpdateFailureCount + 1
                 _ytdlpUpdateState.value = YtdlpUpdateState.Failed
-                ytdlpUpdateRunning = false
-                onDone?.invoke(false)
+            }
+            onDone?.invoke(ok)
+        }
+
+        // Watchdog (v3.37): if neither callback ever fires the
+        // running flag used to stick for the life of the
+        // process, refusing every later update. Declare it
+        // failed after the cap so the next attempt can run.
+        scope.launch {
+            delay(YtdlpUpdatePolicy.WATCHDOG_MS)
+            finish(false)
+        }
+        scope.launch {
+            try {
+                YoutubeDL.updateYoutubeDL(
+                    context.applicationContext,
+                    UpdateChannel.STABLE,
+                    onSuccess = { finish(true) },
+                    onError = { finish(false) },
+                )
+            } catch (_: Exception) {
+                finish(false)
             }
         }
     }

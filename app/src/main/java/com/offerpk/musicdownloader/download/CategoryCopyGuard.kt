@@ -51,6 +51,42 @@ object CategoryCopyGuard {
             stem.endsWith("[$idToken]")
     }
 
+    /**
+     * Move [source] onto [target] without ever endangering an
+     * existing [target] (v3.37). The engines used to copy with
+     * overwrite=true straight onto the category file: on a
+     * re-download that file is the copy the library row still
+     * points at, so a copy that failed halfway (disk full,
+     * process killed) truncated the old good song, and the
+     * cleanup then deleted the short remains — the song was
+     * gone even though the fresh download sat intact beside
+     * it. Now the bytes land in a sibling ".moving" temp
+     * first, are verified byte-complete, and only then rename
+     * over [target] (atomic on the same volume); the source
+     * is removed last. Any failure deletes only the temp and
+     * returns [source] untouched, old [target] intact.
+     */
+    fun safeMove(source: File, target: File): File {
+        if (source.absolutePath == target.absolutePath) return source
+        if (!source.isFile) return source
+        val parent = target.parentFile ?: return source
+        if (!parent.exists() && !parent.mkdirs()) return source
+        val temp = File(parent, target.name + ".moving")
+        val moved = runCatching {
+            source.copyTo(temp, overwrite = true)
+            check(temp.length() == source.length()) {
+                "category copy size mismatch"
+            }
+            check(temp.renameTo(target)) { "category rename failed" }
+            source.delete()
+        }.isSuccess
+        if (moved) return target
+        // Only our own temp is removed; source and any old
+        // target stay exactly as they were.
+        runCatching { temp.delete() }
+        return source
+    }
+
     /** "name (1)" -> "name"; anything else unchanged. */
     private fun stripRenameSuffix(base: String): String {
         val open = base.lastIndexOf(" (")

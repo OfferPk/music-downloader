@@ -234,6 +234,54 @@ object UpdateDownloadPolicy {
         else -> 20_000L
     }
 
+    /** What tapping Retry after a failure should do (v3.37). */
+    enum class RetryAction {
+        /** A verified APK is already on disk: open the
+         *  installer again, never re-download tens of MB. */
+        INSTALL_KEPT,
+        /** Re-download the trusted release (resume kept). */
+        DOWNLOAD,
+        /** No trusted release known: check again first. */
+        CHECK,
+    }
+
+    /**
+     * Retry used to re-download the whole APK even when the
+     * failure was only "could not open the installer" and the
+     * verified file was still sitting on disk (v3.37) — on a
+     * metered connection that burned the full update size
+     * again for nothing.
+     */
+    fun retryAction(
+        keptInstallFileExists: Boolean,
+        hasTrustedRelease: Boolean,
+    ): RetryAction = when {
+        keptInstallFileExists -> RetryAction.INSTALL_KEPT
+        hasTrustedRelease -> RetryAction.DOWNLOAD
+        else -> RetryAction.CHECK
+    }
+
+    /** What a saved pending update means on launch (v3.37). */
+    enum class PendingResumeAction {
+        /** Already installed (or older): drop its kept bytes. */
+        DROP_INSTALLED,
+        /** Final APK already on disk: validate + offer it. */
+        REUSE_FINAL,
+        /** Only a .part (or nothing): resume the transfer. */
+        RESUME_PART,
+    }
+
+    fun pendingResumeAction(
+        installedVersionCode: Long,
+        pendingVersionCode: Long,
+        finalFileExists: Boolean,
+    ): PendingResumeAction = when {
+        pendingVersionCode <= installedVersionCode ->
+            PendingResumeAction.DROP_INSTALLED
+        finalFileExists -> PendingResumeAction.REUSE_FINAL
+        else -> PendingResumeAction.RESUME_PART
+    }
+
     enum class FailureKind { STORAGE, NETWORK, SERVER, UNKNOWN }
 
     private val STORAGE_NEEDLES = listOf(
