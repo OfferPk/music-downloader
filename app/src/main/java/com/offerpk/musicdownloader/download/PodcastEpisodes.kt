@@ -126,7 +126,9 @@ object PodcastEpisodePlanner {
                     status = when {
                         scheduleBlocked ->
                             PodcastDownloadStatus.WAITING_SCHEDULE
-                        (wifiOnly || forceWifiOnly) && metered ->
+                        (wifiOnly || forceWifiOnly ||
+                            (keepAutoWifiOnly &&
+                                episode.autoWifiOnly)) && metered ->
                             PodcastDownloadStatus.WAITING_WIFI
                         budgetPaused ->
                             PodcastDownloadStatus.WAITING_BUDGET
