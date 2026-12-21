@@ -194,6 +194,19 @@ class DownloadEngine(
     @Volatile
     private var ytdlpUpdateRunning = false
 
+    /** Engine init/recovery state (v3.36, EngineInitPolicy). */
+    @Volatile
+    private var initRunning = false
+    @Volatile
+    private var initFailureKind:
+        EngineInitPolicy.FailureKind? = null
+    @Volatile
+    private var initFailureDetail: String? = null
+
+    /** When the running song/shared download started (v3.36). */
+    @Volatile
+    private var activeDownloadStartedAtMs = 0L
+
     /** The yt-dlp process of the song downloading right now. */
     @Volatile
     private var currentJob: Job? = null
@@ -424,30 +437,170 @@ class DownloadEngine(
         }
     }
 
-    /** First start unpacks Python + yt-dlp (a few seconds); later starts are fast. */
+    /**
+     * First start unpacks Python + yt-dlp (a few seconds);
+     * later starts are fast. A failed start retries itself
+     * a bounded number of times (v3.36): a half-unpacked
+     * bundle after an update or a process killed
+     * mid-extraction used to leave the engine dead for the
+     * whole session, every tap saying "still starting".
+     */
     fun init() {
-        _state.value = DownloadState.Preparing
-        YoutubeDL.init(
-            appContext = context.applicationContext,
-            withFfmpeg = true,
-            withAria2c = false,
-            onSuccess = {
-                _engineReady.value = true
-                _state.value = DownloadState.Idle
-                _ytdlpVersion.value = YoutubeDL.version(context.applicationContext)
-                maybeUpdateYtdlp()
-            },
-            onError = { error ->
-                _engineReady.value = false
-                _state.value = DownloadState.Error(
-                    context.getString(
-                        R.string.err_downloader_could_not_start,
-                        error.message
-                            ?: context.getString(R.string.err_unknown_error),
+        startInit(publishState = true)
+    }
+
+    private fun startInit(
+        publishState: Boolean,
+        onDone: ((Boolean) -> Unit)? = null,
+    ) {
+        synchronized(this) {
+            if (_engineReady.value) {
+                onDone?.invoke(true)
+                return
+            }
+            if (initRunning) {
+                onDone?.invoke(false)
+                return
+            }
+            initRunning = true
+        }
+        if (publishState) {
+            _state.value = DownloadState.Preparing
+        }
+        attemptInit(1, publishState, onDone)
+    }
+
+    private fun attemptInit(
+        attempt: Int,
+        publishState: Boolean,
+        onDone: ((Boolean) -> Unit)?,
+    ) {
+        try {
+            YoutubeDL.init(
+                appContext = context.applicationContext,
+                withFfmpeg = true,
+                withAria2c = false,
+                onSuccess = {
+                    initRunning = false
+                    initFailureKind = null
+                    initFailureDetail = null
+                    _engineReady.value = true
+                    if (publishState) {
+                        _state.value = DownloadState.Idle
+                    }
+                    _ytdlpVersion.value = runCatching {
+                        YoutubeDL.version(
+                            context.applicationContext,
+                        )
+                    }.getOrNull()
+                    // No self-update racing a recovery retry
+                    // download (v3.36); the daily check runs
+                    // on the next normal start.
+                    if (publishState) maybeUpdateYtdlp()
+                    onDone?.invoke(true)
+                },
+                onError = { error ->
+                    onInitFailure(
+                        attempt, publishState, onDone, error,
+                    )
+                },
+            )
+        } catch (e: Exception) {
+            // A synchronous throw (missing class/library in a
+            // damaged bundle) is an init failure like any
+            // other, not an app crash.
+            onInitFailure(attempt, publishState, onDone, e)
+        }
+    }
+
+    private fun onInitFailure(
+        attempt: Int,
+        publishState: Boolean,
+        onDone: ((Boolean) -> Unit)?,
+        error: Throwable,
+    ) {
+        val kind = EngineInitPolicy.classifyInitFailure(
+            error.message,
+        )
+        if (EngineInitPolicy.shouldRetryInit(attempt, kind)) {
+            scope.launch {
+                delay(
+                    EngineInitPolicy.retryBackoffMs(attempt),
+                )
+                attemptInit(attempt + 1, publishState, onDone)
+            }
+            return
+        }
+        initRunning = false
+        initFailureKind = kind
+        initFailureDetail = error.message
+        _engineReady.value = false
+        if (publishState) {
+            _state.value = DownloadState.Error(
+                initFailureMessage(),
+            )
+        }
+        onDone?.invoke(false)
+    }
+
+    /** The honest reason init failed, by kind (v3.36). */
+    private fun initFailureMessage(): String =
+        when (initFailureKind) {
+            EngineInitPolicy.FailureKind.STORAGE ->
+                context.getString(
+                    R.string.err_downloader_start_storage,
+                )
+            EngineInitPolicy.FailureKind.UNSUPPORTED_ARCH ->
+                context.getString(
+                    R.string.err_downloader_could_not_start,
+                    initFailureDetail ?: context.getString(
+                        R.string.err_unknown_error,
                     ),
                 )
-            },
+            else -> context.getString(
+                R.string.err_downloader_start_failed,
+                initFailureDetail ?: context.getString(
+                    R.string.err_unknown_error,
+                ),
+            )
+        }
+
+    /**
+     * What a download tap hears while the engine is not
+     * ready (v3.36). If init previously FAILED, the tap
+     * re-runs it — freeing space then tapping download is
+     * now a real recovery, not "still starting" forever.
+     */
+    fun engineNotReadyMessage(): String {
+        if (!_engineReady.value && !initRunning &&
+            initFailureKind != null
+        ) {
+            startInit(publishState = true)
+        }
+        return context.getString(
+            R.string.err_downloader_starting,
         )
+    }
+
+    /**
+     * Re-initialise a broken engine mid-download and wait
+     * for it, bounded (v3.36). State is not published: the
+     * queue must not read a recovery Idle as "cancelled".
+     */
+    private suspend fun recoverEngine(): Boolean {
+        if (_engineReady.value && initFailureKind == null) {
+            // Engine claims ready but a download just proved
+            // the bundle broken: force one fresh init.
+            _engineReady.value = false
+        }
+        val done =
+            kotlinx.coroutines.CompletableDeferred<Boolean>()
+        startInit(publishState = false) { ok ->
+            done.complete(ok)
+        }
+        return withTimeoutOrNull(ENGINE_RECOVERY_CAP_MS) {
+            done.await()
+        } ?: false
     }
 
     fun reset() {
@@ -467,9 +620,13 @@ class DownloadEngine(
             currentJob?.cancel()
             currentJob = null
             _state.value = DownloadState.Idle
-            // Explicit cancel: partials go at once (a failure would
-            // keep them for resume — see DownloadQueue).
-            DownloadQueue.cleanStalePartFiles(downloadDirs(), maxAgeMs = 0L)
+            // Explicit cancel: THIS download's partials go
+            // at once (v3.36 — other songs' kept resume
+            // bytes in the same folders survive; a failure
+            // keeps partials for resume, see DownloadQueue).
+            DownloadQueue.cleanPartFilesSince(
+                downloadDirs(), activeDownloadStartedAtMs,
+            )
         }
     }
 
@@ -550,7 +707,7 @@ class DownloadEngine(
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    context.getString(R.string.err_downloader_starting),
+                    engineNotReadyMessage(),
                 )
             }
             return ShareDownloadOutcome.NOT_STARTED
@@ -1002,7 +1159,7 @@ class DownloadEngine(
         onError: (String) -> Unit,
     ) {
         if (!_engineReady.value) {
-            onError(context.getString(R.string.err_downloader_starting))
+            onError(engineNotReadyMessage())
             return
         }
         val gen = ++podcastGeneration
@@ -1117,7 +1274,7 @@ class DownloadEngine(
                     _podcastDownloadState.value = e.toErrorState()
                     onError(
                         e.message ?: context.getString(
-                            R.string.err_download_failed_connection,
+                            R.string.err_download_generic,
                         ),
                     )
                 }
@@ -1161,7 +1318,7 @@ class DownloadEngine(
         if (!_engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    context.getString(R.string.err_downloader_starting),
+                    engineNotReadyMessage(),
                 )
             }
             return ShareDownloadOutcome.NOT_STARTED
@@ -1256,6 +1413,7 @@ class DownloadEngine(
         category: ContentCategory?,
     ) {
         val gen = ++generation
+        activeDownloadStartedAtMs = System.currentTimeMillis()
         // Synchronous (v2.96), like Facebook/TikTok: the queue
         // must see a non-terminal state the moment this task
         // starts, never the previous task's leftover Done.
@@ -1323,6 +1481,7 @@ context.getString(R.string.err_link_unreadable),
 
     private fun beginDownload(url: String, category: ContentCategory?) {
         val gen = ++generation
+        activeDownloadStartedAtMs = System.currentTimeMillis()
         // Synchronous (v2.96), like Facebook/TikTok: set before
         // the coroutine launches so the queue never mistakes the
         // previous same-engine task's Done/Error/Idle for this
@@ -1478,8 +1637,12 @@ context.getString(R.string.err_link_unreadable),
 
     private fun DownloadFailure.toErrorState(): DownloadState.Error =
         DownloadState.Error(
+            // Unknown cause: plain "download failed", never
+            // a guessed connection blame (v3.36).
             message = message
-                ?: context.getString(R.string.err_download_failed_connection),
+                ?: context.getString(
+                    R.string.err_download_failed_connection,
+                ),
             // Cookie material never reaches the Details view.
             details = details?.let { SecretScrub.scrub(it) }
                 ?.take(DETAILS_MAX_CHARS)?.takeIf { it.isNotBlank() },
@@ -1617,12 +1780,36 @@ context.getString(R.string.err_link_unreadable),
             )
         }
         var lastFailure: DownloadFailure? = null
+        var engineRecovered = false
         for (clientIndex in YoutubeClients.ORDERED.indices) {
             try {
                 return attemptDownload(url, clientIndex, progressPrefix, gen, category)
             } catch (e: DownloadFailure) {
                 lastFailure = e
                 val raw = e.details ?: e.message ?: ""
+                // Broken engine bundle (v3.36): no client or
+                // fallback can succeed, but re-initialising
+                // the engine once can. Retry this client on
+                // the repaired engine; a second failure is
+                // reported with its real engine-broken cause.
+                if (!engineRecovered &&
+                    classifyDownloadError(raw) ==
+                    DownloadErrorKind.ENGINE_BROKEN
+                ) {
+                    engineRecovered = true
+                    if (recoverEngine()) {
+                        try {
+                            return attemptDownload(
+                                url, clientIndex,
+                                progressPrefix, gen, category,
+                            )
+                        } catch (e2: DownloadFailure) {
+                            lastFailure = e2
+                            throw e2
+                        }
+                    }
+                    throw e
+                }
                 // v2.91: not only the narrow player-client list
                 // retries — a bot check, a 403 or a format the
                 // first client cannot serve often works on the
@@ -1709,7 +1896,7 @@ context.getString(R.string.err_link_unreadable),
             }
         }
         throw lastFailure ?: DownloadFailure(
-            context.getString(R.string.err_download_failed_connection),
+            context.getString(R.string.err_download_generic),
             null,
         )
     }
@@ -2325,7 +2512,7 @@ context.getString(R.string.err_file_missing_song),
         // yt-dlp log rides in Error.details, behind "Details".
         if (raw.isBlank()) {
             return context.getString(
-                R.string.err_download_failed_connection,
+                R.string.err_download_generic,
             )
         }
         val base = context.getString(
@@ -2352,6 +2539,8 @@ context.getString(R.string.err_file_missing_song),
                     R.string.err_download_postprocess
                 DownloadErrorKind.STORAGE ->
                     R.string.err_download_storage
+                DownloadErrorKind.ENGINE_BROKEN ->
+                    R.string.err_download_engine_broken
                 DownloadErrorKind.NETWORK ->
                     R.string.err_download_network
                 DownloadErrorKind.GENERIC ->
@@ -2385,6 +2574,9 @@ context.getString(R.string.err_file_missing_song),
 
         /** Usage-ledger tracker key for podcast episodes. */
         private const val PODCAST_OWNER = "podcast"
+
+        /** Cap on waiting for a broken-engine re-init (v3.36). */
+        private const val ENGINE_RECOVERY_CAP_MS: Long = 90_000L
 
         /** Cap on waiting for a block-triggered yt-dlp update. */
         private const val UPDATE_FOR_BLOCK_CAP_MS: Long = 120_000L

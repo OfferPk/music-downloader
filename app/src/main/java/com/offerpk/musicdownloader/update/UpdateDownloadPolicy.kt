@@ -150,8 +150,78 @@ object UpdateDownloadPolicy {
      * never dies at 56% for want of the last megabytes.
      */
     fun hasSpaceFor(availableBytes: Long, remainingBytes: Long): Boolean =
-        availableBytes >= remainingBytes.coerceAtLeast(0L) +
-            SPACE_MARGIN_BYTES
+        // Nothing left to fetch (a complete .part, v3.36):
+        // finishing is a rename, so demanding the margin
+        // blocked a finished update on a nearly-full disk
+        // with a false "not enough space".
+        remainingBytes <= 0L ||
+            availableBytes >= remainingBytes + SPACE_MARGIN_BYTES
+
+    /**
+     * True when the server's answer will not change by
+     * asking again (v3.36): a permanent 4xx (not the
+     * transient 408/429) or an unusable redirect. The
+     * transfer loop used to retry these through all
+     * [MAX_ATTEMPTS] with backoff before admitting the
+     * refusal; now it stops at once, .part kept.
+     */
+    fun isPermanentServerRefusal(httpStatus: Int): Boolean =
+        httpStatus in 300..399 ||
+            (httpStatus in 400..499 &&
+                httpStatus != 408 && httpStatus != 429)
+
+    /** Parse the end of "bytes 123-456/789", or null. */
+    fun contentRangeEnd(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val match = Regex("""bytes\s+\d+-(\d+)""")
+            .find(header.trim()) ?: return null
+        return match.groupValues[1].toLongOrNull()
+    }
+
+    /** Parse the total of "bytes 123-456/789", or null. */
+    fun contentRangeTotal(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val match = Regex("""bytes\s+\d+-\d+/(\d+)""")
+            .find(header.trim()) ?: return null
+        return match.groupValues[1].toLongOrNull()
+    }
+
+    /**
+     * True when the body in hand really is (the rest of)
+     * the published asset (v3.36). A 200 whose length is
+     * not the published size is a different file or an
+     * error page: writing it used to truncate the kept
+     * .part first, destroying resume progress for bytes
+     * that could never pass the checksum. A 206 whose
+     * Content-Range total/end disagrees with the
+     * published size is likewise another asset's suffix.
+     * Unknown lengths (chunked, no header) pass: the
+     * size cap while writing and the final SHA-256 still
+     * guard those.
+     */
+    fun bodyMatchesAsset(
+        httpStatus: Int,
+        contentLength: Long,
+        existingBytes: Long,
+        expectedBytes: Long,
+        contentRangeHeader: String?,
+    ): Boolean {
+        if (expectedBytes <= 0L) return true
+        return when (httpStatus) {
+            200 -> contentLength < 0L ||
+                contentLength == expectedBytes
+            206 -> {
+                val total = contentRangeTotal(contentRangeHeader)
+                val end = contentRangeEnd(contentRangeHeader)
+                (total == null || total == expectedBytes) &&
+                    (end == null || end < expectedBytes) &&
+                    (contentLength < 0L ||
+                        contentLength <=
+                        expectedBytes - existingBytes)
+            }
+            else -> true
+        }
+    }
 
     /** Backoff before retry number [attempt] (1-based). */
     fun backoffMs(attempt: Int): Long = when (attempt) {

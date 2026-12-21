@@ -19,12 +19,17 @@ internal fun friendlyDownloadErrorMessage(
     blankMessage: String,
     fallbackMessage: String,
     storageMessage: String = fallbackMessage,
+    engineBrokenMessage: String = fallbackMessage,
 ): String {
     val lower = raw.lowercase()
     return when {
         // A full/unwritable disk is not a connection problem
         // and not a login problem (v3.21): name it first.
         isStorageFailure(lower) -> storageMessage
+        // The engine bundle itself is broken/missing
+        // (v3.36): not the song, not the network.
+        EngineInitPolicy.isEngineBrokenError(raw) ->
+            engineBrokenMessage
         "login" in lower || "cookies" in lower || "log in" in lower ||
             "sign in" in lower || privateNeedle in lower ||
             "only available" in lower ->
@@ -63,6 +68,7 @@ internal enum class DownloadErrorKind {
     FORMAT_UNAVAILABLE,
     POSTPROCESSING,
     STORAGE,
+    ENGINE_BROKEN,
     NETWORK,
     GENERIC,
 }
@@ -129,6 +135,12 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
         // drop and never a reason to retry conversion.
         isStorageFailure(lower) ->
             DownloadErrorKind.STORAGE
+        // Before POSTPROCESSING/NETWORK (v3.36): a broken
+        // engine bundle mentions ffmpeg/python and used to
+        // be retried through every client and fallback,
+        // failing identically each time.
+        EngineInitPolicy.isEngineBrokenError(raw) ->
+            DownloadErrorKind.ENGINE_BROKEN
         "postprocessing" in lower || "ffmpeg" in lower ||
             "conversion failed" in lower ||
             "atomicparsley" in lower || "mutagen" in lower ->
@@ -164,6 +176,9 @@ internal fun shouldRetryDownload(raw: String): Boolean =
         // Every client writes to the same disk: retrying
         // them against a full disk only wastes data.
         DownloadErrorKind.STORAGE,
+        // Every client runs the same broken engine (v3.36);
+        // re-initialising it is the fix, not another client.
+        DownloadErrorKind.ENGINE_BROKEN,
         -> false
         else -> raw.isNotBlank()
     }

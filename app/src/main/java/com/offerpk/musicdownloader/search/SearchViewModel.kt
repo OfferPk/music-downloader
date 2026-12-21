@@ -177,7 +177,7 @@ class SearchViewModel(
         pendingSavedId = savedId
         if (!downloadEngine.engineReady.value) {
             _state.value = SearchUiState.Error(
-                context.getString(R.string.err_downloader_starting),
+                downloadEngine.engineNotReadyMessage(),
             )
             return
         }

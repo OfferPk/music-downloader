@@ -100,4 +100,35 @@ class DownloadErrorKindTest {
         )
         assertFalse(isStorageFailure("connection reset"))
     }
+
+    @Test fun brokenEngineIsNamedAndNeverClientRetried() {
+        // v3.36: a damaged yt-dlp bundle used to be retried
+        // through every player client and fallback, failing
+        // identically, then blamed on the connection.
+        for (raw in listOf(
+            "java.lang.NoClassDefFoundError: " +
+                "org/apache/commons/compress/ExtraFieldUtils",
+            "ModuleNotFoundError: No module named yt_dlp",
+        )) {
+            assertEquals(
+                DownloadErrorKind.ENGINE_BROKEN,
+                classifyDownloadError(raw),
+            )
+            assertFalse(shouldRetryDownload(raw))
+        }
+        // A conversion failure is still postprocessing.
+        assertEquals(
+            DownloadErrorKind.POSTPROCESSING,
+            classifyDownloadError(
+                "ERROR: Postprocessing: ffmpeg exited with code 1",
+            ),
+        )
+    }
+
+    @Test fun blankErrorIsGenericNeverNetwork() {
+        assertEquals(
+            DownloadErrorKind.GENERIC, classifyDownloadError(""),
+        )
+        assertFalse(shouldRetryDownload(""))
+    }
 }

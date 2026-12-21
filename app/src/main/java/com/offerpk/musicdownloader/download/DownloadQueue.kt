@@ -367,6 +367,10 @@ object DownloadQueue {
                 break
             }
             publishStatus()
+            // When this task started writing (v3.36): a
+            // cancel may only sweep partials touched from
+            // here on, never another song's kept resume.
+            val taskStartMs = System.currentTimeMillis()
             // Terminal guard (v2.96): engines share one state flow,
             // so a leftover Done/Error/Idle from the previous task
             // of the same engine must not finish this task before
@@ -444,9 +448,13 @@ object DownloadQueue {
                 val now = System.currentTimeMillis()
                 withContext(Dispatchers.IO) {
                     if (terminal is DownloadState.Idle) {
-                        // Cancelled by the user: remove the
-                        // half-written .part files now.
-                        sweepPartFiles(task.cleanupDirs, partCutoffMs = now, nowMs = now)
+                        // Cancelled by the user: remove THIS
+                        // task's half-written .part files now
+                        // (v3.36 — other songs' kept resume
+                        // bytes in the same folders survive).
+                        sweepCancelPartFiles(
+                            task.cleanupDirs, taskStartMs, now,
+                        )
                     } else {
                         // Failed: KEEP the .part files. A retry (auto
                         // or manual) or a process-death restore
@@ -617,6 +625,42 @@ object DownloadQueue {
             // (newer timestamp) is ever touched.
             delay(PART_CLEANUP_DELAY_MS)
             sweepPartFiles(dirs, partCutoffMs = cutoff, nowMs = now)
+        }
+    }
+
+    /**
+     * Explicit-cancel sweep for a download running outside
+     * the queue (v3.36): only partials modified since
+     * [sinceMs] (that download's own start) go. The old
+     * maxAgeMs = 0 sweep removed every partial in the
+     * folders, including kept resume bytes of earlier
+     * failed songs, even when nothing was running.
+     */
+    fun cleanPartFilesSince(dirs: List<File>, sinceMs: Long) {
+        if (sinceMs <= 0L) return
+        val now = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) {
+            delay(PART_CLEANUP_DELAY_MS)
+            sweepCancelPartFiles(dirs, sinceMs, now)
+        }
+    }
+
+    private fun sweepCancelPartFiles(
+        dirs: List<File>,
+        taskStartMs: Long,
+        nowMs: Long,
+    ) {
+        dirs.distinctBy { it.absolutePath }.forEach { dir ->
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile &&
+                    DownloadIntegrity.shouldSweepOnCancel(
+                        file.name, file.lastModified(),
+                        nowMs, taskStartMs,
+                    )
+                ) {
+                    file.delete()
+                }
+            }
         }
     }
 

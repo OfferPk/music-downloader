@@ -531,6 +531,9 @@
          failure from engines and ViewModels lives here, EN + UR. -->
     <string name="err_downloader_starting">Downloader is still starting — wait a few seconds and try again.</string>
     <string name="err_downloader_could_not_start">Downloader could not start (%1$s). This app needs an ARM phone — it will not start on an x86 emulator.</string>
+    <string name="err_downloader_start_storage">Downloader could not start because phone storage is full or unavailable. Free some space, then tap download again — it will start itself.</string>
+    <string name="err_downloader_start_failed">Downloader could not start (%1$s). Tap download again and it will try to repair itself; if it keeps failing, restart the phone once.</string>
+    <string name="err_download_engine_broken">The downloader engine on this phone is damaged, so this download stopped — your connection and the song are fine. Tap download again; the app will repair the engine first.</string>
     <string name="err_unknown_error">unknown error</string>
     <string name="err_not_youtube_download_link">That does not look like a YouTube link. Paste a full YouTube video or playlist link.</string>
     <string name="err_not_youtube_podcast_link">That does not look like a YouTube link. Paste a full YouTube video link — watch, youtu.be, shorts or live.</string>

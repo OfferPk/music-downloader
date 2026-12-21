@@ -89,6 +89,10 @@ class TikTokAudioEngine(
     @Volatile
     private var currentJob: Job? = null
 
+    /** When the running download started (v3.36 cancel scope). */
+    @Volatile
+    private var activeDownloadStartedAtMs = 0L
+
     /**
      * Stale yt-dlp callbacks after a cancel are ignored, and
      * job registration is atomic against cancel (v2.98): a
@@ -322,9 +326,12 @@ class TikTokAudioEngine(
             }
             job?.cancel()
             _state.value = DownloadState.Idle
-            // Explicit cancel: partials go at once (a failure would
-            // keep them for resume — see DownloadQueue).
-            DownloadQueue.cleanStalePartFiles(songDirs(), maxAgeMs = 0L)
+            // Explicit cancel: THIS download's partials go
+            // at once (v3.36 — other kept resume bytes in
+            // the same folders survive).
+            DownloadQueue.cleanPartFilesSince(
+                songDirs(), activeDownloadStartedAtMs,
+            )
         }
     }
 
@@ -364,7 +371,7 @@ class TikTokAudioEngine(
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    context.getString(R.string.err_downloader_starting),
+                    downloadEngine.engineNotReadyMessage(),
                 )
             }
             return ShareDownloadOutcome.NOT_STARTED
@@ -634,6 +641,10 @@ context.getString(R.string.err_not_tiktok_link),
         attempt: Int = 0,
     ) {
         val gen = gate.begin()
+        if (attempt == 0) {
+            activeDownloadStartedAtMs =
+                System.currentTimeMillis()
+        }
         _state.value = DownloadState.FetchingInfo(url)
         val infoRequest = downloadEngine.applyCookies(
             YoutubeDLRequest(url), url,
@@ -1082,9 +1093,10 @@ unsupportedUrlMessage = context.getString(R.string.err_tt_unsupported),
             unavailableMessage = context.getString(R.string.err_tt_unavailable),
             rateLimitMessage = context.getString(R.string.err_tt_rate_limit),
             unableToDownloadMessage = context.getString(R.string.err_could_not_download_song),
-            blankMessage = context.getString(R.string.err_download_failed_connection),
+            blankMessage = context.getString(R.string.err_download_generic),
             fallbackMessage = context.getString(R.string.err_download_generic),
             storageMessage = context.getString(R.string.err_download_storage),
+            engineBrokenMessage = context.getString(R.string.err_download_engine_broken),
         )
         return if (AntiBlockPolicy.cookieHintApplies(
                 classifyDownloadError(raw),

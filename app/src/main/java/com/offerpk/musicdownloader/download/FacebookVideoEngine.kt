@@ -120,6 +120,10 @@ class FacebookVideoEngine(
     @Volatile
     private var currentJob: Job? = null
 
+    /** When the running download started (v3.36 cancel scope). */
+    @Volatile
+    private var activeDownloadStartedAtMs = 0L
+
     /**
      * Stale yt-dlp callbacks after a cancel are ignored, and
      * job registration is atomic against cancel (v2.98): a
@@ -215,10 +219,11 @@ class FacebookVideoEngine(
             }
             job?.cancel()
             _state.value = DownloadState.Idle
-            // Explicit cancel: partials go at once (a failure would
-            // keep them for resume — see DownloadQueue).
-            DownloadQueue.cleanStalePartFiles(
-                videoDirs() + audioDirs(), maxAgeMs = 0L,
+            // Explicit cancel: THIS download's partials go
+            // at once (v3.36 — other kept resume bytes in
+            // the same folders survive).
+            DownloadQueue.cleanPartFilesSince(
+                videoDirs() + audioDirs(), activeDownloadStartedAtMs,
             )
         }
     }
@@ -259,7 +264,7 @@ class FacebookVideoEngine(
         if (!downloadEngine.engineReady.value) {
             if (!DownloadQueue.isBusy(OWNER)) {
                 _state.value = DownloadState.Error(
-                    context.getString(R.string.err_downloader_starting),
+                    downloadEngine.engineNotReadyMessage(),
                 )
             }
             return ShareDownloadOutcome.NOT_STARTED
@@ -529,6 +534,10 @@ context.getString(R.string.err_not_facebook_link),
         attempt: Int = 0,
     ) {
         val gen = gate.begin()
+        if (attempt == 0) {
+            activeDownloadStartedAtMs =
+                System.currentTimeMillis()
+        }
         // The remembered choice at the moment this job starts
         // (v3.13): shares, batch items and held/queued
         // retries carry no choice of their own, so they use
@@ -1055,9 +1064,10 @@ unsupportedUrlMessage = context.getString(R.string.err_fb_unsupported),
             unavailableMessage = context.getString(R.string.err_video_unavailable),
             rateLimitMessage = context.getString(R.string.err_fb_rate_limit),
             unableToDownloadMessage = context.getString(R.string.err_could_not_download_video),
-            blankMessage = context.getString(R.string.err_download_failed_connection),
+            blankMessage = context.getString(R.string.err_download_generic),
             fallbackMessage = context.getString(R.string.err_download_generic),
             storageMessage = context.getString(R.string.err_download_storage),
+            engineBrokenMessage = context.getString(R.string.err_download_engine_broken),
         )
         return if (AntiBlockPolicy.cookieHintApplies(
                 classifyDownloadError(raw),

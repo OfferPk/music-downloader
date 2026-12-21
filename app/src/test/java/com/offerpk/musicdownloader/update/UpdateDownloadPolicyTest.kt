@@ -195,4 +195,75 @@ class UpdateDownloadPolicyTest {
                 UpdateDownloadPolicy.backoffMs(3),
         )
     }
+
+    @Test fun completePartNeedsNoFreeSpaceMargin() {
+        // v3.36: finishing a complete .part is a rename;
+        // demanding 8 MB margin blocked it on a full disk.
+        assertTrue(UpdateDownloadPolicy.hasSpaceFor(0L, 0L))
+        assertTrue(UpdateDownloadPolicy.hasSpaceFor(0L, -5L))
+        assertFalse(UpdateDownloadPolicy.hasSpaceFor(0L, 1L))
+    }
+
+    @Test fun permanentRefusalStopsAtOnce() {
+        for (code in listOf(400, 403, 404, 410, 301, 308)) {
+            assertTrue(
+                "$code",
+                UpdateDownloadPolicy.isPermanentServerRefusal(code),
+            )
+        }
+        for (code in listOf(200, 206, 408, 429, 500, 503)) {
+            assertFalse(
+                "$code",
+                UpdateDownloadPolicy.isPermanentServerRefusal(code),
+            )
+        }
+    }
+
+    @Test fun wrongAssetBodyNeverMatches() {
+        // A 200 error page / different file must not
+        // truncate the kept .part (v3.36).
+        assertFalse(
+            UpdateDownloadPolicy.bodyMatchesAsset(
+                200, 12_345L, at56, total, null,
+            ),
+        )
+        assertTrue(
+            UpdateDownloadPolicy.bodyMatchesAsset(
+                200, total, at56, total, null,
+            ),
+        )
+        // Chunked/unknown length still passes to the
+        // size cap + checksum guard.
+        assertTrue(
+            UpdateDownloadPolicy.bodyMatchesAsset(
+                200, -1L, at56, total, null,
+            ),
+        )
+    }
+
+    @Test fun wrongRangeTotalNeverAppends() {
+        val header = "bytes $at56-${total - 1}/${total + 999}"
+        assertFalse(
+            UpdateDownloadPolicy.bodyMatchesAsset(
+                206, total - at56, at56, total, header,
+            ),
+        )
+        val good = "bytes $at56-${total - 1}/$total"
+        assertTrue(
+            UpdateDownloadPolicy.bodyMatchesAsset(
+                206, total - at56, at56, total, good,
+            ),
+        )
+        assertEquals(
+            total - 1,
+            UpdateDownloadPolicy.contentRangeEnd(good),
+        )
+        assertEquals(
+            total,
+            UpdateDownloadPolicy.contentRangeTotal(good),
+        )
+        assertNull(
+            UpdateDownloadPolicy.contentRangeTotal("bytes */123"),
+        )
+    }
 }
