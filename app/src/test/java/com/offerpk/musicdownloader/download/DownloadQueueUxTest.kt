@@ -5,6 +5,7 @@ import com.offerpk.musicdownloader.download.DownloadQueue.JobStatus
 import com.offerpk.musicdownloader.download.DownloadQueueUx.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownloadQueueUxTest {
@@ -226,6 +227,141 @@ class DownloadQueueUxTest {
         assertEquals("Net band / dobara try karo", decoded[0].message)
         assertNull(decoded[1].category)
         assertEquals("", decoded[1].message)
+    }
+
+    @Test
+    fun pendingOptionsSnapshotRoundTripsAndLegacyUnchanged() {
+        val encoded = DownloadQueueUx.encodePending(
+            listOf(
+                DownloadQueueUx.PendingJob(
+                    "facebook", "https://fb/1|pipe",
+                    ContentCategory.NAAT, "AUDIO:P480",
+                ),
+                DownloadQueueUx.PendingJob(
+                    "youtube", "https://y/1",
+                    ContentCategory.SONGS,
+                ),
+            ),
+        )
+        // Plain lines stay byte-identical to the old format.
+        assertTrue(
+            encoded.lines().contains(
+                "youtube|SONGS|https://y/1",
+            ),
+        )
+        val decoded = DownloadQueueUx.decodePending(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("https://fb/1|pipe", decoded[0].url)
+        assertEquals(ContentCategory.NAAT, decoded[0].category)
+        assertEquals("AUDIO:P480", decoded[0].options)
+        assertNull(decoded[1].options)
+        // A line saved by an older version still restores.
+        val legacy = DownloadQueueUx.decodePending(
+            "facebook|QAWWALI|https://fb/old",
+        )
+        assertEquals(1, legacy.size)
+        assertNull(legacy[0].options)
+    }
+
+    @Test
+    fun pendingDuplicateKeepsCategoryOptionsPairWhole() {
+        // The copy carrying both halves of the pair wins,
+        // whichever order the duplicates arrive in.
+        for (jobs in listOf(
+            listOf(
+                DownloadQueueUx.PendingJob(
+                    "facebook", "https://fb/1",
+                    ContentCategory.NAAT,
+                ),
+                DownloadQueueUx.PendingJob(
+                    "facebook", "https://fb/1",
+                    ContentCategory.QAWWALI, "VIDEO:P720",
+                ),
+            ),
+            listOf(
+                DownloadQueueUx.PendingJob(
+                    "facebook", "https://fb/1",
+                    ContentCategory.QAWWALI, "VIDEO:P720",
+                ),
+                DownloadQueueUx.PendingJob(
+                    "facebook", "https://fb/1",
+                    ContentCategory.NAAT,
+                ),
+            ),
+        )) {
+            val decoded = DownloadQueueUx.decodePending(
+                DownloadQueueUx.encodePending(jobs),
+            )
+            assertEquals(1, decoded.size)
+            assertEquals(
+                ContentCategory.QAWWALI, decoded[0].category,
+            )
+            assertEquals("VIDEO:P720", decoded[0].options)
+        }
+        // Equal halves never cross-pair: first copy wins.
+        val tied = DownloadQueueUx.decodePending(
+            DownloadQueueUx.encodePending(
+                listOf(
+                    DownloadQueueUx.PendingJob(
+                        "facebook", "https://fb/1",
+                        ContentCategory.NAAT,
+                    ),
+                    DownloadQueueUx.PendingJob(
+                        "facebook", "https://fb/1",
+                        null, "VIDEO:P720",
+                    ),
+                ),
+            ),
+        )
+        assertEquals(1, tied.size)
+        assertEquals(ContentCategory.NAAT, tied[0].category)
+        assertNull(tied[0].options)
+    }
+
+    @Test
+    fun heldOptionsSurviveTakeHeld() {
+        val saved = DownloadQueueUx.addHeld(
+            "",
+            DownloadQueueUx.PendingJob(
+                "facebook", "https://fb/1",
+                ContentCategory.SONGS, "AUDIO:BEST",
+            ),
+        )
+        val (mine, rest) =
+            DownloadQueueUx.takeHeld(saved, "facebook")
+        assertEquals("", rest)
+        assertEquals(1, mine.size)
+        assertEquals("AUDIO:BEST", mine[0].options)
+        assertEquals(ContentCategory.SONGS, mine[0].category)
+    }
+
+    @Test
+    fun failedOptionsSnapshotRoundTrips() {
+        val encoded = DownloadQueueUx.encodeFailed(
+            listOf(
+                DownloadQueueUx.FailedJob(
+                    "facebook", "https://fb/1|pipe",
+                    ContentCategory.QAWWALI, "Net band",
+                    "VIDEO:P480",
+                ),
+                DownloadQueueUx.FailedJob(
+                    "youtube", "https://y/1",
+                ),
+            ),
+        )
+        val decoded = DownloadQueueUx.decodeFailed(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("https://fb/1|pipe", decoded[0].url)
+        assertEquals("VIDEO:P480", decoded[0].options)
+        assertEquals(
+            ContentCategory.QAWWALI, decoded[0].category,
+        )
+        assertNull(decoded[1].options)
+        // Corrupt v2 lines drop, good lines survive.
+        val mixed = DownloadQueueUx.decodeFailed(
+            "v2|facebook|SONGS\n" + encoded,
+        )
+        assertEquals(2, mixed.size)
     }
 
     @Test

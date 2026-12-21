@@ -243,6 +243,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                 when (pending.owner) {
                     "facebook" -> facebookVideoEngine.download(
                         pending.url, pending.category,
+                        options = pending.options,
                     )
                     "tiktok" -> tiktokAudioEngine.download(
                         pending.url, pending.category,
@@ -304,6 +305,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                     .map {
                         DownloadQueueUx.PendingJob(
                             it.owner, it.url, it.category,
+                            it.options,
                         )
                     }
                 // Wi-Fi-waiting and budget-waiting jobs (v2.67) are
@@ -317,10 +319,12 @@ class MusicApp : Application(), ImageLoaderFactory {
                     is DownloadState.QueuedForWifi ->
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
+                            state.options,
                         )
                     is DownloadState.QueuedForBudget ->
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
+                            state.options,
                         )
                     // Scheduler-held jobs (v2.74) persist exactly
                     // like Wi-Fi/budget-held ones: owner + category
@@ -329,6 +333,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                     is DownloadState.QueuedForSchedule ->
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
+                            state.options,
                         )
                     else -> null
                 }
