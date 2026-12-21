@@ -1147,10 +1147,11 @@ private fun MainScreen(
                             "facebook" -> facebookViewModel.download(
                                 job.url, job.category, job.options,
                             )
-                            "tiktok" ->
-                                tiktokViewModel.download(job.url, job.category)
+                            "tiktok" -> tiktokViewModel.download(
+                                job.url, job.category, job.options,
+                            )
                             else -> downloadViewModel.downloadAnyway(
-                                job.url, job.category,
+                                job.url, job.category, job.options,
                             )
                         }
                     },
