@@ -112,6 +112,7 @@ object PodcastEpisodePlanner {
         budgetPaused: Boolean = false,
         scheduleBlocked: Boolean = false,
         forceWifiOnly: Boolean = false,
+        keepAutoWifiOnly: Boolean = false,
     ): List<PodcastEpisode> = episodes.map { episode ->
         if (episode.id != id) {
             episode
@@ -125,14 +126,23 @@ object PodcastEpisodePlanner {
                     status = when {
                         scheduleBlocked ->
                             PodcastDownloadStatus.WAITING_SCHEDULE
-                        (wifiOnly || forceWifiOnly) && metered ->
+                        (wifiOnly || forceWifiOnly ||
+                            (keepAutoWifiOnly &&
+                                episode.autoWifiOnly)) && metered ->
                             PodcastDownloadStatus.WAITING_WIFI
                         budgetPaused ->
                             PodcastDownloadStatus.WAITING_BUDGET
                         else -> PodcastDownloadStatus.QUEUED
                     },
                     progressPercent = -1,
-                    autoWifiOnly = forceWifiOnly,
+                    // A schedule override (keepAutoWifiOnly,
+                    // v3.45) beats the scheduler only: it must
+                    // never silently clear a subscription's
+                    // Wi-Fi-only rule and start the episode on
+                    // metered data. A plain manual Download tap
+                    // still clears it — that choice is explicit.
+                    autoWifiOnly = forceWifiOnly ||
+                        (keepAutoWifiOnly && episode.autoWifiOnly),
                 )
             }
         }
@@ -462,12 +472,10 @@ object PodcastForegroundPolicy {
         wifiBlocked: Boolean,
         budgetPaused: Boolean = false,
         scheduleBlocked: Boolean = false,
+        metered: Boolean = false,
     ): PodcastForegroundStatus? {
         val active = episodes.firstOrNull {
             it.status == PodcastDownloadStatus.DOWNLOADING
-        }
-        val queued = episodes.filter {
-            it.status == PodcastDownloadStatus.QUEUED
         }
         val waiting = episodes.filter {
             it.status == PodcastDownloadStatus.WAITING_WIFI ||
@@ -477,17 +485,31 @@ object PodcastForegroundPolicy {
         // Startable work: an active download always keeps the
         // service (the Wi-Fi gate applies before an episode
         // starts, never mid-episode); queued work keeps it only
-        // when it may actually start now.
-        val startable = if (
+        // when it may actually start now. An episode held only
+        // by its subscription Wi-Fi rule on metered data cannot
+        // start (v3.45): counting it kept the foreground
+        // service and its notification alive forever while
+        // nothing could download.
+        val candidates = episodes.filter {
+            it.status == PodcastDownloadStatus.QUEUED ||
+                it.status == PodcastDownloadStatus.WAITING_WIFI ||
+                it.status == PodcastDownloadStatus.WAITING_BUDGET ||
+                it.status == PodcastDownloadStatus.WAITING_SCHEDULE
+        }
+        val startableCandidates = if (
             wifiBlocked || budgetPaused || scheduleBlocked
         ) {
-            0
+            emptyList()
         } else {
-            queued.size + waiting.size
+            candidates.filter { !(it.autoWifiOnly && metered) }
         }
-        if (active == null && startable == 0) return null
-        val next = active ?: queued.firstOrNull() ?: waiting.firstOrNull()
-        val remaining = (queued.size + waiting.size) -
+        if (active == null && startableCandidates.isEmpty()) {
+            return null
+        }
+        // The next episode is the first startable one in saved
+        // order — the same one nextToDownload would pick.
+        val next = active ?: startableCandidates.firstOrNull()
+        val remaining = candidates.size -
             if (active == null && next != null) 1 else 0
         return PodcastForegroundStatus(
             activeId = active?.id,

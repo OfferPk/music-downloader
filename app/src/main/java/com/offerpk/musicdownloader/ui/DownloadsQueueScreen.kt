@@ -36,6 +36,7 @@ import com.offerpk.musicdownloader.download.DownloadQueue
 import com.offerpk.musicdownloader.download.DownloadQueueUx
 import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.QueueCardLabel
 import com.offerpk.musicdownloader.download.WaitingJobs
 
@@ -66,6 +67,12 @@ fun DownloadsQueueScreen(
     heldJobs: List<DownloadQueueUx.PendingJob> = emptyList(),
     onStartHeld: (DownloadQueueUx.PendingJob) -> Unit = {},
     onCancelHeld: (DownloadQueueUx.PendingJob) -> Unit = {},
+    // Podcast queue work (v3.45): queued / held / downloading /
+    // failed episodes, each action on its own episode id.
+    podcastJobs: List<PodcastQueueJobs.Job> = emptyList(),
+    onPodcastDownloadNowAnyway: (String) -> Unit = {},
+    onPodcastCancel: (String) -> Unit = {},
+    onPodcastRetry: (String) -> Unit = {},
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -88,6 +95,7 @@ fun DownloadsQueueScreen(
         )
     }
     val summary = DownloadQueueUx.summarize(jobs)
+    val podcastCounts = PodcastQueueJobs.counts(podcastJobs)
     val failedGroups = DownloadQueueUx.failedGroups(jobs)
     val clipboard = LocalClipboardManager.current
 
@@ -214,12 +222,13 @@ fun DownloadsQueueScreen(
             )
         }
         if (snapshots.isEmpty() && waitingJobs.isEmpty() &&
-            heldJobs.isEmpty()
+            heldJobs.isEmpty() && podcastJobs.isEmpty()
         ) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
         if (active.isNotEmpty() || queued.isNotEmpty() ||
-            waitingJobs.isNotEmpty() || heldJobs.isNotEmpty()
+            waitingJobs.isNotEmpty() || heldJobs.isNotEmpty() ||
+            podcastJobs.isNotEmpty()
         ) {
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -253,6 +262,18 @@ fun DownloadsQueueScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
+                        if (podcastJobs.isNotEmpty()) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_podcast_counts,
+                                    podcastCounts.downloading,
+                                    podcastCounts.queued,
+                                    podcastCounts.waiting,
+                                    podcastCounts.failed,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                         val estimated = summary.estimatedTotalBytes
                         if (estimated != null) {
                             Text(
@@ -268,9 +289,11 @@ fun DownloadsQueueScreen(
                             )
                         }
                         // Waiting + held-saved sizes are unknown
-                        // too (v3.44); count them honestly.
+                        // too (v3.44), and so are podcast episode
+                        // sizes (v3.45); count them honestly.
                         val unknownSizes = summary.unknownSizeCount +
-                            waitingJobs.size + heldJobs.size
+                            waitingJobs.size + heldJobs.size +
+                            podcastCounts.unknownSize
                         if (unknownSizes > 0) {
                             Text(
                                 stringResource(
@@ -423,6 +446,215 @@ fun DownloadsQueueScreen(
                                         R.string.downloads_wifi_cancel,
                                     ),
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Podcast queue work (v3.45): episodes were invisible
+        // here, so this screen could say "empty" while an
+        // episode waited for Wi-Fi / budget / schedule, was
+        // queued behind another episode, was downloading, or
+        // had failed. Each card names its own episode and gate;
+        // Download Now Anyway exists only for schedule-held
+        // episodes, exactly like the podcast tab, so Wi-Fi and
+        // budget rules are never bypassed from here.
+        if (podcastJobs.isNotEmpty()) {
+            item {
+                Text(
+                    stringResource(R.string.downloads_podcast_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+        }
+        podcastJobs.forEach { job ->
+            item(key = "podcast-${job.id}-${job.kind}") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            job.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.downloads_podcast_label,
+                            ) + " · " + job.show.ifBlank {
+                                stringResource(
+                                    R.string.pc_episode_unknown_show,
+                                )
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = when (job.kind) {
+                                PodcastQueueJobs.Kind.DOWNLOADING ->
+                                    if (job.progressPercent >= 0) {
+                                        stringResource(
+                                            R.string.pc_status_downloading,
+                                            job.progressPercent,
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string
+                                                .pc_status_downloading_unknown,
+                                        )
+                                    }
+                                PodcastQueueJobs.Kind.QUEUED ->
+                                    stringResource(
+                                        R.string.pc_status_queued,
+                                    )
+                                PodcastQueueJobs.Kind.WAITING_WIFI ->
+                                    stringResource(
+                                        R.string.pc_status_waiting_wifi,
+                                    )
+                                PodcastQueueJobs.Kind.WAITING_BUDGET ->
+                                    stringResource(
+                                        R.string.pc_status_waiting_budget,
+                                    )
+                                PodcastQueueJobs.Kind.WAITING_SCHEDULE ->
+                                    stringResource(
+                                        R.string.pc_status_waiting_schedule,
+                                    )
+                                PodcastQueueJobs.Kind.FAILED ->
+                                    stringResource(
+                                        R.string.pc_status_failed,
+                                    )
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (job.url.isNotBlank() &&
+                            job.url != job.title
+                        ) {
+                            Text(
+                                job.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        job.position?.let { position ->
+                            Text(
+                                stringResource(
+                                    R.string.downloads_podcast_position,
+                                    position,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                        }
+                        if (job.autoWifiOnly &&
+                            job.kind ==
+                            PodcastQueueJobs.Kind.WAITING_WIFI
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_podcast_auto_wifi,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                        }
+                        val bodyRes = when (job.kind) {
+                            PodcastQueueJobs.Kind.QUEUED ->
+                                R.string.downloads_podcast_queued_body
+                            PodcastQueueJobs.Kind.WAITING_WIFI ->
+                                R.string.downloads_podcast_wifi_body
+                            PodcastQueueJobs.Kind.WAITING_BUDGET ->
+                                R.string.downloads_podcast_budget_body
+                            PodcastQueueJobs.Kind.WAITING_SCHEDULE ->
+                                R.string.downloads_podcast_schedule_body
+                            PodcastQueueJobs.Kind.FAILED ->
+                                R.string.downloads_podcast_failed_body
+                            PodcastQueueJobs.Kind.DOWNLOADING -> null
+                        }
+                        bodyRes?.let { res ->
+                            Text(
+                                stringResource(res),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        if (job.kind ==
+                            PodcastQueueJobs.Kind.DOWNLOADING
+                        ) {
+                            if (job.progressPercent >= 0) {
+                                LinearProgressIndicator(
+                                    progress = {
+                                        job.progressPercent / 100f
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (job.canDownloadNowAnyway) {
+                                Button(onClick = {
+                                    onPodcastDownloadNowAnyway(job.id)
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string.download_now_anyway,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (job.canRetry) {
+                                Button(onClick = {
+                                    onPodcastRetry(job.id)
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string.downloads_retry,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (job.canCancel) {
+                                OutlinedButton(onClick = {
+                                    onPodcastCancel(job.id)
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string.pc_cancel_download,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (job.kind ==
+                                PodcastQueueJobs.Kind.FAILED
+                            ) {
+                                OutlinedButton(onClick = {
+                                    onPodcastCancel(job.id)
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .downloads_podcast_clear_failed,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }

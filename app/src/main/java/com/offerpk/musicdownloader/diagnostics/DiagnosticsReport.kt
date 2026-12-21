@@ -30,6 +30,11 @@ object DiagnosticsReport {
         val cancelled: Int = 0,
         /** Saved held-overflow links (v3.44), count only. */
         val heldSaved: Int = 0,
+        /** Podcast queue work (v3.45), counts only. */
+        val podcastDownloading: Int = 0,
+        val podcastQueued: Int = 0,
+        val podcastWaiting: Int = 0,
+        val podcastFailed: Int = 0,
     )
 
     data class ErrorEntry(
@@ -71,6 +76,10 @@ object DiagnosticsReport {
     fun queueCounts(
         statusNames: List<String>,
         heldSaved: Int = 0,
+        podcastDownloading: Int = 0,
+        podcastQueued: Int = 0,
+        podcastWaiting: Int = 0,
+        podcastFailed: Int = 0,
     ): QueueCounts {
         fun count(name: String) = statusNames.count { it == name }
         return QueueCounts(
@@ -80,6 +89,10 @@ object DiagnosticsReport {
             failed = count("FAILED"),
             cancelled = count("CANCELLED"),
             heldSaved = heldSaved.coerceAtLeast(0),
+            podcastDownloading = podcastDownloading.coerceAtLeast(0),
+            podcastQueued = podcastQueued.coerceAtLeast(0),
+            podcastWaiting = podcastWaiting.coerceAtLeast(0),
+            podcastFailed = podcastFailed.coerceAtLeast(0),
         )
     }
 
@@ -234,6 +247,11 @@ object DiagnosticsReport {
         lines += "Download queue: active ${q.active}, queued ${q.queued}, " +
             "done ${q.done}, failed ${q.failed}, cancelled ${q.cancelled}, " +
             "held-saved ${q.heldSaved.coerceAtLeast(0)}"
+        lines += "Podcast queue: downloading " +
+            "${q.podcastDownloading.coerceAtLeast(0)}, queued " +
+            "${q.podcastQueued.coerceAtLeast(0)}, waiting " +
+            "${q.podcastWaiting.coerceAtLeast(0)}, failed " +
+            "${q.podcastFailed.coerceAtLeast(0)}"
         val owners = input.activeOwners.map { safeOwner(it) }.distinct()
         lines += "Active engines: " +
             if (owners.isEmpty()) "none" else owners.joinToString(", ")

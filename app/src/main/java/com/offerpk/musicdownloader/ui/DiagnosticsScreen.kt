@@ -40,6 +40,7 @@ import com.offerpk.musicdownloader.diagnostics.DiagnosticsReport
 import com.offerpk.musicdownloader.diagnostics.DownloadHealth
 import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
 import com.offerpk.musicdownloader.download.DownloadQueue
+import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
@@ -68,6 +69,7 @@ fun DiagnosticsScreen(
     librarySongCount: Int,
     modifier: Modifier = Modifier,
     heldSavedCount: Int = 0,
+    podcastCounts: PodcastQueueJobs.Counts = PodcastQueueJobs.Counts(),
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -148,6 +150,10 @@ fun DiagnosticsScreen(
     val queueCounts = DiagnosticsReport.queueCounts(
         snapshots.map { it.status.name },
         heldSaved = heldSavedCount,
+        podcastDownloading = podcastCounts.downloading,
+        podcastQueued = podcastCounts.queued,
+        podcastWaiting = podcastCounts.waiting,
+        podcastFailed = podcastCounts.failed,
     )
     val activeOwners = snapshots
         .filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -427,6 +433,17 @@ fun DiagnosticsScreen(
                     queueCounts.heldSaved,
                 ),
             )
+            if (podcastCounts.total > 0) {
+                Text(
+                    stringResource(
+                        R.string.diagnostics_podcast_queue_counts,
+                        queueCounts.podcastDownloading,
+                        queueCounts.podcastQueued,
+                        queueCounts.podcastWaiting,
+                        queueCounts.podcastFailed,
+                    ),
+                )
+            }
             val owners = activeOwners
                 .map { DiagnosticsReport.safeOwner(it) }
                 .distinct()

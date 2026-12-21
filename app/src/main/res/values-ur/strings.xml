@@ -644,6 +644,7 @@
     <string name="diagnostics_device_free">ڈیوائس اسٹوریج خالی: %2$s میں سے %1$s</string>
     <string name="diagnostics_queue">ڈاؤن لوڈ قطار</string>
     <string name="diagnostics_queue_counts">جاری %1$d · قطار میں %2$d · مکمل %3$d · ناکام %4$d · منسوخ %5$d · محفوظ رکے %6$d</string>
+    <string name="diagnostics_podcast_queue_counts">پوڈکاسٹ: جاری %1$d · قطار میں %2$d · انتظار میں %3$d · ناکام %4$d</string>
     <string name="diagnostics_active_engines">جاری انجن: %1$s</string>
     <string name="diagnostics_none">کوئی نہیں</string>
     <string name="diagnostics_last_errors">آخری خرابیاں</string>
@@ -762,6 +763,17 @@
     <string name="downloads_held_saved_count">%1$d doosre kaam ke peeche mehfooz</string>
     <string name="downloads_held_saved_title">Mehfooz link intezaar mein</string>
     <string name="downloads_held_saved_body">Yeh link rukay ya chaltay kaam ke peeche mehfooz hai. Apni baari par khud shuru hoga, ya abhi shuru karein.</string>
+    <string name="downloads_podcast_title">Podcast downloads</string>
+    <string name="downloads_podcast_counts">Podcast: %1$d download ho rahe · %2$d queue mein · %3$d intezaar mein · %4$d nakaam</string>
+    <string name="downloads_podcast_label">Podcast episode</string>
+    <string name="downloads_podcast_position">Podcast queue mein number %1$d</string>
+    <string name="downloads_podcast_queued_body">Ye episode podcast queue mein mehfooz hai. Apni baari par khud shuru hoga aur app band honay par bhi mehfooz rahega.</string>
+    <string name="downloads_podcast_wifi_body">Ye episode Wi-Fi ka intezaar kar raha hai, is liye mobile data istemal nahi ho raha. Wi-Fi miltay hi khud shuru hoga aur app band honay par bhi mehfooz rahega.</string>
+    <string name="downloads_podcast_budget_body">Aap ka mobile data budget khatam hai, is liye ye episode shuru nahi hua aur mobile data istemal nahi ho raha. Wi-Fi miltay hi khud shuru hoga aur app band honay par bhi mehfooz rahega.</string>
+    <string name="downloads_podcast_schedule_body">Download scheduler ne is episode ko roka hua hai, is liye ye shuru nahi hua aur data istemal nahi ho raha. Waqt aur sharaait theek hotay hi khud shuru hoga, app band ya phone restart honay par bhi mehfooz rahega. Ya abhi shuru karein (Wi-Fi-only aur budget ke usool phir bhi laagu rahenge):</string>
+    <string name="downloads_podcast_auto_wifi">Subscription ka usool: is episode ke liye sirf Wi-Fi</string>
+    <string name="downloads_podcast_failed_body">Is episode ka download nakaam hua. Dobara koshish par mehfooz adhoori file se aagay barhega, shuru se nahi. Wi-Fi, budget aur schedule ke usool phir bhi laagu rahenge.</string>
+    <string name="downloads_podcast_clear_failed">Queue se hatayein</string>
     <string name="downloads_estimated_total">Andazan kul size: ~%1$s (%2$s download ho gaya, ~%3$s baqi)</string>
     <string name="downloads_estimated_unknown">%1$d job ka size abhi maloom nahi (queue mein ya abhi shuru)</string>
     <string name="downloads_size_unknown">Size abhi maloom nahi</string>
