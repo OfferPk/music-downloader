@@ -644,6 +644,7 @@
     <string name="diagnostics_device_free">Device storage free: %1$s of %2$s</string>
     <string name="diagnostics_queue">Download queue</string>
     <string name="diagnostics_queue_counts">Active %1$d · Queued %2$d · Done %3$d · Failed %4$d · Cancelled %5$d · Held saved %6$d</string>
+    <string name="diagnostics_podcast_queue_counts">Podcast: downloading %1$d · queued %2$d · waiting %3$d · failed %4$d</string>
     <string name="diagnostics_active_engines">Active engines: %1$s</string>
     <string name="diagnostics_none">none</string>
     <string name="diagnostics_last_errors">Last errors</string>
@@ -762,6 +763,17 @@
     <string name="downloads_held_saved_count">%1$d saved behind another job</string>
     <string name="downloads_held_saved_title">Saved link waiting</string>
     <string name="downloads_held_saved_body">This link is saved behind a held or running job. It starts by itself when its turn comes, or start it now.</string>
+    <string name="downloads_podcast_title">Podcast downloads</string>
+    <string name="downloads_podcast_counts">Podcast: %1$d downloading · %2$d queued · %3$d waiting · %4$d failed</string>
+    <string name="downloads_podcast_label">Podcast episode</string>
+    <string name="downloads_podcast_position">Number %1$d in the podcast queue</string>
+    <string name="downloads_podcast_queued_body">This episode is saved in the podcast queue. It starts by itself when its turn comes and stays saved if the app closes.</string>
+    <string name="downloads_podcast_wifi_body">This episode is waiting for Wi-Fi, so no mobile data is being used. It starts by itself on an unmetered (Wi-Fi) connection and stays saved if the app closes.</string>
+    <string name="downloads_podcast_budget_body">Your mobile data budget is used up, so this episode has not started and no mobile data is being used. It starts by itself when an unmetered (Wi-Fi) connection is available and stays saved if the app closes.</string>
+    <string name="downloads_podcast_schedule_body">The download scheduler is holding this episode, so it has not started and no data is being used. It starts by itself when its window and conditions allow, and stays saved if the app closes or the phone restarts. Or start it now anyway (Wi-Fi-only and budget rules still apply):</string>
+    <string name="downloads_podcast_auto_wifi">Subscription rule: Wi-Fi only for this episode</string>
+    <string name="downloads_podcast_failed_body">This episode download failed. Retry keeps the saved partial file, so it can resume instead of starting from zero. Wi-Fi, budget and schedule rules still apply.</string>
+    <string name="downloads_podcast_clear_failed">Remove from queue</string>
     <string name="downloads_estimated_total">Estimated total: ~%1$s (%2$s downloaded, ~%3$s left)</string>
     <string name="downloads_estimated_unknown">%1$d job(s) size unknown yet (queued or just starting)</string>
     <string name="downloads_size_unknown">Size unknown yet</string>

@@ -39,6 +39,7 @@ import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.download.FacebookViewModel
+import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.TikTokViewModel
@@ -429,6 +430,8 @@ private fun MainScreen(
     val searchState by searchViewModel.state.collectAsStateWithLifecycle()
     val downloadState by downloadViewModel.state.collectAsStateWithLifecycle()
     val heldJobs by downloadViewModel.heldJobs.collectAsStateWithLifecycle()
+    val podcastEpisodes by podcastViewModel.episodes
+        .collectAsStateWithLifecycle()
     val facebookState by facebookViewModel.state.collectAsStateWithLifecycle()
     val tiktokState by tiktokViewModel.state.collectAsStateWithLifecycle()
 
@@ -445,6 +448,9 @@ private fun MainScreen(
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showDownloads) {
+        if (showDownloads) podcastViewModel.refreshEpisodeQueue()
+    }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showLibraryHealth by rememberSaveable { mutableStateOf(false) }
     var showStorageAnalyzer by rememberSaveable { mutableStateOf(false) }
@@ -1223,6 +1229,22 @@ private fun MainScreen(
                     onCancelHeld = { held ->
                         downloadViewModel.removeHeldLink(held)
                     },
+                    // Podcast queue work (v3.45): each action
+                    // names its own episode; anyway beats the
+                    // scheduler only, retry re-checks every
+                    // gate, cancel keeps the partial file.
+                    podcastJobs = PodcastQueueJobs.fromEpisodes(
+                        podcastEpisodes,
+                    ),
+                    onPodcastDownloadNowAnyway = { id ->
+                        podcastViewModel.downloadEpisodeNowAnyway(id)
+                    },
+                    onPodcastCancel = { id ->
+                        podcastViewModel.cancelEpisodeDownload(id)
+                    },
+                    onPodcastRetry = { id ->
+                        podcastViewModel.queueEpisodeDownload(id)
+                    },
                 )
             }
         }
@@ -1245,6 +1267,9 @@ private fun MainScreen(
                     ytdlpVersion = downloadViewModel.ytdlpVersion,
                     librarySongCount = songs.size,
                     heldSavedCount = heldJobs.size,
+                    podcastCounts = PodcastQueueJobs.counts(
+                        PodcastQueueJobs.fromEpisodes(podcastEpisodes),
+                    ),
                 )
             }
         }

@@ -124,6 +124,7 @@ object PodcastDownloadManager {
             scheduleBlocked = eng?.scheduleStatus(
                 ScheduleKind.PODCAST,
             )?.decision == ScheduleDecision.WAIT,
+            metered = eng?.isMetered() ?: false,
         )
     }
 
@@ -223,6 +224,11 @@ object PodcastDownloadManager {
                 budgetPaused = budgetPaused,
                 scheduleBlocked = scheduleBlocked,
                 forceWifiOnly = forceWifiOnly,
+                // Download Now Anyway beats the scheduler
+                // only (v3.45): a subscription Wi-Fi-only
+                // episode stays Wi-Fi-only and waits honestly
+                // instead of starting on metered data.
+                keepAutoWifiOnly = manualOverride,
             ),
         )
         if (scheduleBlocked) {
