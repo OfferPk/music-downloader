@@ -643,7 +643,7 @@
     <string name="diagnostics_library_songs">لائبریری کے گانے: %1$d</string>
     <string name="diagnostics_device_free">ڈیوائس اسٹوریج خالی: %2$s میں سے %1$s</string>
     <string name="diagnostics_queue">ڈاؤن لوڈ قطار</string>
-    <string name="diagnostics_queue_counts">جاری %1$d · قطار میں %2$d · مکمل %3$d · ناکام %4$d · منسوخ %5$d</string>
+    <string name="diagnostics_queue_counts">جاری %1$d · قطار میں %2$d · مکمل %3$d · ناکام %4$d · منسوخ %5$d · محفوظ رکے %6$d</string>
     <string name="diagnostics_active_engines">جاری انجن: %1$s</string>
     <string name="diagnostics_none">کوئی نہیں</string>
     <string name="diagnostics_last_errors">آخری خرابیاں</string>
@@ -759,6 +759,9 @@
     <string name="downloads_fb_video_480">Facebook · ویڈیو · 480p</string>
     <string name="downloads_summary_counts">%1$d chal rahe · %2$d queue mein</string>
     <string name="downloads_waiting_count">%1$d intezaar mein (Wi-Fi / budget / schedule)</string>
+    <string name="downloads_held_saved_count">%1$d doosre kaam ke peeche mehfooz</string>
+    <string name="downloads_held_saved_title">Mehfooz link intezaar mein</string>
+    <string name="downloads_held_saved_body">Yeh link rukay ya chaltay kaam ke peeche mehfooz hai. Apni baari par khud shuru hoga, ya abhi shuru karein.</string>
     <string name="downloads_estimated_total">Andazan kul size: ~%1$s (%2$s download ho gaya, ~%3$s baqi)</string>
     <string name="downloads_estimated_unknown">%1$d job ka size abhi maloom nahi (queue mein ya abhi shuru)</string>
     <string name="downloads_size_unknown">Size abhi maloom nahi</string>
@@ -766,7 +769,7 @@
     <string name="downloads_downloaded_so_far">Ab tak %1$s download ho gaya</string>
     <string name="downloads_failed_group">%1$s · %2$d fail</string>
     <string name="downloads_retry_group">%1$s dobara try karo (%2$d)</string>
-    <string name="downloads_clear_group">Saaf karo</string>
+    <string name="downloads_clear_group">Saaf karo (%1$d)</string>
     <string name="downloads_clear_failed">Fail saaf karo (%1$d)</string>
     <string name="downloads_wifi_waiting_body">Sirf Wi-Fi wala option on hai aur ye connection mobile data hai, is liye ye download abhi shuru nahi hua aur mobile data istemal nahi ho raha. Jab Wi-Fi (bina meter wala connection) milega to ye khud shuru ho jayega, aur app band ho jaye to bhi ye save rehta hai. Ya abhi mobile data par shuru karein:</string>
     <string name="downloads_budget_waiting_body">Aap ka mobile data budget khatam hai, is liye ye download abhi shuru nahi hua aur mobile data istemal nahi ho raha. Jab Wi-Fi (bina meter wala connection) milega to ye khud shuru ho jayega, aur app band ho jaye to bhi ye save rehta hai. Ya abhi mobile data par shuru karein:</string>

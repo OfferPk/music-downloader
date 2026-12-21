@@ -67,6 +67,7 @@ fun DiagnosticsScreen(
     ytdlpVersion: StateFlow<String?>,
     librarySongCount: Int,
     modifier: Modifier = Modifier,
+    heldSavedCount: Int = 0,
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -146,6 +147,7 @@ fun DiagnosticsScreen(
 
     val queueCounts = DiagnosticsReport.queueCounts(
         snapshots.map { it.status.name },
+        heldSaved = heldSavedCount,
     )
     val activeOwners = snapshots
         .filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -422,6 +424,7 @@ fun DiagnosticsScreen(
                     queueCounts.done,
                     queueCounts.failed,
                     queueCounts.cancelled,
+                    queueCounts.heldSaved,
                 ),
             )
             val owners = activeOwners

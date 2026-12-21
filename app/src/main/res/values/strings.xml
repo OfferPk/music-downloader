@@ -643,7 +643,7 @@
     <string name="diagnostics_library_songs">Library songs: %1$d</string>
     <string name="diagnostics_device_free">Device storage free: %1$s of %2$s</string>
     <string name="diagnostics_queue">Download queue</string>
-    <string name="diagnostics_queue_counts">Active %1$d · Queued %2$d · Done %3$d · Failed %4$d · Cancelled %5$d</string>
+    <string name="diagnostics_queue_counts">Active %1$d · Queued %2$d · Done %3$d · Failed %4$d · Cancelled %5$d · Held saved %6$d</string>
     <string name="diagnostics_active_engines">Active engines: %1$s</string>
     <string name="diagnostics_none">none</string>
     <string name="diagnostics_last_errors">Last errors</string>
@@ -759,6 +759,9 @@
     <string name="downloads_fb_video_480">Facebook · Video · 480p</string>
     <string name="downloads_summary_counts">%1$d active · %2$d queued</string>
     <string name="downloads_waiting_count">%1$d waiting (Wi-Fi / budget / schedule)</string>
+    <string name="downloads_held_saved_count">%1$d saved behind another job</string>
+    <string name="downloads_held_saved_title">Saved link waiting</string>
+    <string name="downloads_held_saved_body">This link is saved behind a held or running job. It starts by itself when its turn comes, or start it now.</string>
     <string name="downloads_estimated_total">Estimated total: ~%1$s (%2$s downloaded, ~%3$s left)</string>
     <string name="downloads_estimated_unknown">%1$d job(s) size unknown yet (queued or just starting)</string>
     <string name="downloads_size_unknown">Size unknown yet</string>
@@ -766,7 +769,7 @@
     <string name="downloads_downloaded_so_far">Downloaded %1$s so far</string>
     <string name="downloads_failed_group">%1$s · %2$d failed</string>
     <string name="downloads_retry_group">Retry %1$s (%2$d)</string>
-    <string name="downloads_clear_group">Clear</string>
+    <string name="downloads_clear_group">Clear (%1$d)</string>
     <string name="downloads_clear_failed">Clear Failed (%1$d)</string>
     <string name="downloads_wifi_waiting_body">Wi-Fi Only is on and this connection uses mobile data, so this download has not started and no mobile data is being used. It starts by itself when an unmetered (Wi-Fi) connection is available, and it stays saved if the app closes. Or start it now on mobile data:</string>
     <string name="downloads_budget_waiting_body">Your mobile data budget is used up, so this download has not started and no mobile data is being used. It starts by itself when an unmetered (Wi-Fi) connection is available, and it stays saved if the app closes. Or start it now on mobile data:</string>

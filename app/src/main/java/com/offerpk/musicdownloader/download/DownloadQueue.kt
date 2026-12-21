@@ -92,7 +92,15 @@ object DownloadQueue {
     var maxConcurrent: Int = 2
     /** Auto-retry failed jobs up to 3 times with backoff. */
     var autoRetry: Boolean = false
-    private val retryCounts = mutableMapOf<String, Int>()
+    // Pair identity (v3.44): auto-retry budget and cancelled
+    // backoffs belong to owner+url+category+options, so one
+    // variant's success/failure/cancel never spends or
+    // cancels the other variant of the same link.
+    private val retryCounts = mutableMapOf<List<String?>, Int>()
+
+    private fun pairKey(task: Task): List<String?> = listOf(
+        task.owner, task.url, task.category?.name, task.options,
+    )
     private var runner: Job? = null
     /** App context for recording failures into diagnostics history. */
     @Volatile
@@ -111,8 +119,8 @@ object DownloadQueue {
      * (and the failed link with it).
      */
     private val retryWaiting = mutableListOf<Task>()
-    /** owner|url keys whose backoff retry the user cancelled. */
-    private val retryCancelled = mutableSetOf<String>()
+    /** Pair keys whose backoff retry the user cancelled. */
+    private val retryCancelled = mutableSetOf<List<String?>>()
 
     /** Settings for failed-history persistence (v2.95). */
     @Volatile
@@ -131,8 +139,15 @@ object DownloadQueue {
             settings.failedDownloads,
         )
         synchronized(lock) {
-            val known = history.map { it.owner to it.url }.toSet()
-            restored.filter { (it.owner to it.url) !in known }
+            // Pair identity (v3.44): a restored Naat/Audio row
+            // is not a duplicate of a Songs/Video row for the
+            // same link already in history.
+            val known = history.map {
+                listOf(it.owner, it.url, it.category?.name, it.options)
+            }.toSet()
+            restored.filter {
+                listOf(it.owner, it.url, it.category?.name, it.options) !in known
+            }
                 .forEach { job ->
                     history.add(
                         Snapshot(
@@ -172,10 +187,39 @@ object DownloadQueue {
                 it.status == JobStatus.FAILED &&
                     (owner == null || it.owner == owner)
             }
+            // A cleared failure must not resurrect (v3.44): a
+            // job in auto-retry backoff for the cleared owner
+            // stops retrying too. Other owners' backoffs and
+            // every active/queued job are untouched.
+            val waiting = retryWaiting.filter {
+                owner == null || it.owner == owner
+            }
+            waiting.forEach {
+                retryWaiting.remove(it)
+                retryCancelled.add(pairKey(it))
+            }
             before - history.size
         }
         if (removed > 0) publishStatus()
         return removed
+    }
+
+    /**
+     * Cancel only [owner]'s running download (v3.44, queue
+     * screen active card). The old path called [cancel],
+     * which also dropped that owner's queued and
+     * retry-backoff jobs — tapping cancel on the running
+     * song silently threw away every job behind it. Queued
+     * jobs stay and start next as before. Returns false
+     * when the owner has no running job in the queue.
+     */
+    fun cancelActive(owner: String): Boolean {
+        val task = synchronized(lock) {
+            activeTasks.firstOrNull { it.owner == owner }
+        } ?: return false
+        runCatching { task.cancelActive() }
+        publishStatus()
+        return true
     }
 
     /**
@@ -230,7 +274,7 @@ object DownloadQueue {
                 }
                 if (waiting != null) {
                     retryWaiting.remove(waiting)
-                    retryCancelled.add("${waiting.owner}|${waiting.url}")
+                    retryCancelled.add(pairKey(waiting))
                     removed = waiting
                 }
             }
@@ -314,7 +358,7 @@ object DownloadQueue {
             val waiting = retryWaiting.filter { it.owner == owner }
             waiting.forEach {
                 retryWaiting.remove(it)
-                retryCancelled.add("${it.owner}|${it.url}")
+                retryCancelled.add(pairKey(it))
                 removed.add(it)
             }
         }
@@ -333,7 +377,7 @@ object DownloadQueue {
         synchronized(lock) {
             removed = pending.toList() + retryWaiting.toList()
             retryWaiting.forEach {
-                retryCancelled.add("${it.owner}|${it.url}")
+                retryCancelled.add(pairKey(it))
             }
             retryWaiting.clear()
             pending.clear()
@@ -452,7 +496,7 @@ object DownloadQueue {
             if (terminal is DownloadState.Done && task.url.isNotBlank()) {
                 // A success clears the auto-retry budget, so a much
                 // later failure of the same link retries afresh.
-                synchronized(lock) { retryCounts.remove(task.url) }
+                synchronized(lock) { retryCounts.remove(pairKey(task)) }
             }
             if (terminal !is DownloadState.Done) {
                 // The short wait lets the killed yt-dlp process
@@ -489,8 +533,9 @@ object DownloadQueue {
                 DownloadIntegrity.isRetryableError(terminal.message, terminal.details)
             ) {
                 val count = synchronized(lock) {
-                    val next = (retryCounts[task.url] ?: 0) + 1
-                    retryCounts[task.url] = next
+                    val key = pairKey(task)
+                    val next = (retryCounts[key] ?: 0) + 1
+                    retryCounts[key] = next
                     next
                 }
                 if (count <= 3) {
@@ -503,9 +548,7 @@ object DownloadQueue {
                     delay(count * 5_000L)
                     val cancelled = synchronized(lock) {
                         retryWaiting.remove(task)
-                        retryCancelled.remove(
-                            "${task.owner}|${task.url}",
-                        )
+                        retryCancelled.remove(pairKey(task))
                     }
                     if (!cancelled) {
                         synchronized(lock) { pending.addLast(task) }

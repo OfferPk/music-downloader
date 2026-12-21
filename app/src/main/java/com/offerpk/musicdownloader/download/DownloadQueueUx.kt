@@ -130,6 +130,30 @@ object DownloadQueueUx {
     fun retryableFailed(jobs: List<Job>): List<Job> =
         failedGroups(jobs).values.flatten()
 
+    /**
+     * Which of [targets] may enqueue right now (v3.44).
+     * Enqueue refuses a second live copy of one owner+link, so
+     * submitting both pair variants of a failed link (Naat/
+     * Audio and Songs/Video) used to lose the second one: its
+     * history row was dropped first, then enqueue refused it.
+     * Only the first variant per owner+link goes now; the
+     * other keeps its history row and can retry after. A
+     * target whose link is already active/queued (in [busy])
+     * also stays, instead of its row being dropped for a
+     * retry that never starts.
+     */
+    fun retryNowSelection(
+        targets: List<Job>,
+        busy: Set<Pair<String, String>>,
+    ): List<Job> {
+        val seen = mutableSetOf<Pair<String, String>>()
+        return targets.filter { job ->
+            job.url.isNotBlank() &&
+                (job.owner to job.url) !in busy &&
+                seen.add(job.owner to job.url)
+        }
+    }
+
     // ---- Pending-downloads persistence format ----
     // One job per line: "owner|CATEGORY|url" (category may be
     // empty). The legacy "owner|url" line still decodes, so an
@@ -174,18 +198,59 @@ object DownloadQueueUx {
                 byKey[key] = job
             }
         }
-        return byKey.values.joinToString("\n") { job ->
-            val options = job.options
-                ?.takeIf { it.isNotBlank() && '|' !in it && '\n' !in it }
-            if (options == null) {
-                "${job.owner}|${job.category?.name.orEmpty()}|${job.url}"
+        return byKey.values.joinToString("\n") { encodeLine(it) }
+    }
+
+    /** One pending/held line; plain lines stay byte-identical. */
+    private fun encodeLine(job: PendingJob): String {
+        val options = job.options
+            ?.takeIf { it.isNotBlank() && '|' !in it && '\n' !in it }
+        return if (options == null) {
+            "${job.owner}|${job.category?.name.orEmpty()}|${job.url}"
+        } else {
+            // v2 line carries the snapshot.
+            "v2|${job.owner}|${job.category?.name.orEmpty()}|" +
+                "$options|${job.url}"
+        }
+    }
+
+    /**
+     * Encode held-overflow links (v3.44). Unlike the pending
+     * mirror — where duplicates are the same live job seen
+     * twice — every held line is a separate ask the user
+     * made, so the same link held as Naat/Audio and as
+     * Songs/Video is two jobs and both persist. Only
+     * compatible copies collapse: when one copy does not
+     * know the category (or the snapshot) the known half
+     * wins and one download satisfies both asks; when both
+     * copies know a half and disagree, both lines stay.
+     */
+    fun encodeHeld(jobs: List<PendingJob>): String {
+        val kept = mutableListOf<PendingJob>()
+        for (job in jobs) {
+            if (job.url.isBlank() || job.owner.isBlank()) continue
+            val index = kept.indexOfFirst { other ->
+                other.owner == job.owner && other.url == job.url &&
+                    (other.category == null ||
+                        job.category == null ||
+                        other.category == job.category) &&
+                    (other.options == null ||
+                        job.options == null ||
+                        other.options == job.options)
+            }
+            if (index < 0) {
+                kept.add(job)
             } else {
-                // v2 line carries the snapshot; plain lines stay
-                // byte-identical to the old format.
-                "v2|${job.owner}|${job.category?.name.orEmpty()}|" +
-                    "$options|${job.url}"
+                val other = kept[index]
+                kept[index] = PendingJob(
+                    owner = other.owner,
+                    url = other.url,
+                    category = other.category ?: job.category,
+                    options = other.options ?: job.options,
+                )
             }
         }
+        return kept.joinToString("\n") { encodeLine(it) }
     }
 
     fun decodePending(saved: String): List<PendingJob> =
@@ -258,9 +323,26 @@ object DownloadQueueUx {
     // line format as pending) and drained through the engine
     // when its gates open, or restored on next launch.
 
-    /** Saved held lines with [job] added; duplicates collapse. */
+    /** Saved held lines with [job] added; pair variants stay. */
     fun addHeld(saved: String, job: PendingJob): String =
-        encodePending(decodePending(saved) + job)
+        encodeHeld(decodePending(saved) + job)
+
+    /**
+     * Saved held lines with exactly [job]'s pair removed
+     * (v3.44, queue-screen Cancel on one overflow card).
+     * The same link held with another category/snapshot is a
+     * different job and stays saved.
+     */
+    fun removeHeld(saved: String, job: PendingJob): String {
+        val all = decodePending(saved).toMutableList()
+        val index = all.indexOfFirst {
+            it.owner == job.owner && it.url == job.url &&
+                it.category == job.category &&
+                it.options == job.options
+        }
+        if (index >= 0) all.removeAt(index)
+        return encodeHeld(all)
+    }
 
     /**
      * Split saved held lines into [owner]'s jobs (to submit now)
@@ -272,7 +354,7 @@ object DownloadQueueUx {
     ): Pair<List<PendingJob>, String> {
         val all = decodePending(saved)
         return all.filter { it.owner == owner } to
-            encodePending(all.filter { it.owner != owner })
+            encodeHeld(all.filter { it.owner != owner })
     }
 
     // ---- Failed-jobs persistence (v2.95) ----
@@ -295,10 +377,19 @@ object DownloadQueueUx {
     )
 
     fun encodeFailed(jobs: List<FailedJob>): String {
-        val seen = mutableSetOf<Pair<String, String>>()
+        // Pair identity (v3.44): the same link failed as
+        // Naat/Audio and as Songs/Video is two history rows;
+        // owner+url dedupe used to drop one of them from
+        // persistence, so a restart lost that retry.
+        val seen = mutableSetOf<List<String?>>()
         return jobs.filter {
             it.url.isNotBlank() && it.owner.isNotBlank() &&
-                seen.add(it.owner to it.url)
+                seen.add(
+                    listOf(
+                        it.owner, it.url,
+                        it.category?.name, it.options,
+                    ),
+                )
         }.take(MAX_FAILED_PERSISTED).joinToString("\n") { job ->
             val message = job.message
                 .replace('|', '/')

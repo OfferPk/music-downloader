@@ -457,6 +457,43 @@ context.getString(R.string.err_not_facebook_link),
                 options = waitingOptions,
             )
         }
+        // Overflow links behind this job start too when
+        // every gate is open now (v3.44); otherwise saved.
+        drainHeldLinks()
+    }
+
+    /**
+     * Start one saved overflow link now (v3.44, explicit
+     * tap): own category/snapshot, gates bypassed for this
+     * job only, another held job's slot untouched. The
+     * saved line goes only when the job really queued.
+     */
+    fun startHeldLink(job: DownloadQueueUx.PendingJob): Boolean {
+        if (job.owner != OWNER) return false
+        val outcome = download(
+            job.url, job.category,
+            ignoreBudgetGate = true,
+            ignoreScheduleGate = true,
+            ignoreWifiGate = true,
+            options = job.options,
+        )
+        val accepted = outcome == ShareDownloadOutcome.QUEUED
+        if (accepted) downloadEngine.removeHeldLink(job)
+        return accepted
+    }
+
+    /** Cancel the gate-held job, then re-check overflow. */
+    fun cancelWaiting() {
+        val held = _state.value is DownloadState.QueuedForWifi ||
+            _state.value is DownloadState.QueuedForBudget ||
+            _state.value is DownloadState.QueuedForSchedule
+        reset()
+        if (held) drainHeldLinks()
+    }
+
+    /** Cancel only the running download; queued stay. */
+    fun cancelActiveOnly() {
+        if (!DownloadQueue.cancelActive(OWNER)) cancelCurrent()
     }
 
     /** Scheduler wake (v2.74): re-check a held job's gates. */
@@ -550,6 +587,8 @@ context.getString(R.string.err_not_facebook_link),
      * links stay saved for the next wake.
      */
     private fun drainHeldLinks() {
+        // Engine not ready: links stay saved (v3.44).
+        if (!downloadEngine.engineReady.value) return
         if (downloadEngine.scheduleStatus(ScheduleKind.SONG)
                 .decision == ScheduleDecision.WAIT
         ) {
@@ -562,13 +601,23 @@ context.getString(R.string.err_not_facebook_link),
             return
         }
         downloadEngine.takeHeldLinks(OWNER).forEach { held ->
-            download(
+            val outcome = download(
                 held.url, held.category,
                 ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
                 options = held.options,
             )
+            // Refused pair variant / not started: save back,
+            // visible on the queue screen, never dropped.
+            if (outcome == ShareDownloadOutcome.ALREADY_QUEUED ||
+                outcome == ShareDownloadOutcome.NOT_STARTED
+            ) {
+                downloadEngine.saveHeldLink(
+                    held.owner, held.url,
+                    held.category, held.options,
+                )
+            }
         }
     }
 

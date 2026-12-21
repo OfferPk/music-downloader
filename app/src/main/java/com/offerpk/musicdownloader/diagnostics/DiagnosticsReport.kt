@@ -28,6 +28,8 @@ object DiagnosticsReport {
         val done: Int = 0,
         val failed: Int = 0,
         val cancelled: Int = 0,
+        /** Saved held-overflow links (v3.44), count only. */
+        val heldSaved: Int = 0,
     )
 
     data class ErrorEntry(
@@ -66,7 +68,10 @@ object DiagnosticsReport {
     )
 
     /** Count queue jobs by status name (DownloadQueue.JobStatus). */
-    fun queueCounts(statusNames: List<String>): QueueCounts {
+    fun queueCounts(
+        statusNames: List<String>,
+        heldSaved: Int = 0,
+    ): QueueCounts {
         fun count(name: String) = statusNames.count { it == name }
         return QueueCounts(
             active = count("ACTIVE"),
@@ -74,6 +79,7 @@ object DiagnosticsReport {
             done = count("DONE"),
             failed = count("FAILED"),
             cancelled = count("CANCELLED"),
+            heldSaved = heldSaved.coerceAtLeast(0),
         )
     }
 
@@ -226,7 +232,8 @@ object DiagnosticsReport {
         lines += ""
         val q = input.queue
         lines += "Download queue: active ${q.active}, queued ${q.queued}, " +
-            "done ${q.done}, failed ${q.failed}, cancelled ${q.cancelled}"
+            "done ${q.done}, failed ${q.failed}, cancelled ${q.cancelled}, " +
+            "held-saved ${q.heldSaved.coerceAtLeast(0)}"
         val owners = input.activeOwners.map { safeOwner(it) }.distinct()
         lines += "Active engines: " +
             if (owners.isEmpty()) "none" else owners.joinToString(", ")

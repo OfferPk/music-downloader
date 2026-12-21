@@ -61,6 +61,11 @@ fun DownloadsQueueScreen(
     waitingJobs: List<WaitingJobs.Job> = emptyList(),
     onDownloadWaitingNow: (WaitingJobs.Job) -> Unit = {},
     onCancelWaiting: (WaitingJobs.Job) -> Unit = {},
+    // Saved held-overflow links (v3.44): shown with count,
+    // each startable/cancellable on its own pair.
+    heldJobs: List<DownloadQueueUx.PendingJob> = emptyList(),
+    onStartHeld: (DownloadQueueUx.PendingJob) -> Unit = {},
+    onCancelHeld: (DownloadQueueUx.PendingJob) -> Unit = {},
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
@@ -112,7 +117,20 @@ fun DownloadsQueueScreen(
             }
         }.filter { diagnosisFor(it).retryable }
 
-    val retryableCount = failedGroups.values.sumOf { retryableIn(it).size }
+    // Honest retry counts (v3.44): only the variant that can
+    // enqueue now counts; the other pair row stays for later.
+    fun retryNowCount(
+        group: List<DownloadQueueUx.Job>,
+    ): Int = DownloadQueueUx.retryNowSelection(
+        retryableIn(group).map {
+            DownloadQueueUx.Job(
+                it.owner, it.url, it.status, it.category, it.options,
+            )
+        },
+        emptySet(),
+    ).size
+
+    val retryableCount = failedGroups.values.sumOf { retryNowCount(it) }
 
     // Section titles / labels are read here (composable scope); the
     // local section() below runs in LazyListScope, not composable.
@@ -137,10 +155,36 @@ fun DownloadsQueueScreen(
 
     fun retrySnapshots(targets: List<DownloadQueue.Snapshot>) {
         if (targets.isEmpty()) return
+        // Only jobs that can really enqueue now (v3.44):
+        // enqueue refuses a second live copy of one link, so
+        // submitting both pair variants — or a link already
+        // active/queued — used to drop the refused row from
+        // history and lose that retry. Unselected rows stay.
+        val busy = snapshots.filter {
+            it.status == DownloadQueue.JobStatus.ACTIVE ||
+                it.status == DownloadQueue.JobStatus.QUEUED
+        }.map { it.owner to it.url }.toSet()
+        val selected = DownloadQueueUx.retryNowSelection(
+            targets.map {
+                DownloadQueueUx.Job(
+                    it.owner, it.url, it.status,
+                    it.category, it.options,
+                )
+            },
+            busy,
+        )
+        val chosen = targets.filter { target ->
+            selected.any {
+                it.owner == target.owner && it.url == target.url &&
+                    it.category == target.category &&
+                    it.options == target.options
+            }
+        }
+        if (chosen.isEmpty()) return
         // Drop the stale failed rows first so a second tap (or the
         // same link in two groups) can never enqueue it twice.
-        DownloadQueue.removeHistoryForRetry(targets)
-        targets.forEach(onRetry)
+        DownloadQueue.removeHistoryForRetry(chosen)
+        chosen.forEach(onRetry)
     }
 
     /**
@@ -169,11 +213,13 @@ fun DownloadsQueueScreen(
                 modifier = Modifier.semantics { heading() },
             )
         }
-        if (snapshots.isEmpty() && waitingJobs.isEmpty()) {
+        if (snapshots.isEmpty() && waitingJobs.isEmpty() &&
+            heldJobs.isEmpty()
+        ) {
             item { Text(stringResource(R.string.downloads_empty)) }
         }
         if (active.isNotEmpty() || queued.isNotEmpty() ||
-            waitingJobs.isNotEmpty()
+            waitingJobs.isNotEmpty() || heldJobs.isNotEmpty()
         ) {
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -198,6 +244,15 @@ fun DownloadsQueueScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
+                        if (heldJobs.isNotEmpty()) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_held_saved_count,
+                                    heldJobs.size,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                         val estimated = summary.estimatedTotalBytes
                         if (estimated != null) {
                             Text(
@@ -212,11 +267,15 @@ fun DownloadsQueueScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                        if (summary.unknownSizeCount > 0) {
+                        // Waiting + held-saved sizes are unknown
+                        // too (v3.44); count them honestly.
+                        val unknownSizes = summary.unknownSizeCount +
+                            waitingJobs.size + heldJobs.size
+                        if (unknownSizes > 0) {
                             Text(
                                 stringResource(
                                     R.string.downloads_estimated_unknown,
-                                    summary.unknownSizeCount,
+                                    unknownSizes,
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -293,6 +352,72 @@ fun DownloadsQueueScreen(
                             OutlinedButton(onClick = {
                                 onCancelWaiting(waiting)
                             }) {
+                                Text(
+                                    stringResource(
+                                        R.string.downloads_wifi_cancel,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Saved held-overflow links (v3.44): behind a held or
+        // running job, previously invisible here. Each card
+        // carries its own category + snapshot label, and its
+        // buttons act on exactly that pair.
+        heldJobs.forEach { held ->
+            item(
+                key = "held-${held.owner}-${held.url}-" +
+                    "${held.category}-${held.options}",
+            ) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.downloads_held_saved_title,
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            held.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        QueueCardLabelText(
+                            owner = held.owner,
+                            options = held.options,
+                            category = held.category,
+                        )
+                        Text(
+                            stringResource(
+                                R.string.downloads_held_saved_body,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(onClick = { onStartHeld(held) }) {
+                                Text(
+                                    stringResource(
+                                        R.string.download_now_anyway,
+                                    ),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onCancelHeld(held) },
+                            ) {
                                 Text(
                                     stringResource(
                                         R.string.downloads_wifi_cancel,
@@ -538,7 +663,7 @@ fun DownloadsQueueScreen(
                                         stringResource(
                                             R.string.downloads_retry_group,
                                             ownerLabels[owner] ?: owner,
-                                            groupRetryable.size,
+                                            retryNowCount(group),
                                         ),
                                     )
                                 }
@@ -549,6 +674,12 @@ fun DownloadsQueueScreen(
                                 Text(
                                     stringResource(
                                         R.string.downloads_clear_group,
+                                        // True row count (v3.44),
+                                        // not the de-duplicated
+                                        // group size: Clear
+                                        // removes every failed
+                                        // row of this owner.
+                                        failed.count { it.owner == owner },
                                     ),
                                 )
                             }

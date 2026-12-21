@@ -42,8 +42,25 @@ class DownloadViewModel(
         options: String? = null,
     ) = engine.downloadAnyway(url, category, options)
 
-    fun downloadNowAnyway(url: String, category: ContentCategory? = null) =
-        engine.downloadNowAnyway(url, category)
+    fun downloadNowAnyway(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ) = engine.downloadNowAnyway(url, category, options)
+
+    /** Saved held-overflow links, live for the queue screen. */
+    val heldJobs: StateFlow<List<DownloadQueueUx.PendingJob>> =
+        engine.heldJobs
+
+    fun startHeldLink(job: DownloadQueueUx.PendingJob) =
+        engine.startHeldLink(job)
+
+    fun removeHeldLink(job: DownloadQueueUx.PendingJob) =
+        engine.removeHeldLink(job)
+
+    fun cancelWaiting() = engine.cancelWaiting()
+
+    fun cancelActiveOnly() = engine.cancelActiveOnly()
 
     private val _playlistPreview =
         MutableStateFlow<List<DownloadEngine.PlaylistEntry>?>(null)
