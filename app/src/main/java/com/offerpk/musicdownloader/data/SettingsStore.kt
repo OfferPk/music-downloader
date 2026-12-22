@@ -1084,6 +1084,53 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putString(KEY_AMBIENT_VOLUMES, value).apply()
 
+    // ---- v3.59 safe volume booster route defaults (dB, 0 = off) ----
+    var boostSpeakerDb: Float
+        get() = prefs.getFloat(KEY_BOOST_SPEAKER, 0f)
+        set(value) = prefs.edit().putFloat(KEY_BOOST_SPEAKER, value).apply()
+    var boostHeadphoneDb: Float
+        get() = prefs.getFloat(KEY_BOOST_HEADPHONE, 0f)
+        set(value) = prefs.edit().putFloat(KEY_BOOST_HEADPHONE, value).apply()
+    var boostCarDb: Float
+        get() = prefs.getFloat(KEY_BOOST_CAR, 0f)
+        set(value) = prefs.edit().putFloat(KEY_BOOST_CAR, value).apply()
+
+    // ---- v3.59 smart car Bluetooth auto-start ----
+    /** Chosen car device address. Device-local only: never backed up. */
+    var carDeviceAddress: String
+        get() = prefs.getString(KEY_CAR_DEVICE_ADDRESS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CAR_DEVICE_ADDRESS, value).apply()
+    var carDeviceName: String
+        get() = prefs.getString(KEY_CAR_DEVICE_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CAR_DEVICE_NAME, value).apply()
+    /** LAST / FAVOURITES / SONGS / NAAT / QAWWALI / PLAYLIST. */
+    var carAutoSource: String
+        get() = prefs.getString(KEY_CAR_AUTO_SOURCE, "LAST") ?: "LAST"
+        set(value) = prefs.edit().putString(KEY_CAR_AUTO_SOURCE, value).apply()
+    var carAutoPlaylistId: Long
+        get() = prefs.getLong(KEY_CAR_AUTO_PLAYLIST_ID, -1L)
+        set(value) = prefs.edit().putLong(KEY_CAR_AUTO_PLAYLIST_ID, value).apply()
+    var carAutoPlaylistName: String
+        get() = prefs.getString(KEY_CAR_AUTO_PLAYLIST_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CAR_AUTO_PLAYLIST_NAME, value).apply()
+    /** Only start when nothing is playing/paused in a queue. Default on. */
+    var carAutoIdleOnly: Boolean
+        get() = prefs.getBoolean(KEY_CAR_AUTO_IDLE_ONLY, true)
+        set(value) = prefs.edit().putBoolean(KEY_CAR_AUTO_IDLE_ONLY, value).apply()
+    var carAutoWindowEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CAR_AUTO_WINDOW, false)
+        set(value) = prefs.edit().putBoolean(KEY_CAR_AUTO_WINDOW, value).apply()
+    var carAutoWindowStartMinute: Int
+        get() = prefs.getInt(KEY_CAR_AUTO_WINDOW_START, 6 * 60)
+        set(value) = prefs.edit().putInt(KEY_CAR_AUTO_WINDOW_START, value).apply()
+    var carAutoWindowEndMinute: Int
+        get() = prefs.getInt(KEY_CAR_AUTO_WINDOW_END, 23 * 60)
+        set(value) = prefs.edit().putInt(KEY_CAR_AUTO_WINDOW_END, value).apply()
+    /** Last auto-start outcome code, shown in Settings (never a path/address). */
+    var carAutoLastResult: String
+        get() = prefs.getString(KEY_CAR_AUTO_LAST_RESULT, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CAR_AUTO_LAST_RESULT, value).apply()
+
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
@@ -1193,6 +1240,19 @@ class SettingsStore(context: Context) {
         const val KEY_RADIO_FAVOURITES = "radio_favourites_v1"
         const val KEY_AMBIENT_VOLUMES = "ambient_volumes_v1"
         const val KEY_RESTORE_UNDO_JOURNAL = "restore_undo_journal_v1"
+        const val KEY_BOOST_SPEAKER = "boost_speaker_db"
+        const val KEY_BOOST_HEADPHONE = "boost_headphone_db"
+        const val KEY_BOOST_CAR = "boost_car_db"
+        const val KEY_CAR_DEVICE_ADDRESS = "car_device_address"
+        const val KEY_CAR_DEVICE_NAME = "car_device_name"
+        const val KEY_CAR_AUTO_SOURCE = "car_auto_source"
+        const val KEY_CAR_AUTO_PLAYLIST_ID = "car_auto_playlist_id"
+        const val KEY_CAR_AUTO_PLAYLIST_NAME = "car_auto_playlist_name"
+        const val KEY_CAR_AUTO_IDLE_ONLY = "car_auto_idle_only"
+        const val KEY_CAR_AUTO_WINDOW = "car_auto_window_enabled"
+        const val KEY_CAR_AUTO_WINDOW_START = "car_auto_window_start_min"
+        const val KEY_CAR_AUTO_WINDOW_END = "car_auto_window_end_min"
+        const val KEY_CAR_AUTO_LAST_RESULT = "car_auto_last_result"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }

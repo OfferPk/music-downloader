@@ -70,19 +70,24 @@ class MusicDatabaseMigrationTest {
         assertEquals(17, MIGRATION_16_17.endVersion)
     }
 
+    @Test fun skipBoostMigrationIs17To18() {
+        assertEquals(17, MIGRATION_17_18.startVersion)
+        assertEquals(18, MIGRATION_17_18.endVersion)
+    }
+
     /**
      * The production chain is contiguous from v1 to the current
-     * database version (17): no gap an old install could fall into,
+     * database version (18): no gap an old install could fall into,
      * no duplicate step. Bump the expected end together with the
      * @Database version and the new migration.
      */
-    @Test fun productionChainIsContiguousFromV1ToV17() {
-        assertEquals(16, ALL_MIGRATIONS.size)
+    @Test fun productionChainIsContiguousFromV1ToV18() {
+        assertEquals(17, ALL_MIGRATIONS.size)
         ALL_MIGRATIONS.forEachIndexed { index, migration ->
             assertEquals(index + 1, migration.startVersion)
             assertEquals(index + 2, migration.endVersion)
         }
-        assertEquals(17, ALL_MIGRATIONS.last().endVersion)
+        assertEquals(18, ALL_MIGRATIONS.last().endVersion)
     }
 
     /**
@@ -228,6 +233,15 @@ class MusicDatabaseMigrationTest {
                 "SELECT trashOriginalPath FROM songs WHERE id = 1",
             ))
 
+            // 17 -> 18: skip/boost columns start null on old rows.
+            step(17)
+            assertNull(conn.string(
+                "SELECT skipStartMs FROM songs WHERE id = 1",
+            ))
+            assertNull(conn.string(
+                "SELECT boostCarDb FROM songs WHERE id = 1",
+            ))
+
             // Everything the user had is still there, exactly.
             assertEquals(3L, conn.long("SELECT COUNT(*) FROM songs"))
             assertEquals("Dil Diyan Gallan", conn.string(
@@ -286,6 +300,8 @@ class MusicDatabaseMigrationTest {
                     "loudnessPeakDbfs", "loudnessMeasuredAt",
                     "loudnessFileSize", "loudnessFileModifiedAt",
                     "trashedAt", "trashOriginalPath",
+                    "skipStartMs", "skipEndMs", "skipUpdatedAt",
+                    "boostSpeakerDb", "boostHeadphoneDb", "boostCarDb",
                 ),
                 conn.columns("songs"),
             )

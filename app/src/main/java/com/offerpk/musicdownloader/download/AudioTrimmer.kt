@@ -10,6 +10,8 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import com.offerpk.musicdownloader.playback.SilenceTrimPolicy
+import com.offerpk.musicdownloader.playback.SkipRange
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
@@ -90,6 +92,65 @@ object AudioTrimmer {
             // Only the fresh clip file this call created is removed.
             runCatching { output.delete() }
             false
+        } finally {
+            runCatching { pcm.tempFile.delete() }
+        }
+    }
+
+
+    /**
+     * Detect leading/trailing silence (v3.59) by decoding to spilled
+     * PCM and scanning 20 ms peak windows. Original is only read.
+     * Returns the range worth keeping, or null when no meaningful
+     * silence / decode fails. Caller makes a NEW copy with trimToM4a.
+     */
+    fun detectSilenceRange(source: File, workDir: File): SkipRange? {
+        val pcm = decodePcm(source, 0, Long.MAX_VALUE / 2_000, workDir)
+            ?: return null
+        return try {
+            val frameBytes = pcm.channels.coerceAtLeast(1) * 2
+            val framesPerWindow = (pcm.sampleRate * SilenceTrimPolicy.WINDOW_MS / 1000)
+                .toInt().coerceAtLeast(1)
+            val silent = mutableListOf<Boolean>()
+            var peak = 0.0
+            var framesInWindow = 0
+            BufferedInputStream(FileInputStream(pcm.tempFile)).use { input ->
+                val buffer = ByteArray(COPY_BUFFER_BYTES)
+                var carry = -1
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    var i = 0
+                    if (carry >= 0 && read > 0) {
+                        val sample = ((buffer[0].toInt() shl 8) or carry).toShort()
+                        peak = maxOf(peak, kotlin.math.abs(sample.toInt()) / 32768.0)
+                        i = 1; carry = -1
+                        framesInWindow++
+                        if (framesInWindow >= framesPerWindow * pcm.channels) {
+                            silent += SilenceTrimPolicy.isSilentPeak(peak)
+                            peak = 0.0; framesInWindow = 0
+                        }
+                    }
+                    while (i + 1 < read) {
+                        val sample = ((buffer[i + 1].toInt() shl 8) or
+                            (buffer[i].toInt() and 0xFF)).toShort()
+                        peak = maxOf(peak, kotlin.math.abs(sample.toInt()) / 32768.0)
+                        i += 2; framesInWindow++
+                        if (framesInWindow >= framesPerWindow * pcm.channels) {
+                            silent += SilenceTrimPolicy.isSilentPeak(peak)
+                            peak = 0.0; framesInWindow = 0
+                        }
+                    }
+                    if (i < read) carry = buffer[i].toInt() and 0xFF
+                }
+            }
+            if (framesInWindow > 0) silent += SilenceTrimPolicy.isSilentPeak(peak)
+            val durationMs = if (pcm.sampleRate > 0) {
+                (pcm.totalBytes / frameBytes) * 1000L / pcm.sampleRate
+            } else 0L
+            SilenceTrimPolicy.range(silent, durationMs)
+        } catch (_: Exception) {
+            null
         } finally {
             runCatching { pcm.tempFile.delete() }
         }

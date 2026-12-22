@@ -87,6 +87,12 @@ data class SongRestoreState(
     val customArtworkPath: String?,
     val playCount: Int,
     val lastPlayedAt: Long?,
+    val skipStartMs: Long? = null,
+    val skipEndMs: Long? = null,
+    val skipUpdatedAt: Long? = null,
+    val boostSpeakerDb: Float? = null,
+    val boostHeadphoneDb: Float? = null,
+    val boostCarDb: Float? = null,
 ) {
     companion object {
         fun of(song: Song): SongRestoreState = SongRestoreState(
@@ -104,6 +110,12 @@ data class SongRestoreState(
             customArtworkPath = song.customArtworkPath,
             playCount = song.playCount,
             lastPlayedAt = song.lastPlayedAt,
+            skipStartMs = song.skipStartMs,
+            skipEndMs = song.skipEndMs,
+            skipUpdatedAt = song.skipUpdatedAt,
+            boostSpeakerDb = song.boostSpeakerDb,
+            boostHeadphoneDb = song.boostHeadphoneDb,
+            boostCarDb = song.boostCarDb,
         )
     }
 }
@@ -234,6 +246,15 @@ fun backupSettingsFields(
     "themeStudio" to settings.themeStudio,
     "radioFavourites" to settings.radioFavourites,
     "ambientVolumes" to settings.ambientVolumes,
+    "boostSpeakerDb" to settings.boostSpeakerDb,
+    "boostHeadphoneDb" to settings.boostHeadphoneDb,
+    "boostCarDb" to settings.boostCarDb,
+    "carAutoSource" to settings.carAutoSource,
+    "carAutoPlaylistName" to settings.carAutoPlaylistName,
+    "carAutoIdleOnly" to settings.carAutoIdleOnly,
+    "carAutoWindowEnabled" to settings.carAutoWindowEnabled,
+    "carAutoWindowStartMinute" to settings.carAutoWindowStartMinute,
+    "carAutoWindowEndMinute" to settings.carAutoWindowEndMinute,
     "autoBackupFrequency" to settings.autoBackupFrequency,
     "autoBackupKeep" to settings.autoBackupKeep,
     "savedSearches" to settings.savedSearches,
@@ -424,6 +445,12 @@ object RestoreUndoJournalCodec {
         state.genre?.let { obj.put("genre", it) }
         state.customArtworkPath?.let { obj.put("customArtworkPath", it) }
         state.lastPlayedAt?.let { obj.put("lastPlayedAt", it) }
+        state.skipStartMs?.let { obj.put("skipStartMs", it) }
+        state.skipEndMs?.let { obj.put("skipEndMs", it) }
+        state.skipUpdatedAt?.let { obj.put("skipUpdatedAt", it) }
+        state.boostSpeakerDb?.let { obj.put("boostSpeakerDb", it.toDouble()) }
+        state.boostHeadphoneDb?.let { obj.put("boostHeadphoneDb", it.toDouble()) }
+        state.boostCarDb?.let { obj.put("boostCarDb", it.toDouble()) }
         return obj
     }
 
@@ -451,6 +478,12 @@ object RestoreUndoJournalCodec {
             playCount = obj.optInt("playCount", 0).coerceAtLeast(0),
             lastPlayedAt = obj.optLong("lastPlayedAt", 0L)
                 .takeIf { it > 0L },
+            skipStartMs = (obj.opt("skipStartMs") as? Number)?.toLong(),
+            skipEndMs = (obj.opt("skipEndMs") as? Number)?.toLong(),
+            skipUpdatedAt = (obj.opt("skipUpdatedAt") as? Number)?.toLong(),
+            boostSpeakerDb = (obj.opt("boostSpeakerDb") as? Number)?.toFloat(),
+            boostHeadphoneDb = (obj.opt("boostHeadphoneDb") as? Number)?.toFloat(),
+            boostCarDb = (obj.opt("boostCarDb") as? Number)?.toFloat(),
         )
 
     private fun lyricsJson(row: TrackLyrics): JSONObject {

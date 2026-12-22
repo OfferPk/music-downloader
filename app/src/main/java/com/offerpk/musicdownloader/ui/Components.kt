@@ -120,6 +120,7 @@ fun SongRow(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
+    var showSkipBoost by remember { mutableStateOf(false) }
     // A hairline under each row (inset to the text column) so dense
     // lists stay scannable while scrolling fast in the car.
     Column(modifier = modifier.fillMaxWidth()) {
@@ -304,6 +305,10 @@ fun SongRow(
                         text = { Text(stringResource(R.string.metadata_menu)) },
                         onClick = { showMenu = false; onEditMetadata(song) },
                     )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.v359_menu)) },
+                        onClick = { showMenu = false; showSkipBoost = true },
+                    )
                     if (onTrim != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_trim_ringtone)) },
                         onClick = { showMenu = false; onTrim(song) },
@@ -329,6 +334,9 @@ fun SongRow(
             }
         }
     }
+        if (showSkipBoost) {
+            SkipBoostDialog(song = song, positionMs = null) { showSkipBoost = false }
+        }
         HorizontalDivider(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
             modifier = Modifier.padding(start = 74.dp, end = 12.dp),

@@ -141,7 +141,8 @@ object LoudnessPolicy {
      */
     fun applyGainToPcm16(sample: Int, gain: Float): Int {
         val safeGain = if (gain.isFinite() && gain >= 0f) gain else 1f
-        return (sample * safeGain).roundToInt()
+        val limited = VolumeBoostPolicy.limit(sample / 32768f * safeGain)
+        return (limited * 32767f).roundToInt()
             .coerceIn(-32_768, 32_767)
     }
 
@@ -149,7 +150,7 @@ object LoudnessPolicy {
     fun applyGainToPcmFloat(sample: Float, gain: Float): Float {
         val safeGain = if (gain.isFinite() && gain >= 0f) gain else 1f
         val safeSample = if (sample.isFinite()) sample else 0f
-        return (safeSample * safeGain).coerceIn(-1f, 1f)
+        return VolumeBoostPolicy.limit(safeSample * safeGain)
     }
 }
 

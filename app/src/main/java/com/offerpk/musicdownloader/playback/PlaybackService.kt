@@ -206,6 +206,9 @@ class PlaybackService : MediaLibraryService() {
 
     /** Track whose fade failed/was cancelled: do not retry it. */
     private var crossfadeBlockedForId: String? = null
+    private var skipMonitorJob: Job? = null
+    private var skipOverrideForId: String? = null
+    private var suppressSkipSeekMark = false
 
     private data class CrossfadeState(
         val fromIndex: Int,
@@ -414,6 +417,7 @@ class PlaybackService : MediaLibraryService() {
         publishRepeatState()
         startSessionSaver()
         startCrossfadeMonitor()
+        startSkipMonitor()
         startListeningFlushMonitor()
         app.loudnessAnalysis.requestScan()
         currentRoute = detectRoute()
@@ -648,6 +652,7 @@ class PlaybackService : MediaLibraryService() {
         if (route == currentRoute) return
         currentRoute = route
         applyEqualizer(smooth = true)
+        applyLoudnessGainForCurrent()
     }
 
     private fun applyEqualizerEffect(
@@ -861,8 +866,11 @@ class PlaybackService : MediaLibraryService() {
     /** Start the overlap if the planner allows it and it is time. */
     private fun maybeStartCrossfade() {
         if (sleepTimerArmed) return
-        val duration = player.duration
-        if (duration <= 0L) return
+        val rawDuration = player.duration
+        if (rawDuration <= 0L) return
+        val duration = SkipRangePolicy.effectiveEnd(
+            skipRangeForItem(player.currentMediaItem), rawDuration,
+        )
         val remaining = duration - player.currentPosition
         if (remaining < CrossfadePolicy.MIN_FADE_MS) return
         val nextIndex = player.nextMediaItemIndex
@@ -888,8 +896,10 @@ class PlaybackService : MediaLibraryService() {
                 sleepTimerArmed = sleepTimerArmed,
                 isPlaying = player.isPlaying,
                 currentDurationMs = duration,
-                nextDurationMs =
+                nextDurationMs = SkipRangePolicy.effectiveEnd(
+                    skipRangeForItem(nextItem),
                     nextItem.mediaMetadata.durationMs ?: 0L,
+                ),
                 playbackSpeed = player.playbackParameters.speed,
             ),
         )
@@ -964,7 +974,8 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         })
-        secondary.setMediaItem(nextItem)
+        val nextStart = skipRangeForItem(nextItem).startMs ?: 0L
+        secondary.setMediaItem(nextItem, nextStart)
         secondary.prepare()
         secondary.play()
         crossfadeJob = serviceScope.launch {
@@ -986,8 +997,10 @@ class PlaybackService : MediaLibraryService() {
                     cancelCrossfade(blockRetry = true)
                     return@launch
                 }
-                val remaining =
-                    player.duration - player.currentPosition
+                val remaining = SkipRangePolicy.effectiveEnd(
+                    skipRangeForItem(player.currentMediaItem),
+                    player.duration,
+                ) - player.currentPosition
                 val progress = (
                     1f - remaining.toFloat() /
                         state.durationMs.toFloat()
@@ -1105,6 +1118,76 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+
+    private fun skipRangeForItem(item: MediaItem?): SkipRange {
+        val songId = item?.mediaId?.toLongOrNull() ?: return SkipRange()
+        val song = loudnessBySongId[songId] ?: return SkipRange()
+        return SkipRangePolicy.sanitize(
+            song.skipStartMs, song.skipEndMs,
+            (item.mediaMetadata.durationMs ?: song.durationSec * 1000L),
+        )
+    }
+
+    private fun startSkipMonitor() {
+        if (skipMonitorJob?.isActive == true) return
+        skipMonitorJob = serviceScope.launch {
+            while (true) {
+                delay(200L)
+                if (!::player.isInitialized || !player.isPlaying) continue
+                if (crossfadeState != null) continue
+                val item = player.currentMediaItem ?: continue
+                if (skipOverrideForId == item.mediaId) continue
+                val range = skipRangeForItem(item)
+                if (!range.isSet) continue
+                val duration = player.duration.takeIf { it > 0L }
+                    ?: item.mediaMetadata.durationMs ?: continue
+                val start = range.startMs
+                if (start != null && player.currentPosition < start - 250L) {
+                    suppressSkipSeekMark = true
+                    player.seekTo(player.currentMediaItemIndex, start)
+                    continue
+                }
+                if (SkipRangePolicy.shouldAdvance(range, player.currentPosition, duration)) {
+                    advancePastSkipEnd(range)
+                }
+            }
+        }
+    }
+
+    private fun advancePastSkipEnd(range: SkipRange) {
+        val start = range.startMs ?: 0L
+        val counterActive = repeatCounter.isActive &&
+            repeatCounter.trackId == currentSongId()
+        if (player.repeatMode == Player.REPEAT_MODE_ONE || counterActive) {
+            // A counted repeat wraps by hand: count it exactly like a
+            // natural REPEAT transition, never as a manual Next.
+            if (counterActive && !repeatCounter.isFinalPlay) {
+                applyRepeatAction(repeatCounter.onRepeatTransition(currentSongId()))
+                playCountTracker.onTransition(currentSongId())
+                suppressSkipSeekMark = true
+                player.seekTo(player.currentMediaItemIndex, start)
+                maybeRecordPlay()
+                return
+            }
+            if (!counterActive) {
+                suppressSkipSeekMark = true
+                player.seekTo(player.currentMediaItemIndex, start)
+                return
+            }
+            // Final counted play: fall through to advance, cancelling
+            // the counter instead of transferring it to the next song.
+            cancelRepeatOnNextTransition = true
+        }
+        val next = player.nextMediaItemIndex
+        suppressSkipSeekMark = true
+        when {
+            next != C.INDEX_UNSET -> player.seekToNextMediaItem()
+            player.repeatMode == Player.REPEAT_MODE_ALL && player.mediaItemCount > 0 ->
+                player.seekTo(0, skipRangeForItem(player.getMediaItemAt(0)).startMs ?: 0L)
+            else -> player.pause()
+        }
+    }
+
     // ---- loudness normalisation (v2.72) ----
 
     /**
@@ -1123,19 +1206,38 @@ class PlaybackService : MediaLibraryService() {
                 app.settings.loudnessEnabledForCategory(it)
             },
         )
-        if (!enabled) return 1f
-        val lufs = song.loudnessLufs ?: return 1f
-        val peak = song.loudnessPeakDbfs ?: return 1f
+        val boostDb = VolumeBoostPolicy.effectiveDb(
+            perSongDb = when (currentRoute) {
+                EqOutputRoute.SPEAKER -> song.boostSpeakerDb
+                EqOutputRoute.WIRED -> song.boostHeadphoneDb
+                EqOutputRoute.BLUETOOTH_CAR -> song.boostCarDb
+            },
+            routeDefaultDb = when (currentRoute) {
+                EqOutputRoute.SPEAKER -> app.settings.boostSpeakerDb
+                EqOutputRoute.WIRED -> app.settings.boostHeadphoneDb
+                EqOutputRoute.BLUETOOTH_CAR -> app.settings.boostCarDb
+            },
+            route = currentRoute,
+        )
+        if (!enabled) {
+            return VolumeBoostPolicy.linear(
+                VolumeBoostPolicy.combinedGainDb(0.0, boostDb, null),
+            )
+        }
+        val lufs = song.loudnessLufs
+        val peak = song.loudnessPeakDbfs
         val file = java.io.File(song.filePath)
-        if (!file.isFile ||
-            !LoudnessPolicy.isMeasurementCurrent(
+        val measured = lufs != null && peak != null && file.isFile &&
+            LoudnessPolicy.isMeasurementCurrent(
                 song.loudnessFileSize,
                 song.loudnessFileModifiedAt,
                 file.length(),
                 file.lastModified(),
             )
-        ) {
-            return 1f
+        if (!measured) {
+            return VolumeBoostPolicy.linear(
+                VolumeBoostPolicy.combinedGainDb(0.0, boostDb, null),
+            )
         }
         val eqHeadroomDb = if (app.settings.eqEnabled ||
             app.settings.eqAutoOutput || app.settings.bassBoost > 0
@@ -1144,10 +1246,13 @@ class PlaybackService : MediaLibraryService() {
         } else {
             0.0
         }
-        return LoudnessPolicy.gainLinear(
+        val loudnessDb = LoudnessPolicy.gainDb(
             enabled = true,
-            measurement = LoudnessMeasurement(lufs, peak),
+            measurement = LoudnessMeasurement(lufs!!, peak!!),
             extraHeadroomDb = eqHeadroomDb,
+        )
+        return VolumeBoostPolicy.linear(
+            VolumeBoostPolicy.combinedGainDb(loudnessDb, boostDb, peak),
         )
     }
 
@@ -1360,6 +1465,7 @@ class PlaybackService : MediaLibraryService() {
         sessionSaveJob?.cancel()
         sessionSaveJob = null
         crossfadeMonitorJob?.cancel()
+        skipMonitorJob?.cancel()
         crossfadeMonitorJob = null
         flushListeningTime(restart = false)
         listeningFlushJob?.cancel()
@@ -1571,20 +1677,79 @@ class PlaybackService : MediaLibraryService() {
         app.settings.shuffleEnabled = plan.shuffleEnabled
     }
 
-    /** Car connected: start the restored/default queue by itself. */
+    /** Car connected: start chosen source by itself (v3.59 smart). */
     private suspend fun autoplayOnBluetooth() {
-        if (!app.settings.bluetoothAutoplay) return
+        val settings = app.settings
+        if (!settings.bluetoothAutoplay) return
         if (player.isPlaying) return
-        val plan = restoredPlanOrDefault()
-        if (plan.queue.isEmpty()) return
-        applyRestoredModes(plan)
-        player.setMediaItems(
-            plan.queue.map { it.toMediaItem() },
-            plan.startIndex,
-            plan.startPositionMs,
+        val now = Calendar.getInstance()
+        val inWindow = CarAutoStartPolicy.inWindow(
+            settings.carAutoWindowEnabled,
+            settings.carAutoWindowStartMinute,
+            settings.carAutoWindowEndMinute,
+            now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE),
         )
-        player.prepare()
-        player.play()
+        if (!inWindow) {
+            settings.carAutoLastResult = "outside_window"
+            return
+        }
+        val playerIdle = player.mediaItemCount == 0
+        if (settings.carAutoIdleOnly && !playerIdle) {
+            settings.carAutoLastResult = "not_idle"
+            return
+        }
+        val source = CarAutoStartPolicy.parseSource(settings.carAutoSource)
+        if (source == CarAutoSource.LAST) {
+            val plan = restoredPlanOrDefault()
+            if (plan.queue.isEmpty()) {
+                settings.carAutoLastResult = "empty"
+                return
+            }
+            applyRestoredModes(plan)
+            val first = plan.queue.getOrNull(plan.startIndex)
+            val startPos = if (plan.startPositionMs > 0L) plan.startPositionMs
+                else first?.skipStartMs ?: 0L
+            player.setMediaItems(
+                plan.queue.map { it.toMediaItem() }, plan.startIndex, startPos,
+            )
+            player.prepare(); player.play()
+            settings.carAutoLastResult = "started"
+            return
+        }
+        val queue = withContext(Dispatchers.IO) {
+            val all = app.repository.getAllSongsOnce()
+                .filter { app.repository.audioFileExists(it) }
+            when (source) {
+                CarAutoSource.FAVOURITES -> {
+                    val lastCategory = all.firstOrNull { it.id == settings.lastSongId }
+                        ?.category ?: ContentCategory.SONGS.name
+                    all.filter { it.isFavourite && it.category == lastCategory }
+                        .sortedByDescending { it.favoritedAt ?: it.dateAdded }
+                }
+                CarAutoSource.SONGS, CarAutoSource.NAAT, CarAutoSource.QAWWALI -> {
+                    val category = CarAutoStartPolicy.categoryFor(source)!!.name
+                    all.filter { it.category == category }
+                        .sortedWith(compareByDescending<Song> { it.isFavourite }
+                            .thenByDescending { it.dateAdded })
+                }
+                CarAutoSource.PLAYLIST -> {
+                    val songs = if (settings.carAutoPlaylistId > 0) {
+                        app.libraryRepository.getLibrarySongsOnce(settings.carAutoPlaylistId)
+                    } else emptyList()
+                    songs.filter { app.repository.audioFileExists(it) }
+                }
+                CarAutoSource.LAST -> emptyList()
+            }
+        }
+        if (queue.isEmpty()) {
+            settings.carAutoLastResult = "empty"
+            return
+        }
+        player.setMediaItems(
+            queue.map { it.toMediaItem() }, 0, queue.first().skipStartMs ?: 0L,
+        )
+        player.prepare(); player.play()
+        settings.carAutoLastResult = "started"
     }
 
     private fun saveResumePoint() {
@@ -1805,6 +1970,13 @@ class PlaybackService : MediaLibraryService() {
                 // fade; our own completion seek already cleared
                 // the state, so this is a no-op for it.
                 cancelCrossfade()
+                if (suppressSkipSeekMark) {
+                    suppressSkipSeekMark = false
+                } else if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+                    // Deliberate in-track seek wins over skip range
+                    // until the next track.
+                    skipOverrideForId = player.currentMediaItem?.mediaId
+                }
                 savePlaybackSession()
             }
         }
@@ -1860,6 +2032,19 @@ class PlaybackService : MediaLibraryService() {
             // and restores volume for the track now playing.
             cancelCrossfade()
             crossfadeBlockedForId = null
+            if (skipOverrideForId != mediaItem?.mediaId) skipOverrideForId = null
+            // Intro skip on entry (resume inside the song wins).
+            mediaItem?.let { item ->
+                val range = skipRangeForItem(item)
+                val duration = item.mediaMetadata.durationMs ?: 0L
+                val entry = SkipRangePolicy.entryPosition(
+                    range, player.currentPosition, duration,
+                )
+                if (entry > player.currentPosition + 250L) {
+                    suppressSkipSeekMark = true
+                    player.seekTo(player.currentMediaItemIndex, entry)
+                }
+            }
             // Count plays from real transitions, here in the service:
             // REPEAT = a counted play wrapped, AUTO = the final play
             // ended into the queue, SEEK = manual Next/Previous

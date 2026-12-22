@@ -132,6 +132,12 @@ data class BackupSong(
     val genre: String? = null,
     /** Bookmarks/chapters/notes (v2.79); empty in older backups. */
     val bookmarks: List<BackupBookmark> = emptyList(),
+    val skipStartMs: Long? = null,
+    val skipEndMs: Long? = null,
+    val skipUpdatedAt: Long? = null,
+    val boostSpeakerDb: Float? = null,
+    val boostHeadphoneDb: Float? = null,
+    val boostCarDb: Float? = null,
 )
 
 /**
@@ -253,6 +259,15 @@ data class BackupSettings(
     val savedSearches: String? = null,
     val smartPlaylists: String? = null,
     val listeningGoals: String? = null,
+    val boostSpeakerDb: Float? = null,
+    val boostHeadphoneDb: Float? = null,
+    val boostCarDb: Float? = null,
+    val carAutoSource: String? = null,
+    val carAutoPlaylistName: String? = null,
+    val carAutoIdleOnly: Boolean? = null,
+    val carAutoWindowEnabled: Boolean? = null,
+    val carAutoWindowStartMinute: Int? = null,
+    val carAutoWindowEndMinute: Int? = null,
 )
 
 /** A whole parsed backup document. */
@@ -634,6 +649,12 @@ object BackupFormat {
                 bookmarks.put(markObj)
             }
             if (bookmarks.length() > 0) obj.put(KEY_BOOKMARKS, bookmarks)
+            song.skipStartMs?.let { obj.put("skipStartMs", it) }
+            song.skipEndMs?.let { obj.put("skipEndMs", it) }
+            song.skipUpdatedAt?.let { obj.put("skipUpdatedAt", it) }
+            song.boostSpeakerDb?.let { obj.put("boostSpeakerDb", it.toDouble()) }
+            song.boostHeadphoneDb?.let { obj.put("boostHeadphoneDb", it.toDouble()) }
+            song.boostCarDb?.let { obj.put("boostCarDb", it.toDouble()) }
             songs.put(obj)
         }
         val libraries = JSONArray()
@@ -760,6 +781,15 @@ object BackupFormat {
         settings.themeStudio?.let { obj.put("themeStudio", it) }
         settings.radioFavourites?.let { obj.put("radioFavourites", it) }
         settings.ambientVolumes?.let { obj.put("ambientVolumes", it) }
+        settings.boostSpeakerDb?.let { obj.put("boostSpeakerDb", it.toDouble()) }
+        settings.boostHeadphoneDb?.let { obj.put("boostHeadphoneDb", it.toDouble()) }
+        settings.boostCarDb?.let { obj.put("boostCarDb", it.toDouble()) }
+        settings.carAutoSource?.let { obj.put("carAutoSource", it) }
+        settings.carAutoPlaylistName?.let { obj.put("carAutoPlaylistName", it) }
+        settings.carAutoIdleOnly?.let { obj.put("carAutoIdleOnly", it) }
+        settings.carAutoWindowEnabled?.let { obj.put("carAutoWindowEnabled", it) }
+        settings.carAutoWindowStartMinute?.let { obj.put("carAutoWindowStartMinute", it) }
+        settings.carAutoWindowEndMinute?.let { obj.put("carAutoWindowEndMinute", it) }
         settings.autoBackupFrequency?.let {
             obj.put("autoBackupFrequency", it)
         }
@@ -850,6 +880,12 @@ object BackupFormat {
                     obj.optLong(KEY_DURATION_SEC, 0L)
                         .coerceAtLeast(0L) * 1000L,
                 ),
+                skipStartMs = (obj.opt("skipStartMs") as? Number)?.toLong()?.takeIf { it >= 0 },
+                skipEndMs = (obj.opt("skipEndMs") as? Number)?.toLong()?.takeIf { it > 0 },
+                skipUpdatedAt = (obj.opt("skipUpdatedAt") as? Number)?.toLong()?.takeIf { it > 0 },
+                boostSpeakerDb = (obj.opt("boostSpeakerDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 6f),
+                boostHeadphoneDb = (obj.opt("boostHeadphoneDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
+                boostCarDb = (obj.opt("boostCarDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
             )
         }
 
@@ -1146,6 +1182,15 @@ object BackupFormat {
                                 c == ',' || c == '_'
                         }
                 },
+            boostSpeakerDb = (obj.opt("boostSpeakerDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 6f),
+            boostHeadphoneDb = (obj.opt("boostHeadphoneDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
+            boostCarDb = (obj.opt("boostCarDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
+            carAutoSource = (obj.opt("carAutoSource") as? String)?.takeIf { it in setOf("LAST","FAVOURITES","SONGS","NAAT","QAWWALI","PLAYLIST") },
+            carAutoPlaylistName = (obj.opt("carAutoPlaylistName") as? String),
+            carAutoIdleOnly = obj.opt("carAutoIdleOnly") as? Boolean,
+            carAutoWindowEnabled = obj.opt("carAutoWindowEnabled") as? Boolean,
+            carAutoWindowStartMinute = (obj.opt("carAutoWindowStartMinute") as? Number)?.toInt()?.coerceIn(0,1439),
+            carAutoWindowEndMinute = (obj.opt("carAutoWindowEndMinute") as? Number)?.toInt()?.coerceIn(0,1439),
             autoBackupFrequency = string("autoBackupFrequency")
                 ?.takeIf {
                     it == "OFF" || it == "DAILY" || it == "WEEKLY"
@@ -1247,6 +1292,12 @@ class BackupManager(
                 album = song.album,
                 releaseYear = song.releaseYear,
                 genre = song.genre,
+                skipStartMs = song.skipStartMs,
+                skipEndMs = song.skipEndMs,
+                skipUpdatedAt = song.skipUpdatedAt,
+                boostSpeakerDb = song.boostSpeakerDb,
+                boostHeadphoneDb = song.boostHeadphoneDb,
+                boostCarDb = song.boostCarDb,
                 bookmarks = bookmarksBySongId[song.id].orEmpty().map { mark ->
                     BackupBookmark(
                         positionMs = mark.positionMs,
@@ -1365,6 +1416,15 @@ class BackupManager(
             themeStudio = store.themeStudioRaw,
             radioFavourites = store.radioFavouritesRaw,
             ambientVolumes = store.ambientVolumesRaw,
+            boostSpeakerDb = store.boostSpeakerDb,
+            boostHeadphoneDb = store.boostHeadphoneDb,
+            boostCarDb = store.boostCarDb,
+            carAutoSource = store.carAutoSource,
+            carAutoPlaylistName = store.carAutoPlaylistName,
+            carAutoIdleOnly = store.carAutoIdleOnly,
+            carAutoWindowEnabled = store.carAutoWindowEnabled,
+            carAutoWindowStartMinute = store.carAutoWindowStartMinute,
+            carAutoWindowEndMinute = store.carAutoWindowEndMinute,
             autoBackupFrequency = store.autoBackupFrequency,
             autoBackupKeep = store.autoBackupKeep,
             // Re-encoded through the owning policies, exactly as
@@ -1711,6 +1771,33 @@ class BackupManager(
                 metadataRestored++
             }
 
+            // Skip range: newer updatedAt wins; boost: fill-only per output.
+            val backupSkipNewer = (backupSong.skipUpdatedAt ?: 0L) >
+                (existing.skipUpdatedAt ?: 0L)
+            if (backupSkipNewer &&
+                (backupSong.skipStartMs != existing.skipStartMs ||
+                    backupSong.skipEndMs != existing.skipEndMs)
+            ) {
+                songRepository.setSkipRange(
+                    existing.id, backupSong.skipStartMs,
+                    backupSong.skipEndMs, backupSong.skipUpdatedAt,
+                )
+                metadataRestored++
+            }
+            val filledBoostSpeaker = existing.boostSpeakerDb ?: backupSong.boostSpeakerDb
+            val filledBoostHeadphone = existing.boostHeadphoneDb ?: backupSong.boostHeadphoneDb
+            val filledBoostCar = existing.boostCarDb ?: backupSong.boostCarDb
+            if (filledBoostSpeaker != existing.boostSpeakerDb ||
+                filledBoostHeadphone != existing.boostHeadphoneDb ||
+                filledBoostCar != existing.boostCarDb
+            ) {
+                songRepository.setBoost(
+                    existing.id, filledBoostSpeaker,
+                    filledBoostHeadphone, filledBoostCar,
+                )
+                metadataRestored++
+            }
+
             if (backupSong.lyrics != null) {
                 val repo = lyricsRepository
                 if (repo == null) {
@@ -1883,6 +1970,9 @@ class BackupManager(
         }
 
         val settingsRestored = backup.settings?.let { applySettings(it) } ?: 0
+        if (backup.settings?.carAutoPlaylistName != null) {
+            resolveCarAutoPlaylistId()
+        }
 
         // Assemble + persist the undo journal (v3.08). Only songs
         // whose touched fields actually differ are recorded.
@@ -2056,6 +2146,36 @@ class BackupManager(
                 )
                 restored = true
             }
+            if (guard(
+                    before.skipStartMs != after.skipStartMs ||
+                        before.skipEndMs != after.skipEndMs ||
+                        before.skipUpdatedAt != after.skipUpdatedAt,
+                    now.skipStartMs == after.skipStartMs &&
+                        now.skipEndMs == after.skipEndMs &&
+                        now.skipUpdatedAt == after.skipUpdatedAt,
+                )
+            ) {
+                songRepository.setSkipRange(
+                    before.songId, before.skipStartMs,
+                    before.skipEndMs, before.skipUpdatedAt,
+                )
+                restored = true
+            }
+            if (guard(
+                    before.boostSpeakerDb != after.boostSpeakerDb ||
+                        before.boostHeadphoneDb != after.boostHeadphoneDb ||
+                        before.boostCarDb != after.boostCarDb,
+                    now.boostSpeakerDb == after.boostSpeakerDb &&
+                        now.boostHeadphoneDb == after.boostHeadphoneDb &&
+                        now.boostCarDb == after.boostCarDb,
+                )
+            ) {
+                songRepository.setBoost(
+                    before.songId, before.boostSpeakerDb,
+                    before.boostHeadphoneDb, before.boostCarDb,
+                )
+                restored = true
+            }
             if (restored) songsRestored++
         }
 
@@ -2162,6 +2282,9 @@ class BackupManager(
                 }
         }
 
+        if (settingsApplied?.carAutoPlaylistName != null) {
+            resolveCarAutoPlaylistId()
+        }
         settings?.restoreUndoJournalRaw = ""
         return UndoResult(
             songsRestored = songsRestored,
@@ -2172,6 +2295,19 @@ class BackupManager(
             settingsRestored = settingsRestored,
             keptNewerChanges = kept,
         )
+    }
+
+    /** Playlist IDs are device-local; restore/undo resolves by name. */
+    private suspend fun resolveCarAutoPlaylistId() {
+        val store = settings ?: return
+        val name = store.carAutoPlaylistName.trim()
+        store.carAutoPlaylistId = if (name.isEmpty()) {
+            -1L
+        } else {
+            libraryRepository.getLibrariesOnce()
+                .firstOrNull { it.name.trim().equals(name, ignoreCase = true) }
+                ?.id ?: -1L
+        }
     }
 
     /**
@@ -2426,6 +2562,15 @@ class BackupManager(
             "themeStudio" -> store.themeStudioRaw = string()
             "radioFavourites" -> store.radioFavouritesRaw = string()
             "ambientVolumes" -> store.ambientVolumesRaw = string()
+            "boostSpeakerDb" -> store.boostSpeakerDb = float().coerceIn(0f, 6f)
+            "boostHeadphoneDb" -> store.boostHeadphoneDb = float().coerceIn(0f, 10f)
+            "boostCarDb" -> store.boostCarDb = float().coerceIn(0f, 10f)
+            "carAutoSource" -> store.carAutoSource = string()
+            "carAutoPlaylistName" -> store.carAutoPlaylistName = string()
+            "carAutoIdleOnly" -> store.carAutoIdleOnly = bool()
+            "carAutoWindowEnabled" -> store.carAutoWindowEnabled = bool()
+            "carAutoWindowStartMinute" -> store.carAutoWindowStartMinute = int().coerceIn(0, 1439)
+            "carAutoWindowEndMinute" -> store.carAutoWindowEndMinute = int().coerceIn(0, 1439)
             "autoBackupFrequency" ->
                 store.autoBackupFrequency = string()
             "autoBackupKeep" -> store.autoBackupKeep = int()

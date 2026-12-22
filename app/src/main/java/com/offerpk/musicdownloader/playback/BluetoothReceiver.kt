@@ -49,8 +49,17 @@ class BluetoothReceiver : BroadcastReceiver() {
         )
         if (state != BluetoothProfile.STATE_CONNECTED) return
         val settings = SettingsStore(context)
+        val device = deviceFrom(intent)
+        val chosen = settings.carDeviceAddress
+        val deviceAddress = runCatching { device?.address }.getOrNull().orEmpty()
+        if (chosen.isNotBlank() && !chosen.equals(deviceAddress, ignoreCase = true)) {
+            if (settings.bluetoothAutoplay) {
+                settings.carAutoLastResult = "wrong_device"
+            }
+            return
+        }
         val action = carConnectAction(
-            isCar = isCarDevice(deviceFrom(intent)),
+            isCar = chosen.isNotBlank() || isCarDevice(device),
             settings = CarConnectSettings(
                 openCarModeOnConnect = settings.carModeOpenOnBluetooth,
                 autoPlayOnConnect = settings.bluetoothAutoplay,

@@ -26,6 +26,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.lang.reflect.Constructor;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -198,6 +200,45 @@ public class UpdateSaveProofTest {
         }
     }
 
+
+    /**
+     * Construct Song reflectively: phase 1 runs this test APK
+     * against the previously published app, whose Song constructor
+     * may have fewer trailing nullable columns than the candidate
+     * this test was compiled against (DB v18 added six). Fill the
+     * known prefix and leave every newer trailing field null.
+     */
+    private Song newSong(
+            String videoId, String title, String filePath,
+            boolean favourite, long dateAdded, long lastPositionMs,
+            Long favoritedAt, String sourceHash, String category,
+            int playCount) throws Exception {
+        Object[] known = new Object[] {
+                0L, videoId, title, "Proof fixture", 2L, filePath, null,
+                favourite, dateAdded, lastPositionMs, "proof", favoritedAt,
+                sourceHash, category, playCount,
+        };
+        Constructor<?> constructor = null;
+        for (Constructor<?> candidate : Song.class.getDeclaredConstructors()) {
+            Class<?>[] types = candidate.getParameterTypes();
+            if (types.length == 0
+                    || types[types.length - 1].getName().contains(
+                            "DefaultConstructorMarker")) {
+                continue;
+            }
+            if (constructor == null
+                    || candidate.getParameterTypes().length
+                            > constructor.getParameterTypes().length) {
+                constructor = candidate;
+            }
+        }
+        assertNotNull(constructor);
+        Object[] args = Arrays.copyOf(
+                known, constructor.getParameterTypes().length);
+        constructor.setAccessible(true);
+        return (Song) constructor.newInstance(args);
+    }
+
     // ---- phase 1: seed on v3.34 ----------------------------------
 
     public void seedDummyLibrary() throws Exception {
@@ -219,34 +260,17 @@ public class UpdateSaveProofTest {
             if (existing != null) {
                 id = existing.getId();
             } else {
-                Song song = new Song(
-                        0L,
+                Song song = newSong(
                         VIDEO_IDS[i],
                         "Update proof " + CATEGORIES[i],
-                        "Proof fixture",
-                        2L,
                         file.getAbsolutePath(),
-                        null,
                         FAVOURITE[i],
                         1700000000000L + i,
                         500L + i,
-                        "proof",
                         FAVOURITE[i] ? 1700000100000L : null,
                         "proof-" + VIDEO_IDS[i],
                         CATEGORIES[i],
-                        i + 1,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null);
+                        i + 1);
                 Long inserted = awaitSuspend(c -> db.songDao().insert(song, c));
                 id = inserted;
             }

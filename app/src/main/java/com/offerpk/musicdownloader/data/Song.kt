@@ -99,4 +99,12 @@ data class Song(
      */
     val trashedAt: Long? = null,
     val trashOriginalPath: String? = null,
+    /** Per-song intro/outro skip (v3.59, DB v18); null = untouched side. */
+    val skipStartMs: Long? = null,
+    val skipEndMs: Long? = null,
+    val skipUpdatedAt: Long? = null,
+    /** Per-song safe volume boost by output (v3.59); null = route default. */
+    val boostSpeakerDb: Float? = null,
+    val boostHeadphoneDb: Float? = null,
+    val boostCarDb: Float? = null,
 )
