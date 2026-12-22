@@ -246,6 +246,12 @@ public class UpdateSaveProofTest {
                         null,
                         null,
                         null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
                         null);
                 Long inserted = awaitSuspend(c -> db.songDao().insert(song, c));
                 id = inserted;
