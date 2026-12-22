@@ -934,6 +934,11 @@ private fun MainScreen(
                 errorMessage = previewError,
                 isRecovering = previewRecovering,
                 onRetry = { searchViewModel.retryPreview() },
+                onUpdateEngineRetry = {
+                    downloadViewModel.updateEngineAndRetry(
+                        track.watchUrl,
+                    )
+                },
                 onPrevious = previousResult?.let { result -> { searchViewModel.preview(result) } },
                 onNext = nextResult?.let { result -> { searchViewModel.preview(result) } },
             )

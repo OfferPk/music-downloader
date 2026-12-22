@@ -1076,6 +1076,8 @@ private fun repairCauseTitle(cause: DownloadRepair.Cause): String =
                 R.string.repair_cause_removed
             DownloadRepair.Cause.FORMAT_UNAVAILABLE ->
                 R.string.repair_cause_format
+            DownloadRepair.Cause.FORBIDDEN ->
+                R.string.repair_cause_forbidden
             DownloadRepair.Cause.STORAGE_FULL ->
                 R.string.repair_cause_storage
             DownloadRepair.Cause.RATE_LIMITED ->
@@ -1102,6 +1104,8 @@ private fun repairCauseGuidance(cause: DownloadRepair.Cause): String =
                 R.string.repair_guide_removed
             DownloadRepair.Cause.FORMAT_UNAVAILABLE ->
                 R.string.repair_guide_format
+            DownloadRepair.Cause.FORBIDDEN ->
+                R.string.repair_guide_forbidden
             DownloadRepair.Cause.STORAGE_FULL ->
                 R.string.repair_guide_storage
             DownloadRepair.Cause.RATE_LIMITED ->

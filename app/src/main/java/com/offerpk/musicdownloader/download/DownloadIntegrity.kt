@@ -370,6 +370,17 @@ object DownloadIntegrity {
         // same way on every auto-retry (v3.36): the queue
         // used to requeue both three times, burning the
         // slot and data, before showing the real cause.
+        // v3.54: Chief's manual retry after a 403 worked;
+        // the app must do that retry itself. A refusal
+        // log may mention cookies/sign-in or "extraction
+        // failed", which the permanent/engine checks
+        // below used to read as never-retry.
+        if (YoutubeClients.isForbiddenOrSignatureError(
+                combined,
+            )
+        ) {
+            return true
+        }
         if (isStorageFailure(combined)) return false
         if (EngineInitPolicy.isEngineBrokenError(combined)) {
             return false

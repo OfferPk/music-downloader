@@ -184,7 +184,14 @@ internal fun classifyDownloadError(raw: String): DownloadErrorKind {
             ("sign in" in lower && "confirm" in lower) ->
             DownloadErrorKind.BOT_CHECK
         HTTP_403.containsMatchIn(raw) ||
-            "forbidden" in lower ->
+            "forbidden" in lower ||
+            // v3.54: signature/nsig/PO-token refusal is a
+            // client refusal, never a broken engine —
+            // "extraction failed" in its wording used to
+            // classify ENGINE_BROKEN and stop the chain.
+            "signature" in lower || "nsig" in lower ||
+            "po token" in lower ||
+            "proof of origin" in lower ->
             DownloadErrorKind.FORBIDDEN
         "requested format is not available" in lower ||
             "no video formats found" in lower ||

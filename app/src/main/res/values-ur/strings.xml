@@ -240,6 +240,7 @@
 
     <string name="preview_title">جھلک</string>
     <string name="preview_streaming">جھلک — انٹرنیٹ استعمال ہوتا ہے</string>
+    <string name="preview_update_engine_retry">انجن تازہ کر کے دوبارہ کوشش کریں</string>
     <string name="preview_download_button">یہ گانا ڈاؤن لوڈ کریں</string>
     <string name="preview_already_downloaded">یہ پہلے ہی آپ کی لائبریری میں ہے — آف لائن چلانے کے لیے وہاں کسی گانے کو دبائیں۔</string>
 
@@ -1347,6 +1348,8 @@
     <string name="repair_guide_removed">Yeh video hata di gayi hai ya ab dastiyab nahi, is liye wahi link dobara try karne se faida nahi. Koi aur public upload dhundein.</string>
     <string name="repair_cause_format">Audio format dastiyab nahi</string>
     <string name="repair_guide_format">Platform ne istemal ke qabil audio format nahi diya. Settings mein audio format badlein (masalan MP3), phir dobara try karein.</string>
+    <string name="repair_cause_forbidden">یوٹیوب نے روک دیا (403)</string>
+    <string name="repair_guide_forbidden">یوٹیوب نے یہ ڈاؤن لوڈ روک دیا۔ دوبارہ کوشش کریں — ایپ اب خود دوسرے راستے آزمائے گی اور section وہی رہے گا۔</string>
     <string name="repair_cause_storage">Storage bhar gayi</string>
     <string name="repair_guide_storage">Jagah kam hai. Pehle khud kuch jagah khaali karein — app aap ke songs kabhi delete nahi karti — phir dobara try karein.</string>
     <string name="repair_cause_rate">Bohat zyada requests</string>

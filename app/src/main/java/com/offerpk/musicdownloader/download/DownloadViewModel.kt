@@ -22,6 +22,10 @@ class DownloadViewModel(
     /** Manual downloader (yt-dlp) update, ignores the clocks. */
     fun updateYtdlpNow() = engine.updateYtdlpNow()
 
+    /** Preview 403 recovery: update engine, retry song. */
+    fun updateEngineAndRetry(url: String) =
+        engine.updateEngineAndRetry(url)
+
     /** Imported login cookies summary — counts only (v3.31). */
     val cookieSummary: StateFlow<CookieSummary> =
         engine.cookieSummary

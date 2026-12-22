@@ -28,9 +28,11 @@ package com.offerpk.musicdownloader.download
  * as "unsupported client", which is client-related, so the chain
  * simply moves on — an old extractor degrades, never dead-ends.
  *
- * "android_music" and "tv_embedded" are deliberately NOT here:
- * yt-dlp no longer supports them and passing them only adds a
- * warning.
+ * "android_music" is deliberately NOT here. tv_embedded
+ * stays out of the search/preview chain for the same
+ * reason; the v3.54 download fallback below still tries
+ * it once, in Chief's named order, and an unsupported-
+ * client answer simply moves the chain on.
  */
 object YoutubeClients {
     /** null = pass no --extractor-args; yt-dlp uses its own default. */
@@ -38,6 +40,72 @@ object YoutubeClients {
         "visionos", "web_embedded", "android_vr", "tv",
         "tv_samsung", "android", null,
     )
+
+    /**
+     * Download chain after Chief's 2026-12-22 phone 403
+     * (v3.54). The proven visionos client stays first so
+     * the v3.50 success path does not regress; a 403 /
+     * signature / nsig / PO-token refusal then walks the
+     * exact fallback order Chief named: yt-dlp default,
+     * android_vr, tv, tv_embedded, ios, then mweb.
+     * tv_embedded may be unsupported by a given yt-dlp
+     * build; that error is client-related, so the chain
+     * moves on instead of dead-ending. Every entry is a
+     * fresh extraction from the watch URL — a stream URL
+     * from an earlier attempt is never reused.
+     */
+    val DOWNLOAD_ORDERED: List<String?> = listOf(
+        "visionos", null, "android_vr", "tv",
+        "tv_embedded", "ios", "mweb",
+    )
+
+    /** True for the refusal shapes that earn the fallback chain. */
+    fun isForbiddenOrSignatureError(raw: String): Boolean {
+        val lower = raw.lowercase()
+        return listOf(
+            "http error 403", "http 403", "403 forbidden",
+            "status code 403", "status 403",
+            "signature", "nsig", "po token",
+            "proof of origin",
+        ).any { it in lower }
+    }
+
+    /** Certificate trouble is the only no-check-certificates case. */
+    fun isCertificateError(raw: String): Boolean {
+        val lower = raw.lowercase()
+        return listOf(
+            "certificate", "ssl", "tls", "cert_verify",
+        ).any { it in lower }
+    }
+
+    /**
+     * Options for one download attempt (v3.54), pure for
+     * tests. Only the final fallback attempt clears the
+     * player cache (once) and forces the m4a-first
+     * selector; certificate checking is relaxed only
+     * when the previous failure actually named a
+     * certificate/SSL problem.
+     */
+    data class AttemptOptions(
+        val clearPlayerCache: Boolean,
+        val forceM4aSelector: Boolean,
+        val noCheckCertificates: Boolean,
+    )
+
+    fun attemptOptions(
+        clientIndex: Int,
+        previousRawError: String?,
+    ): AttemptOptions {
+        val last = clientIndex ==
+            DOWNLOAD_ORDERED.lastIndex
+        return AttemptOptions(
+            clearPlayerCache = last,
+            forceM4aSelector = last,
+            noCheckCertificates = last &&
+                previousRawError != null &&
+                isCertificateError(previousRawError),
+        )
+    }
 
     /** The --extractor-args value for [client], or null for the default. */
     fun extractorArgs(client: String?): String? =
@@ -69,6 +137,8 @@ object YoutubeClients {
             // the chain may need neither.
             "po token",
             "proof of origin",
+            "signature",
+            "nsig",
             "javascript runtime",
             "js runtime",
             "no supported javascript",

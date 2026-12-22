@@ -33,6 +33,7 @@ object DownloadRepair {
         GEO_RESTRICTED,
         REMOVED,
         FORMAT_UNAVAILABLE,
+        FORBIDDEN,
         STORAGE_FULL,
         RATE_LIMITED,
         NETWORK,
@@ -76,7 +77,14 @@ object DownloadRepair {
         val cause = when {
             url.isBlank() || hostOf(url).isBlank() ||
                 text.hasAny(INVALID_NEEDLES) -> Cause.INVALID_LINK
-            text.hasAny(STORAGE_NEEDLES) -> Cause.STORAGE_FULL
+            // v3.54: a 403/signature refusal is its own
+            // cause. Its raw log also says "unable to
+            // download" and may mention cookies/sign-in,
+            // which used to label it Network/private.
+            YoutubeClients.isForbiddenOrSignatureError(text) ->
+                Cause.FORBIDDEN
+            isProvenStorageFull(message, details) ->
+                Cause.STORAGE_FULL
             text.hasAny(GEO_NEEDLES) -> Cause.GEO_RESTRICTED
             text.hasAny(PRIVATE_NEEDLES) -> Cause.PRIVATE_OR_LOGIN
             text.hasAny(REMOVED_NEEDLES) -> Cause.REMOVED
@@ -96,6 +104,7 @@ object DownloadRepair {
     /** Causes where a safe retry can genuinely succeed. */
     private val RETRYABLE_CAUSES = setOf(
         Cause.FORMAT_UNAVAILABLE,
+        Cause.FORBIDDEN,
         Cause.STORAGE_FULL,
         Cause.RATE_LIMITED,
         Cause.NETWORK,
@@ -122,8 +131,40 @@ object DownloadRepair {
     // save-path failure, never diagnosed as a full disk.
     private val STORAGE_NEEDLES = listOf(
         "enospc", "errno 28", "no space left",
-        "storage full", "jagah kam",
+        "jagah kam",
     )
+
+    /**
+     * Storage-full only with proof (v3.54): ENOSPC words,
+     * the Urdu measured-space message, or a measured
+     * free-space figure under 50 MB in Details. An old
+     * persisted English "storage is full" line alone is
+     * exactly the false label Chief saw on a phone with
+     * gigabytes free, so it now diagnoses UNKNOWN —
+     * honest, and retryable — never Storage/Network.
+     */
+    private fun isProvenStorageFull(
+        message: String?,
+        details: String?,
+    ): Boolean {
+        val text = "${message.orEmpty()} " +
+            details.orEmpty()
+        if (text.lowercase().hasAny(STORAGE_NEEDLES)) {
+            return true
+        }
+        val freeBytes = Regex(
+            """freeBytes=(\d+)""",
+        ).find(text)?.groupValues?.get(1)?.toLongOrNull()
+        if (freeBytes != null &&
+            freeBytes < 50L * 1024 * 1024
+        ) {
+            return true
+        }
+        val freeMb = Regex(
+            """freeMB=(\d+)""",
+        ).find(text)?.groupValues?.get(1)?.toLongOrNull()
+        return freeMb != null && freeMb < 50L
+    }
 
     private val GEO_NEEDLES = listOf(
         "not available in your country", "in your country",
@@ -162,7 +203,7 @@ object DownloadRepair {
 
     private val NETWORK_NEEDLES = listOf(
         "timed out", "timeout", "connection", "network",
-        "unable to download", "name resolution", "dns",
+        "name resolution", "dns",
         "ssl", "certificate", "http error 5", "502", "503",
         "504", "internet", "offline", "socket",
         "eof occurred", "temporarily unavailable",
