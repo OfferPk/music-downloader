@@ -674,7 +674,10 @@ private fun MainScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                updateViewModel.onReturnedFromSettings()
+                updateViewModel.onAppResumed()
+            }
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                updateViewModel.onAppPaused()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

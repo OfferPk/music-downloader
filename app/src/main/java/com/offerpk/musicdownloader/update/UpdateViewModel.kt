@@ -148,9 +148,23 @@ class UpdateViewModel(
     @Volatile private var activeConnection: HttpURLConnection? = null
     private var lastRelease: LatestRelease? = null
 
+    // Installing watchdog (v3.55): which route is live,
+    // when it launched, whether the one fallback is
+    // spent, and whether our app is in the foreground.
+    // A live system installer backgrounds us; silence
+    // while foreground means the handoff died.
+    @Volatile private var appForeground = true
+    @Volatile private var installBackgrounded = false
+    @Volatile private var installRoute =
+        InstallHotfixPolicy.defaultRoute()
+    @Volatile private var installFallbackUsed = false
+    @Volatile private var installLaunchedAtMs = 0L
+    private var installWatchdogJob: Job? = null
+
     private val installListener =
         object : InstallResultReceiver.Listener {
             override fun onInstallSuccess() {
+                installWatchdogJob?.cancel()
                 keptInstallFile = null
                 _state.value = UpdateState.UpToDate
             }
@@ -169,10 +183,21 @@ class UpdateViewModel(
                         )
                     keptInstallFile = kept
                     if (kept != null) {
+                        // Receiver launched the v3.50
+                        // ACTION_VIEW route as fallback;
+                        // bound it with the same watchdog.
+                        installRoute =
+                            InstallHotfixPolicy
+                                .InstallRoute.VIEW_INTENT
+                        installFallbackUsed = true
+                        installLaunchedAtMs =
+                            System.currentTimeMillis()
+                        installBackgrounded = false
                         _state.value = UpdateState.Installing(
                             kept,
                             lastRelease?.versionName.orEmpty(),
                         )
+                        startInstallWatchdog()
                     }
                 } else {
                     installFailed(systemMessage)
@@ -265,6 +290,7 @@ class UpdateViewModel(
 
     /** A refused/cancelled install: exact reason, kept file. */
     private fun installFailed(systemMessage: String) {
+        installWatchdogJob?.cancel()
         val kept = keptInstallFile?.takeIf { it.exists() }
         settings.lastInstallResult =
             "failed: " + systemMessage
@@ -1150,8 +1176,16 @@ class UpdateViewModel(
             fileName = file.name,
             atMs = System.currentTimeMillis(),
         )
+        installRoute =
+            InstallHotfixPolicy.InstallRoute.VIEW_INTENT
+        installFallbackUsed = false
+        installBackgrounded = false
+        installLaunchedAtMs = System.currentTimeMillis()
+        settings.lastInstallResult =
+            "view-launched v$versionName"
         try {
             launchInstaller(context, file)
+            startInstallWatchdog()
         } catch (e: Exception) {
             if (!InstallHotfixPolicy.shouldFallbackToSession(
                     viewLaunchFailed = true,
@@ -1163,7 +1197,132 @@ class UpdateViewModel(
             settings.lastInstallResult =
                 "fallback-session: " +
                     (e.javaClass.simpleName + " " + (e.message ?: ""))
+            installFallbackUsed = true
             installViaSession(context, file, versionName)
+        }
+    }
+
+    /**
+     * Installing watchdog (v3.55): never sit on
+     * "Installing" forever. Foreground + silence past
+     * the bound = the handoff died silently (Chief's
+     * v3.54 phone bug): fall back once to the session,
+     * then fail honestly with Retry from the kept APK.
+     * Backgrounded = installer on top, always wait.
+     */
+    private fun startInstallWatchdog() {
+        installWatchdogJob?.cancel()
+        installWatchdogJob = viewModelScope.launch(
+            Dispatchers.IO,
+        ) {
+            while (_state.value is UpdateState.Installing) {
+                delay(2_000L)
+                val state = _state.value
+                    as? UpdateState.Installing ?: break
+                when (InstallHotfixPolicy.watchdogAction(
+                    route = installRoute,
+                    elapsedMs = System.currentTimeMillis() -
+                        installLaunchedAtMs,
+                    appForeground = appForeground,
+                    fallbackUsed = installFallbackUsed,
+                )) {
+                    InstallHotfixPolicy.WatchdogAction.WAIT ->
+                        Unit
+                    InstallHotfixPolicy.WatchdogAction
+                        .FALLBACK_TO_SESSION -> {
+                        val context =
+                            getApplication<Application>()
+                        settings.lastInstallResult =
+                            "fallback-session: view installer " +
+                                "never appeared"
+                        installFallbackUsed = true
+                        try {
+                            installViaSession(
+                                context, state.file,
+                                state.versionName,
+                            )
+                        } catch (_: Exception) {
+                            installFailed(
+                                "installer did not open",
+                            )
+                            break
+                        }
+                    }
+                    InstallHotfixPolicy.WatchdogAction.FAIL -> {
+                        installFailed(
+                            "installer did not finish",
+                        )
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    /** MainActivity lifecycle: installer on top = paused. */
+    fun onAppPaused() {
+        appForeground = false
+        if (_state.value is UpdateState.Installing) {
+            installBackgrounded = true
+        }
+    }
+
+    fun onAppResumed() {
+        appForeground = true
+        onReturnedFromSettings()
+        val state = _state.value
+            as? UpdateState.Installing ?: return
+        if (!installBackgrounded) return
+        installBackgrounded = false
+        // Back from the installer, still old version:
+        // cancelled or died. Fall back once, else an
+        // honest Failed with Retry — never stuck.
+        if (System.currentTimeMillis() -
+            installLaunchedAtMs < 3_000L
+        ) {
+            return
+        }
+        when (InstallHotfixPolicy.returnAction(
+            route = installRoute,
+            fallbackUsed = installFallbackUsed,
+        )) {
+            InstallHotfixPolicy.WatchdogAction
+                .FALLBACK_TO_SESSION -> {
+                val context = getApplication<Application>()
+                settings.lastInstallResult =
+                    "fallback-session: returned without " +
+                        "installing"
+                installFallbackUsed = true
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        installViaSession(
+                            context, state.file,
+                            state.versionName,
+                        )
+                    } catch (_: Exception) {
+                        installFailed(
+                            "installer did not open",
+                        )
+                    }
+                }
+            }
+            else -> {
+                // Session route: give the result receiver
+                // a moment to report / fall back first.
+                viewModelScope.launch(Dispatchers.IO) {
+                    delay(4_000L)
+                    if (_state.value
+                        is UpdateState.Installing &&
+                        installRoute ==
+                        InstallHotfixPolicy
+                            .InstallRoute.SESSION
+                    ) {
+                        installFailed(
+                            "installer did not finish",
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -1236,6 +1395,13 @@ class UpdateViewModel(
                 )
                 session.commit(pending.intentSender)
             }
+            installRoute =
+                InstallHotfixPolicy.InstallRoute.SESSION
+            installBackgrounded = false
+            installLaunchedAtMs = System.currentTimeMillis()
+            settings.lastInstallResult =
+                "session-committed v$versionName"
+            startInstallWatchdog()
         } catch (e: Exception) {
             try {
                 installer.abandonSession(sessionId)
