@@ -1,11 +1,13 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -150,7 +152,7 @@ fun SongRow(
                     Modifier
                 },
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectionMode) {
@@ -174,12 +176,12 @@ fun SongRow(
         }
         SongArtwork(
             thumbnailPath = song.effectiveArtworkPath(),
-            modifier = Modifier.size(56.dp),
+            modifier = Modifier.size(52.dp),
         )
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 10.dp),
         ) {
             Text(
                 text = song.title,
@@ -192,14 +194,26 @@ fun SongRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Artist on its own line (v3.51): before, uploader,
+            // length, album and quality shared one ellipsised
+            // string in a ~104dp column at 360dp wide, so the
+            // artist was cut first. Now the artist always gets
+            // a full line and the meta details get the next.
             Text(
-                text = "${song.uploader} • ${formatDuration(song.durationSec)}" +
+                text = song.uploader,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formatDuration(song.durationSec) +
                     (song.album?.takeIf { it.isNotBlank() }
                         ?.let { " • $it" } ?: "") +
                     (song.qualityLabel?.let { " • $it" } ?: ""),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -213,6 +227,7 @@ fun SongRow(
                 ),
                 tint = if (song.isFavourite) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(26.dp),
             )
         }
         if (showDelete && !selectionMode) {
@@ -230,6 +245,7 @@ fun SongRow(
                     imageVector = Icons.Filled.RemoveCircleOutline,
                     contentDescription = stringResource(R.string.library_remove_from_library),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(26.dp),
                 )
             }
         }
@@ -315,7 +331,7 @@ fun SongRow(
     }
         HorizontalDivider(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
-            modifier = Modifier.padding(start = 84.dp, end = 16.dp),
+            modifier = Modifier.padding(start = 74.dp, end = 12.dp),
         )
     }
 }
@@ -330,10 +346,15 @@ fun SongArtwork(
     val artworkFile = remember(thumbnailPath) {
         thumbnailPath?.let { File(it) }?.takeIf { it.isFile }
     }
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+                shape = MaterialTheme.shapes.medium,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (artworkFile != null) {
@@ -358,10 +379,21 @@ fun SongArtwork(
                 contentScale = ContentScale.Crop,
             )
         } else {
+            // Placeholder note scales with the box (v3.51): the
+            // default 24dp glyph looked lost in the 280dp Now
+            // Playing artwork. 45% of the smaller side, capped
+            // so list rows stay tidy.
             Icon(
                 imageVector = Icons.Filled.MusicNote,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    .copy(alpha = 0.65f),
+                modifier = Modifier.size(
+                    ResponsiveLayout.artworkPlaceholderIconDp(
+                        maxWidth.value.toInt(),
+                        maxHeight.value.toInt(),
+                    ).dp,
+                ),
             )
         }
     }
@@ -393,7 +425,9 @@ fun MiniPlayer(
                 if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
                 else 0f
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp),
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
@@ -417,7 +451,7 @@ fun MiniPlayer(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -454,10 +488,15 @@ fun RemoteArtwork(
     thumbnailUrl: String?,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+                shape = MaterialTheme.shapes.medium,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (thumbnailUrl != null) {
@@ -468,10 +507,21 @@ fun RemoteArtwork(
                 contentScale = ContentScale.Crop,
             )
         } else {
+            // Placeholder note scales with the box (v3.51): the
+            // default 24dp glyph looked lost in the 280dp Now
+            // Playing artwork. 45% of the smaller side, capped
+            // so list rows stay tidy.
             Icon(
                 imageVector = Icons.Filled.MusicNote,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    .copy(alpha = 0.65f),
+                modifier = Modifier.size(
+                    ResponsiveLayout.artworkPlaceholderIconDp(
+                        maxWidth.value.toInt(),
+                        maxHeight.value.toInt(),
+                    ).dp,
+                ),
             )
         }
     }
@@ -593,7 +643,9 @@ fun SearchResultRow(
                 text = result.title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                // Two lines (v3.51): long titles were cut to a
+                // few words at 360dp; the row grows instead.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             // Trending rows prove the song is loved: "artist • 350M views • 3:15".

@@ -205,6 +205,7 @@
     <string name="search_title">گانے تلاش کریں</string>
     <string name="search_hint">گانے کے نام سے تلاش کریں — پہلے سنیں، پھر جو پسند آئیں وہ ڈاؤن لوڈ کریں۔</string>
     <string name="search_field_hint">گانا، گلوکار، البم یا صنف — اردو یا انگریزی</string>
+    <string name="search_field_label">گانا یا گلوکار</string>
     <string name="search_button">تلاش کریں</string>
     <string name="search_loading">یوٹیوب پر تلاش ہو رہی ہے…</string>
     <string name="search_stats_views">%1$s ویوز</string>
