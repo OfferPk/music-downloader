@@ -83,20 +83,44 @@ object ResponsiveLayout {
     fun showAllNavLabels(widthDp: Int, fontScale: Float): Boolean =
         !(widthDp < 600 && fontScale >= 1.3f)
 
+    /** Now Playing artwork never grows past this (v3.56). */
+    const val MAX_ARTWORK_DP = 260
+
+    /** Secondary toggle (shuffle/repeat/favourite/sleep) target. */
+    const val SECONDARY_BUTTON_DP = 48
+
+    /** Secondary toggle glyph; never squeezed by button padding. */
+    const val SECONDARY_ICON_DP = 24
+
+    /** Clear gap between transport row and secondary row. */
+    const val TRANSPORT_SECONDARY_GAP_DP = 18
+
     /**
-     * Now Playing artwork size. Portrait phones keep the familiar
-     * 280dp; landscape / short windows shrink the artwork so the
-     * seek bar and transport controls stay on screen instead of
-     * being pushed off the bottom, and a large font scale trades
-     * a little artwork for text room.
+     * Transport row total width: 10s-back 48 + previous 56 +
+     * play/pause 80 + next 56 + 10s-forward 48. At 360dp wide
+     * with 24dp page padding (312dp content) the five controls
+     * fit with equal 6dp gaps and zero overlap.
+     */
+    fun transportRowWidthDp(): Int = 48 + 56 + 80 + 56 + 48
+
+    /**
+     * Now Playing artwork size (v3.56). Capped at 260dp, and
+     * height-budgeted: 540dp is reserved for header, title,
+     * seek bar, transport row, secondary row, spacing and the
+     * navigation-bar inset, plus 120dp per unit of font scale
+     * above 1.0 for the taller text. The old fixed 280dp plus
+     * 24dp spacers pushed the secondary row onto the bottom
+     * edge of an 800dp screen, where the active pill clipped.
+     * Short windows floor at 120dp and the screen scrolls.
      */
     fun artworkSizeDp(widthDp: Int, heightDp: Int, fontScale: Float): Int {
-        var size = minOf(280, (widthDp - 48).coerceAtLeast(120))
-        if (heightDp in 1 until 700) {
-            size = minOf(size, (heightDp * 0.34f).toInt())
+        var size = minOf(MAX_ARTWORK_DP, (widthDp - 48).coerceAtLeast(120))
+        if (heightDp > 0) {
+            val reserveDp = 540 +
+                ((fontScale - 1f).coerceAtLeast(0f) * 120f).toInt()
+            size = minOf(size, heightDp - reserveDp)
         }
-        if (fontScale >= 1.3f) size = (size * 0.85f).toInt()
-        return size.coerceIn(120, 280)
+        return size.coerceIn(120, MAX_ARTWORK_DP)
     }
 
     /** Vertical spacer that shrinks on short (landscape) windows. */

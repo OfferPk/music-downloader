@@ -91,7 +91,9 @@ class ResponsiveLayoutTest {
 
     @Test
     fun artworkShrinksForLandscapeAndLargeFont() {
-        assertEquals(280, ResponsiveLayout.artworkSizeDp(360, 800, 1f))
+        // v3.56: capped at 260dp; at 360x800 the height
+        // budget (800 - 540 reserve) allows the full cap.
+        assertEquals(260, ResponsiveLayout.artworkSizeDp(360, 800, 1f))
         // Landscape phone: artwork must leave room for controls.
         val landscape = ResponsiveLayout.artworkSizeDp(800, 360, 1f)
         assertTrue("landscape artwork $landscape", landscape in 120..160)
@@ -102,7 +104,7 @@ class ResponsiveLayoutTest {
         )
         // Never absurdly small or larger than the portrait size.
         assertTrue(ResponsiveLayout.artworkSizeDp(320, 320, 2f) >= 120)
-        assertTrue(ResponsiveLayout.artworkSizeDp(1280, 800, 1f) <= 280)
+        assertTrue(ResponsiveLayout.artworkSizeDp(1280, 800, 1f) <= 260)
     }
 
     @Test
@@ -128,13 +130,46 @@ class ResponsiveLayoutTest {
 
     @Test
     fun artworkPlaceholderIconScalesWithBox() {
-        // Now Playing 280dp box: big note, capped at 120dp.
-        assertEquals(120, ResponsiveLayout.artworkPlaceholderIconDp(280, 280))
+        // Now Playing 260dp box: big note at 45% of the box.
+        assertEquals(117, ResponsiveLayout.artworkPlaceholderIconDp(260, 260))
         // Library row 52dp box stays near the old glyph.
         assertEquals(24, ResponsiveLayout.artworkPlaceholderIconDp(52, 52))
         // Smaller side decides; unknown size falls back to 24.
         assertEquals(45, ResponsiveLayout.artworkPlaceholderIconDp(200, 100))
         assertEquals(24, ResponsiveLayout.artworkPlaceholderIconDp(0, 0))
+    }
+
+    @Test
+    fun nowPlayingControlsFit360x800AtLargeFont() {
+        // v3.56 regression: the secondary row was glued to
+        // the navigation bar with its active pill clipped.
+        // Artwork is height-budgeted so artwork + the 540dp
+        // control reserve (plus large-font text room) never
+        // exceeds the window height at 360x800.
+        for (fontScale in listOf(1f, 1.3f, 1.5f, 2f)) {
+            val artwork = ResponsiveLayout.artworkSizeDp(
+                360, 800, fontScale,
+            )
+            val reserve = 540 +
+                ((fontScale - 1f).coerceAtLeast(0f) * 120f).toInt()
+            assertTrue(
+                "font $fontScale artwork $artwork",
+                artwork + reserve <= 800,
+            )
+            assertTrue(artwork <= ResponsiveLayout.MAX_ARTWORK_DP)
+        }
+        // Secondary toggles: exact 48dp target, 24dp glyph,
+        // clear 18dp gap under the transport row.
+        assertEquals(48, ResponsiveLayout.SECONDARY_BUTTON_DP)
+        assertEquals(24, ResponsiveLayout.SECONDARY_ICON_DP)
+        assertEquals(
+            18, ResponsiveLayout.TRANSPORT_SECONDARY_GAP_DP,
+        )
+        // Transport row (10s/prev/pause/next/10s) fits the
+        // 312dp content width of a 360dp screen with even
+        // gaps and zero overlap.
+        assertEquals(288, ResponsiveLayout.transportRowWidthDp())
+        assertTrue(ResponsiveLayout.transportRowWidthDp() <= 360 - 48)
     }
 
     @Test
