@@ -212,8 +212,8 @@ internal fun BoostRow(
     value: Float?,
     defaultDb: Float,
     maxDb: Float,
-    onChange: (Float?) -> Unit,
     allowDefault: Boolean = true,
+    onChange: (Float?) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
