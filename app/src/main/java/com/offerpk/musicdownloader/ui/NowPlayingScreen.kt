@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -108,33 +109,43 @@ import com.offerpk.musicdownloader.playback.queueDragStep
 
 /**
  * Secondary Now Playing toggle (shuffle / repeat / favourite /
- * sleep): 60dp target, 34dp glyph (v3.51 — the old 30dp glyphs
- * read as tiny under the transport row), and an active pill
- * behind the icon so the on state is visible at a glance, not
- * tint alone. Behaviour is the caller's; this is layout only.
+ * sleep), v3.56: an exact 48dp round tap target with a 24dp
+ * glyph that button padding can never squeeze, centred in an
+ * equal-weight cell so the four buttons spread evenly. The
+ * active state is a full primary-green circle (never a pill
+ * clipped by the screen edge — the row now always has clear
+ * space below it); the caller tints the active glyph white
+ * and the inactive glyph light. Behaviour is the caller's;
+ * this is layout only.
  */
 @Composable
 private fun SecondaryToggleButton(
     active: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .size(60.dp)
-            .then(
-                if (active) {
-                    Modifier.background(
-                        MaterialTheme.colorScheme.primaryContainer,
-                        RoundedCornerShape(50),
-                    )
-                } else {
-                    Modifier
-                },
-            ),
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
     ) {
-        content()
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(ResponsiveLayout.SECONDARY_BUTTON_DP.dp)
+                .then(
+                    if (active) {
+                        Modifier.background(
+                            MaterialTheme.colorScheme.primary,
+                            RoundedCornerShape(50),
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
+            content()
+        }
     }
 }
 
@@ -227,8 +238,13 @@ fun NowPlayingScreen(
         configuration.screenHeightDp,
         fontScale,
     )
-    val spacerDp = ResponsiveLayout.sectionSpacerDp(
-        configuration.screenHeightDp,
+    // v3.56: spacers cap at 16dp here; the old 24dp x3 was
+    // part of what pushed the secondary row off the bottom.
+    val spacerDp = minOf(
+        ResponsiveLayout.sectionSpacerDp(
+            configuration.screenHeightDp,
+        ),
+        16,
     )
     Box(
         modifier = modifier.fillMaxSize(),
@@ -246,6 +262,11 @@ fun NowPlayingScreen(
             )
             .statusBarsPadding()
             .navigationBarsPadding()
+            // v3.56 scroll fallback: on a short window or at
+            // large font the whole screen scrolls instead of
+            // crushing or clipping the bottom controls. The
+            // queue list below keeps its own bounded height.
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -307,9 +328,11 @@ fun NowPlayingScreen(
         SongArtwork(
             thumbnailPath = song.effectiveArtworkPath(),
             modifier = Modifier
-                .size(artworkDp.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .align(Alignment.CenterHorizontally),
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = artworkDp.dp)
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(20.dp)),
         )
 
         Spacer(modifier = Modifier.height(spacerDp.dp))
@@ -391,9 +414,35 @@ fun NowPlayingScreen(
                 },
             )
             Spacer(modifier = Modifier.weight(1f))
-            // Ten seconds back / forward (v3.20), clamped to
-            // the track by SeekSkipPolicy; big enough to hit
-            // without looking, labelled for screen readers.
+            Text(
+                // Remaining time once known ("-2:34"); plain
+                // duration while unknown, never made up.
+                text = SeekBarPolicy.remainingMs(
+                    positionMs, durationMs,
+                )?.let { "-" + formatDurationMillis(it) }
+                    ?: formatDurationMillis(durationMs),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Transport row (v3.56): 10s-back / Previous /
+        // Play-Pause / Next / 10s-forward in one centred row
+        // with equal gaps (SpaceBetween over the full width;
+        // total 288dp, see ResponsiveLayout.transportRowWidthDp,
+        // so at 360dp the gaps are an even 6dp, zero overlap).
+        // Previous/Next sit on a light circular background so
+        // the icon reads on the dark screen at a glance
+        // (driving); Play/Pause is the filled green circle.
+        // Seek behaviour is unchanged: SeekSkipPolicy clamps
+        // the 10s jumps to the track, as before.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             IconButton(
                 onClick = {
                     onSeek(
@@ -409,6 +458,50 @@ fun NowPlayingScreen(
                         R.string.now_playing_skip_back_10,
                     ),
                     tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            FilledIconButton(
+                onClick = onPrevious,
+                modifier = Modifier.size(56.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SkipPrevious,
+                    contentDescription = stringResource(R.string.content_previous),
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+            FilledIconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier.size(80.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = stringResource(
+                        if (isPlaying) R.string.content_pause else R.string.content_play,
+                    ),
+                    modifier = Modifier.size(48.dp),
+                )
+            }
+            FilledIconButton(
+                onClick = onNext,
+                modifier = Modifier.size(56.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SkipNext,
+                    contentDescription = stringResource(R.string.content_next),
                     modifier = Modifier.size(32.dp),
                 )
             }
@@ -429,105 +522,45 @@ fun NowPlayingScreen(
                         R.string.now_playing_skip_forward_10,
                     ),
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(24.dp),
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                // Remaining time once known ("-2:34"); plain
-                // duration while unknown, never made up.
-                text = SeekBarPolicy.remainingMs(
-                    positionMs, durationMs,
-                )?.let { "-" + formatDurationMillis(it) }
-                    ?: formatDurationMillis(durationMs),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Big transport controls: Previous / Play-Pause / Next.
-        // Previous/Next sit on a light circular background so the
-        // white icon reads on the dark screen at a glance (driving);
-        // Play/Pause is the filled green circle, dark icon on green.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(
-                24.dp,
-                Alignment.CenterHorizontally,
+        // Clear 18dp between transport and secondary rows
+        // (v3.56): the secondary row can never touch the big
+        // Pause button or the navigation bar again.
+        Spacer(
+            modifier = Modifier.height(
+                ResponsiveLayout.TRANSPORT_SECONDARY_GAP_DP.dp,
             ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FilledIconButton(
-                onClick = onPrevious,
-                modifier = Modifier.size(64.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.SkipPrevious,
-                    contentDescription = stringResource(R.string.content_previous),
-                    modifier = Modifier.size(44.dp),
-                )
-            }
-            FilledIconButton(
-                onClick = onTogglePlayPause,
-                modifier = Modifier.size(88.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(
-                        if (isPlaying) R.string.content_pause else R.string.content_play,
-                    ),
-                    modifier = Modifier.size(64.dp),
-                )
-            }
-            FilledIconButton(
-                onClick = onNext,
-                modifier = Modifier.size(64.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.SkipNext,
-                    contentDescription = stringResource(R.string.content_next),
-                    modifier = Modifier.size(44.dp),
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
+        )
 
         // Shuffle / repeat (off -> all -> one) / favourite / sleep timer.
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SecondaryToggleButton(
                 active = shuffleEnabled,
                 onClick = onToggleShuffle,
+                modifier = Modifier.weight(1f),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Shuffle,
                     contentDescription = stringResource(R.string.now_playing_shuffle),
-                    tint = if (shuffleEnabled) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(34.dp),
+                    tint = if (shuffleEnabled) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                        .copy(alpha = 0.8f),
+                    modifier = Modifier.size(
+                        ResponsiveLayout.SECONDARY_ICON_DP.dp,
+                    ),
                 )
             }
             SecondaryToggleButton(
                 active = repeatMode != Player.REPEAT_MODE_OFF,
                 onClick = onToggleRepeatAll,
+                modifier = Modifier.weight(1f),
             ) {
                 Icon(
                     imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
@@ -543,16 +576,20 @@ fun NowPlayingScreen(
                         else -> stringResource(R.string.now_playing_repeat_off)
                     },
                     tint = if (repeatMode != Player.REPEAT_MODE_OFF) {
-                        MaterialTheme.colorScheme.primary
+                        MaterialTheme.colorScheme.onPrimary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
+                            .copy(alpha = 0.8f)
                     },
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(
+                        ResponsiveLayout.SECONDARY_ICON_DP.dp,
+                    ),
                 )
             }
             SecondaryToggleButton(
                 active = song.isFavourite,
                 onClick = { onToggleFavourite(song) },
+                modifier = Modifier.weight(1f),
             ) {
                 Icon(
                     imageVector = if (song.isFavourite) Icons.Filled.Favorite
@@ -561,24 +598,31 @@ fun NowPlayingScreen(
                         if (song.isFavourite) R.string.content_favourite
                         else R.string.content_not_favourite,
                     ),
-                    tint = if (song.isFavourite) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(34.dp),
+                    tint = if (song.isFavourite) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                        .copy(alpha = 0.8f),
+                    modifier = Modifier.size(
+                        ResponsiveLayout.SECONDARY_ICON_DP.dp,
+                    ),
                 )
             }
             SecondaryToggleButton(
                 active = sleepTimerMinutes != null,
                 onClick = { showSleepTimer = !showSleepTimer },
+                modifier = Modifier.weight(1f),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Bedtime,
                     contentDescription = stringResource(R.string.content_sleep_timer),
                     tint = if (sleepTimerMinutes != null) {
-                        MaterialTheme.colorScheme.primary
+                        MaterialTheme.colorScheme.onPrimary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
+                            .copy(alpha = 0.8f)
                     },
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(
+                        ResponsiveLayout.SECONDARY_ICON_DP.dp,
+                    ),
                 )
             }
         }
@@ -982,7 +1026,7 @@ fun NowPlayingScreen(
                 state = queueListState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .heightIn(max = 520.dp)
                     .drawWithContent {
                         drawContent()
                         // While dragging, tint the edge the list
@@ -1371,6 +1415,11 @@ fun NowPlayingScreen(
                 )
             }
         }
+
+        // v3.56: clear 16dp above the navigation bar at the
+        // end of the scroll content, so the last control is
+        // never glued to the bar.
+        Spacer(modifier = Modifier.height(16.dp))
     }
     }
 }
