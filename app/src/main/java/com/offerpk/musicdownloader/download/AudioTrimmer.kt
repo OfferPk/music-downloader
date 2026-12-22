@@ -95,6 +95,247 @@ object AudioTrimmer {
         }
     }
 
+    /**
+     * Remix export: decode the whole song (or only the first [limitMs]
+     * for a short preview, e.g. 15_000), stream it through [RemixDsp]
+     * in bounded chunks so memory stays flat, then encode AAC/M4A
+     * exactly like [trimToM4a]. The original is only read and an
+     * existing [output] is never overwritten. [onProgress] receives
+     * 0..100 (decode/transform/encode phases); if [cancelled] turns
+     * true the export stops and leaves no partial output behind.
+     * Returns false on any failure so the caller can fall back to
+     * [remixToWav] under a fresh file name.
+     */
+    fun remixToM4a(
+        source: File,
+        output: File,
+        params: RemixParams,
+        limitMs: Long? = null,
+        onProgress: (Int) -> Unit = {},
+        cancelled: () -> Boolean = { false },
+    ): Boolean {
+        val transformed = decodeAndRemix(
+            source, output, params, limitMs, onProgress, cancelled,
+        ) ?: return false
+        return try {
+            if (cancelled()) {
+                false
+            } else {
+                reportProgress(onProgress, 95)
+                val ok = encodeAacM4a(transformed, output)
+                if (ok && cancelled()) {
+                    // Cancel landed during encoding: the finished
+                    // file is still ours to remove, nothing partial
+                    // (or unwanted) stays behind.
+                    runCatching { output.delete() }
+                    false
+                } else {
+                    if (ok) reportProgress(onProgress, 100)
+                    ok
+                }
+            }
+        } finally {
+            runCatching { transformed.tempFile.delete() }
+        }
+    }
+
+    /** Fallback remix export: uncompressed 16-bit PCM WAV. */
+    fun remixToWav(
+        source: File,
+        output: File,
+        params: RemixParams,
+        limitMs: Long? = null,
+        onProgress: (Int) -> Unit = {},
+        cancelled: () -> Boolean = { false },
+    ): Boolean {
+        val transformed = decodeAndRemix(
+            source, output, params, limitMs, onProgress, cancelled,
+        ) ?: return false
+        return try {
+            if (cancelled()) return false
+            reportProgress(onProgress, 95)
+            output.parentFile?.mkdirs()
+            var aborted = false
+            FileOutputStream(output).use { out ->
+                out.write(
+                    wavHeader(
+                        transformed.sampleRate,
+                        transformed.channels,
+                        transformed.totalBytes,
+                    ),
+                )
+                BufferedInputStream(FileInputStream(transformed.tempFile))
+                    .use { input ->
+                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        while (true) {
+                            if (cancelled()) {
+                                aborted = true
+                                break
+                            }
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                        }
+                    }
+            }
+            val ok = !aborted && !cancelled() &&
+                output.exists() && output.length() > 44
+            if (!ok) runCatching { output.delete() }
+            if (ok) reportProgress(onProgress, 100)
+            ok
+        } catch (_: Exception) {
+            // Only the fresh file this call created is removed.
+            runCatching { output.delete() }
+            false
+        } finally {
+            runCatching { transformed.tempFile.delete() }
+        }
+    }
+
+    /**
+     * Shared remix front half: decode (first [limitMs] when given,
+     * otherwise the whole song) to spilled PCM, then stream-transform
+     * it chunk by chunk into a second spill file. Returns the
+     * transformed PCM (caller deletes its temp file) or null on
+     * failure/cancel, with every temp file cleaned up.
+     */
+    private fun decodeAndRemix(
+        source: File,
+        output: File,
+        params: RemixParams,
+        limitMs: Long?,
+        onProgress: (Int) -> Unit,
+        cancelled: () -> Boolean,
+    ): DecodedPcm? {
+        if (output.exists()) return null
+        if (limitMs != null && limitMs <= 0) return null
+        if (cancelled()) return null
+        reportProgress(onProgress, 0)
+        // decodePcm multiplies endMs by 1000; this "whole song" end
+        // stays far from overflow while covering any real track.
+        val endMs = limitMs ?: (Long.MAX_VALUE / 2_000)
+        val decoded = decodePcm(source, 0, endMs, workDirOf(output))
+            ?: return null
+        return try {
+            if (cancelled()) {
+                null
+            } else {
+                reportProgress(onProgress, 10)
+                transformPcm(
+                    decoded, params.sanitized(), workDirOf(output),
+                    onProgress, cancelled,
+                )
+            }
+        } finally {
+            runCatching { decoded.tempFile.delete() }
+        }
+    }
+
+    /**
+     * Stream [pcm] through [RemixDsp] into a fresh spill file in
+     * fixed-size frame chunks (flat memory at any song length),
+     * reporting transform progress as 10..90 percent. One
+     * [RemixDspState] spans all chunks, so speed/reverb/pan are
+     * continuous across chunk boundaries. Null on cancel/failure,
+     * with the partial spill file deleted.
+     */
+    private fun transformPcm(
+        pcm: DecodedPcm,
+        params: RemixParams,
+        workDir: File,
+        onProgress: (Int) -> Unit,
+        cancelled: () -> Boolean,
+    ): DecodedPcm? {
+        val frameBytes = pcm.channels * 2 // 16-bit PCM
+        val totalFrames = pcm.totalBytes / frameBytes
+        if (totalFrames == 0L) return null
+        var spill: File? = null
+        var success = false
+        try {
+            workDir.mkdirs()
+            val file = File.createTempFile("remix-pcm-", ".tmp", workDir)
+            spill = file
+            val state = RemixDspState(pcm.sampleRate, pcm.channels)
+            val chunkBytes = ByteArray(REMIX_CHUNK_FRAMES * frameBytes)
+            val chunkSamples = ShortArray(REMIX_CHUNK_FRAMES * pcm.channels)
+            var framesRead = 0L
+            var outBytes = 0L
+            var lastPercent = 10
+            BufferedInputStream(FileInputStream(pcm.tempFile), COPY_BUFFER_BYTES)
+                .use { input ->
+                    BufferedOutputStream(FileOutputStream(file), COPY_BUFFER_BYTES)
+                        .use { out ->
+                            while (framesRead < totalFrames) {
+                                if (cancelled()) return null
+                                val wantFrames = minOf(
+                                    REMIX_CHUNK_FRAMES.toLong(),
+                                    totalFrames - framesRead,
+                                ).toInt()
+                                val wantBytes = wantFrames * frameBytes
+                                var filled = 0
+                                while (filled < wantBytes) {
+                                    val read = input.read(
+                                        chunkBytes, filled, wantBytes - filled,
+                                    )
+                                    if (read < 0) break
+                                    filled += read
+                                }
+                                val gotFrames = filled / frameBytes
+                                if (gotFrames == 0) break
+                                for (i in 0 until gotFrames * pcm.channels) {
+                                    chunkSamples[i] = (
+                                        (chunkBytes[i * 2].toInt() and 0xFF) or
+                                            (chunkBytes[i * 2 + 1].toInt() shl 8)
+                                        ).toShort()
+                                }
+                                val transformed = RemixDsp.process(
+                                    if (gotFrames == REMIX_CHUNK_FRAMES) {
+                                        chunkSamples
+                                    } else {
+                                        chunkSamples.copyOf(
+                                            gotFrames * pcm.channels,
+                                        )
+                                    },
+                                    pcm.channels,
+                                    pcm.sampleRate,
+                                    params,
+                                    state,
+                                )
+                                val outChunk = ByteArray(transformed.size * 2)
+                                for (i in transformed.indices) {
+                                    val value = transformed[i].toInt()
+                                    outChunk[i * 2] = (value and 0xFF).toByte()
+                                    outChunk[i * 2 + 1] =
+                                        ((value shr 8) and 0xFF).toByte()
+                                }
+                                out.write(outChunk)
+                                outBytes += outChunk.size
+                                framesRead += gotFrames
+                                val percent = 10 +
+                                    (framesRead * 80 / totalFrames).toInt()
+                                if (percent != lastPercent) {
+                                    lastPercent = percent
+                                    reportProgress(onProgress, percent)
+                                }
+                                if (gotFrames < wantFrames) break
+                            }
+                        }
+                }
+            if (outBytes == 0L || cancelled()) return null
+            success = true
+            return DecodedPcm(pcm.sampleRate, pcm.channels, file, outBytes)
+        } catch (_: Exception) {
+            return null
+        } finally {
+            if (!success) runCatching { spill?.delete() }
+        }
+    }
+
+    /** Progress callbacks must never break an export. */
+    private fun reportProgress(onProgress: (Int) -> Unit, percent: Int) {
+        runCatching { onProgress(percent.coerceIn(0, 100)) }
+    }
+
     private fun workDirOf(output: File): File =
         output.absoluteFile.parentFile ?: File(".")
 
@@ -540,4 +781,8 @@ object AudioTrimmer {
     }
 
     private const val COPY_BUFFER_BYTES = 64 * 1024
+
+    // Remix transform chunk: ~0.19 s of audio per DSP call, small
+    // enough for responsive progress/cancel, large enough to be fast.
+    private const val REMIX_CHUNK_FRAMES = 8_192
 }

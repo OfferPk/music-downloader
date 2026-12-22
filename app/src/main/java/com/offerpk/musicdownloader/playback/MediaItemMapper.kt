@@ -126,3 +126,23 @@ fun PreviewTrack.toPodcastMediaItem(): MediaItem {
         )
         .build()
 }
+
+/** Live radio station as a Media3 item (v3.58): remote stream,
+ *  category RADIO so it never mixes with Songs/Naat/Qawwali. */
+fun RadioStation.toRadioMediaItem(): MediaItem {
+    return MediaItem.Builder()
+        .setMediaId("radio:$uuid")
+        .setUri(streamUrl)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(name)
+                .setArtist(country)
+                .setArtworkUri(favicon?.let { Uri.parse(it) })
+                .setIsPlayable(true)
+                .setExtras(Bundle().apply {
+                    putString(EXTRA_CATEGORY, "RADIO")
+                })
+                .build(),
+        )
+        .build()
+}

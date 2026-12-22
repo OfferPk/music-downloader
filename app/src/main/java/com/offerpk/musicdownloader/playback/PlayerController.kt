@@ -150,6 +150,10 @@ class PlayerController(
     private val _podcast = MutableStateFlow<PreviewTrack?>(null)
     val podcast: StateFlow<PreviewTrack?> = _podcast.asStateFlow()
 
+    /** Live radio station playing right now (v3.58), or null. */
+    private val _radio = MutableStateFlow<RadioStation?>(null)
+    val radio: StateFlow<RadioStation?> = _radio.asStateFlow()
+
     /**
      * The last player error, or null. Set when the player reports an
      * error (e.g. a stream URL that expired mid-play); cleared when
@@ -337,6 +341,7 @@ class PlayerController(
             }
         _preview.value = null
         _podcast.value = null
+        _radio.value = null
         _playerError.value = null
         _queue.value = playable
         _currentIndex.value = newStartIndex
@@ -375,6 +380,7 @@ class PlayerController(
         val c = controller ?: return
         _preview.value = track
         _podcast.value = null
+        _radio.value = null
         _playerError.value = null
         _currentSong.value = null
         _queue.value = emptyList()
@@ -419,6 +425,7 @@ class PlayerController(
         val c = controller ?: return
         _podcast.value = track
         _preview.value = null
+        _radio.value = null
         _playerError.value = null
         _currentSong.value = null
         _queue.value = emptyList()
@@ -449,6 +456,36 @@ class PlayerController(
     fun stopPodcast() {
         _podcast.value = null
         _playerError.value = null
+        _positionMs.value = 0L
+        _durationMs.value = 0L
+        controller?.stop()
+    }
+
+    /**
+     * Streams a live radio station (v3.58) through the same
+     * MediaSession player, so background, lock screen, Car Mode
+     * and Sleep Timer keep working. Single item, repeat off.
+     */
+    fun playRadio(station: RadioStation) {
+        val c = controller ?: return
+        _radio.value = station
+        _preview.value = null
+        _podcast.value = null
+        _playerError.value = null
+        _currentSong.value = null
+        _queue.value = emptyList()
+        _currentIndex.value = 0
+        setPlaybackSpeed(1f)
+        cancelRepeatCounter()
+        desiredRepeatTarget = null
+        c.repeatMode = Player.REPEAT_MODE_OFF
+        c.setMediaItem(station.toRadioMediaItem())
+        c.prepare()
+        c.play()
+    }
+
+    fun stopRadio() {
+        _radio.value = null
         _positionMs.value = 0L
         _durationMs.value = 0L
         controller?.stop()

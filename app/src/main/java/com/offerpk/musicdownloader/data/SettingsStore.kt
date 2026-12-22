@@ -1072,6 +1072,18 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putString(KEY_AUTO_BACKUP_LAST_STATUS, value).apply()
 
+    /** Favourite radio stations, encoded by ui layer (v3.58). */
+    var radioFavouritesRaw: String
+        get() = prefs.getString(KEY_RADIO_FAVOURITES, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_RADIO_FAVOURITES, value).apply()
+
+    /** Ambient mixer volumes, encoded "RAIN=50,WIND=20" (v3.58). */
+    var ambientVolumesRaw: String
+        get() = prefs.getString(KEY_AMBIENT_VOLUMES, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_AMBIENT_VOLUMES, value).apply()
+
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
@@ -1178,6 +1190,8 @@ class SettingsStore(context: Context) {
         const val KEY_AUTO_BACKUP_LAST_ATTEMPT = "auto_backup_last_attempt"
         const val KEY_AUTO_BACKUP_LAST_STATUS = "auto_backup_last_status"
         const val KEY_THEME_STUDIO = "theme_studio_v1"
+        const val KEY_RADIO_FAVOURITES = "radio_favourites_v1"
+        const val KEY_AMBIENT_VOLUMES = "ambient_volumes_v1"
         const val KEY_RESTORE_UNDO_JOURNAL = "restore_undo_journal_v1"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"

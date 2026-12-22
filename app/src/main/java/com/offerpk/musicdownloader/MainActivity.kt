@@ -75,6 +75,9 @@ import com.offerpk.musicdownloader.ui.MainBottomBar
 import com.offerpk.musicdownloader.ui.MusicDownloaderTheme
 import com.offerpk.musicdownloader.ui.ThemeStudioConfig
 import com.offerpk.musicdownloader.ui.NowPlayingScreen
+import com.offerpk.musicdownloader.ui.AmbientMixerHolder
+import com.offerpk.musicdownloader.ui.ToolsNewTab
+import com.offerpk.musicdownloader.ui.ToolsStudioNewScreen
 import com.offerpk.musicdownloader.ui.PlayerViewModel
 import com.offerpk.musicdownloader.ui.PreviewScreen
 import com.offerpk.musicdownloader.ui.SearchScreen
@@ -412,6 +415,12 @@ private fun MainScreen(
     val sleepTimerMinutes by playerViewModel.sleepTimerMinutes.collectAsStateWithLifecycle()
     val sleepRemainingMs by playerViewModel.sleepRemainingMs.collectAsStateWithLifecycle()
     val sleepEndOfTrack by playerViewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
+    LaunchedEffect(sleepRemainingMs) {
+        val remaining = sleepRemainingMs
+        if (remaining != null && remaining in 1..3_500L) {
+            AmbientMixerHolder.mixer.fadeOutAndStop(remaining)
+        }
+    }
     val bookmarks by playerViewModel.bookmarks.collectAsStateWithLifecycle()
     val queueHistory by playerViewModel.queueHistory
         .collectAsStateWithLifecycle()
@@ -464,6 +473,7 @@ private fun MainScreen(
     // Tools & Studio hub (v3.32): one more door to the
     // existing tools/settings; nothing moves or is removed.
     var showToolsHub by rememberSaveable { mutableStateOf(false) }
+    var toolsNewTab by rememberSaveable { mutableStateOf<String?>(null) }
     // Battery guide (v3.33, Gemini P6): shown exactly once,
     // only while the phone restricts the app. Either button
     // marks it seen forever; the Download-tab card remains.
@@ -1438,6 +1448,24 @@ private fun MainScreen(
         return
     }
 
+    toolsNewTab?.let { tabName ->
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            ToolsStudioNewScreen(
+                tab = ToolsNewTab.valueOf(tabName),
+                songs = songs,
+                settings = app.settings,
+                repository = app.repository,
+                playerViewModel = playerViewModel,
+                onBack = { toolsNewTab = null; showToolsHub = true },
+            )
+        }
+        return
+    }
+
     if (showToolsHub) {
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -1471,6 +1499,12 @@ private fun MainScreen(
                                 tab = Tab.DOWNLOAD
                             ToolsDestination.LIBRARY_TAB ->
                                 tab = Tab.LIBRARY
+                            ToolsDestination.REMIX_LAB ->
+                                toolsNewTab = ToolsNewTab.REMIX.name
+                            ToolsDestination.LIVE_RADIO ->
+                                toolsNewTab = ToolsNewTab.RADIO.name
+                            ToolsDestination.AMBIENT_MIXER ->
+                                toolsNewTab = ToolsNewTab.AMBIENT.name
                             ToolsDestination.NOW_PLAYING_OR_LIBRARY ->
                                 if (currentSong != null) {
                                     showNowPlaying = true
