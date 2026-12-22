@@ -205,4 +205,56 @@ class DownloadErrorKindTest {
             )
         }
     }
+
+    @Test fun facebookTiktokWeakSaveWordsNeverStorageFull() {
+        // R1 pin: all three engines share this classify, so
+        // weak save words are SAVE_PATH everywhere and only
+        // a truly full disk earns STORAGE.
+        assertEquals(
+            DownloadErrorKind.SAVE_PATH,
+            classifyDownloadError(
+                "ERROR: unable to write file: Permission denied",
+            ),
+        )
+        assertEquals(
+            DownloadErrorKind.SAVE_PATH,
+            classifyDownloadError(
+                "ERROR: [Errno 13] Permission denied",
+            ),
+        )
+        assertEquals(
+            DownloadErrorKind.STORAGE,
+            classifyDownloadError(
+                "ERROR: [Errno 28] No space left on device",
+            ),
+        )
+        assertEquals(
+            DownloadErrorKind.STORAGE,
+            classifyDownloadError("ERROR: ENOSPC writing file"),
+        )
+    }
+
+    @Test fun summariseKeepsErrorLineOnLongFacebookTiktokLog() {
+        // v3.47 regression, now through the shared builder
+        // all three engines use: warnings first, the real
+        // ERROR last — it must survive the cap, with the
+        // evidence line on top and cookies scrubbed.
+        val raw = ("WARNING: " + "x".repeat(200) + "\n")
+            .repeat(10) +
+            "Cookie: sessionid=secretvalue\n" +
+            "ERROR: unable to write file: Permission denied"
+        val details = buildErrorDetails(
+            header = "yt-dlp=2026.01.01 client=facebook",
+            evidence = "app=3.52 engine=facebook " +
+                "saveDir=internal freeMB=1234 rescue=1 cat=NAAT",
+            raw = raw,
+        )
+        assertTrue(details.contains("engine=facebook"))
+        assertTrue(
+            details.contains(
+                "ERROR: unable to write file: Permission denied",
+            ),
+        )
+        assertFalse(details.contains("secretvalue"))
+    }
 }

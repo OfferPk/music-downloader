@@ -7,9 +7,9 @@ import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
-import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SongRepository
+import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,18 +138,62 @@ class FacebookVideoEngine(
     /** For the MediaStore publish copy after a download (IO work). */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * Save folders chosen by write probe (R1, v3.52): the
+     * external app folder normally, internal storage when
+     * external is absent or unwritable — the same shared
+     * SaveFolderPolicy YouTube uses. Before, mkdirs()
+     * failure was ignored (and a null external folder built
+     * a silent relative path), so every download died
+     * writing there and read as "storage full".
+     */
+    private val chosenVideoChoice by lazy {
+        SaveFolderPolicy.chooseSaveDir(
+            external = context.getExternalFilesDir(
+                Environment.DIRECTORY_MOVIES,
+            )?.let { File(it, "MusicDownloader") },
+            internal = File(
+                context.filesDir, "MusicDownloader/Movies",
+            ),
+        )
+    }
+    private val chosenAudioChoice by lazy {
+        SaveFolderPolicy.chooseSaveDir(
+            external = context.getExternalFilesDir(
+                Environment.DIRECTORY_MUSIC,
+            )?.let { File(File(it, "MusicDownloader"), "Facebook") },
+            internal = File(
+                context.filesDir, "MusicDownloader/Facebook",
+            ),
+        )
+    }
+
+    /** Rescue overrides (R1): internal folder took over. */
+    @Volatile private var videoDirOverride: File? = null
+    @Volatile private var audioDirOverride: File? = null
+
     /** App-owned Movies folder — no storage permission needed on Android 10+. */
     val videoDir: File
-        get() = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
-            "MusicDownloader",
-        ).apply { if (!exists()) mkdirs() }
+        get() = (videoDirOverride ?: chosenVideoChoice.dir)
+            .apply { if (!exists()) mkdirs() }
 
-    /** Movies folder plus its Songs/Naat/Qawwali subfolders. */
-    private fun videoDirs(): List<File> =
-        listOf(videoDir) + ContentCategory.entries.map {
-            File(videoDir, it.folder)
+    /**
+     * Every base a video may sit in (chosen, external,
+     * internal) so a rescued internal video still lists
+     * after a restart, plus section subfolders.
+     */
+    private fun videoDirs(): List<File> {
+        val bases = listOfNotNull(
+            videoDir,
+            context.getExternalFilesDir(
+                Environment.DIRECTORY_MOVIES,
+            )?.let { File(it, "MusicDownloader") },
+            File(context.filesDir, "MusicDownloader/Movies"),
+        ).distinctBy { it.absolutePath }
+        return bases + bases.flatMap { base ->
+            ContentCategory.entries.map { File(base, it.folder) }
         }
+    }
 
     /**
      * Audio-only downloads live with the music, in their own
@@ -158,20 +202,102 @@ class FacebookVideoEngine(
      * TikTok song.
      */
     val audioDir: File
-        get() = File(
-            File(
-                context.getExternalFilesDir(
-                    Environment.DIRECTORY_MUSIC,
-                ),
-                "MusicDownloader",
-            ),
-            "Facebook",
-        ).apply { if (!exists()) mkdirs() }
+        get() = (audioDirOverride ?: chosenAudioChoice.dir)
+            .apply { if (!exists()) mkdirs() }
 
-    private fun audioDirs(): List<File> =
-        listOf(audioDir) + ContentCategory.entries.map {
-            File(audioDir, it.folder)
+    private fun audioDirs(): List<File> {
+        val bases = listOfNotNull(
+            audioDir,
+            context.getExternalFilesDir(
+                Environment.DIRECTORY_MUSIC,
+            )?.let { File(File(it, "MusicDownloader"), "Facebook") },
+            File(context.filesDir, "MusicDownloader/Facebook"),
+        ).distinctBy { it.absolutePath }
+        return bases + bases.flatMap { base ->
+            ContentCategory.entries.map { File(base, it.folder) }
         }
+    }
+
+    private fun currentKind(
+        audioOnly: Boolean,
+    ): SaveFolderPolicy.SaveDirKind = when {
+        audioOnly && audioDirOverride != null ->
+            SaveFolderPolicy.SaveDirKind.INTERNAL
+        !audioOnly && videoDirOverride != null ->
+            SaveFolderPolicy.SaveDirKind.INTERNAL
+        audioOnly -> chosenAudioChoice.kind
+        else -> chosenVideoChoice.kind
+    }
+
+    private fun internalDir(audioOnly: Boolean): File =
+        if (audioOnly) {
+            File(context.filesDir, "MusicDownloader/Facebook")
+        } else {
+            File(context.filesDir, "MusicDownloader/Movies")
+        }
+
+    /** The internal rescue folder, when it can take the file. */
+    private fun rescueDir(audioOnly: Boolean): File? {
+        val internal = internalDir(audioOnly)
+        val current = if (audioOnly) audioDir else videoDir
+        if (internal.absolutePath == current.absolutePath) {
+            return null
+        }
+        val allowed = SaveFolderPolicy.rescueDecision(
+            currentKind = currentKind(audioOnly),
+            internalWritable =
+                SaveFolderPolicy.isWritableDir(internal),
+            internalFreeBytes =
+                SaveFolderPolicy.freeBytesIn(internal),
+            rescueTried = false,
+        )
+        return if (allowed) internal else null
+    }
+
+    private fun applyRescue(audioOnly: Boolean, dir: File) {
+        if (audioOnly) audioDirOverride = dir
+        else videoDirOverride = dir
+        SaveFolderPolicy.recordSaveEvent(
+            context, OWNER, currentKind(audioOnly),
+            SaveFolderPolicy.freeBytesIn(dir), "rescue",
+        )
+    }
+
+    /** Evidence line for Details, identical shape to YouTube. */
+    private fun saveEvidenceLine(
+        audioOnly: Boolean,
+        category: ContentCategory?,
+    ): String {
+        val version = runCatching {
+            UpdateChecker.installedVersionName(context)
+        }.getOrDefault("unknown")
+        val dir = if (audioOnly) audioDir else videoDir
+        return SaveFolderPolicy.evidenceLine(
+            appVersion = version,
+            engine = OWNER,
+            kind = currentKind(audioOnly),
+            freeBytes = SaveFolderPolicy.freeBytesIn(dir),
+            rescueUsed = if (audioOnly) {
+                audioDirOverride != null
+            } else {
+                videoDirOverride != null
+            },
+            category = category,
+        )
+    }
+
+    private fun errorDetails(
+        raw: String?,
+        audioOnly: Boolean,
+        category: ContentCategory?,
+    ): String = buildErrorDetails(
+        header = YtdlpUpdatePolicy.errorDetailsHeader(
+            downloadEngine.ytdlpVersion.value, OWNER,
+        ),
+        evidence = saveEvidenceLine(audioOnly, category),
+        raw = raw,
+        maxChars = DETAILS_MAX_CHARS,
+    )
 
     /** Re-scan the Movies folder — the list is the folder, no new table. */
     fun refreshVideos() {
@@ -660,9 +786,12 @@ context.getString(R.string.err_not_facebook_link),
                 if (!maybeRetry(raw, url, category, snapshot, attempt, gen)) {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
-                        details = SecretScrub.scrub(raw)
-                            .take(DETAILS_MAX_CHARS)
-                            .takeIf { it.isNotBlank() },
+                        details = errorDetails(
+                            raw,
+                            snapshot.mode ==
+                                FacebookDownloadOptions.Mode.AUDIO,
+                            category,
+                        ),
                     )
                 }
             },
@@ -703,6 +832,45 @@ context.getString(R.string.err_not_facebook_link),
         return true
     }
 
+    /**
+     * Save-folder rescue (R1): STORAGE/SAVE_PATH earns one
+     * try in the internal folder, category subfolder riding
+     * along, before the failure is reported. Nothing is
+     * deleted; partials in the old folder stay for resume.
+     */
+    private fun maybeRescue(
+        raw: String,
+        url: String,
+        info: VideoInfo,
+        merged: Boolean,
+        gen: Int,
+        category: ContentCategory?,
+        mode: FacebookDownloadOptions.Mode,
+        quality: FacebookDownloadOptions.VideoQuality,
+        attempt: Int,
+        saveRescueTried: Boolean,
+    ): Boolean {
+        val audioOnly =
+            mode == FacebookDownloadOptions.Mode.AUDIO
+        val rescue = rescueDir(audioOnly)
+        if (!shouldRescueSaveFolder(
+                classifyDownloadError(raw),
+                saveRescueTried,
+                rescue != null,
+            )
+        ) {
+            return false
+        }
+        applyRescue(audioOnly, rescue!!)
+        startDownload(
+            url, info, merged = merged, gen = gen,
+            category = category, mode = mode,
+            quality = quality, attempt = attempt,
+            saveRescueTried = true,
+        )
+        return true
+    }
+
     private fun startDownload(
         url: String,
         info: VideoInfo,
@@ -712,9 +880,39 @@ context.getString(R.string.err_not_facebook_link),
         mode: FacebookDownloadOptions.Mode,
         quality: FacebookDownloadOptions.VideoQuality,
         attempt: Int = 0,
+        saveRescueTried: Boolean = false,
     ) {
         val audioOnly =
             mode == FacebookDownloadOptions.Mode.AUDIO
+        // Free-space preflight (R1): a full chosen folder
+        // switches to the internal rescue folder instead of
+        // failing; only when neither can take the file does
+        // the true storage message show, with evidence.
+        var free = SaveFolderPolicy.freeBytesIn(
+            if (audioOnly) audioDir else videoDir,
+        )
+        if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
+            val rescue = rescueDir(audioOnly)
+            if (rescue != null) {
+                applyRescue(audioOnly, rescue)
+                free = SaveFolderPolicy.freeBytesIn(rescue)
+            }
+        }
+        if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
+            if (gate.isCurrent(gen)) {
+                _state.value = DownloadState.Error(
+                    message = context.getString(
+                        R.string.err_download_storage,
+                    ),
+                    details = errorDetails(
+                        "storage freeBytes=$free neededAtLeast=" +
+                            SaveFolderPolicy.MIN_FREE_BYTES,
+                        audioOnly, category,
+                    ),
+                )
+            }
+            return
+        }
         val baseDir = if (audioOnly) audioDir else videoDir
         val targetDir = category
             ?.let { File(baseDir, it.folder).apply { mkdirs() } }
@@ -810,7 +1008,10 @@ message = context.getString(
                                                     .err_file_missing_video
                                             },
                                         ),
-                                        details = "integrity=MISSING",
+                                        details = errorDetails(
+                                            "integrity=MISSING",
+                                            audioOnly, category,
+                                        ),
                                     )
                                 }
                             }
@@ -824,7 +1025,10 @@ message = context.getString(
                                                 isVideo = !audioOnly,
                                             ),
                                         ),
-                                        details = integrity.details(),
+                                        details = errorDetails(
+                                            integrity.details(),
+                                            audioOnly, category,
+                                        ),
                                     )
                                 }
                             }
@@ -946,7 +1150,11 @@ message = context.getString(
                             category = category, mode = mode,
                             quality = quality, attempt = attempt,
                         )
-                    } else if (!maybeRetry(
+                    } else if (!maybeRescue(
+                            raw, url, info, merged, gen,
+                            category, mode, quality, attempt,
+                            saveRescueTried,
+                        ) && !maybeRetry(
                             raw, url, category,
                             FacebookDownloadOptions.snapshot(
                                 mode, quality,
@@ -956,9 +1164,9 @@ message = context.getString(
                     ) {
                         _state.value = DownloadState.Error(
                             message = friendlyErrorMessage(raw),
-                            details = SecretScrub.scrub(raw)
-                                .take(DETAILS_MAX_CHARS)
-                                .takeIf { it.isNotBlank() },
+                            details = errorDetails(
+                                raw, audioOnly, category,
+                            ),
                         )
                     }
                 }
@@ -974,7 +1182,11 @@ message = context.getString(
                         category = category, mode = mode,
                         quality = quality, attempt = attempt,
                     )
-                } else if (!maybeRetry(
+                } else if (!maybeRescue(
+                        raw, url, info, merged, gen,
+                        category, mode, quality, attempt,
+                        saveRescueTried,
+                    ) && !maybeRetry(
                         raw, url, category,
                             FacebookDownloadOptions.snapshot(
                                 mode, quality,
@@ -984,9 +1196,9 @@ message = context.getString(
                 ) {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
-                        details = SecretScrub.scrub(raw)
-                            .take(DETAILS_MAX_CHARS)
-                            .takeIf { it.isNotBlank() },
+                        details = errorDetails(
+                            raw, audioOnly, category,
+                        ),
                     )
                 }
             },
@@ -1032,10 +1244,29 @@ message = context.getString(
         title: String,
         category: ContentCategory?,
     ) {
-        MediaStorePublisher.publish(
+        val published = MediaStorePublisher.publish(
             context, file, isVideo = true, title = title,
             subfolder = category?.folder,
         )
+        if (published == null) {
+            // Recorded + retried at next start (R1), never
+            // silent; the private video stays listed/playing.
+            PendingPublish.record(
+                context,
+                PendingPublish.Entry(
+                    privatePath = file.absolutePath,
+                    isVideo = true,
+                    categoryFolder = category?.folder,
+                    engine = OWNER,
+                    atMs = System.currentTimeMillis(),
+                ),
+            )
+            SaveFolderPolicy.recordSaveEvent(
+                context, OWNER, currentKind(audioOnly = false),
+                SaveFolderPolicy.freeBytesIn(videoDir),
+                "publish-failed",
+            )
+        }
     }
 
     /**
@@ -1069,13 +1300,34 @@ message = context.getString(
             title = title,
             uploader = info.uploader ?: "",
         )
-        val sectionDir = File(audioDir, resolvedCategory.folder)
-            .apply { mkdirs() }
+        val sectionDir = SaveFolderPolicy.categoryDir(
+            audioDir, resolvedCategory,
+        ).apply { mkdirs() }
+        val sourceLength = file.length()
         val finalFile = moveToFolder(file, sectionDir)
-        MediaStorePublisher.publish(
+        val safeMoveSizeMatch = finalFile.isFile &&
+            finalFile.length() == sourceLength
+        val published = MediaStorePublisher.publish(
             context, finalFile, isVideo = false, title = title,
             subfolder = resolvedCategory.folder,
         )
+        if (published == null) {
+            PendingPublish.record(
+                context,
+                PendingPublish.Entry(
+                    privatePath = finalFile.absolutePath,
+                    isVideo = false,
+                    categoryFolder = resolvedCategory.folder,
+                    engine = OWNER,
+                    atMs = System.currentTimeMillis(),
+                ),
+            )
+            SaveFolderPolicy.recordSaveEvent(
+                context, OWNER, currentKind(audioOnly = true),
+                SaveFolderPolicy.freeBytesIn(audioDir),
+                "publish-failed",
+            )
+        }
         CategoryCopyGuard.relocatePrivateCopies(
             categoryDirs = ContentCategory.entries.map {
                 File(audioDir, it.folder)
@@ -1097,7 +1349,7 @@ message = context.getString(
             keepPath = null,
         )
         if (!gate.isCurrent(gen)) return null
-        return runCatching {
+        val addError = runCatching {
             repository.addSong(
                 RedownloadProtection.merge(
                     existing = existing,
@@ -1124,6 +1376,23 @@ message = context.getString(
                 ),
             )
         }.exceptionOrNull()
+        if (addError != null) return addError
+        // Done gate (R1): file/size/move/row proven, else
+        // the true reason; file and row stay, never deleted.
+        val doneBlock = SaveFolderPolicy.doneGate(
+            fileExists = finalFile.isFile,
+            fileLength = finalFile.length(),
+            integrityOk = true,
+            safeMoveSizeMatch = safeMoveSizeMatch,
+            libraryRowPresent =
+                repository.getSongByVideoId(libraryId) != null,
+        )
+        return doneBlock?.let {
+            IllegalStateException(
+                "doneGate=$it " +
+                    saveEvidenceLine(true, resolvedCategory),
+            )
+        }
     }
 
     /**

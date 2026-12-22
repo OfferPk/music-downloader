@@ -141,6 +141,13 @@ class MusicApp : Application(), ImageLoaderFactory {
         // read fails the sweep is skipped entirely — cleanup
         // never runs against an unknown referenced set.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            // Pending public publishes (R1): one bounded
+            // retry pass; success/missing clears only the
+            // entry, nothing is ever deleted.
+            runCatching {
+                com.offerpk.musicdownloader.download
+                    .PendingPublish.reconcileOnce(this@MusicApp)
+            }
             runCatching {
                 StorageSafety.trimCache(
                     listOfNotNull(cacheDir, externalCacheDir),

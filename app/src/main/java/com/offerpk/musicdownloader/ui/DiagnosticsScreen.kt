@@ -107,6 +107,12 @@ fun DiagnosticsScreen(
         runCatching { SettingsStore(context).lastInstallResult }
             .getOrDefault("")
     }
+    // Last save rescue / publish failure (R1): engine,
+    // folder kind, free MB, time — never a path or title.
+    val lastSaveRecord = remember {
+        runCatching { SettingsStore(context).lastSaveRecord }
+            .getOrDefault("")
+    }
 
     var refresh by rememberSaveable { mutableStateOf(0) }
     var copied by rememberSaveable { mutableStateOf(false) }
@@ -265,6 +271,7 @@ fun DiagnosticsScreen(
                 activeOwners = activeOwners,
                 errors = errors,
                 health = health,
+                saveRecord = lastSaveRecord.ifBlank { null },
             ),
         )
     }
@@ -423,6 +430,14 @@ fun DiagnosticsScreen(
                     stringResource(
                         R.string.diagnostics_last_install,
                         lastInstallResult,
+                    ),
+                )
+            }
+            if (lastSaveRecord.isNotBlank()) {
+                Text(
+                    stringResource(
+                        R.string.diagnostics_last_save,
+                        lastSaveRecord,
                     ),
                 )
             }

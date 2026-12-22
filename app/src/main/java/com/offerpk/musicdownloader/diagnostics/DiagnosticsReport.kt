@@ -68,6 +68,12 @@ object DiagnosticsReport {
         val errors: List<ErrorEntry>,
         /** Download health score (v2.89); codes/counts only. */
         val health: DownloadHealth.Result? = null,
+        /**
+         * Last save rescue / publish failure (R1, v3.52):
+         * engine/kind/freeMB/time only, already path-free;
+         * sanitized again here before it can be copied.
+         */
+        val saveRecord: String? = null,
     )
 
     const val MAX_ERRORS = 5
@@ -239,6 +245,9 @@ object DiagnosticsReport {
         lines += "Download engine ready: " +
             if (input.engineReady) "yes" else "no"
         safeVersion(input.ytdlpVersion)?.let { lines += "yt-dlp: $it" }
+        input.saveRecord?.takeIf { it.isNotBlank() }?.let {
+            lines += "Last save event: " + sanitize(it)
+        }
         lines += "Library songs: ${input.librarySongCount.coerceAtLeast(0)}"
         lines += ""
         lines += "Storage:"

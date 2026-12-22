@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.download
 
+import com.offerpk.musicdownloader.diagnostics.SecretScrub
+
 /**
  * Shared friendly-error mapping for the Facebook and TikTok engines:
  * one short line in the user's own words. The raw yt-dlp log rides in
@@ -318,5 +320,36 @@ internal fun summariseErrorDetails(
             head + "\n" +
                 tail.takeLast(maxChars - head.length - 1)
         }
+    }
+}
+
+/**
+ * Shared Details builder for all three engines (R1, v3.52):
+ * header first (extractor version + client, where there is
+ * one), then the save evidence line, then the ERROR lines +
+ * tail of the raw log. SecretScrub runs INSIDE the builder
+ * so no engine can forget it — cookie material never
+ * reaches the Details view, and a long Facebook/TikTok log
+ * can no longer cut the real ERROR line off the end (the
+ * v3.47 regression, now pinned on all three engines).
+ */
+internal fun buildErrorDetails(
+    header: String?,
+    evidence: String,
+    raw: String?,
+    maxChars: Int = 1000,
+): String {
+    val head = listOfNotNull(
+        header?.takeIf { it.isNotBlank() },
+        evidence.takeIf { it.isNotBlank() },
+    ).joinToString("\n")
+    val body = raw
+        ?.let { SecretScrub.scrub(it) }
+        ?.let { summariseErrorDetails(it, maxChars) }
+        ?.takeIf { it.isNotBlank() }
+    return when {
+        body == null -> head
+        head.isBlank() -> body
+        else -> "$head\n$body"
     }
 }

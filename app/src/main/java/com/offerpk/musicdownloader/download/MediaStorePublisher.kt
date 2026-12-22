@@ -150,7 +150,23 @@ object MediaStorePublisher {
         // Published but path does not check out: report failure so the
         // caller keeps the private file. The public copy still exists
         // for other players; nothing is lost either way.
-        return published.takeIf { it.isFile && it.length() == source.length() }
+        if (!PendingPublish.publishProven(
+                published.isFile, published.length(), source.length(),
+            )
+        ) {
+            return null
+        }
+        // Read-back proof (R1, v3.52): the MediaStore row
+        // itself must report the source size under a real
+        // display name. A mismatch means the public copy is
+        // not proven — report failure so the caller keeps
+        // the private file and records a pending publish;
+        // the half-proven copy is never Done's proof and
+        // nothing is deleted either way.
+        if (!readBackProven(context, uri, source.length())) {
+            return null
+        }
+        return published
     }
 
     /**
@@ -1189,6 +1205,38 @@ object MediaStorePublisher {
         a.length() > 0L && a.length() == b.length() &&
             a.inputStream().use { DuplicateSafety.sha256Hex(it) } ==
             b.inputStream().use { DuplicateSafety.sha256Hex(it) }
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * True when the published row reads back with exactly
+     * [sourceLength] bytes and a non-blank display name.
+     * Any query failure is "not proven", never a guess.
+     */
+    private fun readBackProven(
+        context: Context,
+        uri: Uri,
+        sourceLength: Long,
+    ): Boolean = try {
+        context.applicationContext.contentResolver.query(
+            uri,
+            arrayOf(
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+            ),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            cursor.moveToFirst() &&
+                PendingPublish.publishProven(
+                    publishedExists = true,
+                    publishedLength = cursor.getLong(0),
+                    sourceLength = sourceLength,
+                ) &&
+                !cursor.getString(1).isNullOrBlank()
+        } ?: false
     } catch (_: Exception) {
         false
     }

@@ -17,7 +17,6 @@ import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SongRepository
-import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -269,43 +268,34 @@ class DownloadEngine(
     val musicDir: File
         get() = musicDirOverride ?: chosenMusicDir
 
-    private val chosenMusicDir: File by lazy {
-        val external = context.getExternalFilesDir(
-            Environment.DIRECTORY_MUSIC,
-        )?.let { File(it, "MusicDownloader") }
-        val internal = File(context.filesDir, "MusicDownloader")
-        when {
-            external != null && isWritableDir(external) -> external
-            isWritableDir(internal) -> internal
-            else -> external ?: internal
-        }
+    // Shared probe choice (R1): same order as v3.47,
+    // decided by SaveFolderPolicy for all three engines.
+    private val chosenChoice: SaveFolderPolicy.SaveDirChoice by lazy {
+        SaveFolderPolicy.chooseSaveDir(
+            external = context.getExternalFilesDir(
+                Environment.DIRECTORY_MUSIC,
+            )?.let { File(it, "MusicDownloader") },
+            internal = File(context.filesDir, "MusicDownloader"),
+        )
     }
 
-    /** True when [dir] exists and a probe file can be written. */
-    private fun isWritableDir(dir: File): Boolean = try {
-        if (!dir.exists()) dir.mkdirs()
-        if (!dir.isDirectory) {
-            false
+    private val chosenMusicDir: File
+        get() = chosenChoice.dir
+
+    /** Kind of the folder new downloads currently land in. */
+    private fun currentSaveKind(): SaveFolderPolicy.SaveDirKind =
+        if (musicDirOverride != null) {
+            SaveFolderPolicy.SaveDirKind.INTERNAL
         } else {
-            val probe = File(dir, ".write-probe")
-            probe.writeBytes(byteArrayOf(1))
-            val ok = probe.length() == 1L
-            probe.delete()
-            ok
+            chosenChoice.kind
         }
-    } catch (_: Exception) {
-        false
-    }
 
     /** Internal app folder: the save rescue target. */
     private fun internalMusicDir(): File =
         File(context.filesDir, "MusicDownloader")
 
-    private fun freeBytesIn(dir: File): Long = try {
-        android.os.StatFs(dir.absolutePath).availableBytes
-    } catch (_: Exception) {
-        -1L
-    }
+    private fun freeBytesIn(dir: File): Long =
+        SaveFolderPolicy.freeBytesIn(dir)
 
     /**
      * The other folder, when it can actually take a song
@@ -317,12 +307,33 @@ class DownloadEngine(
         if (internal.absolutePath == musicDir.absolutePath) {
             return null
         }
-        if (!isWritableDir(internal)) return null
-        val free = freeBytesIn(internal)
-        return if (free in 0 until MIN_FREE_BYTES) {
-            null
-        } else {
-            internal
+        val allowed = SaveFolderPolicy.rescueDecision(
+            currentKind = currentSaveKind(),
+            internalWritable = SaveFolderPolicy.isWritableDir(internal),
+            internalFreeBytes = freeBytesIn(internal),
+            rescueTried = false,
+        )
+        return if (allowed) internal else null
+    }
+
+    /**
+     * External re-probe (R1): a rescue override must not
+     * stick for the whole process. Each new download first
+     * checks whether the chosen external folder writes
+     * again; if it does, the override clears and downloads
+     * return there. Existing rows keep absolute paths.
+     */
+    private fun reprobeExternalAfterRescue() {
+        if (musicDirOverride == null) return
+        if (chosenChoice.kind !=
+            SaveFolderPolicy.SaveDirKind.EXTERNAL
+        ) {
+            return
+        }
+        if (SaveFolderPolicy.isWritableDir(chosenChoice.dir) &&
+            freeBytesIn(chosenChoice.dir) >= MIN_FREE_BYTES
+        ) {
+            musicDirOverride = null
         }
     }
 
@@ -1991,19 +2002,20 @@ context.getString(R.string.err_link_unreadable),
      * then proves the state instead of inviting a guess
      * about storage. No path, no link, no cookie material.
      */
-    private fun saveEvidenceLine(): String {
+    private fun saveEvidenceLine(
+        category: ContentCategory? = null,
+    ): String {
         val version = runCatching {
             UpdateChecker.installedVersionName(context)
         }.getOrDefault("unknown")
-        val kind = if (musicDir.absolutePath ==
-            internalMusicDir().absolutePath
-        ) {
-            "internal"
-        } else {
-            "external"
-        }
-        val freeMb = freeBytesIn(musicDir) / (1024L * 1024L)
-        return "app=$version saveDir=$kind freeMB=$freeMb"
+        return SaveFolderPolicy.evidenceLine(
+            appVersion = version,
+            engine = OWNER,
+            kind = currentSaveKind(),
+            freeBytes = freeBytesIn(musicDir),
+            rescueUsed = musicDirOverride != null,
+            category = category,
+        )
     }
 
     private fun DownloadFailure.toErrorState(): DownloadState.Error =
@@ -2021,21 +2033,14 @@ context.getString(R.string.err_link_unreadable),
             // Version + client first (v3.48), then the real
             // ERROR line: a Details screenshot must prove
             // which extractor failed, not invite a guess.
-            details = run {
-                val header = YtdlpUpdatePolicy
-                    .errorDetailsHeader(
-                        _ytdlpVersion.value, clientLabel,
-                    ) + "\n" + saveEvidenceLine()
-                val body = details
-                    ?.let { SecretScrub.scrub(it) }
-                    ?.let {
-                        summariseErrorDetails(
-                            it, DETAILS_MAX_CHARS,
-                        )
-                    }
-                    ?.takeIf { it.isNotBlank() }
-                if (body == null) header else "$header\n$body"
-            },
+            details = buildErrorDetails(
+                header = YtdlpUpdatePolicy.errorDetailsHeader(
+                    _ytdlpVersion.value, clientLabel,
+                ),
+                evidence = saveEvidenceLine(),
+                raw = details,
+                maxChars = DETAILS_MAX_CHARS,
+            ),
         )
 
     /**
@@ -2163,6 +2168,7 @@ context.getString(R.string.err_link_unreadable),
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
     ): String {
+        reprobeExternalAfterRescue()
         var free = freeBytesHere()
         if (free in 0 until MIN_FREE_BYTES) {
             // v3.50: a full chosen folder is not the end
@@ -2172,6 +2178,10 @@ context.getString(R.string.err_link_unreadable),
             val rescue = rescueSaveDir()
             if (rescue != null) {
                 musicDirOverride = rescue
+                SaveFolderPolicy.recordSaveEvent(
+                    context, OWNER, currentSaveKind(),
+                    freeBytesIn(rescue), "rescue",
+                )
                 free = freeBytesHere()
             }
         }
@@ -2268,6 +2278,10 @@ context.getString(R.string.err_link_unreadable),
                 ) {
                     saveRescueTried = true
                     musicDirOverride = rescueDir
+                    SaveFolderPolicy.recordSaveEvent(
+                        context, OWNER, currentSaveKind(),
+                        freeBytesIn(rescueDir!!), "rescue",
+                    )
                     try {
                         return attemptDownload(
                             url, clientIndex,
@@ -2695,7 +2709,10 @@ context.getString(R.string.err_file_missing_song),
         // CategoryCopyGuard.safeMove) — a failed copy can no
         // longer truncate/delete the previous category copy
         // the library row still points at.
+        val sourceLength = audioFile.length()
         val finalAudio = CategoryCopyGuard.safeMove(audioFile, movedAudio)
+        val safeMoveSizeMatch =
+            finalAudio.isFile && finalAudio.length() == sourceLength
         // Publish to public Music/MusicDownloader/<Category> so other
         // players see the song, sections never mix in external
         // browsers, and uninstalling the app does not delete it. On
@@ -2739,10 +2756,46 @@ context.getString(R.string.err_file_missing_song),
             ),
             now = System.currentTimeMillis(),
         )
+        // Publish not proven (R1): private file stays the
+        // library path, the failure is recorded and retried
+        // at next app start — never silent, never deleted.
+        if (published == null) {
+            PendingPublish.record(
+                context,
+                PendingPublish.Entry(
+                    privatePath = finalAudio.absolutePath,
+                    isVideo = false,
+                    categoryFolder = category.folder,
+                    engine = OWNER,
+                    atMs = System.currentTimeMillis(),
+                ),
+            )
+            SaveFolderPolicy.recordSaveEvent(
+                context, OWNER, currentSaveKind(),
+                freeBytesIn(musicDir), "publish-failed",
+            )
+        }
         // Cancelled while finishing: do not add the song or flip
         // the state over whatever the queue started next.
         if (gen != generation) throw CancellationException()
         repository.addSong(song)
+        // Done gate (R1): file, size, integrity, move and
+        // library row all proven, else the true reason —
+        // the file and row stay, nothing is deleted.
+        val doneBlock = SaveFolderPolicy.doneGate(
+            fileExists = finalAudio.isFile,
+            fileLength = finalAudio.length(),
+            integrityOk = integrity.ok,
+            safeMoveSizeMatch = safeMoveSizeMatch,
+            libraryRowPresent =
+                repository.getSongByVideoId(videoId) != null,
+        )
+        if (doneBlock != null) {
+            throw DownloadFailure(
+                context.getString(R.string.err_file_missing_song),
+                "doneGate=$doneBlock " + saveEvidenceLine(category),
+            )
+        }
         // Square cover for library/car displays + tell MediaStore so
         // system music apps see the file and its artwork at once.
         // Both are best-effort: a tagging/scan failure never loses
@@ -3243,7 +3296,7 @@ context.getString(R.string.err_file_missing_song),
 
         /** Free-space floor for a song + conversion temp. */
         private const val MIN_FREE_BYTES: Long =
-            20L * 1024L * 1024L
+            SaveFolderPolicy.MIN_FREE_BYTES
 
         /** Usage-ledger tracker key for podcast episodes. */
         private const val PODCAST_OWNER = "podcast"
