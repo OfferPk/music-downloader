@@ -33,7 +33,6 @@ class DownloadSaveTruthV347Test {
                 "No space left on device",
             "ERROR: Postprocessing: ffmpeg: " +
                 "No space left on device",
-            "OSError: [Errno 30] Read-only file system",
         )) {
             assertEquals(
                 DownloadErrorKind.STORAGE,

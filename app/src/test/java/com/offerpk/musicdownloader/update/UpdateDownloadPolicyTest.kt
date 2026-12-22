@@ -167,8 +167,9 @@ class UpdateDownloadPolicyTest {
                 null, "write failed: ENOSPC (No space left on device)",
             ),
         )
+        // v3.53: permission is save-path, never storage.
         assertEquals(
-            UpdateDownloadPolicy.FailureKind.STORAGE,
+            UpdateDownloadPolicy.FailureKind.SAVE_PATH,
             UpdateDownloadPolicy.classifyFailure(
                 null, "open failed: EACCES (Permission denied)",
             ),

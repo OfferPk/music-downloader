@@ -117,10 +117,12 @@ object DownloadRepair {
         "is not a valid url",
     )
 
+    // ENOSPC / the shown storage-full message only
+    // (v3.53): read-only or permission wording is a
+    // save-path failure, never diagnosed as a full disk.
     private val STORAGE_NEEDLES = listOf(
-        "no space", "not enough space", "enospc", "disk full",
-        "storage full", "storage unavailable", "jagah kam",
-        "read-only file system", "no space left",
+        "enospc", "errno 28", "no space left",
+        "storage full", "jagah kam",
     )
 
     private val GEO_NEEDLES = listOf(

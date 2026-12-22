@@ -6,6 +6,9 @@
     <!-- Update APK downloaded by the app itself (v3.21
          resumable transfer into internal storage). -->
     <files-path name="updates_internal" path="updates/" />
+    <!-- Update APK in cacheDir/updates (v3.53), served to
+         the ACTION_VIEW fallback installer. -->
+    <cache-path name="updates_cache" path="updates/" />
     <!-- Downloaded Facebook videos, opened in the system video player. -->
     <external-files-path name="videos" path="Movies/" />
     <!-- Downloaded TikTok songs, opened in the system audio player. -->

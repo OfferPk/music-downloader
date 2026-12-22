@@ -89,17 +89,27 @@ class DownloadErrorKindTest {
     @Test fun storageFailureIsNamedAndNeverRetried() {
         // Babar, twice: preview played, net fine, download
         // "could not finish". A full disk must say so.
-        for (raw in listOf(
-            "ERROR: unable to write data: [Errno 28] " +
-                "No space left on device",
-            "OSError: [Errno 30] Read-only file system",
-        )) {
-            assertEquals(
-                DownloadErrorKind.STORAGE,
-                classifyDownloadError(raw),
-            )
-            assertFalse(shouldRetryDownload(raw))
-        }
+        // ENOSPC only earns STORAGE (v3.53); read-only is
+        // SAVE_PATH below, still never client-retried.
+        assertEquals(
+            DownloadErrorKind.STORAGE,
+            classifyDownloadError(
+                "ERROR: unable to write data: [Errno 28] " +
+                    "No space left on device",
+            ),
+        )
+        assertFalse(
+            shouldRetryDownload("No space left on device"),
+        )
+        assertEquals(
+            DownloadErrorKind.SAVE_PATH,
+            classifyDownloadError(
+                "OSError: [Errno 30] Read-only file system",
+            ),
+        )
+        assertFalse(
+            shouldRetryDownload("Read-only file system"),
+        )
         assertTrue(
             isStorageFailure("no space left on device"),
         )
@@ -161,8 +171,9 @@ class DownloadErrorKindTest {
         assertEquals(
             "storage", msg("No space left on device"),
         )
+        // v3.53: read-only is save-path, not storage-full.
         assertEquals(
-            "storage", msg("Read-only file system"),
+            "savepath", msg("Read-only file system"),
         )
     }
 

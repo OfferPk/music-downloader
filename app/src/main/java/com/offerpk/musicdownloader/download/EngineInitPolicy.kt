@@ -43,9 +43,9 @@ object EngineInitPolicy {
     const val MAX_ATTEMPTS: Int = 3
 
     private val STORAGE_NEEDLES = listOf(
-        "no space left", "errno 28", "enospc", "disk full",
-        "not enough space", "insufficient storage",
-        "read-only file system", "errno 30", "erofs",
+        // ENOSPC only (v3.53): read-only/permission is a
+        // save-path failure, never "storage is full".
+        "no space left", "errno 28", "enospc",
     )
 
     private val ARCH_NEEDLES = listOf(

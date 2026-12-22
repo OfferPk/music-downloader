@@ -282,20 +282,31 @@ object UpdateDownloadPolicy {
         else -> PendingResumeAction.RESUME_PART
     }
 
-    enum class FailureKind { STORAGE, NETWORK, SERVER, UNKNOWN }
+    enum class FailureKind { STORAGE, SAVE_PATH, NETWORK, SERVER, UNKNOWN }
 
     private val STORAGE_NEEDLES = listOf(
-        "no space left", "errno 28", "enospc", "disk full",
-        "not enough space", "insufficient storage",
-        "read-only file system", "errno 30", "erofs",
-        "permission denied", "errno 13", "eacces",
-        "file exists", "errno 17", "eexist",
+        // ENOSPC only (v3.53): read-only/permission is a
+        // save-path failure, never "storage is full".
+        "no space left", "errno 28", "enospc",
     )
 
-    /** True when an I/O failure is the disk, not the network. */
+    /** True when an I/O failure is ENOSPC, not the network. */
     fun isStorageError(message: String?): Boolean {
         val lower = message?.lowercase() ?: return false
         return STORAGE_NEEDLES.any { it in lower }
+    }
+
+    private val SAVE_PATH_NEEDLES = listOf(
+        "permission denied", "errno 13", "eacces",
+        "read-only file system", "errno 30", "erofs",
+        "file exists", "errno 17", "eexist",
+    )
+
+    /** Save-path failure (v3.53): never storage-full,
+     *  never blamed on the connection. */
+    fun isSavePathError(message: String?): Boolean {
+        val lower = message?.lowercase() ?: return false
+        return SAVE_PATH_NEEDLES.any { it in lower }
     }
 
     /**
@@ -309,6 +320,7 @@ object UpdateDownloadPolicy {
         ioMessage: String?,
     ): FailureKind = when {
         isStorageError(ioMessage) -> FailureKind.STORAGE
+        isSavePathError(ioMessage) -> FailureKind.SAVE_PATH
         httpStatus != null && httpStatus in 400..599 ->
             FailureKind.SERVER
         ioMessage != null -> FailureKind.NETWORK

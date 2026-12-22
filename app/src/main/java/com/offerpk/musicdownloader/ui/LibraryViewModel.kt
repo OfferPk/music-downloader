@@ -756,6 +756,18 @@ class LibraryViewModel(
                     File(privateMusicRoot(), cat.folder), cat,
                 )
             }
+            // App-private fallback roots (v3.53 downloads +
+            // legacy internal): rescue songs relink too,
+            // sections from their own subfolders only.
+            for (root in listOf(
+                File(context.filesDir, "downloads"),
+                File(context.filesDir, "MusicDownloader"),
+            )) {
+                scanPrivate(root, null)
+                for (cat in ContentCategory.entries) {
+                    scanPrivate(File(root, cat.folder), cat)
+                }
+            }
             found += MediaStorePublisher.listPublicOrphans(context)
             found.distinctBy { it.path }
         }

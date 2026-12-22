@@ -152,6 +152,12 @@ fun DiagnosticsScreen(
                     File(music, "TikTok") to
                         StorageSafety.Bucket.TIKTOK,
                     music to StorageSafety.Bucket.LIBRARY,
+                    // App-private fallback (v3.53) + legacy
+                    // internal base: rescue songs counted.
+                    File(context.filesDir, "downloads") to
+                        StorageSafety.Bucket.LIBRARY,
+                    File(context.filesDir, "MusicDownloader") to
+                        StorageSafety.Bucket.LIBRARY,
                     File(musicRoot, "Ringtones") to
                         StorageSafety.Bucket.LIBRARY,
                     videos to StorageSafety.Bucket.VIDEO,

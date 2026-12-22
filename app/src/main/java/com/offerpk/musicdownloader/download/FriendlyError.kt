@@ -112,14 +112,15 @@ internal fun isStorageFailure(lowerRaw: String): Boolean =
         isWeakSaveFailure(lowerRaw)
 
 /**
- * Words that only a genuinely full/read-only disk produces.
- * These alone may say "storage is full" (v3.47).
+ * ENOSPC wording only (v3.53 hotfix): these alone may say
+ * "storage is full", together with a measured available
+ * space below 50 MB at preflight. "Disk full" style
+ * guesses and read-only wording used to earn the
+ * storage-full message on a phone with gigabytes free.
  */
 internal fun isStrongStorageFailure(lowerRaw: String): Boolean =
     listOf(
-        "no space left", "errno 28", "enospc", "disk full",
-        "not enough space", "insufficient storage",
-        "read-only file system", "errno 30", "erofs",
+        "no space left", "errno 28", "enospc",
     ).any { it in lowerRaw }
 
 /**
@@ -133,6 +134,12 @@ internal fun isWeakSaveFailure(lowerRaw: String): Boolean =
         "permission denied", "errno 13", "eacces",
         "unable to write", "cannot write", "could not write",
         "file exists", "errno 17", "eexist",
+        // Not ENOSPC (v3.53): a read-only or generally
+        // refused save is a save-path failure with its
+        // real cause shown, never "storage is full".
+        "read-only file system", "errno 30", "erofs",
+        "disk full", "not enough space",
+        "insufficient storage",
     ).any { it in lowerRaw }
 
 internal fun classifyDownloadError(raw: String): DownloadErrorKind {
