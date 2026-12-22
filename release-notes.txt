@@ -1,5 +1,5 @@
-- Har ganay ka intro/outro skip: Library menu aur Now Playing Audio FX se start/end, mojooda jagah aur Reset.
-- Ek tap khamoshi kaatna: nayi copy Library mein, asal gaana mehfooz.
-- Mehfooz volume booster: Off/+3/+6/+9, slider +10 tak, har gaana/output alag, limiter saath.
-- Car Bluetooth khud shuru: device, aakhri/pasandeeda/Songs/Naat/Qawwali/playlist, khaali player aur waqt hadd.
-- Library mehfooz, kuch delete nahi.
+- Pro Auto-DJ: raftaar aur taaqat phone par naapi jati hai, darmiyan ke hisay se.
+- Char tareeqay: Long Drive, High-Energy Party, Late-Night Chill, Match Current Song.
+- Songs, Naat, Qawwali, Pasandeeda ya playlist; ek mix mein sirf ek qisam, kabhi mix nahi.
+- Crossfade 3, 5 ya 8 second; band karne par purani setting wapas.
+- Mix playlist bana kar save karein. Library mehfooz, kuch delete nahi.

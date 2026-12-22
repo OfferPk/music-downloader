@@ -283,8 +283,16 @@ class PlayerController(
         _isConnected.value = false
     }
 
-    fun playQueue(songs: List<Song>, startIndex: Int = 0, startPositionMs: Long = 0L) {
-        setQueue(songs, startIndex, startPositionMs, autoPlay = true)
+    fun playQueue(
+        songs: List<Song>,
+        startIndex: Int = 0,
+        startPositionMs: Long = 0L,
+        queueSource: String? = null,
+    ) {
+        setQueue(
+            songs, startIndex, startPositionMs,
+            autoPlay = true, queueSource = queueSource,
+        )
     }
 
     /**
@@ -308,6 +316,7 @@ class PlayerController(
         startIndex: Int,
         startPositionMs: Long,
         autoPlay: Boolean,
+        queueSource: String? = null,
     ): Boolean {
         val c = controller ?: return false
         // Songs whose file was deleted outside the app can never
@@ -356,7 +365,7 @@ class PlayerController(
         desiredSpeedPending = false
         c.playWhenReady = autoPlay
         c.setMediaItems(
-            playable.map { it.toMediaItem() },
+            playable.map { it.toMediaItem(queueSource) },
             newStartIndex,
             newStartPositionMs,
         )

@@ -107,4 +107,17 @@ data class Song(
     val boostSpeakerDb: Float? = null,
     val boostHeadphoneDb: Float? = null,
     val boostCarDb: Float? = null,
+    /**
+     * Auto-DJ measurement (v3.60, DB v19): tempo 60-180, energy
+     * 0..1 and confidence, measured on-device from the middle
+     * of the file. Null = not measured yet; the planner never
+     * invents a tempo for such a track. Size/modified pin the
+     * measurement to the exact file, like loudness.
+     */
+    val djBpm: Float? = null,
+    val djEnergy: Float? = null,
+    val djConfidence: Float? = null,
+    val djAnalyzedAt: Long? = null,
+    val djFileSize: Long? = null,
+    val djFileModifiedAt: Long? = null,
 )

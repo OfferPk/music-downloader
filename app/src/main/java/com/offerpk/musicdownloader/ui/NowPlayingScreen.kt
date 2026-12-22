@@ -190,6 +190,7 @@ fun NowPlayingScreen(
     onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onRemoveQueueItem: (Int) -> Unit = {},
     onClearUpcoming: () -> Unit = {},
+    onAutoDj: () -> Unit = {},
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
     onSleepEndOfTrack: () -> Unit = {},
@@ -798,6 +799,9 @@ fun NowPlayingScreen(
                             R.string.queue_save_playlist,
                         ),
                     )
+                }
+                androidx.compose.material3.TextButton(onClick = onAutoDj) {
+                    Text(stringResource(R.string.autodj_one_tap))
                 }
                 androidx.compose.material3.TextButton(onClick = onClearUpcoming) {
                     Text(stringResource(R.string.queue_clear))

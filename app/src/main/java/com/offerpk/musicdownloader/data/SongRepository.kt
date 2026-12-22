@@ -150,6 +150,21 @@ class SongRepository(private val dao: SongDao) {
     suspend fun setBoost(id: Long, speakerDb: Float?, headphoneDb: Float?, carDb: Float?) =
         dao.setBoost(id, speakerDb, headphoneDb, carDb)
 
+    /** Stores a measured Auto-DJ tempo for the exact file measured. */
+    suspend fun setDjMeasurement(
+        songId: Long,
+        filePath: String,
+        bpm: Float,
+        energy: Float,
+        confidence: Float,
+        analyzedAt: Long,
+        fileSize: Long,
+        fileModifiedAt: Long,
+    ) = dao.setDjMeasurement(
+        songId, filePath, bpm, energy, confidence,
+        analyzedAt, fileSize, fileModifiedAt,
+    )
+
     /** Applies merged backup listening stats; never lowers a count. */
     suspend fun setPlayStats(songId: Long, playCount: Int, lastPlayedAt: Long?) {
         dao.setPlayStats(songId, playCount.coerceAtLeast(0), lastPlayedAt)
