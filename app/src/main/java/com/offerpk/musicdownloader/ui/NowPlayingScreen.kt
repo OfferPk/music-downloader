@@ -105,6 +105,39 @@ import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
 
+
+/**
+ * Secondary Now Playing toggle (shuffle / repeat / favourite /
+ * sleep): 60dp target, 34dp glyph (v3.51 — the old 30dp glyphs
+ * read as tiny under the transport row), and an active pill
+ * behind the icon so the on state is visible at a glance, not
+ * tint alone. Behaviour is the caller's; this is layout only.
+ */
+@Composable
+private fun SecondaryToggleButton(
+    active: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(60.dp)
+            .then(
+                if (active) {
+                    Modifier.background(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        RoundedCornerShape(50),
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        content()
+    }
+}
+
 /**
  * Big controls for the car: artwork, seek bar, huge play/pause, and the
  * queue that is coming next. Playback here is always offline — the file
@@ -275,7 +308,7 @@ fun NowPlayingScreen(
             thumbnailPath = song.effectiveArtworkPath(),
             modifier = Modifier
                 .size(artworkDp.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .align(Alignment.CenterHorizontally),
         )
 
@@ -308,20 +341,31 @@ fun NowPlayingScreen(
         var showSaveQueue by remember { mutableStateOf(false) }
         var newPlaylistName by remember { mutableStateOf("") }
 
-        // Seek bar.
-        var sliderPosition by remember { mutableStateOf<Float?>(null) }
-        val sliderValue = sliderPosition ?: positionMs.toFloat()
-        val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
+        // Seek bar. Drag state is keyed by song (v3.51) so a
+        // drag left over from the previous track can never
+        // pin this track's thumb, and SeekBarPolicy keeps the
+        // thumb at the start while the duration is unknown
+        // instead of coerced to the end of a 0..1 range.
+        var sliderPosition by remember(song.id) {
+            mutableStateOf<Float?>(null)
+        }
+        val sliderRange = 0f..SeekBarPolicy.rangeEnd(durationMs)
         val seekLabel = stringResource(R.string.content_seek)
         Slider(
-            value = sliderValue.coerceIn(sliderRange),
+            value = SeekBarPolicy.thumbValue(
+                sliderPosition, positionMs, durationMs,
+            ),
             onValueChange = { sliderPosition = it },
             onValueChangeFinished = {
-                onSeek((sliderPosition ?: 0f).toLong())
+                sliderPosition?.let {
+                    onSeek(
+                        SeekBarPolicy.dragTargetMs(it, durationMs),
+                    )
+                }
                 sliderPosition = null
             },
             valueRange = sliderRange,
-            enabled = durationMs > 0,
+            enabled = SeekBarPolicy.seekEnabled(durationMs),
             modifier = Modifier.fillMaxWidth().semantics {
                 contentDescription = seekLabel
             },
@@ -331,9 +375,20 @@ fun NowPlayingScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = formatDurationMillis(positionMs),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // While dragging, the left label is the exact
+                // target time (v3.51) so the seek lands where
+                // the eye expects; otherwise elapsed time.
+                text = sliderPosition?.let {
+                    formatDurationMillis(
+                        SeekBarPolicy.dragTargetMs(it, durationMs),
+                    )
+                } ?: formatDurationMillis(positionMs),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (sliderPosition != null) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
             Spacer(modifier = Modifier.weight(1f))
             // Ten seconds back / forward (v3.20), clamped to
@@ -379,8 +434,13 @@ fun NowPlayingScreen(
             }
             Spacer(modifier = Modifier.weight(1f))
             Text(
-                text = formatDurationMillis(durationMs),
-                style = MaterialTheme.typography.bodySmall,
+                // Remaining time once known ("-2:34"); plain
+                // duration while unknown, never made up.
+                text = SeekBarPolicy.remainingMs(
+                    positionMs, durationMs,
+                )?.let { "-" + formatDurationMillis(it) }
+                    ?: formatDurationMillis(durationMs),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -453,21 +513,21 @@ fun NowPlayingScreen(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(
+            SecondaryToggleButton(
+                active = shuffleEnabled,
                 onClick = onToggleShuffle,
-                modifier = Modifier.size(56.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Shuffle,
                     contentDescription = stringResource(R.string.now_playing_shuffle),
                     tint = if (shuffleEnabled) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(34.dp),
                 )
             }
-            IconButton(
+            SecondaryToggleButton(
+                active = repeatMode != Player.REPEAT_MODE_OFF,
                 onClick = onToggleRepeatAll,
-                modifier = Modifier.size(56.dp),
             ) {
                 Icon(
                     imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
@@ -487,12 +547,12 @@ fun NowPlayingScreen(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(34.dp),
                 )
             }
-            IconButton(
+            SecondaryToggleButton(
+                active = song.isFavourite,
                 onClick = { onToggleFavourite(song) },
-                modifier = Modifier.size(56.dp),
             ) {
                 Icon(
                     imageVector = if (song.isFavourite) Icons.Filled.Favorite
@@ -503,12 +563,12 @@ fun NowPlayingScreen(
                     ),
                     tint = if (song.isFavourite) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(34.dp),
                 )
             }
-            IconButton(
+            SecondaryToggleButton(
+                active = sleepTimerMinutes != null,
                 onClick = { showSleepTimer = !showSleepTimer },
-                modifier = Modifier.size(56.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Bedtime,
@@ -518,7 +578,7 @@ fun NowPlayingScreen(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(34.dp),
                 )
             }
         }

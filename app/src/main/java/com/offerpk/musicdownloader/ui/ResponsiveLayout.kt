@@ -118,6 +118,18 @@ object ResponsiveLayout {
     fun touchTargetDp(requestedDp: Int): Int =
         maxOf(MIN_TOUCH_TARGET_DP, requestedDp)
 
+    /**
+     * Placeholder music-note size inside an artwork box
+     * (v3.51): 45% of the smaller side so the 280dp Now
+     * Playing box no longer shows a lost 24dp glyph, floored
+     * at the old 24dp for list rows and capped at 120dp.
+     */
+    fun artworkPlaceholderIconDp(boxWidthDp: Int, boxHeightDp: Int): Int {
+        val smaller = minOf(boxWidthDp, boxHeightDp)
+        if (smaller <= 0) return 24
+        return (smaller * 0.45f).toInt().coerceIn(24, 120)
+    }
+
     /** Two-pane (artwork beside controls) only when both fit. */
     fun useTwoPane(widthDp: Int, heightDp: Int): Boolean =
         widthDp >= 840 && heightDp >= 480

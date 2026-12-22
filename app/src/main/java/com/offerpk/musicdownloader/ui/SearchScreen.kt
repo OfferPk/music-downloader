@@ -157,7 +157,31 @@ fun SearchScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text(stringResource(R.string.search_field_hint)) },
+                // Short floating label + full hint as the
+                // placeholder (v3.51): the long hint as the
+                // label was cut on the border at 360dp, where
+                // the field is only ~264dp wide beside the
+                // search button. Same pattern as Library.
+                label = {
+                    Text(
+                        stringResource(R.string.search_field_label),
+                        maxLines = 1,
+                    )
+                },
+                placeholder = {
+                    Text(
+                        stringResource(R.string.search_field_hint),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style
+                            .TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                    )
+                },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { runSearch() }),

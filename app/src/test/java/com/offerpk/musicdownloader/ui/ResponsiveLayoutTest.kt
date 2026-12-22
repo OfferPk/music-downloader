@@ -127,6 +127,17 @@ class ResponsiveLayoutTest {
     }
 
     @Test
+    fun artworkPlaceholderIconScalesWithBox() {
+        // Now Playing 280dp box: big note, capped at 120dp.
+        assertEquals(120, ResponsiveLayout.artworkPlaceholderIconDp(280, 280))
+        // Library row 52dp box stays near the old glyph.
+        assertEquals(24, ResponsiveLayout.artworkPlaceholderIconDp(52, 52))
+        // Smaller side decides; unknown size falls back to 24.
+        assertEquals(45, ResponsiveLayout.artworkPlaceholderIconDp(200, 100))
+        assertEquals(24, ResponsiveLayout.artworkPlaceholderIconDp(0, 0))
+    }
+
+    @Test
     fun twoPaneOnlyWhenBothDimensionsFit() {
         assertTrue(ResponsiveLayout.useTwoPane(1280, 800))
         assertFalse(ResponsiveLayout.useTwoPane(840, 400))
