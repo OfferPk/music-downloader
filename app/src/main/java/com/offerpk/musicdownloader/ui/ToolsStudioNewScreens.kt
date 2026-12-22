@@ -54,7 +54,7 @@ object AmbientMixerHolder {
     val mixer = AmbientMixer()
 }
 
-enum class ToolsNewTab { REMIX, RADIO, AMBIENT }
+enum class ToolsNewTab { REMIX, RADIO, AMBIENT, AUTO_DJ }
 
 @Composable
 fun ToolsStudioNewScreen(
@@ -64,6 +64,13 @@ fun ToolsStudioNewScreen(
     repository: SongRepository,
     playerViewModel: PlayerViewModel,
     onBack: () -> Unit,
+    libraries: List<com.offerpk.musicdownloader.data.LibraryWithCount> =
+        emptyList(),
+    libraryRepository: com.offerpk.musicdownloader.data
+        .LibraryRepository? = null,
+    autoDjAnalysis: com.offerpk.musicdownloader.playback
+        .AutoDjAnalysisManager? = null,
+    onSavePlaylist: (String, List<Song>) -> Unit = { _, _ -> },
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -77,6 +84,19 @@ fun ToolsStudioNewScreen(
             ToolsNewTab.REMIX -> RemixLabSection(songs, repository, playerViewModel)
             ToolsNewTab.RADIO -> LiveRadioSection(settings, playerViewModel)
             ToolsNewTab.AMBIENT -> AmbientSection(settings)
+            ToolsNewTab.AUTO_DJ -> if (
+                libraryRepository != null && autoDjAnalysis != null
+            ) {
+                AutoDjSection(
+                    songs = songs,
+                    libraries = libraries,
+                    libraryRepository = libraryRepository,
+                    settings = settings,
+                    analysis = autoDjAnalysis,
+                    playerViewModel = playerViewModel,
+                    onSavePlaylist = onSavePlaylist,
+                )
+            }
         }
     }
 }

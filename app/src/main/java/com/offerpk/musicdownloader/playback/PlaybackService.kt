@@ -852,11 +852,27 @@ class PlaybackService : MediaLibraryService() {
         if (crossfadeMonitorJob?.isActive == true) return
         crossfadeMonitorJob = serviceScope.launch {
             while (true) {
+                // Auto-DJ queues carry a session tag (v3.60):
+                // the crossfade engine runs for that queue even
+                // when the saved transition mode is off. The
+                // saved setting itself is never rewritten, so a
+                // normal queue afterwards behaves exactly as
+                // before — stopping the DJ restores it by itself.
+                val djSeconds = AutoDjPolicy
+                    .crossfadeSecondsFromTag(
+                        if (::player.isInitialized) {
+                            player.currentMediaItem?.mediaMetadata
+                                ?.extras?.getString(EXTRA_QUEUE_SOURCE)
+                        } else {
+                            null
+                        },
+                    )
                 val eligible = ::player.isInitialized &&
                     player.isPlaying &&
                     crossfadeState == null &&
-                    app.settings.transitionMode ==
-                    TransitionMode.CROSSFADE
+                    (djSeconds != null ||
+                        app.settings.transitionMode ==
+                        TransitionMode.CROSSFADE)
                 if (eligible) maybeStartCrossfade()
                 delay(if (eligible) 200L else 1_000L)
             }
@@ -878,13 +894,26 @@ class PlaybackService : MediaLibraryService() {
         val currentItem = player.currentMediaItem ?: return
         if (crossfadeBlockedForId == currentItem.mediaId) return
         val nextItem = player.getMediaItemAt(nextIndex)
+        val djSeconds = AutoDjPolicy.crossfadeSecondsFromTag(
+            currentItem.mediaMetadata.extras
+                ?.getString(EXTRA_QUEUE_SOURCE),
+        )
         val plan = CrossfadePolicy.plan(
             TransitionInput(
-                mode = app.settings.transitionMode,
-                crossfadeSeconds = app.settings.crossfadeSeconds,
+                mode = if (djSeconds != null) {
+                    TransitionMode.CROSSFADE
+                } else {
+                    app.settings.transitionMode
+                },
+                crossfadeSeconds = djSeconds
+                    ?: app.settings.crossfadeSeconds,
                 currentCategory = categoryOfItem(currentItem),
                 nextCategory = categoryOfItem(nextItem),
-                allowNaatQawwaliCrossfade =
+                // The user explicitly started an Auto-DJ mix in
+                // this one category, so its hand-overs may fade;
+                // the planner still never crosses a category
+                // boundary, DJ or not.
+                allowNaatQawwaliCrossfade = djSeconds != null ||
                     app.settings.crossfadeAllowNaatQawwali,
                 hasNextTrack = true,
                 sameTrack = nextIndex == player.currentMediaItemIndex,

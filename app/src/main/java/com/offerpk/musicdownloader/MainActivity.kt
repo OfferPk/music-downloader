@@ -908,6 +908,9 @@ private fun MainScreen(
                 onNext = { playerViewModel.next() },
                 onPrevious = { playerViewModel.previous() },
                 onExit = { showCarMode = false },
+                onAutoDj = { pool ->
+                    playerViewModel.startAutoDjFromPool(pool)
+                },
                 onVoiceResult = { handleVoiceResult(it) },
                 onVoiceListeningStart = onVoiceListeningStart,
                 onVoiceListeningEnd = onVoiceListeningEnd,
@@ -989,6 +992,9 @@ private fun MainScreen(
                 onMoveQueueItem = { from, to -> playerViewModel.moveQueueItem(from, to) },
                 onRemoveQueueItem = { playerViewModel.removeQueueItem(it) },
                 onClearUpcoming = { playerViewModel.clearUpcoming() },
+                onAutoDj = {
+                    playerViewModel.startAutoDjFromPool(queue)
+                },
                 repeatMode = repeatMode,
                 shuffleEnabled = shuffleEnabled,
                 onToggleShuffle = { playerViewModel.toggleShuffle() },
@@ -1461,6 +1467,12 @@ private fun MainScreen(
                 repository = app.repository,
                 playerViewModel = playerViewModel,
                 onBack = { toolsNewTab = null; showToolsHub = true },
+                libraries = libraries,
+                libraryRepository = app.libraryRepository,
+                autoDjAnalysis = app.autoDjAnalysis,
+                onSavePlaylist = { name, mixSongs ->
+                    libraryViewModel.createLibraryWithSongs(name, mixSongs)
+                },
             )
         }
         return
@@ -1505,6 +1517,8 @@ private fun MainScreen(
                                 toolsNewTab = ToolsNewTab.RADIO.name
                             ToolsDestination.AMBIENT_MIXER ->
                                 toolsNewTab = ToolsNewTab.AMBIENT.name
+                            ToolsDestination.AUTO_DJ ->
+                                toolsNewTab = ToolsNewTab.AUTO_DJ.name
                             ToolsDestination.NOW_PLAYING_OR_LIBRARY ->
                                 if (currentSong != null) {
                                     showNowPlaying = true

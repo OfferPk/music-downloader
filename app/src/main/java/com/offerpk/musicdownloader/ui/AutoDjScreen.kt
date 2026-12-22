@@ -1,0 +1,373 @@
+package com.offerpk.musicdownloader.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.LibraryRepository
+import com.offerpk.musicdownloader.data.LibraryWithCount
+import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.playback.AutoDjAnalysisManager
+import com.offerpk.musicdownloader.playback.AutoDjMode
+import com.offerpk.musicdownloader.playback.AutoDjPolicy
+import com.offerpk.musicdownloader.playback.AutoDjSource
+import com.offerpk.musicdownloader.playback.AutoDjTrack
+import kotlin.math.roundToInt
+
+/** Song row as the Auto-DJ planner sees it. */
+fun Song.toAutoDjTrack(): AutoDjTrack = AutoDjTrack(
+    id = id,
+    category = ContentCategory.fromName(category),
+    bpm = djBpm,
+    energy = djEnergy,
+    confidence = djConfidence,
+    isFavourite = isFavourite,
+)
+
+/**
+ * Pro Auto-DJ screen (v3.60), inside Tools & Studio. Category
+ * first (Songs default), then mode, then crossfade 3/5/8. The
+ * preview list is the exact planned order — Play plays that
+ * order and Save stores that order. Tempo badges show the
+ * measured BPM + energy, or honestly say not measured yet.
+ */
+@Composable
+fun AutoDjSection(
+    songs: List<Song>,
+    libraries: List<LibraryWithCount>,
+    libraryRepository: LibraryRepository,
+    settings: SettingsStore,
+    analysis: AutoDjAnalysisManager,
+    playerViewModel: PlayerViewModel,
+    onSavePlaylist: (String, List<Song>) -> Unit,
+) {
+    var sourceName by remember { mutableStateOf(settings.autoDjSource.name) }
+    var modeName by remember { mutableStateOf(settings.autoDjMode.name) }
+    var crossfade by remember {
+        mutableStateOf(settings.autoDjCrossfadeSeconds)
+    }
+    var playlistId by remember { mutableStateOf<Long?>(null) }
+    var playlistSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var savedName by remember { mutableStateOf<String?>(null) }
+    val scan by analysis.state.collectAsStateWithLifecycle()
+    val currentSong by playerViewModel.currentSong
+        .collectAsStateWithLifecycle()
+    val djActive by playerViewModel.autoDjActive
+        .collectAsStateWithLifecycle()
+
+    val source = AutoDjSource.fromName(sourceName)
+    val mode = AutoDjMode.fromName(modeName)
+
+    LaunchedEffect(playlistId) {
+        playlistSongs = playlistId?.let { id ->
+            libraryRepository.getLibrarySongsOnce(id)
+        } ?: emptyList()
+    }
+
+    val pool: List<Song> = when (source) {
+        AutoDjSource.SONGS, AutoDjSource.NAAT, AutoDjSource.QAWWALI ->
+            songs.filter {
+                ContentCategory.fromName(it.category) == source.category
+            }
+        AutoDjSource.FAVOURITES -> songs.filter { it.isFavourite }
+        AutoDjSource.PLAYLIST -> playlistSongs
+    }
+    val plan = remember(pool, source, mode, currentSong?.id) {
+        AutoDjPolicy.plan(
+            pool = pool.map { it.toAutoDjTrack() },
+            source = source,
+            mode = mode,
+            seedId = currentSong?.id,
+        )
+    }
+    val byId = remember(pool) { pool.associateBy { it.id } }
+    val mixSongs = plan.tracks.mapNotNull { byId[it.id] }
+    val knownCount = pool.count { it.djBpm != null }
+
+    Text(
+        text = stringResource(R.string.autodj_title),
+        style = MaterialTheme.typography.headlineSmall,
+    )
+    Text(
+        text = stringResource(R.string.autodj_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    Text(
+        text = stringResource(R.string.autodj_source),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+            AutoDjSource.SONGS to R.string.autodj_source_songs,
+            AutoDjSource.NAAT to R.string.autodj_source_naat,
+            AutoDjSource.QAWWALI to R.string.autodj_source_qawwali,
+        ).forEach { (value, label) ->
+            FilterChip(
+                selected = source == value,
+                onClick = {
+                    sourceName = value.name
+                    settings.autoDjSource = value
+                    savedName = null
+                },
+                label = { Text(stringResource(label)) },
+            )
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+            AutoDjSource.FAVOURITES to R.string.autodj_source_favourites,
+            AutoDjSource.PLAYLIST to R.string.autodj_source_playlist,
+        ).forEach { (value, label) ->
+            FilterChip(
+                selected = source == value,
+                onClick = {
+                    sourceName = value.name
+                    settings.autoDjSource = value
+                    savedName = null
+                },
+                label = { Text(stringResource(label)) },
+            )
+        }
+    }
+    if (source == AutoDjSource.PLAYLIST) {
+        Text(
+            text = stringResource(R.string.autodj_pick_playlist),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        libraries.forEach { entry ->
+            Card(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable { playlistId = entry.library.id },
+            ) {
+                Text(
+                    text = (if (playlistId == entry.library.id) {
+                        "● "
+                    } else {
+                        "○ "
+                    }) + entry.library.name +
+                        " (" + entry.songCount + ")",
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+    }
+
+    Text(
+        text = stringResource(R.string.autodj_mode),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    listOf(
+        AutoDjMode.LONG_DRIVE to
+            (R.string.autodj_mode_long_drive to
+                R.string.autodj_mode_long_drive_sub),
+        AutoDjMode.HIGH_ENERGY to
+            (R.string.autodj_mode_party to
+                R.string.autodj_mode_party_sub),
+        AutoDjMode.LATE_NIGHT to
+            (R.string.autodj_mode_chill to
+                R.string.autodj_mode_chill_sub),
+        AutoDjMode.MATCH_CURRENT to
+            (R.string.autodj_mode_match to
+                R.string.autodj_mode_match_sub),
+    ).forEach { (value, labels) ->
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable {
+                modeName = value.name
+                settings.autoDjMode = value
+                savedName = null
+            },
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(
+                    text = (if (mode == value) "● " else "○ ") +
+                        stringResource(labels.first),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = stringResource(labels.second),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
+    Text(
+        text = stringResource(R.string.autodj_crossfade),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AutoDjPolicy.CROSSFADE_CHOICES.forEach { seconds ->
+            FilterChip(
+                selected = crossfade == seconds,
+                onClick = {
+                    crossfade = seconds
+                    settings.autoDjCrossfadeSeconds = seconds
+                },
+                label = {
+                    Text(
+                        stringResource(
+                            R.string.autodj_crossfade_seconds, seconds,
+                        ),
+                    )
+                },
+            )
+        }
+    }
+
+    Text(
+        text = stringResource(
+            R.string.autodj_known, knownCount,
+            (pool.size - knownCount).coerceAtLeast(0),
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (scan.running) {
+        LinearProgressIndicator(
+            progress = {
+                if (scan.total > 0) {
+                    scan.done.toFloat() / scan.total
+                } else {
+                    0f
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(
+                R.string.autodj_analyzing, scan.done, scan.total,
+            ) + (scan.currentTitle?.let { " — $it" } ?: ""),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+        OutlinedButton(onClick = { analysis.cancelScan() }) {
+            Text(stringResource(R.string.autodj_analyze_cancel))
+        }
+    } else if (pool.isNotEmpty() && knownCount < pool.size) {
+        OutlinedButton(onClick = { analysis.requestScan(pool) }) {
+            Text(stringResource(R.string.autodj_analyze))
+        }
+    }
+
+    Text(
+        text = stringResource(R.string.autodj_preview),
+        style = MaterialTheme.typography.titleMedium,
+    )
+    if (mixSongs.isEmpty()) {
+        Text(
+            text = stringResource(R.string.autodj_empty),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+    if (plan.excludedOtherCategory > 0) {
+        Text(
+            text = stringResource(
+                R.string.autodj_excluded, plan.excludedOtherCategory,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    plan.tracks.forEachIndexed { index, track ->
+        val song = byId[track.id] ?: return@forEachIndexed
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(
+                    text = "${index + 1}. ${song.title}",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                )
+                val badge = if (track.known) {
+                    stringResource(
+                        R.string.autodj_bpm,
+                        (track.bpm ?: 0f).roundToInt(),
+                    ) + " • " + stringResource(
+                        when (AutoDjPolicy.energyBucket(track.energy)) {
+                            0 -> R.string.autodj_energy_calm
+                            2 -> R.string.autodj_energy_high
+                            else -> R.string.autodj_energy_medium
+                        },
+                    )
+                } else {
+                    stringResource(R.string.autodj_unknown_tempo)
+                }
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+
+    if (mixSongs.isNotEmpty()) {
+        Button(
+            onClick = {
+                playerViewModel.playAutoDj(mixSongs, crossfade)
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.autodj_play))
+        }
+        OutlinedButton(
+            onClick = {
+                val name = "Auto-DJ " + mode.name.lowercase()
+                    .replace('_', ' ') + " " +
+                    (plan.category?.name ?: "")
+                onSavePlaylist(name.trim(), mixSongs)
+                savedName = name.trim()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.autodj_save_playlist))
+        }
+    }
+    if (djActive) {
+        OutlinedButton(
+            onClick = { playerViewModel.stopAutoDj() },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.autodj_stop))
+        }
+    }
+    savedName?.let { name ->
+        Text(
+            text = stringResource(R.string.autodj_saved, name),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+    }
+}

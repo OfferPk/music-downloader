@@ -67,6 +67,12 @@ class MusicApp : Application(), ImageLoaderFactory {
     lateinit var loudnessAnalysis: LoudnessAnalysisManager
         private set
 
+    /** Background Auto-DJ tempo scan (v3.60); runs only when
+     * the user asks from the Auto-DJ screen. */
+    lateinit var autoDjAnalysis: com.offerpk.musicdownloader
+        .playback.AutoDjAnalysisManager
+        private set
+
     private val bluetoothReceiver = BluetoothReceiver()
 
     override fun onCreate() {
@@ -83,6 +89,8 @@ class MusicApp : Application(), ImageLoaderFactory {
             TrackBookmarkRepository(database.trackBookmarkDao())
         settings = SettingsStore(this)
         loudnessAnalysis = LoudnessAnalysisManager(repository, settings)
+        autoDjAnalysis = com.offerpk.musicdownloader.playback
+            .AutoDjAnalysisManager(repository)
         downloadEngine = DownloadEngine(this, settings, repository)
         downloadEngine.init()
         // Podcast episode queue (v2.62): app-scoped and foreground-

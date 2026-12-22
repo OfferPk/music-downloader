@@ -225,6 +225,26 @@ interface SongDao {
     )
     suspend fun setBoost(id: Long, speakerDb: Float?, headphoneDb: Float?, carDb: Float?)
 
+    /** Auto-DJ measurement write (v3.60): only the six dj columns
+     * move, and only while the row still points at the file that
+     * was measured — same guard as loudness. */
+    @Query(
+        "UPDATE songs SET djBpm = :bpm, djEnergy = :energy, " +
+            "djConfidence = :confidence, djAnalyzedAt = :analyzedAt, " +
+            "djFileSize = :fileSize, djFileModifiedAt = :fileModifiedAt " +
+            "WHERE id = :id AND filePath = :filePath",
+    )
+    suspend fun setDjMeasurement(
+        id: Long,
+        filePath: String,
+        bpm: Float,
+        energy: Float,
+        confidence: Float,
+        analyzedAt: Long,
+        fileSize: Long,
+        fileModifiedAt: Long,
+    )
+
     /** Restores listening stats from a backup (already merged: max wins). */
     @Query(
         "UPDATE songs SET playCount = :playCount, " +

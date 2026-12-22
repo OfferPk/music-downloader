@@ -125,6 +125,15 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
     /**
+     * True while an Auto-DJ mix is the playing queue (v3.60).
+     * Session-only: starting any normal queue clears it, and
+     * the saved transition/shuffle settings are never touched
+     * by the DJ, so they come back by themselves.
+     */
+    private val _autoDjActive = MutableStateFlow(false)
+    val autoDjActive: StateFlow<Boolean> = _autoDjActive.asStateFlow()
+
+    /**
      * Sleep timer length in minutes (15 / 30 / 60), or null when no
      * timer is running. When it runs out, playback pauses.
      */
@@ -274,6 +283,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * drops any other category, defence in depth.
      */
     fun playAll(songs: List<Song>) {
+        _autoDjActive.value = false
         if (songs.isEmpty()) return
         controller.playQueue(lazyQueue(songs))
         applyModes()
@@ -286,6 +296,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * use [playAll] / [playSong] instead, never this.
      */
     fun playSongs(songs: List<Song>) {
+        _autoDjActive.value = false
         if (songs.isEmpty()) return
         controller.playQueue(
             buildIntentionalListQueue(
@@ -304,6 +315,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * category-filtered subset of the playlist.
      */
     fun playFromIntentionalList(song: Song, songs: List<Song>) {
+        _autoDjActive.value = false
         if (songs.isEmpty()) return
         controller.playQueue(
             buildIntentionalListQueue(
@@ -322,10 +334,92 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * Other sections never enter, whatever list was handed over.
      */
     fun playSong(song: Song, allSongs: List<Song>) {
+        _autoDjActive.value = false
         val section = sectionSongs(allSongs, song.category)
             .ifEmpty { listOf(song) }
         controller.playQueue(lazyQueue(section, startSong = song))
         applyModes()
+    }
+
+    /**
+     * Play a planned Auto-DJ mix exactly in planned order
+     * (v3.60). The queue items carry the DJ session tag, so the
+     * service crossfades this queue at [crossfadeSeconds]
+     * (3/5/8) while the saved transition setting stays as the
+     * user left it. Shuffle never reorders a planned mix.
+     */
+    fun playAutoDj(songs: List<Song>, crossfadeSeconds: Int) {
+        if (songs.isEmpty()) return
+        _autoDjActive.value = true
+        controller.playQueue(
+            songs,
+            queueSource = com.offerpk.musicdownloader.playback
+                .AutoDjPolicy.queueTag(crossfadeSeconds),
+        )
+        applyModes()
+    }
+
+    /**
+     * One-tap Auto-DJ (Queue / Car Mode, v3.60): plan from
+     * [pool] with the remembered mode + crossfade. The planner
+     * keeps one category even if the pool was mixed, and the
+     * current track seeds Match Current Song.
+     */
+    fun startAutoDjFromPool(pool: List<Song>) {
+        if (pool.isEmpty()) return
+        val categories = pool.map {
+            com.offerpk.musicdownloader.data.ContentCategory
+                .fromName(it.category)
+        }.distinct()
+        val source = if (categories.size == 1) {
+            when (categories.first()) {
+                com.offerpk.musicdownloader.data.ContentCategory.SONGS ->
+                    com.offerpk.musicdownloader.playback
+                        .AutoDjSource.SONGS
+                com.offerpk.musicdownloader.data.ContentCategory.NAAT ->
+                    com.offerpk.musicdownloader.playback
+                        .AutoDjSource.NAAT
+                com.offerpk.musicdownloader.data.ContentCategory.QAWWALI ->
+                    com.offerpk.musicdownloader.playback
+                        .AutoDjSource.QAWWALI
+            }
+        } else {
+            com.offerpk.musicdownloader.playback.AutoDjSource.PLAYLIST
+        }
+        val plan = com.offerpk.musicdownloader.playback.AutoDjPolicy.plan(
+            pool = pool.map { it.toAutoDjTrack() },
+            source = source,
+            mode = settings.autoDjMode,
+            seedId = currentSong.value?.id,
+        )
+        val byId = pool.associateBy { it.id }
+        playAutoDj(
+            plan.tracks.mapNotNull { byId[it.id] },
+            settings.autoDjCrossfadeSeconds,
+        )
+    }
+
+    /**
+     * Stop Auto-DJ: the same queue keeps playing from the same
+     * track and position, rebuilt without the DJ tag, so the
+     * user's saved transition setting rules again at once.
+     * Nothing is deleted and playback does not restart.
+     */
+    fun stopAutoDj() {
+        if (!_autoDjActive.value) return
+        _autoDjActive.value = false
+        val songs = queue.value
+        if (songs.isEmpty()) return
+        val index = currentIndex.value
+            .coerceIn(0, songs.lastIndex)
+        val wasPlaying = isPlaying.value
+        controller.playQueue(
+            songs,
+            startIndex = index,
+            startPositionMs = positionMs.value,
+        )
+        applyModes()
+        if (!wasPlaying) controller.pause()
     }
 
     /** Stream one song as a preview (listen before download). */

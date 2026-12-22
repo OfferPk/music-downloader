@@ -14,6 +14,9 @@ import com.offerpk.musicdownloader.download.DownloadScheduler
 import com.offerpk.musicdownloader.download.ScheduleConfig
 import com.offerpk.musicdownloader.download.UsageLedger
 import java.util.Calendar
+import com.offerpk.musicdownloader.playback.AutoDjMode
+import com.offerpk.musicdownloader.playback.AutoDjPolicy
+import com.offerpk.musicdownloader.playback.AutoDjSource
 import com.offerpk.musicdownloader.playback.CrossfadePolicy
 import com.offerpk.musicdownloader.playback.FocusDuckMode
 import com.offerpk.musicdownloader.playback.TransitionMode
@@ -458,6 +461,41 @@ class SettingsStore(context: Context) {
 
     val crossfadeAllowNaatQawwali: Boolean
         get() = prefs.getBoolean(KEY_CROSSFADE_ALLOW_NAAT_QAWWALI, false)
+
+    /**
+     * Auto-DJ choices (v3.60): mode, source and crossfade
+     * length (3/5/8, default 5). These are only the DJ screen's
+     * remembered choices — the saved transition setting above
+     * is never rewritten by Auto-DJ, so stopping the DJ brings
+     * the old hand-over back by itself.
+     */
+    var autoDjMode: AutoDjMode
+        get() = AutoDjMode.fromName(prefs.getString(KEY_AUTO_DJ_MODE, null))
+        set(value) {
+            prefs.edit().putString(KEY_AUTO_DJ_MODE, value.name).commit()
+        }
+
+    var autoDjSource: AutoDjSource
+        get() = AutoDjSource.fromName(
+            prefs.getString(KEY_AUTO_DJ_SOURCE, null),
+        )
+        set(value) {
+            prefs.edit().putString(KEY_AUTO_DJ_SOURCE, value.name).commit()
+        }
+
+    var autoDjCrossfadeSeconds: Int
+        get() = AutoDjPolicy.sanitizeCrossfadeSeconds(
+            prefs.getInt(
+                KEY_AUTO_DJ_CROSSFADE,
+                AutoDjPolicy.DEFAULT_CROSSFADE_SECONDS,
+            ),
+        )
+        set(value) {
+            prefs.edit().putInt(
+                KEY_AUTO_DJ_CROSSFADE,
+                AutoDjPolicy.sanitizeCrossfadeSeconds(value),
+            ).commit()
+        }
 
     fun saveTransitionSettings(
         mode: TransitionMode,
@@ -1173,6 +1211,9 @@ class SettingsStore(context: Context) {
         const val KEY_EQ_CATEGORY_PREFIX = "eq_category_preset_"
         const val KEY_MUSIC_SPEED = "music_speed"
         const val KEY_SPEED_PREFIX = "music_speed_"
+        const val KEY_AUTO_DJ_MODE = "auto_dj_mode"
+        const val KEY_AUTO_DJ_SOURCE = "auto_dj_source"
+        const val KEY_AUTO_DJ_CROSSFADE = "auto_dj_crossfade_seconds"
         const val KEY_TRANSITION_MODE = "transition_mode"
         const val KEY_FOCUS_DUCK_MODE = "focus_duck_mode"
         const val KEY_BATTERY_GUIDE_SEEN =

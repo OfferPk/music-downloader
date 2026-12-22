@@ -138,6 +138,10 @@ data class BackupSong(
     val boostSpeakerDb: Float? = null,
     val boostHeadphoneDb: Float? = null,
     val boostCarDb: Float? = null,
+    /** Auto-DJ measurement (v3.60); null in older backups. */
+    val djBpm: Float? = null,
+    val djEnergy: Float? = null,
+    val djConfidence: Float? = null,
 )
 
 /**
@@ -268,6 +272,9 @@ data class BackupSettings(
     val carAutoWindowEnabled: Boolean? = null,
     val carAutoWindowStartMinute: Int? = null,
     val carAutoWindowEndMinute: Int? = null,
+    val autoDjMode: String? = null,
+    val autoDjSource: String? = null,
+    val autoDjCrossfadeSeconds: Int? = null,
 )
 
 /** A whole parsed backup document. */
@@ -655,6 +662,9 @@ object BackupFormat {
             song.boostSpeakerDb?.let { obj.put("boostSpeakerDb", it.toDouble()) }
             song.boostHeadphoneDb?.let { obj.put("boostHeadphoneDb", it.toDouble()) }
             song.boostCarDb?.let { obj.put("boostCarDb", it.toDouble()) }
+            song.djBpm?.let { obj.put("djBpm", it.toDouble()) }
+            song.djEnergy?.let { obj.put("djEnergy", it.toDouble()) }
+            song.djConfidence?.let { obj.put("djConfidence", it.toDouble()) }
             songs.put(obj)
         }
         val libraries = JSONArray()
@@ -790,6 +800,11 @@ object BackupFormat {
         settings.carAutoWindowEnabled?.let { obj.put("carAutoWindowEnabled", it) }
         settings.carAutoWindowStartMinute?.let { obj.put("carAutoWindowStartMinute", it) }
         settings.carAutoWindowEndMinute?.let { obj.put("carAutoWindowEndMinute", it) }
+        settings.autoDjMode?.let { obj.put("autoDjMode", it) }
+        settings.autoDjSource?.let { obj.put("autoDjSource", it) }
+        settings.autoDjCrossfadeSeconds?.let {
+            obj.put("autoDjCrossfadeSeconds", it)
+        }
         settings.autoBackupFrequency?.let {
             obj.put("autoBackupFrequency", it)
         }
@@ -886,6 +901,9 @@ object BackupFormat {
                 boostSpeakerDb = (obj.opt("boostSpeakerDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 6f),
                 boostHeadphoneDb = (obj.opt("boostHeadphoneDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
                 boostCarDb = (obj.opt("boostCarDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
+                djBpm = (obj.opt("djBpm") as? Number)?.toFloat()?.takeIf { it.isFinite() && it in 60f..180f },
+                djEnergy = (obj.opt("djEnergy") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
+                djConfidence = (obj.opt("djConfidence") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
             )
         }
 
@@ -1191,6 +1209,9 @@ object BackupFormat {
             carAutoWindowEnabled = obj.opt("carAutoWindowEnabled") as? Boolean,
             carAutoWindowStartMinute = (obj.opt("carAutoWindowStartMinute") as? Number)?.toInt()?.coerceIn(0,1439),
             carAutoWindowEndMinute = (obj.opt("carAutoWindowEndMinute") as? Number)?.toInt()?.coerceIn(0,1439),
+            autoDjMode = (obj.opt("autoDjMode") as? String)?.takeIf { it in setOf("LONG_DRIVE","HIGH_ENERGY","LATE_NIGHT","MATCH_CURRENT") },
+            autoDjSource = (obj.opt("autoDjSource") as? String)?.takeIf { it in setOf("SONGS","NAAT","QAWWALI","FAVOURITES","PLAYLIST") },
+            autoDjCrossfadeSeconds = (obj.opt("autoDjCrossfadeSeconds") as? Number)?.toInt()?.takeIf { it in setOf(3,5,8) },
             autoBackupFrequency = string("autoBackupFrequency")
                 ?.takeIf {
                     it == "OFF" || it == "DAILY" || it == "WEEKLY"
@@ -1298,6 +1319,9 @@ class BackupManager(
                 boostSpeakerDb = song.boostSpeakerDb,
                 boostHeadphoneDb = song.boostHeadphoneDb,
                 boostCarDb = song.boostCarDb,
+                djBpm = song.djBpm,
+                djEnergy = song.djEnergy,
+                djConfidence = song.djConfidence,
                 bookmarks = bookmarksBySongId[song.id].orEmpty().map { mark ->
                     BackupBookmark(
                         positionMs = mark.positionMs,
@@ -1425,6 +1449,9 @@ class BackupManager(
             carAutoWindowEnabled = store.carAutoWindowEnabled,
             carAutoWindowStartMinute = store.carAutoWindowStartMinute,
             carAutoWindowEndMinute = store.carAutoWindowEndMinute,
+            autoDjMode = store.autoDjMode.name,
+            autoDjSource = store.autoDjSource.name,
+            autoDjCrossfadeSeconds = store.autoDjCrossfadeSeconds,
             autoBackupFrequency = store.autoBackupFrequency,
             autoBackupKeep = store.autoBackupKeep,
             // Re-encoded through the owning policies, exactly as
@@ -1510,6 +1537,22 @@ class BackupManager(
                 CategoryMerge.KEEP_EXISTING -> categoryConflicts++
                 CategoryMerge.NO_CHANGE -> Unit
             }
+            // Auto-DJ measurement: fill-only, an on-phone
+            // measurement for this exact file always wins.
+            if (existing.djBpm == null && backupSong.djBpm != null) {
+                val file = java.io.File(existing.filePath)
+                songRepository.setDjMeasurement(
+                    existing.id, existing.filePath,
+                    backupSong.djBpm,
+                    backupSong.djEnergy ?: 0.5f,
+                    backupSong.djConfidence ?: 0f,
+                    System.currentTimeMillis(),
+                    if (file.isFile) file.length() else 0L,
+                    if (file.isFile) file.lastModified() else 0L,
+                )
+                metadataRestored++
+            }
+
             if (backupSong.lyrics != null) {
                 val repo = lyricsRepository
                 if (repo == null) {
@@ -2571,6 +2614,13 @@ class BackupManager(
             "carAutoWindowEnabled" -> store.carAutoWindowEnabled = bool()
             "carAutoWindowStartMinute" -> store.carAutoWindowStartMinute = int().coerceIn(0, 1439)
             "carAutoWindowEndMinute" -> store.carAutoWindowEndMinute = int().coerceIn(0, 1439)
+            "autoDjMode" -> store.autoDjMode =
+                com.offerpk.musicdownloader.playback.AutoDjMode
+                    .fromName(string())
+            "autoDjSource" -> store.autoDjSource =
+                com.offerpk.musicdownloader.playback.AutoDjSource
+                    .fromName(string())
+            "autoDjCrossfadeSeconds" -> store.autoDjCrossfadeSeconds = int()
             "autoBackupFrequency" ->
                 store.autoBackupFrequency = string()
             "autoBackupKeep" -> store.autoBackupKeep = int()

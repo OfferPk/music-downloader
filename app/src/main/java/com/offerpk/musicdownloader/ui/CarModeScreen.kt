@@ -90,6 +90,8 @@ fun CarModeScreen(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onExit: () -> Unit,
+    /** One-tap Auto-DJ for the shown section (v3.60). */
+    onAutoDj: (List<Song>) -> Unit = {},
     /** Voice control (v2.86): result, ducking start and end. */
     onVoiceResult: (com.offerpk.musicdownloader.playback
         .VoiceParseResult) -> VoiceFeedback = {
@@ -214,6 +216,29 @@ fun CarModeScreen(
                         )
                     }
                 }
+            }
+        }
+
+        item {
+            // One-tap Auto-DJ for this section: big target, no
+            // typing, the mix stays inside the section.
+            Button(
+                onClick = {
+                    onAutoDj(
+                        songs.filter {
+                            com.offerpk.musicdownloader.data
+                                .ContentCategory.fromName(it.category) ==
+                                state.section
+                        },
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = 64.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.autodj_one_tap),
+                    fontSize = 20.sp,
+                )
             }
         }
 
