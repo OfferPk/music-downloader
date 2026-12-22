@@ -240,6 +240,7 @@
 
     <string name="preview_title">Preview</string>
     <string name="preview_streaming">Preview — uses internet</string>
+    <string name="preview_update_engine_retry">Update Engine &amp; Retry</string>
     <string name="preview_download_button">Download this song</string>
     <string name="preview_already_downloaded">Already in your Library — tap a song there to play it offline.</string>
 
@@ -1347,6 +1348,8 @@
     <string name="repair_guide_removed">This video was removed or is no longer available, so retrying the same link will not help. Find another public upload.</string>
     <string name="repair_cause_format">Audio format unavailable</string>
     <string name="repair_guide_format">The platform did not offer a usable audio format. Change the audio format in Settings (for example MP3), then retry.</string>
+    <string name="repair_cause_forbidden">YouTube refused (403)</string>
+    <string name="repair_guide_forbidden">YouTube refused this download. Retry — the app now tries other routes itself and keeps the same section.</string>
     <string name="repair_cause_storage">Storage full</string>
     <string name="repair_guide_storage">There is not enough free space. Free some space yourself first — the app never deletes your songs — then retry.</string>
     <string name="repair_cause_rate">Too many requests</string>

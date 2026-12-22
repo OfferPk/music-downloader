@@ -115,7 +115,12 @@ sealed interface DownloadState {
      * (if any) rides in [details] and is shown only behind a
      * "Details" toggle — never dumped as the main message.
      */
-    data class Error(val message: String, val details: String? = null) : DownloadState
+    data class Error(
+        val message: String,
+        val details: String? = null,
+        /** Preview shows Update Engine & Retry (v3.54). */
+        val showUpdateEngineRetry: Boolean = false,
+    ) : DownloadState
 }
 
 /**
@@ -1993,7 +1998,7 @@ context.getString(R.string.err_link_unreadable),
                 DownloadFailure(
                     message ?: "",
                     details,
-                    YoutubeClients.ORDERED
+                    YoutubeClients.DOWNLOAD_ORDERED
                         .getOrNull(clientIndex) ?: "default",
                 )
             }
@@ -2036,6 +2041,16 @@ context.getString(R.string.err_link_unreadable),
             // Version + client first (v3.48), then the real
             // ERROR line: a Details screenshot must prove
             // which extractor failed, not invite a guess.
+            showUpdateEngineRetry =
+                YoutubeClients.isForbiddenOrSignatureError(
+                    details ?: message ?: "",
+                ) || classifyDownloadError(
+                    details ?: message ?: "",
+                ) in setOf(
+                    DownloadErrorKind.BOT_CHECK,
+                    DownloadErrorKind.FORBIDDEN,
+                    DownloadErrorKind.FORMAT_UNAVAILABLE,
+                ),
             details = buildErrorDetails(
                 header = YtdlpUpdatePolicy.errorDetailsHeader(
                     _ytdlpVersion.value, clientLabel,
@@ -2217,11 +2232,16 @@ context.getString(R.string.err_link_unreadable),
         // default null client, whose web set needs a JS
         // runtime/PO token this app cannot supply.
         var fallbackClientIndex = 0
-        for (clientIndex in YoutubeClients.ORDERED.indices) {
+        var previousRawError: String? = null
+        for (clientIndex in
+            YoutubeClients.DOWNLOAD_ORDERED.indices) {
             try {
                 return attemptDownload(
                     url, clientIndex, progressPrefix, gen,
                     category, snapshot,
+                    options = YoutubeClients.attemptOptions(
+                        clientIndex, previousRawError,
+                    ),
                     onInfoSuccess = {
                         fallbackClientIndex = clientIndex
                     },
@@ -2229,6 +2249,7 @@ context.getString(R.string.err_link_unreadable),
             } catch (e: DownloadFailure) {
                 lastFailure = e.withClient(clientIndex)
                 val raw = e.details ?: e.message ?: ""
+                previousRawError = raw
                 // Broken engine bundle (v3.36): no client or
                 // fallback can succeed, but re-initialising
                 // the engine once can. Retry this client on
@@ -2302,7 +2323,8 @@ context.getString(R.string.err_link_unreadable),
                 ) {
                     break
                 }
-                val canRetry = clientIndex + 1 < YoutubeClients.ORDERED.size &&
+                val canRetry = clientIndex + 1 <
+                    YoutubeClients.DOWNLOAD_ORDERED.size &&
                     shouldRetryDownload(raw)
                 if (!canRetry) throw lastFailure!!
                 // Anti-block pause (v3.31): hammering the next
@@ -2430,13 +2452,37 @@ context.getString(R.string.err_link_unreadable),
         snapshot: QueueDownloadOptions.Snapshot,
         plain: Boolean = false,
         native: Boolean = false,
+        options: YoutubeClients.AttemptOptions =
+            YoutubeClients.AttemptOptions(
+                clearPlayerCache = false,
+                forceM4aSelector = false,
+                noCheckCertificates = false,
+            ),
         onInfoSuccess: () -> Unit = {},
     ): String {
-        val client = YoutubeClients.ORDERED[clientIndex]
+        val client =
+            YoutubeClients.DOWNLOAD_ORDERED[clientIndex]
         // Snapshot format (v3.40): the format/quality pair the
         // user had chosen when this job was submitted.
         val format = snapshot.quality.audioFormat
-        val selector = DownloadFormatPolicy.selector(native, format)
+        val selector = DownloadFormatPolicy.selector(
+            native || options.forceM4aSelector, format,
+        )
+        // Fresh extraction every attempt (v3.54): both
+        // requests below are built anew from the watch
+        // URL, so an expired stream URL from a failed
+        // client can never be replayed. Cookies ride
+        // every attempt through applyCookies; the raw
+        // log is scrubbed before Details ever shows it.
+        fun YoutubeDLRequest.withAttemptOptions():
+            YoutubeDLRequest = apply {
+            if (options.clearPlayerCache) {
+                addOption("--rm-cache-dir")
+            }
+            if (options.noCheckCertificates) {
+                addOption("--no-check-certificates")
+            }
+        }
         val infoRequest = applyCookies(
             YoutubeDLRequest(url), url,
         )
@@ -2453,6 +2499,7 @@ context.getString(R.string.err_link_unreadable),
                     addOption("--extractor-args", args)
                 }
             }
+            .withAttemptOptions()
         val info = fetchInfo(infoRequest, url)
         onInfoSuccess()
         val videoId = info.id
@@ -2471,6 +2518,7 @@ context.getString(R.string.err_link_unreadable),
                     addOption("--extractor-args", args)
                 }
             }
+            .withAttemptOptions()
             // Explicit best-audio format: never leave yt-dlp to
             // pick a video+audio merge for a song download.
             // Native mode (v3.21 last resort) prefers the m4a
@@ -2974,6 +3022,48 @@ context.getString(R.string.err_file_missing_song),
      */
     fun updateYtdlpNow() {
         runYtdlpUpdate()
+    }
+
+    /**
+     * Preview's one-tap recovery (v3.54): after every
+     * client failed with a 403/signature refusal, update
+     * the engine here — no Settings trip — then retry
+     * the same song once. Double-tap safe: a running
+     * update or download makes this a no-op, and the
+     * extractor is never replaced under another task.
+     * A clean update failure still retries on the old
+     * extractor; only an update still running at the
+     * cap stops, with the button offered again.
+     */
+    fun updateEngineAndRetry(url: String) {
+        synchronized(this) {
+            if (ytdlpUpdateRunning ||
+                extractorUsersCount() > 0
+            ) {
+                return
+            }
+        }
+        _state.value = DownloadState.Downloading(
+            title = context.getString(
+                R.string.download_ytdlp_updating,
+            ),
+            percent = -1f,
+            downloadedBytes = 0L,
+            status = "",
+        )
+        scope.launch {
+            when (updateYtdlpForBlock()) {
+                YtdlpUpdateOutcome.STILL_RUNNING ->
+                    _state.value = DownloadState.Error(
+                        context.getString(
+                            R.string
+                                .err_downloader_updating_try_again,
+                        ),
+                        showUpdateEngineRetry = true,
+                    )
+                else -> download(url)
+            }
+        }
     }
 
     /** How a bounded in-download update attempt ended. */

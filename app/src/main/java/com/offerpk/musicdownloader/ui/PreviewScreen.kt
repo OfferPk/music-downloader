@@ -85,6 +85,8 @@ fun PreviewScreen(
     isRecovering: Boolean = false,
     /** Retry after [errorMessage]. Null hides the button. */
     onRetry: (() -> Unit)? = null,
+    /** Update engine then retry download (v3.54 403). */
+    onUpdateEngineRetry: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -129,16 +131,16 @@ fun PreviewScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             RemoteArtwork(
                 thumbnailUrl = track.thumbnailUrl,
                 modifier = Modifier
-                    .size(280.dp)
+                    .size(216.dp)
                     .clip(RoundedCornerShape(16.dp)),
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Text(
                 text = track.title,
@@ -159,7 +161,7 @@ fun PreviewScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Seek bar.
             var sliderPosition by remember { mutableStateOf<Float?>(null) }
@@ -225,7 +227,7 @@ fun PreviewScreen(
                 }
                 FilledIconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.size(88.dp),
+                    modifier = Modifier.size(76.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -236,7 +238,7 @@ fun PreviewScreen(
                         contentDescription = stringResource(
                             if (isPlaying) R.string.content_pause else R.string.content_play,
                         ),
-                        modifier = Modifier.size(64.dp),
+                        modifier = Modifier.size(52.dp),
                     )
                 }
                 if (onNext != null) {
@@ -257,7 +259,7 @@ fun PreviewScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Stream trouble, in plain words, where the user is
             // looking — a dead preview must never just sit paused
@@ -337,15 +339,42 @@ fun PreviewScreen(
                         .fillMaxWidth()
                         .padding(top = 8.dp),
                 )
-                is DownloadState.Error -> Text(
-                    text = s.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                )
+                is DownloadState.Error -> Column(
+                    horizontalAlignment =
+                        Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = s.message,
+                        style =
+                            MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                    if (s.showUpdateEngineRetry &&
+                        onUpdateEngineRetry != null
+                    ) {
+                        Spacer(
+                            modifier = Modifier.height(8.dp),
+                        )
+                        Button(
+                            onClick = onUpdateEngineRetry,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .preview_update_engine_retry,
+                                ),
+                            )
+                        }
+                    }
+                }
                 else -> Unit
             }
             Spacer(modifier = Modifier.height(8.dp))

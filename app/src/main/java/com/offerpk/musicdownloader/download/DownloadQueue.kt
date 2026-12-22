@@ -456,6 +456,21 @@ object DownloadQueue {
                 watcher.accept(state, force = startFailed)
             }
             synchronized(lock) {
+                if (terminal is DownloadState.Done) {
+                    // v3.54: a success clears the same
+                    // job's older Failed entry (pair
+                    // identity), so a song that downloaded
+                    // on retry does not keep showing a
+                    // stale failure beside it. A different
+                    // category/options row stays.
+                    history.removeAll {
+                        it.status == JobStatus.FAILED &&
+                            it.owner == task.owner &&
+                            it.url == task.url &&
+                            it.category == task.category &&
+                            it.options == task.options
+                    }
+                }
                 history.add(
                     0,
                     Snapshot(
