@@ -2,12 +2,10 @@ package com.offerpk.musicdownloader.update
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
-import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
-import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.data.SettingsStore
 import java.io.File
 
@@ -48,18 +46,29 @@ internal object InstallHotfixPolicy {
     ): Boolean = viewLaunchFailed && keptFileExists
 
     /**
-     * Installing watchdog (v3.55, Chief phone bug):
-     * startActivity() succeeding is NOT proof the system
-     * installer appeared — on his phone the ACTION_VIEW
-     * handoff died silently and the dialog sat on
-     * "Installing" forever, because nothing ever timed
-     * out and the FileProvider fallback in the receiver
-     * was never called. While our app is still in the
-     * foreground, a live installer cannot be waiting for
-     * the user, so silence past the bound means the
-     * handoff died: fall back once, then fail honestly
-     * with Retry. While backgrounded (installer on top)
-     * always wait — the user may be reading its dialog.
+     * Installing watchdog (v3.55, single-flight v3.57).
+     *
+     * v3.55 flaw (Chief phone, v3.56 update): the
+     * watchdog looked only at CURRENT foreground and
+     * ignored that the installer had already appeared.
+     * A brief resume between installer stages, more
+     * than the bound after launch, auto-committed a
+     * PackageInstaller session while the ACTION_VIEW
+     * installer was still live — two installs of the
+     * same package at once, two "Installing" dialogs
+     * stacked, install stuck. The resume handler and
+     * the receiver had the same auto-launch flaw.
+     *
+     * Single-flight rule (v3.57): a second installer
+     * is auto-launched ONLY when the first provably
+     * never appeared (app never backgrounded since
+     * launch + foreground silence past the bound —
+     * the v3.54 dead handoff). Once an installer has
+     * appeared, nothing auto-launches ever again for
+     * that attempt: the result receiver or the return
+     * handler settles it honestly to Failed + Retry,
+     * and Retry is the user's tap on the one default
+     * v3.50 route, from the kept file.
      */
     const val VIEW_WATCHDOG_MS = 12_000L
     const val SESSION_WATCHDOG_MS = 45_000L
@@ -73,7 +82,12 @@ internal object InstallHotfixPolicy {
         elapsedMs: Long,
         appForeground: Boolean,
         fallbackUsed: Boolean,
+        installerAppeared: Boolean,
     ): WatchdogAction {
+        // Installer already had the screen: it may
+        // still be live. Never stack a second one,
+        // never declare failure under it.
+        if (installerAppeared) return WatchdogAction.WAIT
         if (!appForeground) return WatchdogAction.WAIT
         val bound = when (route) {
             InstallRoute.VIEW_INTENT -> VIEW_WATCHDOG_MS
@@ -92,21 +106,26 @@ internal object InstallHotfixPolicy {
 
     /**
      * Returned to our app after the installer had the
-     * screen, version unchanged: it was cancelled or
-     * died. Same one-fallback rule, no loop.
+     * screen, version unchanged (v3.57): NEVER
+     * auto-launch another installer — the first may
+     * still be finishing, and stacking two installs
+     * of the same package is exactly what stuck
+     * Chief's v3.56 update. Settle honestly to
+     * Failed + Retry from the kept file instead.
      */
     fun returnAction(
         route: InstallRoute,
         fallbackUsed: Boolean,
-    ): WatchdogAction =
-        if (
-            route == InstallRoute.VIEW_INTENT &&
-            !fallbackUsed
-        ) {
-            WatchdogAction.FALLBACK_TO_SESSION
-        } else {
-            WatchdogAction.FAIL
-        }
+    ): WatchdogAction = WatchdogAction.FAIL
+
+    /**
+     * The result receiver never auto-launches an
+     * installer (v3.57): a session failure is recorded
+     * and shown as Failed + Retry. Auto-launching the
+     * view route from here stacked a second installer
+     * over a still-pending confirmation.
+     */
+    fun receiverAutoLaunchesInstaller(): Boolean = false
 }
 
 /**
@@ -130,10 +149,7 @@ class InstallResultReceiver : BroadcastReceiver() {
 
     interface Listener {
         fun onInstallSuccess()
-        fun onInstallFailure(
-            systemMessage: String,
-            fallbackLaunched: Boolean,
-        )
+        fun onInstallFailure(systemMessage: String)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -162,25 +178,18 @@ class InstallResultReceiver : BroadcastReceiver() {
                     false
                 }
                 if (!launched) {
-                    // Confirmation dialog never opened:
-                    // fall back to the v3.50 ACTION_VIEW
-                    // route by itself (v3.55 — this
-                    // fallback existed but was never
-                    // called, so Installing stuck).
+                    // Confirmation never opened. Record
+                    // honestly and let the UI show
+                    // Failed + Retry — never auto-launch
+                    // a second installer from here
+                    // (v3.57 single-flight).
                     val reason = message.ifEmpty {
                         "status $status"
                     }
-                    val fallback = launchViewInstaller(context)
                     settings.lastInstallResult =
-                        if (fallback) {
-                            "fallback-view: $reason"
-                        } else {
-                            "failed: $reason"
-                        }
-                    if (!fallback) {
-                        settings.clearInstallAttempt()
-                    }
-                    listener?.onInstallFailure(reason, fallback)
+                        "failed: confirmation did not open: $reason"
+                    settings.clearInstallAttempt()
+                    listener?.onInstallFailure(reason)
                 }
             }
             UpdateLogic.InstallStatusKind.SUCCESS -> {
@@ -189,22 +198,14 @@ class InstallResultReceiver : BroadcastReceiver() {
                 listener?.onInstallSuccess()
             }
             else -> {
-                // Session failed: fall back to the v3.50
-                // ACTION_VIEW route by itself, once
-                // (v3.55). The ViewModel watchdog bounds
-                // that last route, so there is no loop.
+                // Session failed definitively. Record the
+                // exact reason; Retry is the user's tap
+                // on the default v3.50 route. No
+                // auto-launch from the receiver (v3.57).
                 val reason = message.ifEmpty { "status $status" }
-                val fallback = launchViewInstaller(context)
-                settings.lastInstallResult =
-                    if (fallback) {
-                        "fallback-view: $reason"
-                    } else {
-                        "failed: $reason"
-                    }
-                if (!fallback) {
-                    settings.clearInstallAttempt()
-                }
-                listener?.onInstallFailure(reason, fallback)
+                settings.lastInstallResult = "failed: $reason"
+                settings.clearInstallAttempt()
+                listener?.onInstallFailure(reason)
             }
         }
     }
@@ -238,50 +239,5 @@ class InstallResultReceiver : BroadcastReceiver() {
             ).firstOrNull { it.exists() }
         }
 
-        /**
-         * ACTION_VIEW + FileProvider fallback installer.
-         * Explicit URI grants + ClipData so OEM installer
-         * trampolines can actually read the APK.
-         */
-        fun launchViewInstaller(context: Context): Boolean {
-            val file = keptUpdateFile(context) ?: return false
-            return try {
-                val uri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    file,
-                )
-                for (installerPackage in listOf(
-                    "com.android.packageinstaller",
-                    "com.google.android.packageinstaller",
-                )) {
-                    try {
-                        context.grantUriPermission(
-                            installerPackage, uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                        )
-                    } catch (_: Exception) {
-                        // Package absent on this phone.
-                    }
-                }
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(
-                        uri,
-                        "application/vnd.android.package-archive",
-                    )
-                    clipData = ClipData.newUri(
-                        context.contentResolver, "update", uri,
-                    )
-                    addFlags(
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                            Intent.FLAG_ACTIVITY_NEW_TASK,
-                    )
-                }
-                context.startActivity(intent)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
     }
 }

@@ -21,6 +21,7 @@ class InstallWatchdogV355Test {
             InstallHotfixPolicy.watchdogAction(
                 InstallRoute.VIEW_INTENT, 11_999L,
                 appForeground = true, fallbackUsed = false,
+                installerAppeared = false,
             ),
         )
         assertEquals(
@@ -28,6 +29,7 @@ class InstallWatchdogV355Test {
             InstallHotfixPolicy.watchdogAction(
                 InstallRoute.VIEW_INTENT, 12_000L,
                 appForeground = true, fallbackUsed = false,
+                installerAppeared = false,
             ),
         )
         assertEquals(
@@ -35,6 +37,7 @@ class InstallWatchdogV355Test {
             InstallHotfixPolicy.watchdogAction(
                 InstallRoute.VIEW_INTENT, 60_000L,
                 appForeground = true, fallbackUsed = true,
+                installerAppeared = false,
             ),
         )
     }
@@ -47,6 +50,7 @@ class InstallWatchdogV355Test {
                     route, 3_600_000L,
                     appForeground = false,
                     fallbackUsed = false,
+                    installerAppeared = false,
                 ),
             )
         }
@@ -58,6 +62,7 @@ class InstallWatchdogV355Test {
             InstallHotfixPolicy.watchdogAction(
                 InstallRoute.SESSION, 44_999L,
                 appForeground = true, fallbackUsed = true,
+                installerAppeared = false,
             ),
         )
         assertEquals(
@@ -65,13 +70,17 @@ class InstallWatchdogV355Test {
             InstallHotfixPolicy.watchdogAction(
                 InstallRoute.SESSION, 45_000L,
                 appForeground = true, fallbackUsed = true,
+                installerAppeared = false,
             ),
         )
     }
 
-    @Test fun returnWithoutInstallFallsBackOnce() {
+    @Test fun returnWithoutInstallNeverAutoLaunches() {
+        // v3.57 single-flight: resume never commits a
+        // second installer over a possibly-live first
+        // one; it settles to Failed + Retry instead.
         assertEquals(
-            WatchdogAction.FALLBACK_TO_SESSION,
+            WatchdogAction.FAIL,
             InstallHotfixPolicy.returnAction(
                 InstallRoute.VIEW_INTENT, false,
             ),
