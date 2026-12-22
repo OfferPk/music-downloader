@@ -75,19 +75,24 @@ class MusicDatabaseMigrationTest {
         assertEquals(18, MIGRATION_17_18.endVersion)
     }
 
+    @Test fun autoDjMigrationIs18To19() {
+        assertEquals(18, MIGRATION_18_19.startVersion)
+        assertEquals(19, MIGRATION_18_19.endVersion)
+    }
+
     /**
      * The production chain is contiguous from v1 to the current
-     * database version (18): no gap an old install could fall into,
+     * database version (19): no gap an old install could fall into,
      * no duplicate step. Bump the expected end together with the
      * @Database version and the new migration.
      */
-    @Test fun productionChainIsContiguousFromV1ToV18() {
-        assertEquals(17, ALL_MIGRATIONS.size)
+    @Test fun productionChainIsContiguousFromV1ToV19() {
+        assertEquals(18, ALL_MIGRATIONS.size)
         ALL_MIGRATIONS.forEachIndexed { index, migration ->
             assertEquals(index + 1, migration.startVersion)
             assertEquals(index + 2, migration.endVersion)
         }
-        assertEquals(18, ALL_MIGRATIONS.last().endVersion)
+        assertEquals(19, ALL_MIGRATIONS.last().endVersion)
     }
 
     /**
@@ -242,6 +247,15 @@ class MusicDatabaseMigrationTest {
                 "SELECT boostCarDb FROM songs WHERE id = 1",
             ))
 
+            // 18 -> 19: Auto-DJ columns start null (unmeasured).
+            step(18)
+            assertNull(conn.string(
+                "SELECT djBpm FROM songs WHERE id = 1",
+            ))
+            assertNull(conn.string(
+                "SELECT djEnergy FROM songs WHERE id = 1",
+            ))
+
             // Everything the user had is still there, exactly.
             assertEquals(3L, conn.long("SELECT COUNT(*) FROM songs"))
             assertEquals("Dil Diyan Gallan", conn.string(
@@ -302,6 +316,8 @@ class MusicDatabaseMigrationTest {
                     "trashedAt", "trashOriginalPath",
                     "skipStartMs", "skipEndMs", "skipUpdatedAt",
                     "boostSpeakerDb", "boostHeadphoneDb", "boostCarDb",
+                    "djBpm", "djEnergy", "djConfidence", "djAnalyzedAt",
+                    "djFileSize", "djFileModifiedAt",
                 ),
                 conn.columns("songs"),
             )

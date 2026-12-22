@@ -385,6 +385,7 @@ object AutoDjAnalysisMath {
         if (zeroLag <= 0.0) return null
         var bestLag = -1
         var bestValue = 0.0
+        var bestScore = 0.0
         val values = DoubleArray(maxLag + 1)
         for (lag in minLag..maxLag) {
             var sum = 0.0
@@ -396,7 +397,20 @@ object AutoDjAnalysisMath {
             // just for having fewer pairs.
             val value = sum / count * envelope.size / zeroLag
             values[lag] = value
-            if (value > bestValue) {
+            // Tempo prior: autocorrelation at double the beat
+            // period is always strong, so a raw peak reads half
+            // tempo. Weight by a log-normal prior centred near
+            // 115 BPM (the range DJs actually mix in); a true
+            // 60 BPM ballad and its 120 double are the same beat
+            // grid for a mix, and the prior picks the usable one.
+            val bpmAtLag = 60.0 / (lag * hopSeconds)
+            val octaves = kotlin.math.log2(bpmAtLag / 115.0)
+            val prior = kotlin.math.exp(
+                -octaves * octaves / (2 * 0.55 * 0.55),
+            )
+            val score = value * prior
+            if (score > bestScore) {
+                bestScore = score
                 bestValue = value
                 bestLag = lag
             }
