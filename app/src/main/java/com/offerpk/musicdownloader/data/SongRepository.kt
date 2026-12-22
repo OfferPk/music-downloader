@@ -144,6 +144,12 @@ class SongRepository(private val dao: SongDao) {
         )
     }
 
+    suspend fun setSkipRange(id: Long, startMs: Long?, endMs: Long?, updatedAt: Long? = System.currentTimeMillis()) =
+        dao.setSkipRange(id, startMs, endMs, updatedAt)
+
+    suspend fun setBoost(id: Long, speakerDb: Float?, headphoneDb: Float?, carDb: Float?) =
+        dao.setBoost(id, speakerDb, headphoneDb, carDb)
+
     /** Applies merged backup listening stats; never lowers a count. */
     suspend fun setPlayStats(songId: Long, playCount: Int, lastPlayedAt: Long?) {
         dao.setPlayStats(songId, playCount.coerceAtLeast(0), lastPlayedAt)

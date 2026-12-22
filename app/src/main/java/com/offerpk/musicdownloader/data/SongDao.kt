@@ -213,6 +213,18 @@ interface SongDao {
         fileModifiedAt: Long,
     )
 
+    @Query(
+        "UPDATE songs SET skipStartMs = :startMs, skipEndMs = :endMs, " +
+            "skipUpdatedAt = :updatedAt WHERE id = :id",
+    )
+    suspend fun setSkipRange(id: Long, startMs: Long?, endMs: Long?, updatedAt: Long?)
+
+    @Query(
+        "UPDATE songs SET boostSpeakerDb = :speakerDb, " +
+            "boostHeadphoneDb = :headphoneDb, boostCarDb = :carDb WHERE id = :id",
+    )
+    suspend fun setBoost(id: Long, speakerDb: Float?, headphoneDb: Float?, carDb: Float?)
+
     /** Restores listening stats from a backup (already merged: max wins). */
     @Query(
         "UPDATE songs SET playCount = :playCount, " +

@@ -147,9 +147,8 @@ class LoudnessGainAudioProcessor : BaseAudioProcessor() {
         private const val RAMP_SECONDS: Double = 0.03
         private const val SNAP_EPSILON: Float = 0.0001f
 
-        /** +6 dB boost cap in linear terms, with a hair of room
-         *  for rounding; the policy never asks for more. */
-        private const val MAX_LINEAR_GAIN: Float = 2.0f
+        /** +10 dB boost cap in linear terms; soft limiter guards peaks. */
+        private const val MAX_LINEAR_GAIN: Float = 3.17f
     }
 }
 

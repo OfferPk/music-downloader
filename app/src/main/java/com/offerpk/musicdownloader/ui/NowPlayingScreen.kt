@@ -361,6 +361,7 @@ fun NowPlayingScreen(
         Spacer(modifier = Modifier.height(spacerDp.dp))
 
         var showSleepTimer by remember { mutableStateOf(false) }
+        var showSkipBoost by remember { mutableStateOf(false) }
         var showSaveQueue by remember { mutableStateOf(false) }
         var newPlaylistName by remember { mutableStateOf("") }
 
@@ -641,6 +642,24 @@ fun NowPlayingScreen(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
+        }
+
+        androidx.compose.material3.TextButton(
+            onClick = { showSkipBoost = true },
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .heightIn(min = 48.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.v359_audio_fx),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (showSkipBoost) {
+            SkipBoostDialog(song = song, positionMs = positionMs) {
+                showSkipBoost = false
+            }
         }
 
         // Bookmarks / chapters / notes + A-B repeat (v2.79): seeks

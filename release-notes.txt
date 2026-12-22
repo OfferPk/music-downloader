@@ -1,4 +1,5 @@
-- Tools & Studio mein Audio Remix Lab: slowed+reverb, 8D, car bass, lo-fi, nightcore, preview aur poora remix Library mein alag save, asal gaana mehfooz.
-- World Live Radio: Pakistan, Islami/Naat, Punjabi aur lo-fi station, pasandeeda save.
-- Ambient Mixer offline: baarish, garaj, hawa, aag aur noise mila kar chalain.
-- Library aur gaane mehfooz, kuch delete nahi.
+- Har ganay ka intro/outro skip: Library menu aur Now Playing Audio FX se start/end, mojooda jagah aur Reset.
+- Ek tap khamoshi kaatna: nayi copy Library mein, asal gaana mehfooz.
+- Mehfooz volume booster: Off/+3/+6/+9, slider +10 tak, har gaana/output alag, limiter saath.
+- Car Bluetooth khud shuru: device, aakhri/pasandeeda/Songs/Naat/Qawwali/playlist, khaali player aur waqt hadd.
+- Library mehfooz, kuch delete nahi.

@@ -547,6 +547,36 @@ fun EqualizerScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        // Safe volume booster defaults (v3.59): per output, per-song
+        // value in Now Playing / Library menu overrides these.
+        Text(
+            stringResource(R.string.v359_boost_defaults_title),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            stringResource(R.string.v359_boost_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        var boostSpeaker by remember { mutableStateOf(settings.boostSpeakerDb) }
+        var boostHeadphone by remember { mutableStateOf(settings.boostHeadphoneDb) }
+        var boostCar by remember { mutableStateOf(settings.boostCarDb) }
+        BoostRow(R.string.v359_boost_speaker, boostSpeaker, boostSpeaker, 6f, allowDefault = false) {
+            boostSpeaker = it ?: 0f; settings.boostSpeakerDb = boostSpeaker; onApply()
+        }
+        BoostRow(R.string.v359_boost_headphone, boostHeadphone, boostHeadphone, 10f, allowDefault = false) {
+            boostHeadphone = it ?: 0f; settings.boostHeadphoneDb = boostHeadphone; onApply()
+        }
+        BoostRow(R.string.v359_boost_car, boostCar, boostCar, 10f, allowDefault = false) {
+            boostCar = it ?: 0f; settings.boostCarDb = boostCar; onApply()
+        }
+        if (boostHeadphone > 6f || boostCar > 6f) {
+            Text(
+                stringResource(R.string.v359_boost_warning),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         // Audio focus (v3.33): a call always pauses; this
         // choice is only for short prompts and alerts.
         Text(

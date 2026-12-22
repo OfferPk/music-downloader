@@ -723,6 +723,7 @@ fun DownloadScreen(
                 settings.bluetoothAutoplay = it
             },
         )
+        if (btAutoplay) CarAutoSettingsSection()
         SettingRow(
             title = stringResource(R.string.settings_auto_resume),
             description = stringResource(R.string.settings_auto_resume_desc),

@@ -75,6 +75,57 @@ class BackupFormatTest {
         assertEquals(data.settings, parsed.settings)
     }
 
+    @Test fun skipBoostAndCarSettingsRoundTrip() {
+        val data = BackupData(
+            version = BackupFormat.VERSION,
+            exportedAt = 999L,
+            songs = listOf(
+                BackupSong(
+                    videoId = "skip1", title = "T", uploader = "U",
+                    isFavourite = false,
+                    skipStartMs = 12_000L, skipEndMs = 170_000L,
+                    skipUpdatedAt = 123_456L,
+                    boostSpeakerDb = 0f, boostHeadphoneDb = 6f,
+                    boostCarDb = 9.5f,
+                ),
+            ),
+            libraries = emptyList(),
+            settings = BackupSettings(
+                boostSpeakerDb = 3f, boostHeadphoneDb = 0f,
+                boostCarDb = 9f, carAutoSource = "NAAT",
+                carAutoPlaylistName = "Drive", carAutoIdleOnly = true,
+                carAutoWindowEnabled = true,
+                carAutoWindowStartMinute = 360,
+                carAutoWindowEndMinute = 1380,
+            ),
+        )
+        val json = BackupFormat.toJson(data)
+        assertFalse(json.contains("carDeviceAddress"))
+        val parsed = BackupFormat.parse(json)
+        assertEquals(data.songs, parsed.songs)
+        assertEquals(data.settings, parsed.settings)
+        // Explicit Off (0 dB) must not collapse into "use default".
+        assertEquals(0f, parsed.songs[0].boostSpeakerDb)
+        assertEquals(0f, parsed.settings?.boostHeadphoneDb)
+    }
+
+    @Test fun handEditedSkipBoostValuesAreClamped() {
+        val parsed = BackupFormat.parse(
+            """{"version":2,"songs":[{"videoId":"x","title":"T",
+              "uploader":"U","favourite":false,"skipStartMs":-5,
+              "skipEndMs":0,"boostSpeakerDb":99,"boostCarDb":"loud"}],
+              "libraries":[],"settings":{"boostSpeakerDb":99,
+              "carAutoSource":"EVERYTHING","carAutoWindowStartMinute":9999}}""",
+        )
+        assertNull(parsed.songs[0].skipStartMs)
+        assertNull(parsed.songs[0].skipEndMs)
+        assertEquals(6f, parsed.songs[0].boostSpeakerDb)
+        assertNull(parsed.songs[0].boostCarDb)
+        assertEquals(6f, parsed.settings?.boostSpeakerDb)
+        assertNull(parsed.settings?.carAutoSource)
+        assertEquals(1439, parsed.settings?.carAutoWindowStartMinute)
+    }
+
     @Test fun v1BackupStillParsesWithAbsentFieldsNull() {
         // A format-v1 document exactly as older app versions wrote it.
         val v1 = """
