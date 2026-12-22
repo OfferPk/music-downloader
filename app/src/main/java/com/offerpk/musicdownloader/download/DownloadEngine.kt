@@ -266,7 +266,8 @@ class DownloadEngine(
     private var musicDirOverride: File? = null
 
     val musicDir: File
-        get() = musicDirOverride ?: chosenMusicDir
+        get() = (musicDirOverride ?: chosenMusicDir)
+            .apply { SaveFolderPolicy.ensureDirectory(this) }
 
     // Shared probe choice (R1): same order as v3.47,
     // decided by SaveFolderPolicy for all three engines.
@@ -275,7 +276,9 @@ class DownloadEngine(
             external = context.getExternalFilesDir(
                 Environment.DIRECTORY_MUSIC,
             )?.let { File(it, "MusicDownloader") },
-            internal = File(context.filesDir, "MusicDownloader"),
+            // App-private fallback (v3.53): filesDir/downloads,
+            // no runtime storage permission ever.
+            internal = File(context.filesDir, "downloads"),
         )
     }
 
@@ -292,10 +295,10 @@ class DownloadEngine(
 
     /** Internal app folder: the save rescue target. */
     private fun internalMusicDir(): File =
-        File(context.filesDir, "MusicDownloader")
+        File(context.filesDir, "downloads")
 
     private fun freeBytesIn(dir: File): Long =
-        SaveFolderPolicy.freeBytesIn(dir)
+        SaveFolderPolicy.freeBytesIn(context, dir)
 
     /**
      * The other folder, when it can actually take a song
@@ -2170,7 +2173,7 @@ context.getString(R.string.err_link_unreadable),
     ): String {
         reprobeExternalAfterRescue()
         var free = freeBytesHere()
-        if (free in 0 until MIN_FREE_BYTES) {
+        if (SaveFolderPolicy.isStorageFull(free)) {
             // v3.50: a full chosen folder is not the end
             // when the internal folder has room — switch
             // and download there instead of failing every
@@ -2185,7 +2188,7 @@ context.getString(R.string.err_link_unreadable),
                 free = freeBytesHere()
             }
         }
-        if (free in 0 until MIN_FREE_BYTES) {
+        if (SaveFolderPolicy.isStorageFull(free)) {
             throw DownloadFailure(
                 context.getString(R.string.err_download_storage),
                 "storage freeBytes=$free neededAtLeast=$MIN_FREE_BYTES",
@@ -2413,11 +2416,10 @@ context.getString(R.string.err_link_unreadable),
      * full disk mid-download produced the generic error
      * Babar kept seeing. Returns free bytes, or -1 unknown.
      */
-    private fun freeBytesHere(): Long = try {
-        android.os.StatFs(musicDir.absolutePath).availableBytes
-    } catch (_: Exception) {
-        -1L
-    }
+    private fun freeBytesHere(): Long =
+        // mkdirs first, StatFs at filesDir (v3.53): never
+        // measure a directory that may not exist yet.
+        SaveFolderPolicy.freeBytesIn(context, musicDir)
 
     private suspend fun attemptDownload(
         url: String,
@@ -2773,6 +2775,7 @@ context.getString(R.string.err_file_missing_song),
             SaveFolderPolicy.recordSaveEvent(
                 context, OWNER, currentSaveKind(),
                 freeBytesIn(musicDir), "publish-failed",
+                detail = MediaStorePublisher.lastFailureEvidence,
             )
         }
         // Cancelled while finishing: do not add the song or flip

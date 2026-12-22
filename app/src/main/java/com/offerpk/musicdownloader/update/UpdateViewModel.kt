@@ -2,11 +2,9 @@ package com.offerpk.musicdownloader.update
 
 import android.app.Application
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -150,23 +148,54 @@ class UpdateViewModel(
     @Volatile private var activeConnection: HttpURLConnection? = null
     private var lastRelease: LatestRelease? = null
 
+    private val installListener =
+        object : InstallResultReceiver.Listener {
+            override fun onInstallSuccess() {
+                keptInstallFile = null
+                _state.value = UpdateState.UpToDate
+            }
+
+            override fun onInstallFailure(
+                systemMessage: String,
+                fallbackLaunched: Boolean,
+            ) {
+                if (fallbackLaunched) {
+                    // ACTION_VIEW installer is open now; stay
+                    // Installing until it lands or the next
+                    // launch reconciles the kept attempt.
+                    val kept = keptInstallFile
+                        ?: InstallResultReceiver.keptUpdateFile(
+                            getApplication(),
+                        )
+                    keptInstallFile = kept
+                    if (kept != null) {
+                        _state.value = UpdateState.Installing(
+                            kept,
+                            lastRelease?.versionName.orEmpty(),
+                        )
+                    }
+                } else {
+                    installFailed(systemMessage)
+                }
+            }
+        }
+
     init {
-        // The status receiver registers lazily at install
-        // time (its property is declared below this block);
-        // the persisted attempt covers every other path.
+        // Explicit manifest receiver (v3.53) reports the
+        // session result here while this ViewModel lives;
+        // the persisted attempt covers process death.
+        InstallResultReceiver.listener = installListener
         reconcileInstallAttempt()
         resumePendingDownload()
     }
 
     override fun onCleared() {
-        try {
-            getApplication<Application>()
-                .unregisterReceiver(installReceiver)
-        } catch (_: Exception) {
-            // Already gone — clearing is still complete.
+        if (InstallResultReceiver.listener === installListener) {
+            InstallResultReceiver.listener = null
         }
         super.onCleared()
     }
+
 
     /**
      * On a fresh process, settle a persisted install attempt
@@ -206,10 +235,16 @@ class UpdateViewModel(
                         settings.installAttemptUrl,
                     ) ?: UpdateLogic.ABI_UNIVERSAL,
                 )
-                val kept = File(
-                    updatesDir(context),
-                    settings.installAttemptFileName,
-                ).takeIf {
+                val kept = listOf(
+                    File(
+                        updatesDir(context),
+                        settings.installAttemptFileName,
+                    ),
+                    File(
+                        legacyUpdatesDir(context),
+                        settings.installAttemptFileName,
+                    ),
+                ).firstOrNull {
                     settings.installAttemptFileName.isNotBlank() &&
                         it.exists()
                 }
@@ -228,63 +263,6 @@ class UpdateViewModel(
         }
     }
 
-    /**
-     * Session status receiver (v3.49). Registered for the
-     * life of the ViewModel; the PendingIntent is explicit to
-     * this package and mutable only so Android can fill in
-     * the status extras. A success usually kills this
-     * process for the update itself — the persisted attempt
-     * reconciliation above covers that path — while every
-     * failure lands here with the system's own reason.
-     */
-    private val installReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != ACTION_INSTALL_STATUS) return
-            val status = intent.getIntExtra(
-                PackageInstaller.EXTRA_STATUS,
-                PackageInstaller.STATUS_FAILURE,
-            )
-            val message = UpdateLogic.cleanInstallMessage(
-                intent.getStringExtra(
-                    PackageInstaller.EXTRA_STATUS_MESSAGE,
-                ),
-            )
-            when (UpdateLogic.installStatusKind(status)) {
-                UpdateLogic.InstallStatusKind
-                    .NEEDS_CONFIRMATION -> {
-                    @Suppress("DEPRECATION")
-                    val confirm = intent.getParcelableExtra<Intent>(
-                        Intent.EXTRA_INTENT,
-                    )
-                    if (confirm != null) {
-                        try {
-                            context.startActivity(
-                                confirm.addFlags(
-                                    Intent.FLAG_ACTIVITY_NEW_TASK,
-                                ),
-                            )
-                        } catch (_: Exception) {
-                            installFailed(message)
-                        }
-                    } else {
-                        installFailed(message)
-                    }
-                }
-                UpdateLogic.InstallStatusKind.SUCCESS -> {
-                    settings.lastInstallResult = "installed"
-                    settings.clearInstallAttempt()
-                    keptInstallFile = null
-                    _state.value = UpdateState.UpToDate
-                }
-                else -> installFailed(
-                    message.ifEmpty {
-                        "status $status"
-                    },
-                )
-            }
-        }
-    }
-
     /** A refused/cancelled install: exact reason, kept file. */
     private fun installFailed(systemMessage: String) {
         val kept = keptInstallFile?.takeIf { it.exists() }
@@ -299,31 +277,6 @@ class UpdateViewModel(
             ),
             canRetry = true,
         )
-    }
-
-    @Volatile private var installReceiverRegistered = false
-
-    private fun registerInstallReceiver() {
-        if (installReceiverRegistered) return
-        val context = getApplication<Application>()
-        val filter = IntentFilter(ACTION_INSTALL_STATUS)
-        try {
-            if (Build.VERSION.SDK_INT >=
-                Build.VERSION_CODES.TIRAMISU
-            ) {
-                context.registerReceiver(
-                    installReceiver, filter,
-                    Context.RECEIVER_NOT_EXPORTED,
-                )
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                context.registerReceiver(installReceiver, filter)
-            }
-            installReceiverRegistered = true
-        } catch (_: Exception) {
-            // The persisted-attempt reconciliation still
-            // reports the outcome on the next launch.
-        }
     }
 
     /**
@@ -447,6 +400,33 @@ class UpdateViewModel(
             // checksum and size) — kept progress is never
             // thrown away, and never mixed across variants.
             if (!part.exists()) {
+                // Adopt a kept .part from the legacy
+                // filesDir updates folder (v3.53 moved the
+                // APK home to cacheDir/updates) or the
+                // pre-v3.29 single name, exact release only.
+                val legacyDirPart = File(
+                    legacyUpdatesDir(context), part.name,
+                )
+                if (legacyDirPart.exists() &&
+                    settings.updateDownloadVersionCode ==
+                    release.versionCode &&
+                    settings.updateDownloadUrl == release.apkUrl &&
+                    settings.updateDownloadSha256 ==
+                    release.apkSha256 &&
+                    settings.updateDownloadSizeBytes ==
+                    release.apkSizeBytes
+                ) {
+                    if (!legacyDirPart.renameTo(part)) {
+                        runCatching {
+                            legacyDirPart.copyTo(
+                                part, overwrite = false,
+                            )
+                            legacyDirPart.delete()
+                        }
+                    }
+                }
+            }
+            if (!part.exists()) {
                 val legacyPart = legacyPartFile(context)
                 if (legacyPart.exists() &&
                     settings.updateDownloadVersionCode ==
@@ -483,7 +463,14 @@ class UpdateViewModel(
             // (package, newer, signer, exact size + SHA-256 of
             // THIS variant), so a different variant's APK can
             // never be installed by mistake.
-            for (candidate in listOf(file, legacyUpdateApkFile(context))) {
+            for (candidate in listOf(
+                file,
+                File(legacyUpdatesDir(context), file.name),
+                legacyUpdateApkFile(context),
+                File(
+                    legacyUpdatesDir(context), UPDATE_APK_NAME,
+                ),
+            )) {
                 if (!candidate.exists()) continue
                 val check = validateApk(context, candidate, release)
                 if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
@@ -588,9 +575,15 @@ class UpdateViewModel(
         false
     }
 
-    /** Free bytes on the internal-storage volume. */
+    /**
+     * Free bytes for the update APK (v3.53): updates
+     * folder created first, then StatFs on cacheDir —
+     * never a nonexistent directory, which Android
+     * answers with 0/throw and reads as a full disk.
+     */
     private fun availableBytes(context: Context): Long = try {
-        StatFs(context.filesDir.absolutePath).availableBytes
+        updatesDir(context)
+        StatFs(context.cacheDir.absolutePath).availableBytes
     } catch (_: Exception) {
         Long.MAX_VALUE // unknown: let the write itself decide
     }
@@ -678,6 +671,20 @@ class UpdateViewModel(
                 val kind = UpdateDownloadPolicy.classifyFailure(
                     null, e.message,
                 )
+                if (kind ==
+                    UpdateDownloadPolicy.FailureKind.SAVE_PATH
+                ) {
+                    settings.lastInstallResult =
+                        "update-save-failed: " +
+                            e.javaClass.simpleName + " " +
+                            (e.message ?: "") + " path=" +
+                            part.absolutePath
+                    _state.value = UpdateState.Failed(
+                        text(R.string.err_download_save_path),
+                        canRetry = true,
+                    )
+                    return
+                }
                 if (kind == UpdateDownloadPolicy.FailureKind.STORAGE) {
                     val remaining = release.apkSizeBytes -
                         (if (part.exists()) part.length() else 0L)
@@ -1032,11 +1039,17 @@ class UpdateViewModel(
         clearPendingDownload()
         // User cancelled: remove every kept update variant
         // (per-ABI names and the pre-v3.29 single name).
-        updatesDir(context).listFiles()?.forEach { kept ->
-            if (kept.name.startsWith("music-downloader-update")) {
-                kept.delete()
+        listOf(updatesDir(context), legacyUpdatesDir(context))
+            .forEach { dir ->
+                dir.listFiles()?.forEach { kept ->
+                    if (kept.name.startsWith(
+                            "music-downloader-update",
+                        )
+                    ) {
+                        kept.delete()
+                    }
+                }
             }
-        }
         _downloadDialogHidden.value = false
         _state.value = UpdateState.Idle
     }
@@ -1091,26 +1104,18 @@ class UpdateViewModel(
                     file, versionName,
                 )
                 try {
-                    installViaSession(context, file, versionName)
-                } catch (e: Exception) {
-                    // Session could not even be created: fall
-                    // back to the old intent handoff, now with
-                    // an explicit grant + ClipData so OEM
-                    // installers can actually read the file.
-                    // The persisted attempt still reports a
-                    // silent non-completion on next launch.
-                    try {
-                        launchInstaller(context, file)
-                    } catch (_: Exception) {
-                        settings.clearInstallAttempt()
-                        keptInstallFile = file
-                        _state.value = UpdateState.Failed(
-                            text(
-                                R.string.err_update_installer_failed,
-                            ),
-                            canRetry = true,
-                        )
-                    }
+                    // Default: v3.50-proven ACTION_VIEW
+                    // route; session only as fallback.
+                    installDefaultRoute(context, file, versionName)
+                } catch (_: Exception) {
+                    settings.clearInstallAttempt()
+                    keptInstallFile = file
+                    _state.value = UpdateState.Failed(
+                        text(
+                            R.string.err_update_installer_failed,
+                        ),
+                        canRetry = true,
+                    )
                 }
             } finally {
                 validating.set(false)
@@ -1119,12 +1124,59 @@ class UpdateViewModel(
     }
 
     /**
+     * Default install route (Chief order, v3.53): the
+     * route that installed v3.50 on his phone — the
+     * verified APK handed to the system installer with
+     * ACTION_VIEW + FileProvider, exactly like tapping
+     * the downloaded arm64 file. The attempt is persisted
+     * first so the next launch reconciles the outcome.
+     * Only if that launch itself fails does the
+     * PackageInstaller session run, as fallback.
+     */
+    private fun installDefaultRoute(
+        context: Context,
+        file: File,
+        versionName: String,
+    ) {
+        val release = lastRelease
+        settings.saveInstallAttempt(
+            versionCode = release?.versionCode ?: -1L,
+            versionName = versionName.ifEmpty {
+                release?.versionName.orEmpty()
+            },
+            apkUrl = release?.apkUrl.orEmpty(),
+            apkSha256 = release?.apkSha256.orEmpty(),
+            apkSizeBytes = release?.apkSizeBytes ?: -1L,
+            fileName = file.name,
+            atMs = System.currentTimeMillis(),
+        )
+        try {
+            launchInstaller(context, file)
+        } catch (e: Exception) {
+            if (!InstallHotfixPolicy.shouldFallbackToSession(
+                    viewLaunchFailed = true,
+                    keptFileExists = file.exists(),
+                )
+            ) {
+                throw e
+            }
+            settings.lastInstallResult =
+                "fallback-session: " +
+                    (e.javaClass.simpleName + " " + (e.message ?: ""))
+            installViaSession(context, file, versionName)
+        }
+    }
+
+    /**
+     * Fallback only (v3.53): PackageInstaller session.
+     * The v3.50-proven ACTION_VIEW route above is the
+     * default; this runs only when that launch fails.
      * Install through a PackageInstaller session (v3.49) —
      * the fix for the silent handoff death. The verified APK
      * is streamed into the session (no FileProvider URI for
      * an OEM installer to refuse), the attempt is persisted
      * BEFORE commit, and Android reports the real outcome to
-     * [installReceiver]: confirmation needed, success, or the
+     * [InstallResultReceiver]: confirmation needed, success, or the
      * exact failure reason. Same package/signer/version were
      * already proven by validateApk; nothing here changes
      * signing, data, library or categories.
@@ -1134,7 +1186,6 @@ class UpdateViewModel(
         file: File,
         versionName: String,
     ) {
-        registerInstallReceiver()
         val release = lastRelease
         settings.saveInstallAttempt(
             versionCode = release?.versionCode ?: -1L,
@@ -1165,15 +1216,23 @@ class UpdateViewModel(
                     }
                     session.fsync(out)
                 }
+                // Explicit InstallResultReceiver component
+                // (v3.53): the result reaches a manifest
+                // receiver even if this process/ViewModel
+                // is gone, and FLAG_MUTABLE on API 31+ lets
+                // Android fill in the status extras.
                 val statusIntent = Intent(
-                    ACTION_INSTALL_STATUS,
+                    context, InstallResultReceiver::class.java,
+                ).setAction(
+                    InstallResultReceiver.ACTION_INSTALL_STATUS,
                 ).setPackage(context.packageName)
                 val pending = PendingIntent.getBroadcast(
                     context,
                     sessionId,
                     statusIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or
-                        PendingIntent.FLAG_MUTABLE,
+                    InstallHotfixPolicy.pendingIntentFlags(
+                        Build.VERSION.SDK_INT,
+                    ),
                 )
                 session.commit(pending.intentSender)
             }
@@ -1245,23 +1304,19 @@ class UpdateViewModel(
                 )
                 try {
                     keptInstallFile = pending.file
-                    installViaSession(
+                    installDefaultRoute(
                         context, pending.file,
                         pending.versionName,
                     )
                 } catch (_: Exception) {
-                    try {
-                        launchInstaller(context, pending.file)
-                    } catch (_: Exception) {
-                        settings.clearInstallAttempt()
-                        keptInstallFile = pending.file
-                        _state.value = UpdateState.Failed(
-                            text(
-                                R.string.err_update_installer_failed,
-                            ),
-                            canRetry = true,
-                        )
-                    }
+                    settings.clearInstallAttempt()
+                    keptInstallFile = pending.file
+                    _state.value = UpdateState.Failed(
+                        text(
+                            R.string.err_update_installer_failed,
+                        ),
+                        canRetry = true,
+                    )
                 }
             } finally {
                 validating.set(false)
@@ -1352,10 +1407,16 @@ class UpdateViewModel(
         }
     }
 
-    /** Internal storage: always writable, no external-folder
-     *  surprises (v3.21). FileProvider serves it via the
-     *  updates_internal files-path. */
+    /**
+     * Update APK home (v3.53): cacheDir/updates, created
+     * before any StatFs/write. FileProvider serves it via
+     * the updates_cache cache-path; the legacy filesDir
+     * folder is only read for a kept APK/.part.
+     */
     private fun updatesDir(context: Context): File =
+        File(context.cacheDir, "updates").apply { mkdirs() }
+
+    private fun legacyUpdatesDir(context: Context): File =
         File(context.filesDir, "updates").apply { mkdirs() }
 
     /** This variant's APK file, keyed by ABI + checksum. */
@@ -1567,7 +1628,5 @@ class UpdateViewModel(
         private const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
         /** settings.updateDownloadId value for our own transfer. */
         private const val OWN_DOWNLOAD_ID = 1L
-        private const val ACTION_INSTALL_STATUS =
-            "com.offerpk.musicdownloader.INSTALL_STATUS"
     }
 }

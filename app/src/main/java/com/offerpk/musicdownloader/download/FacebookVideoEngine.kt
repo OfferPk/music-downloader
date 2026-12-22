@@ -153,7 +153,7 @@ class FacebookVideoEngine(
                 Environment.DIRECTORY_MOVIES,
             )?.let { File(it, "MusicDownloader") },
             internal = File(
-                context.filesDir, "MusicDownloader/Movies",
+                context.filesDir, "downloads/Movies",
             ),
         )
     }
@@ -163,7 +163,7 @@ class FacebookVideoEngine(
                 Environment.DIRECTORY_MUSIC,
             )?.let { File(File(it, "MusicDownloader"), "Facebook") },
             internal = File(
-                context.filesDir, "MusicDownloader/Facebook",
+                context.filesDir, "downloads/Facebook",
             ),
         )
     }
@@ -188,6 +188,9 @@ class FacebookVideoEngine(
             context.getExternalFilesDir(
                 Environment.DIRECTORY_MOVIES,
             )?.let { File(it, "MusicDownloader") },
+            File(context.filesDir, "downloads/Movies"),
+            // Legacy internal base (pre-v3.53 rescue files
+            // still list; nothing is moved or deleted).
             File(context.filesDir, "MusicDownloader/Movies"),
         ).distinctBy { it.absolutePath }
         return bases + bases.flatMap { base ->
@@ -211,6 +214,7 @@ class FacebookVideoEngine(
             context.getExternalFilesDir(
                 Environment.DIRECTORY_MUSIC,
             )?.let { File(File(it, "MusicDownloader"), "Facebook") },
+            File(context.filesDir, "downloads/Facebook"),
             File(context.filesDir, "MusicDownloader/Facebook"),
         ).distinctBy { it.absolutePath }
         return bases + bases.flatMap { base ->
@@ -231,9 +235,9 @@ class FacebookVideoEngine(
 
     private fun internalDir(audioOnly: Boolean): File =
         if (audioOnly) {
-            File(context.filesDir, "MusicDownloader/Facebook")
+            File(context.filesDir, "downloads/Facebook")
         } else {
-            File(context.filesDir, "MusicDownloader/Movies")
+            File(context.filesDir, "downloads/Movies")
         }
 
     /** The internal rescue folder, when it can take the file. */
@@ -248,7 +252,7 @@ class FacebookVideoEngine(
             internalWritable =
                 SaveFolderPolicy.isWritableDir(internal),
             internalFreeBytes =
-                SaveFolderPolicy.freeBytesIn(internal),
+                SaveFolderPolicy.freeBytesIn(context, internal),
             rescueTried = false,
         )
         return if (allowed) internal else null
@@ -259,7 +263,7 @@ class FacebookVideoEngine(
         else videoDirOverride = dir
         SaveFolderPolicy.recordSaveEvent(
             context, OWNER, currentKind(audioOnly),
-            SaveFolderPolicy.freeBytesIn(dir), "rescue",
+            SaveFolderPolicy.freeBytesIn(context, dir), "rescue",
         )
     }
 
@@ -276,7 +280,7 @@ class FacebookVideoEngine(
             appVersion = version,
             engine = OWNER,
             kind = currentKind(audioOnly),
-            freeBytes = SaveFolderPolicy.freeBytesIn(dir),
+            freeBytes = SaveFolderPolicy.freeBytesIn(context, dir),
             rescueUsed = if (audioOnly) {
                 audioDirOverride != null
             } else {
@@ -889,16 +893,16 @@ context.getString(R.string.err_not_facebook_link),
         // failing; only when neither can take the file does
         // the true storage message show, with evidence.
         var free = SaveFolderPolicy.freeBytesIn(
-            if (audioOnly) audioDir else videoDir,
+            context, if (audioOnly) audioDir else videoDir,
         )
-        if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
+        if (SaveFolderPolicy.isStorageFull(free)) {
             val rescue = rescueDir(audioOnly)
             if (rescue != null) {
                 applyRescue(audioOnly, rescue)
-                free = SaveFolderPolicy.freeBytesIn(rescue)
+                free = SaveFolderPolicy.freeBytesIn(context, rescue)
             }
         }
-        if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
+        if (SaveFolderPolicy.isStorageFull(free)) {
             if (gate.isCurrent(gen)) {
                 _state.value = DownloadState.Error(
                     message = context.getString(
@@ -1263,8 +1267,10 @@ message = context.getString(
             )
             SaveFolderPolicy.recordSaveEvent(
                 context, OWNER, currentKind(audioOnly = false),
-                SaveFolderPolicy.freeBytesIn(videoDir),
+                SaveFolderPolicy.freeBytesIn(context, videoDir),
                 "publish-failed",
+                detail = MediaStorePublisher
+                    .lastFailureEvidence,
             )
         }
     }
@@ -1324,8 +1330,10 @@ message = context.getString(
             )
             SaveFolderPolicy.recordSaveEvent(
                 context, OWNER, currentKind(audioOnly = true),
-                SaveFolderPolicy.freeBytesIn(audioDir),
+                SaveFolderPolicy.freeBytesIn(context, audioDir),
                 "publish-failed",
+                detail = MediaStorePublisher
+                    .lastFailureEvidence,
             )
         }
         CategoryCopyGuard.relocatePrivateCopies(

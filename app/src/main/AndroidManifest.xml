@@ -120,6 +120,14 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- PackageInstaller result (v3.53): explicit
+             receiver for the update session commit, so the
+             confirmation dialog and exact outcome survive
+             process death instead of sticking on Installing. -->
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
+
         <!-- Home-screen Now Playing widget (v2.65): current track,
              artwork, section label and play-pause / next / previous
              for the existing session only. No session = empty

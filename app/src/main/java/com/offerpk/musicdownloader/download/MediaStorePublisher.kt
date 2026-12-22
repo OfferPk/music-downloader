@@ -38,6 +38,25 @@ object MediaStorePublisher {
 
     private const val FOLDER = "MusicDownloader"
 
+    /**
+     * Exact publish failure evidence (v3.53): exception
+     * class + message + source path of the last failed
+     * public copy, for Diagnostics. Publishing stays
+     * best-effort and non-fatal — the private file is the
+     * library path and plays offline — but the failure is
+     * never silent and never fails the whole download.
+     */
+    @Volatile
+    var lastFailureEvidence: String? = null
+        private set
+
+    private fun noteFailure(error: Throwable, source: File) {
+        lastFailureEvidence =
+            SaveFolderPolicy.exceptionEvidence(
+                error, source.absolutePath,
+            )
+    }
+
     fun publish(
         context: Context,
         source: File,
@@ -47,6 +66,7 @@ object MediaStorePublisher {
         subfolder: String? = null,
         displayName: String? = null,
     ): File? {
+        lastFailureEvidence = null
         if (!source.isFile || source.length() == 0L) return null
         // Public name (v3.11): the titled display name when the
         // caller gives one, else the source file's own name
@@ -56,15 +76,33 @@ object MediaStorePublisher {
             ?.takeIf { it.isNotBlank() && '/' !in it }
             ?: source.name
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                publishScoped(
-                    context, source, isVideo, title, artist,
-                    subfolder, name,
-                )
-            } else {
-                publishLegacy(context, source, isVideo, subfolder, name)
+            val published =
+                if (Build.VERSION.SDK_INT >=
+                    Build.VERSION_CODES.Q
+                ) {
+                    publishScoped(
+                        context, source, isVideo, title,
+                        artist, subfolder, name,
+                    )
+                } else {
+                    publishLegacy(
+                        context, source, isVideo, subfolder,
+                        name,
+                    )
+                }
+            if (published == null &&
+                lastFailureEvidence == null
+            ) {
+                lastFailureEvidence =
+                    "exception=PublishNotProven " +
+                        "message=public copy not proven " +
+                        "path=" + source.absolutePath
             }
-        } catch (_: Exception) {
+            published
+        } catch (e: Exception) {
+            // Best-effort only: private file stays, song
+            // plays offline, exact cause in Diagnostics.
+            noteFailure(e, source)
             null
         }
     }
@@ -128,7 +166,8 @@ object MediaStorePublisher {
             if (resolver.update(uri, values, null, null) == 0) {
                 return fail(resolver, uri)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            noteFailure(e, source)
             return fail(resolver, uri)
         }
 

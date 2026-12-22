@@ -138,7 +138,7 @@ class TikTokAudioEngine(
         SaveFolderPolicy.chooseSaveDir(
             external = legacyMusicDir?.let { File(it, "TikTok") },
             internal = File(
-                context.filesDir, "MusicDownloader/TikTok",
+                context.filesDir, "downloads/TikTok",
             ),
         )
     }
@@ -158,7 +158,7 @@ class TikTokAudioEngine(
         }
 
     private fun internalDir(): File =
-        File(context.filesDir, "MusicDownloader/TikTok")
+        File(context.filesDir, "downloads/TikTok")
 
     private fun rescueDir(): File? {
         val internal = internalDir()
@@ -170,7 +170,7 @@ class TikTokAudioEngine(
             internalWritable =
                 SaveFolderPolicy.isWritableDir(internal),
             internalFreeBytes =
-                SaveFolderPolicy.freeBytesIn(internal),
+                SaveFolderPolicy.freeBytesIn(context, internal),
             rescueTried = false,
         )
         return if (allowed) internal else null
@@ -180,7 +180,7 @@ class TikTokAudioEngine(
         musicDirOverride = dir
         SaveFolderPolicy.recordSaveEvent(
             context, OWNER, currentKind(),
-            SaveFolderPolicy.freeBytesIn(dir), "rescue",
+            SaveFolderPolicy.freeBytesIn(context, dir), "rescue",
         )
     }
 
@@ -194,7 +194,7 @@ class TikTokAudioEngine(
             appVersion = version,
             engine = OWNER,
             kind = currentKind(),
-            freeBytes = SaveFolderPolicy.freeBytesIn(musicDir),
+            freeBytes = SaveFolderPolicy.freeBytesIn(context, musicDir),
             rescueUsed = musicDirOverride != null,
             category = category,
         )
@@ -916,15 +916,15 @@ context.getString(R.string.err_not_tiktok_link),
         attempt: Int = 0,
         saveRescueTried: Boolean = false,
     ) {
-        var free = SaveFolderPolicy.freeBytesIn(musicDir)
+        var free = SaveFolderPolicy.freeBytesIn(context, musicDir)
         if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
             val rescue = rescueDir()
             if (rescue != null) {
                 applyRescue(rescue)
-                free = SaveFolderPolicy.freeBytesIn(rescue)
+                free = SaveFolderPolicy.freeBytesIn(context, rescue)
             }
         }
-        if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
+        if (SaveFolderPolicy.isStorageFull(free)) {
             if (gate.isCurrent(gen)) {
                 _state.value = DownloadState.Error(
                     message = context.getString(
@@ -1339,8 +1339,10 @@ message = context.getString(
             )
             SaveFolderPolicy.recordSaveEvent(
                 context, OWNER, currentKind(),
-                SaveFolderPolicy.freeBytesIn(musicDir),
+                SaveFolderPolicy.freeBytesIn(context, musicDir),
                 "publish-failed",
+                detail = MediaStorePublisher
+                    .lastFailureEvidence,
             )
         }
     }

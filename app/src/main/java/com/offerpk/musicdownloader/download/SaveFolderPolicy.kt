@@ -28,8 +28,75 @@ internal object SaveFolderPolicy {
 
     data class SaveDirChoice(val dir: File, val kind: SaveDirKind)
 
-    /** Free-space floor for a song + conversion temp (v3.50). */
-    const val MIN_FREE_BYTES: Long = 20L * 1024L * 1024L
+    /**
+     * Free-space floor (v3.53 hotfix): "storage full" may
+     * only be said when the measured available bytes are
+     * really below 50 MB (or an IOException is ENOSPC).
+     * The old 20 MB floor plus a StatFs on a directory that
+     * did not exist yet produced the false storage-full
+     * error Chief saw with gigabytes free.
+     */
+    const val MIN_FREE_BYTES: Long = 50L * 1024L * 1024L
+
+    /**
+     * Pure storage-full decision (v3.53): true only for a
+     * measured value below the floor. Unknown (-1) is
+     * never full — the write itself decides, and its real
+     * exception is reported instead of a guess.
+     */
+    fun isStorageFull(availableBytes: Long): Boolean =
+        availableBytes in 0 until MIN_FREE_BYTES
+
+    /**
+     * Create [dir] before anyone measures or writes it
+     * (v3.53). A nonexistent directory must never reach
+     * StatFs/usableSpace: Android answers 0/throws there,
+     * which read as a full disk on a phone with space.
+     * Returns true when [dir] is a directory afterwards.
+     */
+    fun ensureDirectory(dir: File): Boolean = try {
+        if (!dir.exists()) dir.mkdirs()
+        dir.isDirectory
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * True only for a real ENOSPC cause (v3.53): errno 28
+     * anywhere in the cause chain, or its exact wording.
+     * Permission/read-only/exists failures are save-path
+     * failures, never a full disk.
+     */
+    fun isEnospc(error: Throwable?): Boolean {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 8) {
+            val errno = (current as? android.system.ErrnoException)
+                ?.errno
+            if (errno == 28) return true
+            val message = current.message?.lowercase().orEmpty()
+            if ("enospc" in message ||
+                "errno 28" in message ||
+                "no space left" in message
+            ) {
+                return true
+            }
+            current = current.cause
+            depth++
+        }
+        return false
+    }
+
+    /**
+     * Exact failure evidence for Diagnostics (v3.53):
+     * exception class + message + path, so one screenshot
+     * names the real cause instead of "storage full".
+     */
+    fun exceptionEvidence(error: Throwable, path: String): String =
+        "exception=" + error.javaClass.simpleName +
+            " message=" + (error.message ?: "none")
+                .replace(Regex("\\s+"), " ").take(160) +
+            " path=" + path
 
     /**
      * Which folder kind wins (the exact v3.47 YouTube order):
@@ -53,8 +120,7 @@ internal object SaveFolderPolicy {
 
     /** True when [dir] exists and a probe file can be written. */
     fun isWritableDir(dir: File): Boolean = try {
-        if (!dir.exists()) dir.mkdirs()
-        if (!dir.isDirectory) {
+        if (!ensureDirectory(dir)) {
             false
         } else {
             val probe = File(dir, ".write-probe")
@@ -112,9 +178,33 @@ internal object SaveFolderPolicy {
             internalWritable &&
             internalFreeBytes >= MIN_FREE_BYTES
 
-    /** Free bytes on [dir]'s volume; -1 when unmeasurable. */
+    /**
+     * Free bytes for a download into [dir] (v3.53): the
+     * directory is created FIRST, then the volume is
+     * measured at the app-private filesDir root — never
+     * StatFs/usableSpace on a directory that may not
+     * exist yet, which Android answers with 0/throw and
+     * which read as a full disk. -1 when unmeasurable;
+     * unknown is never treated as full.
+     */
+    fun freeBytesIn(context: Context, dir: File): Long = try {
+        ensureDirectory(dir)
+        StatFs(context.filesDir.absolutePath).availableBytes
+    } catch (_: Exception) {
+        -1L
+    }
+
+    /**
+     * Legacy shape kept for evidence-only callers: still
+     * mkdirs first, then measures the directory itself.
+     * Preflight decisions use the filesDir form above.
+     */
     fun freeBytesIn(dir: File): Long = try {
-        StatFs(dir.absolutePath).availableBytes
+        if (!ensureDirectory(dir)) {
+            -1L
+        } else {
+            StatFs(dir.absolutePath).availableBytes
+        }
     } catch (_: Exception) {
         -1L
     }
@@ -201,6 +291,7 @@ internal object SaveFolderPolicy {
         kind: SaveDirKind,
         freeBytes: Long,
         event: String,
+        detail: String? = null,
     ) {
         runCatching {
             val freeMb = if (freeBytes < 0L) {
@@ -215,7 +306,9 @@ internal object SaveFolderPolicy {
             }
             SettingsStore(context).lastSaveRecord =
                 "$event engine=$engine saveDir=$kindText " +
-                    "freeMB=$freeMb at=${System.currentTimeMillis()}"
+                    "freeMB=$freeMb at=${System.currentTimeMillis()}" +
+                    (detail?.takeIf { it.isNotBlank() }
+                        ?.let { " $it" } ?: "")
         }
     }
 }
