@@ -234,8 +234,12 @@ class LoudnessNormalizationTest {
     }
 
     @Test fun pcm16GainClampsInsteadOfWrapping() {
-        assertEquals(32_767, LoudnessPolicy.applyGainToPcm16(30_000, 2f))
-        assertEquals(-32_768, LoudnessPolicy.applyGainToPcm16(-30_000, 2f))
+        // v3.59 soft limiter: peaks are held below full scale,
+        // never wrapped and never hard-clipped at the rail.
+        val limited = LoudnessPolicy.applyGainToPcm16(30_000, 2f)
+        assertTrue(limited in 24_000..32_767)
+        val limitedNeg = LoudnessPolicy.applyGainToPcm16(-30_000, 2f)
+        assertTrue(limitedNeg in -32_768..-24_000)
         assertEquals(5_000, LoudnessPolicy.applyGainToPcm16(10_000, 0.5f))
         assertEquals(10_000, LoudnessPolicy.applyGainToPcm16(10_000, 1f))
         // Invalid gain is untouched, never silence or a blast.
@@ -244,8 +248,8 @@ class LoudnessNormalizationTest {
             LoudnessPolicy.applyGainToPcm16(10_000, Float.NaN),
         )
         assertEquals(0.5f, LoudnessPolicy.applyGainToPcmFloat(0.25f, 2f), 0f)
-        assertEquals(1f, LoudnessPolicy.applyGainToPcmFloat(0.9f, 2f), 0f)
-        assertEquals(-1f, LoudnessPolicy.applyGainToPcmFloat(-0.9f, 2f), 0f)
+        assertTrue(LoudnessPolicy.applyGainToPcmFloat(0.9f, 2f) in 0.75f..0.99f)
+        assertTrue(LoudnessPolicy.applyGainToPcmFloat(-0.9f, 2f) in -0.99f..-0.75f)
         assertEquals(
             0f,
             LoudnessPolicy.applyGainToPcmFloat(Float.NaN, 2f),

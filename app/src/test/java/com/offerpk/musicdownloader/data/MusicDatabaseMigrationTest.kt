@@ -233,6 +233,15 @@ class MusicDatabaseMigrationTest {
                 "SELECT trashOriginalPath FROM songs WHERE id = 1",
             ))
 
+            // 17 -> 18: skip/boost columns start null on old rows.
+            step(17)
+            assertNull(conn.string(
+                "SELECT skipStartMs FROM songs WHERE id = 1",
+            ))
+            assertNull(conn.string(
+                "SELECT boostCarDb FROM songs WHERE id = 1",
+            ))
+
             // Everything the user had is still there, exactly.
             assertEquals(3L, conn.long("SELECT COUNT(*) FROM songs"))
             assertEquals("Dil Diyan Gallan", conn.string(
@@ -291,6 +300,8 @@ class MusicDatabaseMigrationTest {
                     "loudnessPeakDbfs", "loudnessMeasuredAt",
                     "loudnessFileSize", "loudnessFileModifiedAt",
                     "trashedAt", "trashOriginalPath",
+                    "skipStartMs", "skipEndMs", "skipUpdatedAt",
+                    "boostSpeakerDb", "boostHeadphoneDb", "boostCarDb",
                 ),
                 conn.columns("songs"),
             )
