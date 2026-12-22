@@ -985,6 +985,18 @@ class SettingsStore(context: Context) {
             .putString(KEY_LAST_INSTALL_RESULT, value.take(300))
             .apply()
 
+    /**
+     * Last save rescue / publish failure for Diagnostics
+     * (R1, v3.52): engine, folder kind, free MB and time
+     * only — never a path, title or link. Device-local
+     * only, never in backup export.
+     */
+    var lastSaveRecord: String
+        get() = prefs.getString(KEY_LAST_SAVE_RECORD, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_LAST_SAVE_RECORD, value.take(300))
+            .apply()
+
     // ---- Scheduled auto-backup (v2.59) -------------------------------
     // Device-local schedule state only. None of this is written into
     // a backup document (BackupManager snapshots an explicit field
@@ -1157,6 +1169,7 @@ class SettingsStore(context: Context) {
         const val KEY_INSTALL_ATTEMPT_FILE = "install_attempt_file_name"
         const val KEY_INSTALL_ATTEMPT_AT = "install_attempt_at_ms"
         const val KEY_LAST_INSTALL_RESULT = "last_install_result"
+        const val KEY_LAST_SAVE_RECORD = "last_save_record"
         const val KEY_AUTO_BACKUP_FREQUENCY = "auto_backup_frequency"
         const val KEY_AUTO_BACKUP_FOLDER_URI = "auto_backup_folder_uri"
         const val KEY_AUTO_BACKUP_FOLDER_NAME = "auto_backup_folder_name"

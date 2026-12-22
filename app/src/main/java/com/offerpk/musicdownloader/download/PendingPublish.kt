@@ -1,0 +1,164 @@
+package com.offerpk.musicdownloader.download
+
+import android.content.Context
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Pending public-publish record (R1, v3.52).
+ *
+ * When MediaStore publishing fails (or its read-back does
+ * not prove the public copy), the private file stays the
+ * library path and the song plays — but before R1 the
+ * failure was silent forever: the public copy simply never
+ * appeared for other players, with no record and no retry.
+ * Now the engine records the private file here (device
+ * prefs only, no schema or backup-format change) and the
+ * next app start retries the publish once, bounded.
+ *
+ * Safety: reconciliation never deletes anything. A missing
+ * private file only clears its entry; a successful publish
+ * only clears its entry — the library row keeps pointing at
+ * the private path, which is true either way.
+ */
+internal object PendingPublish {
+
+    data class Entry(
+        val privatePath: String,
+        val isVideo: Boolean,
+        val categoryFolder: String?,
+        val engine: String,
+        val atMs: Long,
+    )
+
+    enum class ReconcileDecision { REPUBLISH, CLEAR_ENTRY_ONLY }
+
+    /**
+     * Pure decision: the private file is still there, so the
+     * publish can be retried; it is gone, so only the stale
+     * entry is cleared. There is deliberately no DELETE
+     * outcome — this background path never deletes user audio.
+     */
+    fun reconcileDecision(fileExists: Boolean): ReconcileDecision =
+        if (fileExists) {
+            ReconcileDecision.REPUBLISH
+        } else {
+            ReconcileDecision.CLEAR_ENTRY_ONLY
+        }
+
+    /**
+     * Pure read-back proof: the published copy counts only
+     * when it exists with exactly the source size. A mismatch
+     * keeps the private file as the path and earns a pending
+     * entry — a half public copy is never Done's proof.
+     */
+    fun publishProven(
+        publishedExists: Boolean,
+        publishedLength: Long,
+        sourceLength: Long,
+    ): Boolean =
+        publishedExists && sourceLength > 0L &&
+            publishedLength == sourceLength
+
+    // ---- Device-prefs store (never in backup export) ----
+
+    private const val PREFS = "pending_publish"
+    private const val KEY_ENTRIES = "entries_v1"
+    private const val MAX_ENTRIES = 20
+    private const val SEP = "\t"
+
+    private val reconciling = AtomicBoolean(false)
+
+    fun record(context: Context, entry: Entry) {
+        runCatching {
+            val prefs = context.applicationContext
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val kept = decode(prefs.getString(KEY_ENTRIES, null))
+                .filter { it.privatePath != entry.privatePath }
+            val all = (kept + entry).takeLast(MAX_ENTRIES)
+            prefs.edit()
+                .putString(KEY_ENTRIES, encode(all))
+                .apply()
+        }
+    }
+
+    fun entries(context: Context): List<Entry> = runCatching {
+        val prefs = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        decode(prefs.getString(KEY_ENTRIES, null))
+    }.getOrDefault(emptyList())
+
+    private fun store(context: Context, entries: List<Entry>) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_ENTRIES, encode(entries))
+                .apply()
+        }
+    }
+
+    internal fun encode(entries: List<Entry>): String =
+        entries.joinToString("\n") { entry ->
+            listOf(
+                entry.privatePath,
+                if (entry.isVideo) "1" else "0",
+                entry.categoryFolder ?: "",
+                entry.engine,
+                entry.atMs.toString(),
+            ).joinToString(SEP)
+        }
+
+    internal fun decode(raw: String?): List<Entry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.lines().mapNotNull { line ->
+            val parts = line.split(SEP)
+            if (parts.size != 5 || parts[0].isBlank()) {
+                null
+            } else {
+                Entry(
+                    privatePath = parts[0],
+                    isVideo = parts[1] == "1",
+                    categoryFolder = parts[2].ifBlank { null },
+                    engine = parts[3],
+                    atMs = parts[4].toLongOrNull() ?: 0L,
+                )
+            }
+        }
+    }
+
+    /**
+     * One bounded reconciliation pass at app start: retry
+     * each pending publish once. Success clears the entry;
+     * failure keeps it for the next start; a missing private
+     * file clears only the entry. Nothing is ever deleted,
+     * and the library row's path never changes.
+     */
+    fun reconcileOnce(context: Context) {
+        if (!reconciling.compareAndSet(false, true)) return
+        try {
+            val pending = entries(context)
+            if (pending.isEmpty()) return
+            val remaining = mutableListOf<Entry>()
+            for (entry in pending) {
+                val file = File(entry.privatePath)
+                when (reconcileDecision(file.isFile)) {
+                    ReconcileDecision.CLEAR_ENTRY_ONLY -> Unit
+                    ReconcileDecision.REPUBLISH -> {
+                        val published = MediaStorePublisher.publish(
+                            context, file,
+                            isVideo = entry.isVideo,
+                            subfolder = entry.categoryFolder,
+                        )
+                        if (published == null) remaining += entry
+                    }
+                }
+            }
+            store(context, remaining)
+        } catch (_: Exception) {
+            // Best-effort: entries stay for the next start.
+        } finally {
+            reconciling.set(false)
+        }
+    }
+}

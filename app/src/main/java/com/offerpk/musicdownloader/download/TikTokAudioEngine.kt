@@ -11,7 +11,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
-import com.offerpk.musicdownloader.diagnostics.SecretScrub
+import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -116,20 +116,101 @@ class TikTokAudioEngine(
      * here directly; TikTok downloads used to as well (see
      * [migrateLegacySongs]).
      */
-    private val legacyMusicDir: File
-        get() = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_MUSIC),
-            "MusicDownloader",
-        ).apply { if (!exists()) mkdirs() }
+    /**
+     * Legacy shared folder, external only: migration reads
+     * it exactly as before (R1) and never treats an
+     * internal file as legacy. Null when this phone has no
+     * external app folder — then there is nothing to migrate.
+     */
+    private val legacyMusicDir: File?
+        get() = context.getExternalFilesDir(
+            Environment.DIRECTORY_MUSIC,
+        )?.let { File(it, "MusicDownloader") }
 
     /**
-     * TikTok's own sub-folder — no storage permission needed on
-     * Android 10+. Downloads land here and the list is built from here
-     * only, so YouTube mp3s in the parent folder never show up.
+     * Save folder chosen by write probe (R1, v3.52), shared
+     * SaveFolderPolicy: external TikTok folder normally,
+     * internal when external is absent/unwritable. Before,
+     * mkdirs() failure was ignored and every download died
+     * writing there, reported as "storage full".
      */
+    private val chosenChoice by lazy {
+        SaveFolderPolicy.chooseSaveDir(
+            external = legacyMusicDir?.let { File(it, "TikTok") },
+            internal = File(
+                context.filesDir, "MusicDownloader/TikTok",
+            ),
+        )
+    }
+
+    /** Rescue override (R1): internal folder took over. */
+    @Volatile private var musicDirOverride: File? = null
+
     val musicDir: File
-        get() = File(legacyMusicDir, "TikTok")
+        get() = (musicDirOverride ?: chosenChoice.dir)
             .apply { if (!exists()) mkdirs() }
+
+    private fun currentKind(): SaveFolderPolicy.SaveDirKind =
+        if (musicDirOverride != null) {
+            SaveFolderPolicy.SaveDirKind.INTERNAL
+        } else {
+            chosenChoice.kind
+        }
+
+    private fun internalDir(): File =
+        File(context.filesDir, "MusicDownloader/TikTok")
+
+    private fun rescueDir(): File? {
+        val internal = internalDir()
+        if (internal.absolutePath == musicDir.absolutePath) {
+            return null
+        }
+        val allowed = SaveFolderPolicy.rescueDecision(
+            currentKind = currentKind(),
+            internalWritable =
+                SaveFolderPolicy.isWritableDir(internal),
+            internalFreeBytes =
+                SaveFolderPolicy.freeBytesIn(internal),
+            rescueTried = false,
+        )
+        return if (allowed) internal else null
+    }
+
+    private fun applyRescue(dir: File) {
+        musicDirOverride = dir
+        SaveFolderPolicy.recordSaveEvent(
+            context, OWNER, currentKind(),
+            SaveFolderPolicy.freeBytesIn(dir), "rescue",
+        )
+    }
+
+    private fun saveEvidenceLine(
+        category: ContentCategory?,
+    ): String {
+        val version = runCatching {
+            UpdateChecker.installedVersionName(context)
+        }.getOrDefault("unknown")
+        return SaveFolderPolicy.evidenceLine(
+            appVersion = version,
+            engine = OWNER,
+            kind = currentKind(),
+            freeBytes = SaveFolderPolicy.freeBytesIn(musicDir),
+            rescueUsed = musicDirOverride != null,
+            category = category,
+        )
+    }
+
+    private fun errorDetails(
+        raw: String?,
+        category: ContentCategory?,
+    ): String = buildErrorDetails(
+        header = YtdlpUpdatePolicy.errorDetailsHeader(
+            downloadEngine.ytdlpVersion.value, OWNER,
+        ),
+        evidence = saveEvidenceLine(category),
+        raw = raw,
+        maxChars = DETAILS_MAX_CHARS,
+    )
 
     /**
      * Move TikTok songs downloaded before the sub-folder existed out of
@@ -147,8 +228,9 @@ class TikTokAudioEngine(
      * it whole or leaves it in place to be retried on the next refresh.
      */
     private fun migrateLegacySongs() {
+        val legacy = legacyMusicDir ?: return
         val targetDir = musicDir
-        legacyMusicDir.listFiles()
+        legacy.listFiles()
             ?.filter { it.isFile && LEGACY_TIKTOK_FILE.matches(it.name) }
             ?.forEach { legacy ->
                 val target = File(targetDir, legacy.name)
@@ -160,10 +242,16 @@ class TikTokAudioEngine(
 
     /** Re-scan the TikTok folder — the list is the folder, no new table. */
     /** TikTok folder plus its Songs/Naat/Qawwali subfolders. */
-    private fun songDirs(): List<File> =
-        listOf(musicDir) + ContentCategory.entries.map {
-            File(musicDir, it.folder)
+    private fun songDirs(): List<File> {
+        val bases = listOfNotNull(
+            musicDir,
+            legacyMusicDir?.let { File(it, "TikTok") },
+            internalDir(),
+        ).distinctBy { it.absolutePath }
+        return bases + bases.flatMap { base ->
+            ContentCategory.entries.map { File(base, it.folder) }
         }
+    }
 
     @Synchronized
     fun refreshSongs() {
@@ -755,9 +843,7 @@ context.getString(R.string.err_not_tiktok_link),
                 if (!maybeRetry(raw, url, category, attempt, gen)) {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
-                        details = SecretScrub.scrub(raw)
-                            .take(DETAILS_MAX_CHARS)
-                            .takeIf { it.isNotBlank() },
+                        details = errorDetails(raw, category),
                     )
                 }
             },
@@ -796,15 +882,68 @@ context.getString(R.string.err_not_tiktok_link),
         return true
     }
 
+    private fun maybeRescue(
+        raw: String,
+        url: String,
+        info: VideoInfo,
+        gen: Int,
+        category: ContentCategory?,
+        attempt: Int,
+        saveRescueTried: Boolean,
+    ): Boolean {
+        val rescue = rescueDir()
+        if (!shouldRescueSaveFolder(
+                classifyDownloadError(raw),
+                saveRescueTried,
+                rescue != null,
+            )
+        ) {
+            return false
+        }
+        applyRescue(rescue!!)
+        startDownload(
+            url, info, gen, category, attempt,
+            saveRescueTried = true,
+        )
+        return true
+    }
+
     private fun startDownload(
         url: String,
         info: VideoInfo,
         gen: Int,
         category: ContentCategory?,
         attempt: Int = 0,
+        saveRescueTried: Boolean = false,
     ) {
+        var free = SaveFolderPolicy.freeBytesIn(musicDir)
+        if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
+            val rescue = rescueDir()
+            if (rescue != null) {
+                applyRescue(rescue)
+                free = SaveFolderPolicy.freeBytesIn(rescue)
+            }
+        }
+        if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
+            if (gate.isCurrent(gen)) {
+                _state.value = DownloadState.Error(
+                    message = context.getString(
+                        R.string.err_download_storage,
+                    ),
+                    details = errorDetails(
+                        "storage freeBytes=$free neededAtLeast=" +
+                            SaveFolderPolicy.MIN_FREE_BYTES,
+                        category,
+                    ),
+                )
+            }
+            return
+        }
         val targetDir = category
-            ?.let { File(musicDir, it.folder).apply { mkdirs() } }
+            ?.let {
+                SaveFolderPolicy.categoryDir(musicDir, it)
+                    .apply { mkdirs() }
+            }
             ?: musicDir
         val title = info.fulltitle ?: info.title ?: "TikTok song"
         val request = downloadEngine.applyCookies(
@@ -874,7 +1013,10 @@ context.getString(R.string.err_not_tiktok_link),
 message = context.getString(
                                             R.string.err_file_missing_song,
                                         ),
-                                        details = "integrity=MISSING",
+                                        details = errorDetails(
+                                            "integrity=MISSING",
+                                            category,
+                                        ),
                                     )
                                 }
                             }
@@ -886,7 +1028,10 @@ message = context.getString(
                                         message = context.getString(
                                             integrity.userMessageRes(isVideo = false),
                                         ),
-                                        details = integrity.details(),
+                                        details = errorDetails(
+                                            integrity.details(),
+                                            category,
+                                        ),
                                     )
                                 }
                             }
@@ -917,11 +1062,16 @@ message = context.getString(
                                         uploader = info.uploader
                                             ?: "",
                                     )
+                                val sourceLength = file.length()
                                 val finalFile =
                                     moveToCategoryFolder(
                                         file,
                                         resolvedCategory,
                                     )
+                                val safeMoveSizeMatch =
+                                    finalFile.isFile &&
+                                        finalFile.length() ==
+                                        sourceLength
                                 // Publish a copy to public
                                 // Music/MusicDownloader/<section>
                                 // so other players see the song
@@ -1050,10 +1200,40 @@ message = context.getString(
                                 } else {
                                     null
                                 }
+                                val doneError = if (
+                                    libraryError == null &&
+                                    videoId != null
+                                ) {
+                                    SaveFolderPolicy.doneGate(
+                                        fileExists =
+                                            finalFile.isFile,
+                                        fileLength =
+                                            finalFile.length(),
+                                        integrityOk = true,
+                                        safeMoveSizeMatch =
+                                            safeMoveSizeMatch,
+                                        libraryRowPresent =
+                                            repository
+                                                .getSongByVideoId(
+                                                    videoId,
+                                                ) != null,
+                                    )?.let {
+                                        IllegalStateException(
+                                            "doneGate=$it " +
+                                                saveEvidenceLine(
+                                                    resolvedCategory,
+                                                ),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                }
+                                val finalLibraryError =
+                                    libraryError ?: doneError
                                 refreshSongs()
                                 if (gate.isCurrent(gen)) {
                                     _state.value = if (
-                                        libraryError == null
+                                        finalLibraryError == null
                                     ) {
                                         DownloadState.Done(title)
                                     } else {
@@ -1065,7 +1245,7 @@ message = context.getString(
                                                 ),
                                             details =
                                                 "library=" +
-                                                    (libraryError
+                                                    (finalLibraryError
                                                         .message ?: "")
                                                         .take(
                                                             DETAILS_MAX_CHARS,
@@ -1078,12 +1258,16 @@ message = context.getString(
                     }
                 } else {
                     val raw = response.err ?: ""
-                    if (!maybeRetry(raw, url, category, attempt, gen)) {
+                    if (!maybeRescue(
+                            raw, url, info, gen, category,
+                            attempt, saveRescueTried,
+                        ) && !maybeRetry(
+                            raw, url, category, attempt, gen,
+                        )
+                    ) {
                         _state.value = DownloadState.Error(
                             message = friendlyErrorMessage(raw),
-                            details = SecretScrub.scrub(raw)
-                                .take(DETAILS_MAX_CHARS)
-                                .takeIf { it.isNotBlank() },
+                            details = errorDetails(raw, category),
                         )
                     }
                 }
@@ -1091,12 +1275,16 @@ message = context.getString(
             onError = { error ->
                 if (!gate.isCurrent(gen)) return@download
                 val raw = error.message ?: ""
-                if (!maybeRetry(raw, url, category, attempt, gen)) {
+                if (!maybeRescue(
+                            raw, url, info, gen, category,
+                            attempt, saveRescueTried,
+                        ) && !maybeRetry(
+                            raw, url, category, attempt, gen,
+                        )
+                    ) {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
-                        details = SecretScrub.scrub(raw)
-                            .take(DETAILS_MAX_CHARS)
-                            .takeIf { it.isNotBlank() },
+                        details = errorDetails(raw, category),
                     )
                 }
             },
@@ -1134,10 +1322,27 @@ message = context.getString(
         title: String,
         category: ContentCategory?,
     ) {
-        MediaStorePublisher.publish(
+        val published = MediaStorePublisher.publish(
             context, file, isVideo = false, title = title,
             subfolder = category?.folder,
         )
+        if (published == null) {
+            PendingPublish.record(
+                context,
+                PendingPublish.Entry(
+                    privatePath = file.absolutePath,
+                    isVideo = false,
+                    categoryFolder = category?.folder,
+                    engine = OWNER,
+                    atMs = System.currentTimeMillis(),
+                ),
+            )
+            SaveFolderPolicy.recordSaveEvent(
+                context, OWNER, currentKind(),
+                SaveFolderPolicy.freeBytesIn(musicDir),
+                "publish-failed",
+            )
+        }
     }
 
     /**
@@ -1154,7 +1359,7 @@ message = context.getString(
         file: File,
         category: ContentCategory,
     ): File {
-        val dir = File(musicDir, category.folder)
+        val dir = SaveFolderPolicy.categoryDir(musicDir, category)
             .apply { mkdirs() }
         // v3.37: temp-copy + verify + rename — a failed copy
         // never truncates/deletes the previous copy.

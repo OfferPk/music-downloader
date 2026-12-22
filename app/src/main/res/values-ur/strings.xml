@@ -654,6 +654,7 @@
     <string name="diagnostics_signer_match">اپ ڈیٹ دستخط: %1$s (شائع شدہ %2$s سے ملتا ہے — اپ ڈیٹ اسی ایپ کے اوپر نصب ہوگی)</string>
     <string name="diagnostics_signer_mismatch">اپ ڈیٹ دستخط: %1$s (شائع شدہ ورژن %2$s ہیں — دوبارہ نصب سے پہلے ایپ کے اندر backup بنا لیں)</string>
     <string name="diagnostics_last_install">آخری اپ ڈیٹ انسٹال: %1$s</string>
+    <string name="diagnostics_last_save">آخری محفوظ واقعہ: %1$s</string>
     <string name="diagnostics_library_songs">لائبریری کے گانے: %1$d</string>
     <string name="diagnostics_storage_permission">اسٹوریج اجازت: درکار نہیں — گانے ایپ کے فولڈر اور عوامی Music میں اس کے بغیر محفوظ ہوتے ہیں</string>
     <string name="diagnostics_device_free">ڈیوائس اسٹوریج خالی: %2$s میں سے %1$s</string>

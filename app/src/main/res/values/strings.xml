@@ -654,6 +654,7 @@
     <string name="diagnostics_signer_match">Update signature: %1$s (matches published %2$s — updates install over this app)</string>
     <string name="diagnostics_signer_mismatch">Update signature: %1$s (published builds are %2$s — back up inside the app before reinstalling)</string>
     <string name="diagnostics_last_install">Last update install: %1$s</string>
+    <string name="diagnostics_last_save">Last save event: %1$s</string>
     <string name="diagnostics_library_songs">Library songs: %1$d</string>
     <string name="diagnostics_storage_permission">Storage permission: not needed — songs save in the app folder and public Music without it</string>
     <string name="diagnostics_device_free">Device storage free: %1$s of %2$s</string>
