@@ -46,6 +46,67 @@ internal object InstallHotfixPolicy {
         viewLaunchFailed: Boolean,
         keptFileExists: Boolean,
     ): Boolean = viewLaunchFailed && keptFileExists
+
+    /**
+     * Installing watchdog (v3.55, Chief phone bug):
+     * startActivity() succeeding is NOT proof the system
+     * installer appeared — on his phone the ACTION_VIEW
+     * handoff died silently and the dialog sat on
+     * "Installing" forever, because nothing ever timed
+     * out and the FileProvider fallback in the receiver
+     * was never called. While our app is still in the
+     * foreground, a live installer cannot be waiting for
+     * the user, so silence past the bound means the
+     * handoff died: fall back once, then fail honestly
+     * with Retry. While backgrounded (installer on top)
+     * always wait — the user may be reading its dialog.
+     */
+    const val VIEW_WATCHDOG_MS = 12_000L
+    const val SESSION_WATCHDOG_MS = 45_000L
+
+    enum class WatchdogAction {
+        WAIT, FALLBACK_TO_SESSION, FAIL,
+    }
+
+    fun watchdogAction(
+        route: InstallRoute,
+        elapsedMs: Long,
+        appForeground: Boolean,
+        fallbackUsed: Boolean,
+    ): WatchdogAction {
+        if (!appForeground) return WatchdogAction.WAIT
+        val bound = when (route) {
+            InstallRoute.VIEW_INTENT -> VIEW_WATCHDOG_MS
+            InstallRoute.SESSION -> SESSION_WATCHDOG_MS
+        }
+        if (elapsedMs < bound) return WatchdogAction.WAIT
+        return if (
+            route == InstallRoute.VIEW_INTENT &&
+            !fallbackUsed
+        ) {
+            WatchdogAction.FALLBACK_TO_SESSION
+        } else {
+            WatchdogAction.FAIL
+        }
+    }
+
+    /**
+     * Returned to our app after the installer had the
+     * screen, version unchanged: it was cancelled or
+     * died. Same one-fallback rule, no loop.
+     */
+    fun returnAction(
+        route: InstallRoute,
+        fallbackUsed: Boolean,
+    ): WatchdogAction =
+        if (
+            route == InstallRoute.VIEW_INTENT &&
+            !fallbackUsed
+        ) {
+            WatchdogAction.FALLBACK_TO_SESSION
+        } else {
+            WatchdogAction.FAIL
+        }
 }
 
 /**
@@ -101,19 +162,25 @@ class InstallResultReceiver : BroadcastReceiver() {
                     false
                 }
                 if (!launched) {
-                    // Session was already the fallback (the
-                    // v3.50 ACTION_VIEW route is default);
-                    // report the exact reason, kept APK
-                    // stays for Retry. No route loop.
+                    // Confirmation dialog never opened:
+                    // fall back to the v3.50 ACTION_VIEW
+                    // route by itself (v3.55 — this
+                    // fallback existed but was never
+                    // called, so Installing stuck).
+                    val reason = message.ifEmpty {
+                        "status $status"
+                    }
+                    val fallback = launchViewInstaller(context)
                     settings.lastInstallResult =
-                        "failed: " + message.ifEmpty {
-                            "status $status"
+                        if (fallback) {
+                            "fallback-view: $reason"
+                        } else {
+                            "failed: $reason"
                         }
-                    settings.clearInstallAttempt()
-                    listener?.onInstallFailure(
-                        message.ifEmpty { "status $status" },
-                        false,
-                    )
+                    if (!fallback) {
+                        settings.clearInstallAttempt()
+                    }
+                    listener?.onInstallFailure(reason, fallback)
                 }
             }
             UpdateLogic.InstallStatusKind.SUCCESS -> {
@@ -122,13 +189,22 @@ class InstallResultReceiver : BroadcastReceiver() {
                 listener?.onInstallSuccess()
             }
             else -> {
-                // Session fallback failed too: exact reason
-                // recorded, kept APK stays for Retry, no
-                // route loop back to ACTION_VIEW.
+                // Session failed: fall back to the v3.50
+                // ACTION_VIEW route by itself, once
+                // (v3.55). The ViewModel watchdog bounds
+                // that last route, so there is no loop.
                 val reason = message.ifEmpty { "status $status" }
-                settings.lastInstallResult = "failed: $reason"
-                settings.clearInstallAttempt()
-                listener?.onInstallFailure(reason, false)
+                val fallback = launchViewInstaller(context)
+                settings.lastInstallResult =
+                    if (fallback) {
+                        "fallback-view: $reason"
+                    } else {
+                        "failed: $reason"
+                    }
+                if (!fallback) {
+                    settings.clearInstallAttempt()
+                }
+                listener?.onInstallFailure(reason, fallback)
             }
         }
     }

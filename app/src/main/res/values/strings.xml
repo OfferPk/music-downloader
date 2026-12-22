@@ -120,8 +120,8 @@
     <string name="update_ready_body_version">Version %1$s is downloaded and checked — it will install over %2$s and keep your songs, libraries and favourites. Tap Install; Android will ask you to confirm once. Or tap Later and install it whenever you like.</string>
     <string name="update_install">Install</string>
     <string name="update_installing_title">Installing…</string>
-    <string name="update_installing_body">Android is installing the update. If it asks, tap Install to confirm. Your songs, libraries and favourites stay exactly as they are.</string>
-    <string name="update_installing_body_version">Android is installing version %1$s. If it asks, tap Install to confirm. Your songs, libraries and favourites stay exactly as they are.</string>
+    <string name="update_installing_body">Android is installing the update. If it asks, tap Install to confirm. If the installer does not open, another route starts by itself — this screen will not stay stuck. Your songs, libraries and favourites stay exactly as they are.</string>
+    <string name="update_installing_body_version">Android is installing version %1$s. If it asks, tap Install to confirm. If the installer does not open, another route starts by itself — this screen will not stay stuck. Your songs, libraries and favourites stay exactly as they are.</string>
     <string name="update_permission_title">Allow installs from this app</string>
     <string name="update_permission_body">Android needs your permission before this app can install its own update:\n\n1. Tap Open settings.\n2. Turn on “Allow from this source”.\n3. Come back here — the installer opens by itself, no need to download again.\n\nYou can also tap Later; nothing is forced and your current version keeps working.</string>
     <string name="update_open_settings">Open settings</string>
