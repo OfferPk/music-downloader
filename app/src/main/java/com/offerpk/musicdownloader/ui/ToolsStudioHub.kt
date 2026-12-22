@@ -66,6 +66,9 @@ enum class ToolsDestination {
     DOWNLOAD_TAB,
     LIBRARY_TAB,
     NOW_PLAYING_OR_LIBRARY,
+    REMIX_LAB,
+    LIVE_RADIO,
+    AMBIENT_MIXER,
 }
 
 enum class ToolsGroup { STUDIO, TOOLS, SETTINGS }
@@ -86,6 +89,21 @@ object ToolsCatalog {
             "equalizer", ToolsGroup.STUDIO,
             ToolsDestination.EQUALIZER,
             "equalizer eq bass treble sound awaz آواز باس",
+        ),
+        ToolsEntry(
+            "remix", ToolsGroup.STUDIO,
+            ToolsDestination.REMIX_LAB,
+            "remix lab slowed reverb 8d bass lofi nightcore ریمکس",
+        ),
+        ToolsEntry(
+            "radio", ToolsGroup.STUDIO,
+            ToolsDestination.LIVE_RADIO,
+            "radio live station fm pakistan islamic naat punjabi ریڈیو",
+        ),
+        ToolsEntry(
+            "ambient", ToolsGroup.STUDIO,
+            ToolsDestination.AMBIENT_MIXER,
+            "ambient rain thunder wind fire noise baarish بارش",
         ),
         ToolsEntry(
             "trimmer", ToolsGroup.STUDIO,
@@ -261,6 +279,9 @@ object ToolsCatalog {
 
 private fun titleRes(id: String): Int = when (id) {
     "equalizer" -> R.string.tools_equalizer_title
+    "remix" -> R.string.tools_remix_title
+    "radio" -> R.string.tools_radio_title
+    "ambient" -> R.string.tools_ambient_title
     "trimmer" -> R.string.tools_trimmer_title
     "theme" -> R.string.tools_theme_title
     "artwork" -> R.string.tools_artwork_title
@@ -293,6 +314,9 @@ private fun titleRes(id: String): Int = when (id) {
 
 private fun subtitleRes(id: String): Int = when (id) {
     "equalizer" -> R.string.tools_equalizer_sub
+    "remix" -> R.string.tools_remix_sub
+    "radio" -> R.string.tools_radio_sub
+    "ambient" -> R.string.tools_ambient_sub
     "trimmer" -> R.string.tools_trimmer_sub
     "theme" -> R.string.tools_theme_sub
     "artwork" -> R.string.tools_artwork_sub

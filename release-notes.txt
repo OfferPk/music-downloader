@@ -1,4 +1,4 @@
-# version: 3.57
-- اپ ڈیٹ انسٹال اٹکنے کی خرابی ٹھیک: اب ایک وقت میں صرف ایک انسٹالر چلے گا، دو انسٹالر ایک ساتھ نہیں چلیں گے۔
-- انسٹالر نہ کھلے یا واپس آ جائیں تو اسکرین اٹکنے کے بجائے دوبارہ کوشش دکھائے گی، اسی ڈاؤن لوڈ شدہ فائل سے۔
-- لائبریری، گانے، نعتیں اور قوالیاں محفوظ، کچھ حذف نہیں۔
+- Tools & Studio mein Audio Remix Lab: slowed+reverb, 8D, car bass, lo-fi, nightcore, preview aur poora remix Library mein alag save, asal gaana mehfooz.
+- World Live Radio: Pakistan, Islami/Naat, Punjabi aur lo-fi station, pasandeeda save.
+- Ambient Mixer offline: baarish, garaj, hawa, aag aur noise mila kar chalain.
+- Library aur gaane mehfooz, kuch delete nahi.

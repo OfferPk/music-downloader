@@ -245,6 +245,8 @@ data class BackupSettings(
     val scheduleScope: String? = null,
     /** Theme Studio encoded line; empty = factory theme. */
     val themeStudio: String? = null,
+    val radioFavourites: String? = null,
+    val ambientVolumes: String? = null,
     val autoBackupFrequency: String? = null,
     val autoBackupKeep: Int? = null,
     /** Encoded saved searches / smart playlists / listening goals. */
@@ -756,6 +758,8 @@ object BackupFormat {
         }
         settings.scheduleScope?.let { obj.put("scheduleScope", it) }
         settings.themeStudio?.let { obj.put("themeStudio", it) }
+        settings.radioFavourites?.let { obj.put("radioFavourites", it) }
+        settings.ambientVolumes?.let { obj.put("ambientVolumes", it) }
         settings.autoBackupFrequency?.let {
             obj.put("autoBackupFrequency", it)
         }
@@ -1132,6 +1136,16 @@ object BackupFormat {
                                 c == '_' || c == '-'
                         }
                 },
+            radioFavourites = (obj.opt("radioFavourites") as? String)
+                ?.takeIf { it.length <= 20000 },
+            ambientVolumes = (obj.opt("ambientVolumes") as? String)
+                ?.takeIf {
+                    it.length <= 200 &&
+                        it.all { c ->
+                            c.isLetterOrDigit() || c == '=' ||
+                                c == ',' || c == '_'
+                        }
+                },
             autoBackupFrequency = string("autoBackupFrequency")
                 ?.takeIf {
                     it == "OFF" || it == "DAILY" || it == "WEEKLY"
@@ -1349,6 +1363,8 @@ class BackupManager(
                 store.downloadScheduleConfig().requireCharging,
             scheduleScope = store.downloadScheduleConfig().scope.name,
             themeStudio = store.themeStudioRaw,
+            radioFavourites = store.radioFavouritesRaw,
+            ambientVolumes = store.ambientVolumesRaw,
             autoBackupFrequency = store.autoBackupFrequency,
             autoBackupKeep = store.autoBackupKeep,
             // Re-encoded through the owning policies, exactly as
@@ -2408,6 +2424,8 @@ class BackupManager(
                 ),
             )
             "themeStudio" -> store.themeStudioRaw = string()
+            "radioFavourites" -> store.radioFavouritesRaw = string()
+            "ambientVolumes" -> store.ambientVolumesRaw = string()
             "autoBackupFrequency" ->
                 store.autoBackupFrequency = string()
             "autoBackupKeep" -> store.autoBackupKeep = int()

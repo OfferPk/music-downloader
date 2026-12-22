@@ -107,11 +107,14 @@ class ToolsStudioHubTest {
         // Zero deletion guard: hub rows may only point at the
         // screens that already exist; a new destination must
         // be added deliberately with its screen.
-        assertEquals(9, ToolsDestination.entries.size)
+        assertEquals(12, ToolsDestination.entries.size)
         val used = ToolsCatalog.entries.map { it.destination }.toSet()
         assertTrue(used.size > 1)
         assertTrue(ToolsDestination.EQUALIZER in used)
         assertTrue(ToolsDestination.DOWNLOAD_TAB in used)
         assertTrue(ToolsDestination.LIBRARY_TAB in used)
+        assertTrue(ToolsDestination.REMIX_LAB in used)
+        assertTrue(ToolsDestination.LIVE_RADIO in used)
+        assertTrue(ToolsDestination.AMBIENT_MIXER in used)
     }
 }

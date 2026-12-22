@@ -73,6 +73,30 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     /** The podcast streaming right now, or null when none is. */
     val podcast: StateFlow<PreviewTrack?> = controller.podcast
 
+    /** Live radio station playing right now (v3.58), or null. */
+    val radio: StateFlow<com.offerpk.musicdownloader.playback.RadioStation?> =
+        controller.radio
+
+    fun playRadio(
+        station: com.offerpk.musicdownloader.playback.RadioStation,
+    ) = controller.playRadio(station)
+
+    fun stopRadio() = controller.stopRadio()
+
+    /** Plays a local preview file (Remix Lab 15s preview, v3.58). */
+    fun playPreviewFile(file: java.io.File, title: String) {
+        controller.playPreview(
+            PreviewTrack(
+                videoId = "remix-preview",
+                title = title,
+                artist = "",
+                thumbnailUrl = null,
+                durationSec = 15,
+                streamUrl = android.net.Uri.fromFile(file).toString(),
+            ),
+        )
+    }
+
     /** The last player error, or null (see PlayerController). */
     val playerError: StateFlow<androidx.media3.common.PlaybackException?> =
         controller.playerError

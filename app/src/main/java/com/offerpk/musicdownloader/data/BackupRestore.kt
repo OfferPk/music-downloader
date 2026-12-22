@@ -232,6 +232,8 @@ fun backupSettingsFields(
     "scheduleRequireCharging" to settings.scheduleRequireCharging,
     "scheduleScope" to settings.scheduleScope,
     "themeStudio" to settings.themeStudio,
+    "radioFavourites" to settings.radioFavourites,
+    "ambientVolumes" to settings.ambientVolumes,
     "autoBackupFrequency" to settings.autoBackupFrequency,
     "autoBackupKeep" to settings.autoBackupKeep,
     "savedSearches" to settings.savedSearches,
