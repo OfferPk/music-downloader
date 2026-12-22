@@ -1537,22 +1537,6 @@ class BackupManager(
                 CategoryMerge.KEEP_EXISTING -> categoryConflicts++
                 CategoryMerge.NO_CHANGE -> Unit
             }
-            // Auto-DJ measurement: fill-only, an on-phone
-            // measurement for this exact file always wins.
-            if (existing.djBpm == null && backupSong.djBpm != null) {
-                val file = java.io.File(existing.filePath)
-                songRepository.setDjMeasurement(
-                    existing.id, existing.filePath,
-                    backupSong.djBpm,
-                    backupSong.djEnergy ?: 0.5f,
-                    backupSong.djConfidence ?: 0f,
-                    System.currentTimeMillis(),
-                    if (file.isFile) file.length() else 0L,
-                    if (file.isFile) file.lastModified() else 0L,
-                )
-                metadataRestored++
-            }
-
             if (backupSong.lyrics != null) {
                 val repo = lyricsRepository
                 if (repo == null) {
@@ -1837,6 +1821,22 @@ class BackupManager(
                 songRepository.setBoost(
                     existing.id, filledBoostSpeaker,
                     filledBoostHeadphone, filledBoostCar,
+                )
+                metadataRestored++
+            }
+
+            // Auto-DJ measurement: fill-only, an on-phone
+            // measurement for this exact file always wins.
+            if (existing.djBpm == null && backupSong.djBpm != null) {
+                val file = java.io.File(existing.filePath)
+                songRepository.setDjMeasurement(
+                    existing.id, existing.filePath,
+                    backupSong.djBpm,
+                    backupSong.djEnergy ?: 0.5f,
+                    backupSong.djConfidence ?: 0f,
+                    System.currentTimeMillis(),
+                    if (file.isFile) file.length() else 0L,
+                    if (file.isFile) file.lastModified() else 0L,
                 )
                 metadataRestored++
             }
