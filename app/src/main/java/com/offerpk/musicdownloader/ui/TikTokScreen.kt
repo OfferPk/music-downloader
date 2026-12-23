@@ -47,7 +47,11 @@ import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadedSong
+import com.offerpk.musicdownloader.download.BatchIntakeResult
+import com.offerpk.musicdownloader.download.PasteAutoDownloadDecision
+import com.offerpk.musicdownloader.download.PasteAutoDownloadPolicy
 import com.offerpk.musicdownloader.download.TikTokViewModel
+import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -59,6 +63,7 @@ fun TikTokScreen(
     sharedLink: String? = null,
     autoDownloadShared: Boolean = false,
     onSharedLinkConsumed: () -> Unit = {},
+    onPasteAutoDownload: (BatchIntakeResult) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
@@ -70,6 +75,61 @@ fun TikTokScreen(
     var url by rememberSaveable { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
     var songToDelete by remember { mutableStateOf<DownloadedSong?>(null) }
+
+    // Paste-to-download (v3.62): same policy as the Download
+    // screen. One complete TikTok (or YouTube) link pasted here
+    // queues by itself through the existing routing; typing,
+    // restored text and opening the screen start nothing.
+    var pasteMessageRes by rememberSaveable { mutableStateOf<Int?>(null) }
+    var pendingPaste by remember { mutableStateOf<String?>(null) }
+    var pendingNeedsSettle by remember { mutableStateOf(false) }
+    var lastPasteKey by remember { mutableStateOf<String?>(null) }
+    var lastPasteAtMs by remember { mutableStateOf(0L) }
+
+    fun submitPaste(text: String) {
+        when (val decision = PasteAutoDownloadPolicy.decide(
+            text = text,
+            lastSubmittedKey = lastPasteKey,
+            lastSubmittedAtMs = lastPasteAtMs,
+        )) {
+            is PasteAutoDownloadDecision.Start -> {
+                lastPasteKey =
+                    PasteAutoDownloadPolicy.submittedKey(decision)
+                lastPasteAtMs = System.currentTimeMillis()
+                onPasteAutoDownload(decision.intake)
+                pasteMessageRes = R.string.paste_auto_started
+            }
+            is PasteAutoDownloadDecision.OpenPlaylistPreview ->
+                pasteMessageRes = R.string.paste_auto_manual
+            PasteAutoDownloadDecision.Duplicate ->
+                pasteMessageRes = R.string.share_already_queued
+            PasteAutoDownloadDecision.Invalid ->
+                pasteMessageRes = R.string.paste_auto_invalid
+            PasteAutoDownloadDecision.ManualOnly ->
+                pasteMessageRes = R.string.paste_auto_manual
+            PasteAutoDownloadDecision.BatchPreview ->
+                pasteMessageRes = R.string.paste_auto_manual
+            PasteAutoDownloadDecision.Ignore ->
+                pasteMessageRes = null
+        }
+    }
+
+    LaunchedEffect(pendingPaste, ready, url) {
+        val pending = pendingPaste ?: return@LaunchedEffect
+        if (url != pending) {
+            pendingPaste = null
+            return@LaunchedEffect
+        }
+        if (pendingNeedsSettle) delay(400)
+        if (url != pending) return@LaunchedEffect
+        if (!ready) {
+            pasteMessageRes = R.string.paste_auto_waiting
+            return@LaunchedEffect
+        }
+        pendingPaste = null
+        pendingNeedsSettle = false
+        submitPaste(pending)
+    }
 
     // A share from the TikTok app: prefill the link field, and start
     // the download by itself (same as the Facebook share flow). Waits
@@ -145,11 +205,36 @@ fun TikTokScreen(
 
         OutlinedTextField(
             value = url,
-            onValueChange = { url = it },
+            onValueChange = { newValue ->
+                val oldValue = url
+                url = newValue
+                if (PasteAutoDownloadPolicy.isLinkPaste(
+                        oldValue,
+                        newValue,
+                    )
+                ) {
+                    pendingPaste = newValue
+                    pendingNeedsSettle = true
+                } else if (pendingPaste != null &&
+                    newValue != pendingPaste
+                ) {
+                    pendingPaste = null
+                    pendingNeedsSettle = false
+                }
+            },
             label = { Text(stringResource(R.string.tt_hint)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        pasteMessageRes?.let { messageRes ->
+            Text(
+                text = stringResource(messageRes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -158,7 +243,13 @@ fun TikTokScreen(
             OutlinedButton(
                 onClick = {
                     val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
-                    if (pasted.isNotEmpty()) url = pasted
+                    if (pasted.isEmpty()) {
+                        pasteMessageRes = R.string.paste_clipboard_empty
+                    } else {
+                        url = pasted
+                        pendingPaste = pasted
+                        pendingNeedsSettle = false
+                    }
                 },
                 modifier = Modifier.weight(1f),
             ) {
@@ -173,7 +264,11 @@ fun TikTokScreen(
                 )
             }
             Button(
-                onClick = { viewModel.download(url) },
+                onClick = {
+                    pendingPaste = null
+                    pendingNeedsSettle = false
+                    viewModel.download(url)
+                },
                 enabled = url.isNotBlank() && ready &&
                     state !is DownloadState.Downloading &&
                     state !is DownloadState.FetchingInfo,
