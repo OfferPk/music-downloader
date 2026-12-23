@@ -1,4 +1,3 @@
-- Library mein har ganay par chhota number: 1, 2, 3, 4, 5.
-- Number download ki tartib se milta hai; naya gana aaye to agla number khud lag jata hai.
-- Songs, Naat aur Qawwali ka number alag alag; sab se bara number kul tadaad batata hai.
-- Library mehfooz, kuch delete nahi. Purani app ke oopar update karein, uninstall na karein.
+- YouTube ya TikTok ka link paste karte hi download khud shuru ho jayega, Download button dabana nahi parega.
+- Ghalat ya adhoora link ho to download nahi lagega aur saaf paigham aayega. Wohi link dobara paste karne par duplicate download nahi lagega.
+- Songs, Naat aur Qawwali alag rahenge. Library mehfooz, kuch delete nahi. Purani app ke oopar update karein, uninstall na karein.

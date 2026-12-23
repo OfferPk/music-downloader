@@ -13,6 +13,11 @@
     <string name="download_title">گانا ڈاؤن لوڈ کریں</string>
     <string name="download_hint">یوٹیوب کا لنک چسپاں کریں</string>
     <string name="download_paste">چسپاں کریں</string>
+    <string name="paste_auto_started">لنک چسپاں ہو گیا — ڈاؤن لوڈ خود شروع ہو گیا ہے۔</string>
+    <string name="paste_auto_invalid">یہ مکمل یوٹیوب یا ٹک ٹاک ویڈیو کا لنک نہیں، اس لیے ڈاؤن لوڈ شروع نہیں ہوا۔</string>
+    <string name="paste_auto_manual">یہ لنک یہاں خود ڈاؤن لوڈ نہیں ہوگا۔ اس کے اپنے صفحے یا ڈاؤن لوڈ بٹن کا استعمال کریں۔</string>
+    <string name="paste_auto_waiting">لنک چسپاں ہو گیا — ڈاؤن لوڈر تیار ہوتے ہی ڈاؤن لوڈ خود شروع ہو جائے گا۔</string>
+    <string name="paste_clipboard_empty">ابھی کچھ نقل نہیں ہوا۔ پہلے یوٹیوب یا ٹک ٹاک کا لنک نقل کریں۔</string>
     <string name="download_button">ڈاؤن لوڈ کریں</string>
     <string name="download_cancel">منسوخ کریں</string>
     <string name="download_quality_note">بہترین دستیاب کوالٹی — یوٹیوب کی سب سے اچھی آڈیو اسٹریم (تقریباً 160 kbps تک)۔ یوٹیوب لاس لیس آڈیو فراہم نہیں کرتا، اس لیے اس سے بہتر کوالٹی ڈاؤن لوڈ کرنے کے لیے موجود ہی نہیں۔</string>
@@ -342,7 +347,7 @@
     <string name="downloads_retry">Dobara try karo</string>
     <string name="downloads_retry_all_failed">Sab fail dobara try karo (%1$d)</string>
     <string name="downloads_clear_completed">Mukammal saaf karo (%1$d)</string>
-    <string name="download_paste_hint">Ek link, playlist ka link, ya text ke saath mile hue kai links paste karein. Pehle preview count nazar aayega; duplicate links hat jayenge aur unsupported ya private lagne wale links nishan lag kar queue nahi honge. Playlist ke sab gaane ek ek karke download honge — jo pehle se library mein hain woh chhod diye jayenge.</string>
+    <string name="download_paste_hint">Ek YouTube ya TikTok link paste karein, download khud shuru ho jayega. Playlist ka link ya text ke saath mile hue kai links par pehle preview count nazar aayega; duplicate links hat jayenge aur unsupported ya private lagne wale links nishan lag kar queue nahi honge. Playlist ke sab gaane ek ek karke download honge — jo pehle se library mein hain woh chhod diye jayenge.</string>
     <string name="download_getting_playlist">Playlist ke gaane mil rahe hain…</string>
     <string name="download_m4a_best">M4A Sab Se Achi</string>
     <string name="queued_wifi_title">Wi-Fi ke liye queue mein</string>

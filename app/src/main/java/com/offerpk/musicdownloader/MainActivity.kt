@@ -467,6 +467,50 @@ private fun MainScreen(
     LaunchedEffect(showDownloads) {
         if (showDownloads) podcastViewModel.refreshEpisodeQueue()
     }
+
+    // One routing for batch and paste-auto downloads (v3.62):
+    // only READY links queue, the category choice is preserved,
+    // Auto keeps the title-hint Naat/Qawwali signal, and every
+    // platform goes to its existing engine unchanged. A manual
+    // batch opens Downloads as before; a pasted single link
+    // stays on its screen with a clear started message.
+    fun routeIntake(
+        intake: com.offerpk.musicdownloader.download.BatchIntakeResult,
+        openDownloads: Boolean,
+    ) {
+        intake.readyItems.forEach { item ->
+            val url = item.normalizedUrl ?: return@forEach
+            val category = intake.category ?: item.titleHint
+                .takeIf { it.isNotBlank() }
+                ?.let {
+                    com.offerpk.musicdownloader.data
+                        .ContentCategoryClassifier.classify(it)
+                }?.takeIf {
+                    it != com.offerpk.musicdownloader.data
+                        .ContentCategory.SONGS
+                }
+            when (item.platform) {
+                com.offerpk.musicdownloader.download
+                    .BatchPlatform.TIKTOK ->
+                    tiktokViewModel.download(url, category)
+                com.offerpk.musicdownloader.download
+                    .BatchPlatform.FACEBOOK ->
+                    facebookViewModel.download(url, category)
+                com.offerpk.musicdownloader.download
+                    .BatchPlatform.INSTAGRAM ->
+                    app.downloadEngine.downloadSharedAudio(
+                        url, "Instagram", category,
+                    )
+                com.offerpk.musicdownloader.download
+                    .BatchPlatform.WEB ->
+                    app.downloadEngine.downloadSharedAudio(
+                        url, "Web link", category,
+                    )
+                else -> downloadViewModel.download(url, category)
+            }
+        }
+        if (openDownloads) showDownloads = true
+    }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showLibraryHealth by rememberSaveable { mutableStateOf(false) }
     var showStorageAnalyzer by rememberSaveable { mutableStateOf(false) }
@@ -1599,48 +1643,10 @@ private fun MainScreen(
                     app.bookmarkRepository,
                 ),
                 onBatchDownload = { intake ->
-                    // Only READY links queue: intake already extracted
-                    // them from mixed text, stripped tracking params,
-                    // removed duplicates and marked unsupported /
-                    // private-looking links, which never reach here.
-                    intake.readyItems.forEach { item ->
-                        val url = item.normalizedUrl ?: return@forEach
-                        // The batch category choice is preserved for
-                        // every link; Auto (null) keeps the old
-                        // behaviour: a Naat/Qawwali signal in the
-                        // pasted line routes explicitly, Songs /
-                        // no-signal stays null so the real title
-                        // auto-classifies.
-                        val category = intake.category ?: item.titleHint
-                            .takeIf { it.isNotBlank() }
-                            ?.let {
-                                com.offerpk.musicdownloader.data
-                                    .ContentCategoryClassifier.classify(it)
-                            }?.takeIf {
-                                it != com.offerpk.musicdownloader.data
-                                    .ContentCategory.SONGS
-                            }
-                        when (item.platform) {
-                            com.offerpk.musicdownloader.download
-                                .BatchPlatform.TIKTOK ->
-                                tiktokViewModel.download(url, category)
-                            com.offerpk.musicdownloader.download
-                                .BatchPlatform.FACEBOOK ->
-                                facebookViewModel.download(url, category)
-                            com.offerpk.musicdownloader.download
-                                .BatchPlatform.INSTAGRAM ->
-                                app.downloadEngine.downloadSharedAudio(
-                                    url, "Instagram", category,
-                                )
-                            com.offerpk.musicdownloader.download
-                                .BatchPlatform.WEB ->
-                                app.downloadEngine.downloadSharedAudio(
-                                    url, "Web link", category,
-                                )
-                            else -> downloadViewModel.download(url, category)
-                        }
-                    }
-                    showDownloads = true
+                    routeIntake(intake, openDownloads = true)
+                },
+                onPasteAutoDownload = { intake ->
+                    routeIntake(intake, openDownloads = false)
                 },
                 modifier = Modifier
                     .fillMaxSize()
@@ -1660,6 +1666,9 @@ private fun MainScreen(
                 sharedLink = if (sharedTab == Tab.TIKTOK) sharedLink else null,
                 autoDownloadShared = sharedAutoDownload,
                 onSharedLinkConsumed = onSharedLinkConsumed,
+                onPasteAutoDownload = { intake ->
+                    routeIntake(intake, openDownloads = false)
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

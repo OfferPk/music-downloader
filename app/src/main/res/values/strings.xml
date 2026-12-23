@@ -13,6 +13,11 @@
     <string name="download_title">Download a song</string>
     <string name="download_hint">Paste a YouTube link</string>
     <string name="download_paste">Paste</string>
+    <string name="paste_auto_started">Link pasted — download started by itself.</string>
+    <string name="paste_auto_invalid">This is not a complete YouTube or TikTok video link, so no download was started.</string>
+    <string name="paste_auto_manual">This link will not auto-download here. Use its own tab or the Download button.</string>
+    <string name="paste_auto_waiting">Link pasted — download will start by itself when the downloader is ready.</string>
+    <string name="paste_clipboard_empty">Nothing is copied yet. Copy a YouTube or TikTok link first.</string>
     <string name="download_button">Download</string>
     <string name="download_cancel">Cancel</string>
     <string name="download_quality_note">Best available quality — YouTube’s best audio stream (up to about 160 kbps). YouTube does not offer lossless audio, so nothing higher exists to download.</string>
@@ -342,7 +347,7 @@
     <string name="downloads_retry">Retry</string>
     <string name="downloads_retry_all_failed">Retry All Failed (%1$d)</string>
     <string name="downloads_clear_completed">Clear Completed (%1$d)</string>
-    <string name="download_paste_hint">Paste one link, a playlist link, or many links mixed with text. You will see a preview count first; duplicates are removed and unsupported or private-looking links are marked, never queued. A playlist link downloads all its songs one by one — songs already in your library are skipped.</string>
+    <string name="download_paste_hint">Paste one YouTube or TikTok link and its download starts by itself. A playlist link or many links mixed with text show a preview count first; duplicates are removed and unsupported or private-looking links are marked, never queued. A playlist link downloads all its songs one by one — songs already in your library are skipped.</string>
     <string name="download_getting_playlist">Getting playlist songs…</string>
     <string name="download_m4a_best">M4A Best</string>
     <string name="queued_wifi_title">Queued for Wi-Fi</string>

@@ -59,11 +59,14 @@ import com.offerpk.musicdownloader.download.BatchLinkReason
 import com.offerpk.musicdownloader.download.BatchLinkStatus
 import com.offerpk.musicdownloader.download.BatchPlatform
 import com.offerpk.musicdownloader.download.DownloadViewModel
+import com.offerpk.musicdownloader.download.PasteAutoDownloadDecision
+import com.offerpk.musicdownloader.download.PasteAutoDownloadPolicy
 import com.offerpk.musicdownloader.download.CookiePlatform
 import com.offerpk.musicdownloader.download.YtdlpUpdateState
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.ThumbnailCache
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.offerpk.musicdownloader.update.UpdateState
 import com.offerpk.musicdownloader.update.UpdateViewModel
@@ -83,6 +86,7 @@ fun DownloadScreen(
     onOpenDiagnostics: () -> Unit = {},
     onOpenToolsHub: () -> Unit = {},
     onBatchDownload: (BatchIntakeResult) -> Unit = {},
+    onPasteAutoDownload: (BatchIntakeResult) -> Unit = onBatchDownload,
     backupManager: com.offerpk.musicdownloader.data.BackupManager? = null,
     themeConfig: ThemeStudioConfig = ThemeStudioConfig.DEFAULT,
     onThemeConfigChange: (ThemeStudioConfig) -> Unit = {},
@@ -123,6 +127,69 @@ fun DownloadScreen(
     }
     val showBatchPreview = intake.items.size > 1 || intake.hasProblems ||
         intake.truncatedCount > 0
+
+    // Paste-to-download (v3.62): an explicit paste of one complete
+    // YouTube/TikTok link queues it by itself — no Download tap.
+    // Typing, restored text and opening the screen never start
+    // anything; the pure policy decides, the existing routing and
+    // engines keep every duplicate/gate/category rule.
+    var pasteMessageRes by rememberSaveable { mutableStateOf<Int?>(null) }
+    var pendingPaste by remember { mutableStateOf<String?>(null) }
+    var pendingNeedsSettle by remember { mutableStateOf(false) }
+    var lastPasteKey by remember { mutableStateOf<String?>(null) }
+    var lastPasteAtMs by remember { mutableStateOf(0L) }
+
+    fun submitPaste(text: String) {
+        when (val decision = PasteAutoDownloadPolicy.decide(
+            text = text,
+            category = batchCategory,
+            lastSubmittedKey = lastPasteKey,
+            lastSubmittedAtMs = lastPasteAtMs,
+        )) {
+            is PasteAutoDownloadDecision.Start -> {
+                lastPasteKey =
+                    PasteAutoDownloadPolicy.submittedKey(decision)
+                lastPasteAtMs = System.currentTimeMillis()
+                onPasteAutoDownload(decision.intake)
+                pasteMessageRes = R.string.paste_auto_started
+            }
+            is PasteAutoDownloadDecision.OpenPlaylistPreview -> {
+                viewModel.previewPlaylist(decision.url)
+                pasteMessageRes = null
+            }
+            PasteAutoDownloadDecision.Duplicate ->
+                pasteMessageRes = R.string.share_already_queued
+            PasteAutoDownloadDecision.Invalid ->
+                pasteMessageRes = R.string.paste_auto_invalid
+            PasteAutoDownloadDecision.ManualOnly ->
+                pasteMessageRes = R.string.paste_auto_manual
+            PasteAutoDownloadDecision.BatchPreview ->
+                pasteMessageRes = null
+            PasteAutoDownloadDecision.Ignore ->
+                pasteMessageRes = null
+        }
+    }
+
+    // A field paste settles briefly so immediate editing cancels it;
+    // a Paste-button paste is explicit and runs at once. Either way
+    // an explicit paste waits for the engine, and changing the
+    // field before then cancels the pending intent.
+    LaunchedEffect(pendingPaste, ready, url) {
+        val pending = pendingPaste ?: return@LaunchedEffect
+        if (url != pending) {
+            pendingPaste = null
+            return@LaunchedEffect
+        }
+        if (pendingNeedsSettle) delay(400)
+        if (url != pending) return@LaunchedEffect
+        if (!ready) {
+            pasteMessageRes = R.string.paste_auto_waiting
+            return@LaunchedEffect
+        }
+        pendingPaste = null
+        pendingNeedsSettle = false
+        submitPaste(pending)
+    }
 
     // A share from the YouTube app: prefill the link field, and start
     // the download by itself (sharing to a downloader is explicit
@@ -189,7 +256,23 @@ fun DownloadScreen(
 
         OutlinedTextField(
             value = url,
-            onValueChange = { url = it },
+            onValueChange = { newValue ->
+                val oldValue = url
+                url = newValue
+                if (PasteAutoDownloadPolicy.isLinkPaste(
+                        oldValue,
+                        newValue,
+                    )
+                ) {
+                    pendingPaste = newValue
+                    pendingNeedsSettle = true
+                } else if (pendingPaste != null &&
+                    newValue != pendingPaste
+                ) {
+                    pendingPaste = null
+                    pendingNeedsSettle = false
+                }
+            },
             label = { Text(stringResource(R.string.download_hint)) },
             singleLine = false,
             minLines = 1,
@@ -202,6 +285,15 @@ fun DownloadScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        pasteMessageRes?.let { messageRes ->
+            Text(
+                text = stringResource(messageRes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         if (showBatchPreview) {
             BatchPreviewCard(
@@ -218,7 +310,13 @@ fun DownloadScreen(
             OutlinedButton(
                 onClick = {
                     val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
-                    if (pasted.isNotEmpty()) url = pasted
+                    if (pasted.isEmpty()) {
+                        pasteMessageRes = R.string.paste_clipboard_empty
+                    } else {
+                        url = pasted
+                        pendingPaste = pasted
+                        pendingNeedsSettle = false
+                    }
                 },
                 modifier = Modifier.weight(1f),
             ) {
@@ -234,6 +332,8 @@ fun DownloadScreen(
             }
             Button(
                 onClick = {
+                    pendingPaste = null
+                    pendingNeedsSettle = false
                     when {
                         // Multi-link / mixed paste: only the READY,
                         // deduplicated links queue, with the batch
