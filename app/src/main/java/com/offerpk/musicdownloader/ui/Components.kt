@@ -117,6 +117,12 @@ fun SongRow(
     onLongPress: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
+    /**
+     * Small unique library number (v3.61), shown as a badge on
+     * the artwork corner. Null (every non-Library caller) keeps
+     * the row exactly as before.
+     */
+    libraryNumber: Int? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -175,10 +181,42 @@ fun SongRow(
                     },
             )
         }
-        SongArtwork(
-            thumbnailPath = song.effectiveArtworkPath(),
-            modifier = Modifier.size(52.dp),
-        )
+        // The number badge sits on the artwork corner (v3.61)
+        // instead of taking its own column, so at 360dp the
+        // title/artist column and the heart/delete/menu buttons
+        // keep every dp they had — nothing is cut for the number.
+        Box {
+            SongArtwork(
+                thumbnailPath = song.effectiveArtworkPath(),
+                modifier = Modifier.size(52.dp),
+            )
+            if (libraryNumber != null && libraryNumber > 0) {
+                val numberLabel = stringResource(
+                    R.string.library_song_number,
+                    libraryNumber,
+                )
+                Text(
+                    text = libraryNumber.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .background(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(
+                                topStart = 8.dp,
+                                bottomEnd = 8.dp,
+                            ),
+                        )
+                        .widthIn(min = 20.dp)
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .semantics { contentDescription = numberLabel },
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .weight(1f)

@@ -105,6 +105,84 @@ class LibraryListLogicTest {
         assertEquals(shown.take(3), LibraryListLogic.visiblePage(shown, 3))
     }
 
+    @Test fun libraryNumbersFollowDownloadOrderPerCategory() {
+        // Input newest-first, as the DAO returns. Oldest download
+        // in each category is 1; the newest carries the total.
+        val numbers = LibraryListLogic.numbersBySongId(mixed)
+        assertEquals(1, numbers[2L]) // oldest Songs
+        assertEquals(2, numbers[4L])
+        assertEquals(3, numbers[5L]) // newest Songs = 3 total
+        assertEquals(1, numbers[1L]) // oldest Naat
+        assertEquals(2, numbers[6L]) // newest Naat = 2 total
+        assertEquals(1, numbers[3L]) // only Qawwali
+        assertEquals(
+            emptyMap<Long, Int>(),
+            LibraryListLogic.numbersBySongId(emptyList()),
+        )
+    }
+
+    @Test fun libraryNumbersUniqueNoGapsAndUpdateThemselves() {
+        val songs = (1L..50L).map { id ->
+            song(
+                id = id,
+                title = "Track $id",
+                category = when (id % 3L) {
+                    0L -> "NAAT"
+                    1L -> "SONGS"
+                    else -> "QAWWALI"
+                },
+                dateAdded = 1_000L + id,
+            )
+        }
+        val numbers = LibraryListLogic.numbersBySongId(songs)
+        // Unique inside each category, 1..count with no gaps.
+        for (category in listOf("SONGS", "NAAT", "QAWWALI")) {
+            val inCategory = songs.filter { it.category == category }
+            val assigned = inCategory.map { numbers.getValue(it.id) }
+            assertEquals(
+                (1..inCategory.size).toList(),
+                assigned.sorted(),
+            )
+        }
+        // A new download takes the next number in its category.
+        val withNew = songs + song(
+            id = 51L,
+            title = "New Song",
+            category = "SONGS",
+            dateAdded = 2_000L,
+        )
+        val updated = LibraryListLogic.numbersBySongId(withNew)
+        val songsCount = withNew.count { it.category == "SONGS" }
+        assertEquals(songsCount, updated[51L])
+        // Deleting one renumbers the rest 1..N, still no gaps,
+        // and no other category changes.
+        val afterDelete = LibraryListLogic.numbersBySongId(
+            withNew.filter { it.id != 4L },
+        )
+        val remaining = withNew.filter {
+            it.category == "SONGS" && it.id != 4L
+        }
+        assertEquals(
+            (1..remaining.size).toList(),
+            remaining.map { afterDelete.getValue(it.id) }.sorted(),
+        )
+        assertEquals(numbers[3L], afterDelete[3L])
+    }
+
+    @Test fun libraryNumbersSameDownloadTimeStillUnique() {
+        // Same dateAdded (batch import): row id breaks the tie,
+        // so no two songs ever share a number.
+        val sameTime = listOf(
+            song(9, "C", dateAdded = 500L),
+            song(7, "A", dateAdded = 500L),
+            song(8, "B", dateAdded = 500L),
+        )
+        val numbers = LibraryListLogic.numbersBySongId(sameTime)
+        assertEquals(1, numbers[7L])
+        assertEquals(2, numbers[8L])
+        assertEquals(3, numbers[9L])
+    }
+
     @Test fun largeLibrarySearchAndCounts() {
         val large = (1L..5_000L).map { id ->
             song(
