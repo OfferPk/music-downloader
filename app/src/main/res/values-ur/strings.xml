@@ -141,6 +141,7 @@
     <string name="library_delete_confirm">حذف کریں</string>
     <string name="library_cancel">منسوخ کریں</string>
     <string name="library_unknown_artist">نامعلوم گلوکار</string>
+    <string name="library_song_number">گانا نمبر %1$d</string>
 
     <string name="now_playing">اب چل رہا ہے</string>
     <string name="now_playing_offline">آف لائن</string>

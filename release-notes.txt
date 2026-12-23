@@ -1,5 +1,4 @@
-- Pro Auto-DJ: raftaar aur taaqat phone par naapi jati hai, darmiyan ke hisay se.
-- Char tareeqay: Long Drive, High-Energy Party, Late-Night Chill, Match Current Song.
-- Songs, Naat, Qawwali, Pasandeeda ya playlist; ek mix mein sirf ek qisam, kabhi mix nahi.
-- Crossfade 3, 5 ya 8 second; band karne par purani setting wapas.
-- Mix playlist bana kar save karein. Library mehfooz, kuch delete nahi.
+- Library mein har ganay par chhota number: 1, 2, 3, 4, 5.
+- Number download ki tartib se milta hai; naya gana aaye to agla number khud lag jata hai.
+- Songs, Naat aur Qawwali ka number alag alag; sab se bara number kul tadaad batata hai.
+- Library mehfooz, kuch delete nahi. Purani app ke oopar update karein, uninstall na karein.

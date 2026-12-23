@@ -253,6 +253,13 @@ fun LibraryScreen(
     val favouriteCounts = remember(favourites) {
         LibraryListLogic.countsByCategory(favourites)
     }
+    // Small unique number per song (v3.61), from the full
+    // library so All / Favourites / Browse / Smart all show the
+    // same number for the same song, and a new download takes
+    // the next number in its category by itself.
+    val libraryNumbers = remember(songs) {
+        LibraryListLogic.numbersBySongId(songs)
+    }
     // Shown list hoisted out of the tab branch so the bulk bar's
     // "select all shown" uses exactly what the list displays:
     // this section, this filter, this search. Never mixed.
@@ -939,6 +946,7 @@ fun LibraryScreen(
                                 },
                                 selectionMode = selectionMode,
                                 isSelected = song.id in selectedIds,
+                                libraryNumber = libraryNumbers[song.id],
                             )
                            }
                            // Keep a short last row aligned to the grid.
@@ -1259,6 +1267,8 @@ fun LibraryScreen(
                                     },
                                     selectionMode = selectionMode,
                                     isSelected = song.id in selectedIds,
+                                    libraryNumber =
+                                        libraryNumbers[song.id],
                                 )
                             }
                         }
@@ -1960,6 +1970,11 @@ private fun SmartCollectionsSection(
     val collections = remember(songs, section) {
         SmartCollections.collections(songs, section)
     }
+    // Same library number as the All list (v3.61): computed
+    // from the full library, so it never changes per collection.
+    val libraryNumbers = remember(songs) {
+        LibraryListLogic.numbersBySongId(songs)
+    }
     var selectedKind by rememberSaveable {
         mutableStateOf(SmartCollectionKind.RECENTLY_PLAYED)
     }
@@ -2136,6 +2151,7 @@ private fun SmartCollectionsSection(
                     onMoveCategory = onMoveCategory,
                     onCustomArtwork = onCustomArtwork,
                     onEditMetadata = onEditMetadata,
+                    libraryNumber = libraryNumbers[song.id],
                 )
             }
         }

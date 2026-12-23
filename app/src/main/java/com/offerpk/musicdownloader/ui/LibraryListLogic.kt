@@ -40,6 +40,37 @@ internal object LibraryListLogic {
         source.filter { it.category == categoryName }
 
     /**
+     * The small library number on each row (v3.61, Chief's ask):
+     * inside its own category every song carries a unique number
+     * 1, 2, 3, … in the order it was downloaded — the first song
+     * that arrived is 1 and the newest carries the category total,
+     * so the highest number always says how many songs there are.
+     * Numbering is per category because Songs / Naat / Qawwali
+     * never mix; each section counts its own. It is computed from
+     * the full library, never from a search/filter slice, so a
+     * song keeps the same number in All, Favourites, Browse and
+     * Smart lists and under any sort. A new download joins the
+     * end and takes the next number by itself; nothing is stored,
+     * so no migration and no stale number can survive a delete —
+     * the remaining songs renumber 1..N with no gaps. Equal
+     * download times fall back to the row id, which is unique,
+     * so two songs can never share a number.
+     */
+    fun numbersBySongId(songs: List<Song>): Map<Long, Int> {
+        val numbers = HashMap<Long, Int>(songs.size)
+        val nextByCategory = HashMap<String, Int>()
+        val oldestFirst = songs.sortedWith(
+            compareBy<Song> { it.dateAdded }.thenBy { it.id },
+        )
+        for (song in oldestFirst) {
+            val next = (nextByCategory[song.category] ?: 0) + 1
+            nextByCategory[song.category] = next
+            numbers[song.id] = next
+        }
+        return numbers
+    }
+
+    /**
      * Search + order for one already category-scoped [base] list.
      *
      * NEWEST keeps the incoming order: both DAO queries already
