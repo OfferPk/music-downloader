@@ -1779,4 +1779,16 @@
     <string name="ai_remove">ہٹائیں</string>
     <string name="ai_queued">ڈاؤن لوڈ ہو رہا ہے…</string>
     <string name="ai_empty">اس قسم میں ابھی کوئی AI گانا نہیں۔</string>
+    <string name="ai_record_totals">AI ریکارڈ: لائے %1$d • پسند %2$d • رکھے %3$d • چلے %4$d • پورے %5$d • چھوڑے %6$d • ہٹائے %7$d • حذف %8$d</string>
+    <string name="ai_record_row">ذریعہ: AI روزانہ، تلاش "%1$s" • چلے %2$d • پورے %3$d • چھوڑے %4$d</string>
+    <string name="ai_like">پسند</string>
+    <string name="ai_liked">پسند ہے</string>
+    <string name="ai_keep">رکھیں</string>
+    <string name="ai_kept">رکھا ہے</string>
+    <string name="ai_delete">حذف</string>
+    <string name="ai_index_title">GitHub AI فہرست</string>
+    <string name="ai_index_desc">صرف نام، گلوکار، ذریعہ، قسم، نمبر اور تاریخ — GitHub میں کوئی آڈیو نہیں۔ فہرست اسی فون میں محفوظ رہتی ہے تاکہ بغیر نیٹ بھی چلے؛ آڈیو اسی فون پر ڈاؤن لوڈ ہوتا ہے۔</string>
+    <string name="ai_index_row">%1$s • نمبر %2$d • %3$s</string>
+    <string name="ai_index_download">ڈاؤن لوڈ</string>
+    <string name="ai_index_empty">یہاں فہرست خالی ہے۔ نیٹ ملنے پر بھر جائے گی، پھر بغیر نیٹ بھی چلے گی۔</string>
 </resources>

@@ -414,6 +414,8 @@ fun LibraryScreen(
             onPlay = { song, aiSongs ->
                 onSongTap(song, aiSongs, true)
             },
+            onToggleFavourite = onToggleFavourite,
+            onDelete = { songToDelete = it },
         )
         if (section != com.offerpk.musicdownloader.data.ContentCategory.SONGS) {
             Row(

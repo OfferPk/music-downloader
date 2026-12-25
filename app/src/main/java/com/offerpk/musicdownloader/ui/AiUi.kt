@@ -36,6 +36,12 @@ import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiDailySongsWork
+import com.offerpk.musicdownloader.ai.AiIndexEntry
+import com.offerpk.musicdownloader.ai.AiIndexPolicy
+import com.offerpk.musicdownloader.ai.AiIndexStore
+import com.offerpk.musicdownloader.ai.AiSongEntry
+import com.offerpk.musicdownloader.ai.AiRecordPolicy
+import com.offerpk.musicdownloader.ai.AiRecordStore
 import com.offerpk.musicdownloader.ai.AiSongStatus
 import com.offerpk.musicdownloader.ai.AiSongsStore
 import com.offerpk.musicdownloader.ai.GeminiKeyStatus
@@ -213,6 +219,7 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                 onClick = {
                     PodcastAiStore(context).reset()
                     AiSongsStore(context).resetLearning()
+                    AiRecordStore(context).reset()
                     statusRes = R.string.ai_reset_done
                 },
             ) {
@@ -298,8 +305,17 @@ fun PodcastAiCard(
             val excluded = history.map { it.id }.toSet() +
                 state.feedback.map { it.id }.toSet()
             val urdu = Locale.getDefault().language == "ur"
+            val recordSummary = AiRecordPolicy.summaryForGemini(
+                AiRecordPolicy.totals(
+                    AiRecordPolicy.rows(
+                        AiSongsStore(context).load().entries,
+                        emptyList(),
+                        AiRecordStore(context).load(),
+                    ),
+                ),
+            )
             val geminiPlan = GeminiKeyStore(context).read()?.let { key ->
-                GeminiPodcastClient.plan(key, profile, urdu)
+                GeminiPodcastClient.plan(key, profile, urdu, recordSummary)
             }
             val app = context.applicationContext as? MusicApp
             val query = geminiPlan?.query
@@ -540,9 +556,21 @@ fun AiDownloadsSection(
     songs: List<Song>,
     section: ContentCategory,
     onPlay: (Song, List<Song>) -> Unit,
+    onToggleFavourite: (Song) -> Unit = {},
+    onDelete: (Song) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
+    var indexEntries by remember {
+        mutableStateOf(AiIndexStore(context).cached())
+    }
+    var indexDeleted by remember {
+        mutableStateOf(AiIndexStore(context).deletedKeys())
+    }
+    LaunchedEffect(section) {
+        indexEntries = AiIndexStore(context).fetchOrCache()
+    }
     val entries = remember(songs, section, refresh) {
         AiSongsStore(context).load().entries
             .filter {
@@ -552,6 +580,19 @@ fun AiDownloadsSection(
             }
             .sortedByDescending { it.addedAtMs }
             .take(20)
+    }
+    val allEntries = remember(songs, section, refresh) {
+        AiSongsStore(context).load().entries
+            .filter { it.category == section }
+    }
+    val recordRows = remember(songs, section, refresh) {
+        AiRecordPolicy.rows(
+            allEntries, songs, AiRecordStore(context).load(),
+        )
+    }
+    val totals = remember(recordRows) { AiRecordPolicy.totals(recordRows) }
+    val rowById = remember(recordRows) {
+        recordRows.associateBy { it.entry.videoId }
     }
     val songById = remember(songs) { songs.associateBy { it.videoId } }
     val playable = entries.mapNotNull { songById[it.videoId] }
@@ -587,6 +628,17 @@ fun AiDownloadsSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // Clear account (v3.64): liked / kept / plays /
+            // full / skipped / removed / deleted.
+            Text(
+                text = stringResource(
+                    R.string.ai_record_totals,
+                    totals.total, totals.liked, totals.kept,
+                    totals.plays, totals.fullPlays, totals.skips,
+                    totals.removed, totals.deleted,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
             if (entries.isEmpty()) {
                 Text(
                     text = stringResource(R.string.ai_empty),
@@ -608,6 +660,7 @@ fun AiDownloadsSection(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val row = rowById[entry.videoId]
                             Text(
                                 text = listOf(
                                     song?.uploader ?: entry.artist,
@@ -624,19 +677,228 @@ fun AiDownloadsSection(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        if (song != null) {
-                            Button(onClick = { onPlay(song, playable) }) {
-                                Text(stringResource(R.string.pc_play))
+                            if (row != null) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.ai_record_row,
+                                        entry.sourceQuery.ifBlank {
+                                            stringResource(
+                                                R.string.ai_badge,
+                                            )
+                                        },
+                                        row.plays, row.fullPlays,
+                                        row.skips,
+                                    ) + listOfNotNull(
+                                        if (row.liked) {
+                                            stringResource(
+                                                R.string.ai_liked,
+                                            )
+                                        } else {
+                                            null
+                                        },
+                                        if (row.kept) {
+                                            stringResource(
+                                                R.string.ai_kept,
+                                            )
+                                        } else {
+                                            null
+                                        },
+                                    ).joinToString("") { " • $it" },
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
-                        OutlinedButton(
-                            onClick = {
-                                AiSongsStore(context).remove(entry.videoId)
-                                refresh++
-                            },
+                        Column(
+                            verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(stringResource(R.string.ai_remove))
+                            if (song != null) {
+                                Button(
+                                    onClick = { onPlay(song, playable) },
+                                ) {
+                                    Text(stringResource(R.string.pc_play))
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onToggleFavourite(song)
+                                        refresh++
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            if (song.isFavourite) {
+                                                R.string.ai_liked
+                                            } else {
+                                                R.string.ai_like
+                                            },
+                                        ),
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val kept = rowById[entry.videoId]
+                                            ?.kept == true
+                                        AiRecordStore(context)
+                                            .setKept(entry.videoId, !kept)
+                                        refresh++
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.ai_keep))
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    AiSongsStore(context)
+                                        .remove(entry.videoId)
+                                    refresh++
+                                },
+                            ) {
+                                Text(stringResource(R.string.ai_remove))
+                            }
+                            if (song != null) {
+                                OutlinedButton(
+                                    onClick = { onDelete(song) },
+                                ) {
+                                    Text(
+                                        stringResource(R.string.ai_delete),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // GitHub AI index (v3.64): metadata only, cached
+            // for offline; audio downloads on this phone.
+            val visibleIndex = AiIndexPolicy.visible(
+                indexEntries, section, indexDeleted,
+            ).take(10)
+            Text(
+                text = stringResource(R.string.ai_index_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.ai_index_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (visibleIndex.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.ai_index_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                visibleIndex.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.ai_index_row,
+                                    item.artist, item.score, item.date,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Column(
+                            verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val app = context
+                                            .applicationContext
+                                            as? MusicApp
+                                            ?: return@launch
+                                        val results = app.searchEngine
+                                            .search(
+                                                item.source,
+                                                maxResults = 10,
+                                            ).getOrDefault(emptyList())
+                                        val best = results.firstOrNull {
+                                            com.offerpk.musicdownloader
+                                                .data
+                                                .ContentCategoryClassifier
+                                                .classify(
+                                                    it.title, it.artist,
+                                                ) == section
+                                        } ?: return@launch
+                                        val store = AiSongsStore(context)
+                                        val state = store.load()
+                                        if (state.entries.none {
+                                                it.videoId ==
+                                                    best.videoId
+                                            }
+                                        ) {
+                                            store.save(
+                                                state.copy(
+                                                    entries =
+                                                    state.entries +
+                                                        AiSongEntry(
+                                                            videoId =
+                                                            best.videoId,
+                                                            title =
+                                                            best.title,
+                                                            artist =
+                                                            best.artist,
+                                                            category =
+                                                            section,
+                                                            day =
+                                                            PodcastAiPolicy
+                                                                .today(),
+                                                            attempts = 1,
+                                                            sourceQuery =
+                                                            item.source,
+                                                        ),
+                                                ),
+                                            )
+                                        }
+                                        app.downloadEngine.download(
+                                            best.watchUrl,
+                                            category = section,
+                                        )
+                                        refresh++
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.ai_index_download,
+                                    ),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    AiIndexStore(context).delete(item)
+                                    indexDeleted =
+                                        AiIndexStore(context)
+                                            .deletedKeys()
+                                },
+                            ) {
+                                Text(stringResource(R.string.ai_delete))
+                            }
                         }
                     }
                 }

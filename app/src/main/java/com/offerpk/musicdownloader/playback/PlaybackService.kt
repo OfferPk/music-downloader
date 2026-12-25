@@ -33,6 +33,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.offerpk.musicdownloader.MusicApp
+import com.offerpk.musicdownloader.ai.AiRecordStore
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ListeningGoals
 import com.offerpk.musicdownloader.data.Song
@@ -240,6 +241,24 @@ class PlaybackService : MediaLibraryService() {
      * See [PlayCountTracker] for the one-count-per-instance rule.
      */
     private val playCountTracker = PlayCountTracker()
+
+    /** AI record (v3.64): previous library song for full/skip. */
+    private var aiRecordSongId: Long? = null
+
+    private fun recordAiOutcome(songId: Long?, full: Boolean) {
+        val videoId = songId?.let { loudnessBySongId[it]?.videoId }
+            ?: return
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                val store = AiRecordStore(app)
+                if (full) {
+                    store.recordFullPlay(videoId)
+                } else {
+                    store.recordSkip(videoId)
+                }
+            }
+        }
+    }
 
     /** Records the play if the current local track just started sounding. */
     private fun maybeRecordPlay() {
@@ -2080,6 +2099,20 @@ class PlaybackService : MediaLibraryService() {
             // (app, lock screen or car), PLAYLIST_CHANGED = a new
             // queue / preview / podcast replaced the counted track.
             val newSongId = mediaItem?.mediaId?.toLongOrNull()
+            // AI record: natural end/repeat = full play, manual
+            // Next/Previous (SEEK) away from a song = skip.
+            when (reason) {
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
+                -> recordAiOutcome(aiRecordSongId, full = true)
+                Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ->
+                    if (aiRecordSongId != null &&
+                        aiRecordSongId != newSongId
+                    ) {
+                        recordAiOutcome(aiRecordSongId, full = false)
+                    }
+            }
+            aiRecordSongId = newSongId
             // New playback instance for the stats counter; it is
             // recorded only once it is really playing (below and
             // in onIsPlayingChanged / STATE_READY), so a paused
@@ -2152,6 +2185,8 @@ class PlaybackService : MediaLibraryService() {
                 maybeRecordPlay()
             }
             if (playbackState == Player.STATE_ENDED) {
+                recordAiOutcome(aiRecordSongId, full = true)
+                aiRecordSongId = null
                 // Queue finished: hand the sound back and
                 // restore any duck for the next play.
                 applyFocusDecision(

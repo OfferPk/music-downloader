@@ -55,6 +55,8 @@ data class AiSongEntry(
     val status: AiSongStatus = AiSongStatus.QUEUED,
     val attempts: Int = 0,
     val addedAtMs: Long = System.currentTimeMillis(),
+    /** Search that found it (AI record source, v3.64). */
+    val sourceQuery: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("videoId", videoId)
@@ -65,6 +67,7 @@ data class AiSongEntry(
         .put("status", status.name)
         .put("attempts", attempts)
         .put("addedAtMs", addedAtMs)
+        .put("sourceQuery", sourceQuery)
 
     companion object {
         fun fromJson(obj: JSONObject): AiSongEntry? {
@@ -83,6 +86,7 @@ data class AiSongEntry(
                 }.getOrDefault(AiSongStatus.QUEUED),
                 attempts = obj.optInt("attempts").coerceAtLeast(0),
                 addedAtMs = obj.optLong("addedAtMs"),
+                sourceQuery = obj.optString("sourceQuery"),
             )
         }
     }
@@ -108,6 +112,7 @@ object AiSongsPolicy {
     fun profiles(
         songs: List<Song>,
         removed: List<AiSongEntry>,
+        records: List<AiRecordEvent> = emptyList(),
     ): List<AiCategoryProfile> =
         ContentCategory.entries.map { category ->
             val inCategory = songs.filter {
@@ -115,8 +120,13 @@ object AiSongsPolicy {
             }
             val artists = mutableMapOf<String, Double>()
             val genres = mutableMapOf<String, Double>()
+            val recordById = records.associateBy { it.videoId }
             inCategory.forEach { song ->
-                val weight = songWeight(song)
+                // Record signals (v3.64): full/kept raise the
+                // style, skips lower it. Never below a floor.
+                val weight = (songWeight(song) +
+                    AiRecordPolicy.signalWeight(recordById[song.videoId]))
+                    .coerceAtLeast(0.1)
                 if (song.uploader.isNotBlank()) {
                     artists[song.uploader.trim()] =
                         (artists[song.uploader.trim()] ?: 0.0) + weight
@@ -126,11 +136,18 @@ object AiSongsPolicy {
                         (genres[genre.trim()] ?: 0.0) + weight
                 }
             }
-            // Removed AI songs teach dislike for that artist.
+            // Removed/deleted AI songs teach dislike (v3.64:
+            // deleted from the library weighs more).
+            val libraryIds = songs.map { it.videoId }.toSet()
             removed.filter { it.category == category }.forEach { entry ->
                 if (entry.artist.isNotBlank()) {
+                    val penalty = if (entry.videoId !in libraryIds) {
+                        8.0
+                    } else {
+                        6.0
+                    }
                     artists[entry.artist.trim()] =
-                        (artists[entry.artist.trim()] ?: 0.0) - 6.0
+                        (artists[entry.artist.trim()] ?: 0.0) - penalty
                 }
             }
             AiCategoryProfile(
@@ -229,19 +246,32 @@ object AiSongsPolicy {
             .sortedByDescending { score(it) }
     }
 
-    fun summaryForGemini(profiles: List<AiCategoryProfile>): String =
-        profiles.filter { it.weight > 0 }.joinToString("; ") { profile ->
+    fun summaryForGemini(
+        profiles: List<AiCategoryProfile>,
+        totals: AiRecordTotals? = null,
+    ): String {
+        val base = profiles.filter { it.weight > 0 }
+            .joinToString("; ") { profile ->
             "${profile.category.name}: artists " +
                 profile.artists.take(4).joinToString(", ") { it.first } +
                 ", genres " +
                 profile.genres.take(3).joinToString(", ") { it.first }
                     .ifBlank { "unknown" }
-        }.ifBlank { "no listening history yet" }
+            }.ifBlank { "no listening history yet" }
+        return if (totals == null) {
+            base
+        } else {
+            base + "; " + AiRecordPolicy.summaryForGemini(totals)
+        }
+    }
 
-    fun geminiPrompt(profiles: List<AiCategoryProfile>): String =
+    fun geminiPrompt(
+        profiles: List<AiCategoryProfile>,
+        totals: AiRecordTotals? = null,
+    ): String =
         """
         You write YouTube search queries for daily song discovery.
-        Listener style by category (aggregate only): ${summaryForGemini(profiles)}
+        Listener style by category (aggregate only): ${summaryForGemini(profiles, totals)}
         Reply with JSON only, no markdown, one query per category listed:
         {"SONGS":"<query>","NAAT":"<query>","QAWWALI":"<query>"}
         Each query max 8 words, in the style of that category only.
@@ -451,13 +481,19 @@ object AiDailySongsManager {
             val removed = state.entries.filter {
                 it.status == AiSongStatus.REMOVED
             }
-            val profiles = AiSongsPolicy.profiles(songs, removed)
+            val records = AiRecordStore(app).load()
+            val profiles = AiSongsPolicy.profiles(
+                songs, removed, records,
+            )
+            val totals = AiRecordPolicy.totals(
+                AiRecordPolicy.rows(state.entries, songs, records),
+            )
             val allocation = AiSongsPolicy.allocation(
                 profiles, remaining,
             )
             // Gemini writes queries only; local style is the fallback.
             val geminiQueries = GeminiKeyStore(app).read()?.let { key ->
-                GeminiPodcastClient.songQueries(key, profiles)
+                GeminiPodcastClient.songQueries(key, profiles, totals)
             }.orEmpty()
             val excluded = libraryIds +
                 state.entries.map { it.videoId }.toSet()
@@ -480,6 +516,7 @@ object AiDailySongsManager {
                         category = category,
                         day = today,
                         attempts = 1,
+                        sourceQuery = query,
                     )
                     state = state.copy(entries = state.entries + entry)
                     store.save(state)
