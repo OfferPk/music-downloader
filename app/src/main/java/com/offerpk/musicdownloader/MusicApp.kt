@@ -187,6 +187,19 @@ class MusicApp : Application(), ImageLoaderFactory {
         // after reboot/update; held jobs restore below through
         // their gates, category unchanged.
         runCatching { DownloadScheduleWork.sync(this) }
+        // AI daily songs (v3.63): periodic work plus a due-check
+        // on app open; guards inside decide if anything runs.
+        runCatching {
+            com.offerpk.musicdownloader.ai.AiDailySongsWork.sync(this)
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            // Give the download engine a moment to unpack.
+            kotlinx.coroutines.delay(5_000)
+            runCatching {
+                com.offerpk.musicdownloader.ai.AiDailySongsManager
+                    .runIfDue(this@MusicApp)
+            }
+        }
         restorePendingDownloads()
         registerBluetoothReceiver()
         // Measure any not-yet-measured downloads in the

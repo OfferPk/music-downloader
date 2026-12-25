@@ -1169,6 +1169,22 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_CAR_AUTO_LAST_RESULT, "") ?: ""
         set(value) = prefs.edit().putString(KEY_CAR_AUTO_LAST_RESULT, value).apply()
 
+    /**
+     * AI daily songs (v3.63): five style-matched songs a day.
+     * On by Chief's order, with Wi-Fi-only guard below and a
+     * Settings switch to stop it any time.
+     */
+    var aiDailySongsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AI_DAILY_SONGS, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_AI_DAILY_SONGS, value).apply()
+
+    /** AI daily songs only on unmetered Wi-Fi. Default on. */
+    var aiDailyWifiOnly: Boolean
+        get() = prefs.getBoolean(KEY_AI_DAILY_WIFI_ONLY, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_AI_DAILY_WIFI_ONLY, value).apply()
+
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
@@ -1294,6 +1310,8 @@ class SettingsStore(context: Context) {
         const val KEY_CAR_AUTO_WINDOW_START = "car_auto_window_start_min"
         const val KEY_CAR_AUTO_WINDOW_END = "car_auto_window_end_min"
         const val KEY_CAR_AUTO_LAST_RESULT = "car_auto_last_result"
+        const val KEY_AI_DAILY_SONGS = "ai_daily_songs_enabled"
+        const val KEY_AI_DAILY_WIFI_ONLY = "ai_daily_wifi_only"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }

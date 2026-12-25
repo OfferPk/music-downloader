@@ -253,6 +253,13 @@ fun PodcastScreen(
             modifier = Modifier.semantics { heading() },
         )
 
+        PodcastAiCard(
+            episodes = episodes,
+            subscriptions = subscriptions,
+            engineReady = ready,
+            onListen = { viewModel.play(it) },
+        )
+
         OutlinedTextField(
             value = url,
             onValueChange = { url = it },
