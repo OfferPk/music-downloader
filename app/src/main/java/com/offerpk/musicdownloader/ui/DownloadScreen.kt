@@ -744,6 +744,8 @@ fun DownloadScreen(
             text = stringResource(R.string.settings_title),
             style = MaterialTheme.typography.titleMedium,
         )
+        // AI (v3.63): user's own Gemini key + daily AI songs.
+        GeminiSettingsSection(settings = settings)
         // Theme Studio (v2.81): colours, mode, section accents.
         ThemeStudioSection(
             config = themeConfig,

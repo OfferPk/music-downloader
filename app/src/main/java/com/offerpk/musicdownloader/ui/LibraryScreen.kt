@@ -408,6 +408,13 @@ fun LibraryScreen(
                 )
             }
         }
+        AiDownloadsSection(
+            songs = songs,
+            section = section,
+            onPlay = { song, aiSongs ->
+                onSongTap(song, aiSongs, true)
+            },
+        )
         if (section != com.offerpk.musicdownloader.data.ContentCategory.SONGS) {
             Row(
                 modifier = Modifier
