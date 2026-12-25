@@ -1779,4 +1779,16 @@
     <string name="ai_remove">Remove</string>
     <string name="ai_queued">Downloading…</string>
     <string name="ai_empty">No AI songs in this category yet.</string>
+    <string name="ai_record_totals">AI record: brought %1$d • liked %2$d • kept %3$d • plays %4$d • full %5$d • skipped %6$d • removed %7$d • deleted %8$d</string>
+    <string name="ai_record_row">Source: AI daily, search "%1$s" • plays %2$d • full %3$d • skipped %4$d</string>
+    <string name="ai_like">Like</string>
+    <string name="ai_liked">Liked</string>
+    <string name="ai_keep">Keep</string>
+    <string name="ai_kept">Kept</string>
+    <string name="ai_delete">Delete</string>
+    <string name="ai_index_title">GitHub AI index</string>
+    <string name="ai_index_desc">Name, artist, source, category, score and date only — no audio in GitHub. The list is cached on this phone for offline use; audio downloads on this phone.</string>
+    <string name="ai_index_row">%1$s • score %2$d • %3$s</string>
+    <string name="ai_index_download">Download</string>
+    <string name="ai_index_empty">Index list is empty here. It fills when internet is available, then works offline.</string>
 </resources>

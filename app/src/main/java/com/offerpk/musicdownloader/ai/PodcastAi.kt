@@ -459,18 +459,28 @@ object GeminiPodcastClient {
         apiKey: String,
         profile: PodcastProfile,
         urdu: Boolean,
+        recordSummary: String = "",
     ): GeminiPodcastPlan? =
         generateText(
             apiKey,
-            PodcastAiPolicy.geminiPrompt(profile, urdu),
+            PodcastAiPolicy.geminiPrompt(profile, urdu) +
+                if (recordSummary.isBlank()) {
+                    ""
+                } else {
+                    "\n" + recordSummary
+                },
         )?.let { PodcastAiPolicy.parseGeminiPlan(it) }
 
     /** Search queries per category for AI daily songs. */
     suspend fun songQueries(
         apiKey: String,
         profiles: List<AiCategoryProfile>,
+        totals: AiRecordTotals? = null,
     ): Map<com.offerpk.musicdownloader.data.ContentCategory, String> =
-        generateText(apiKey, AiSongsPolicy.geminiPrompt(profiles))
+        generateText(
+            apiKey,
+            AiSongsPolicy.geminiPrompt(profiles, totals),
+        )
             ?.let { AiSongsPolicy.parseGeminiQueries(it) }
             .orEmpty()
 
