@@ -608,8 +608,10 @@ class AiTruthBoundaryV371Test {
             lastRunDay = "2026-12-26",
             lastStatus = "checking_2",
         )
-        assertEquals(2, status.todayCount)
-        assertEquals(3, status.remaining)
+        // v3.82: no daily cap; count is every origin and
+        // a due batch always brings five more.
+        assertEquals(3, status.todayCount)
+        assertEquals(5, status.remaining)
         assertTrue(status.due)
         assertEquals("checking_2", status.lastStatus)
         assertFalse(

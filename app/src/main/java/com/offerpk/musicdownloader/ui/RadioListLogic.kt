@@ -107,3 +107,36 @@ object RadioListLogic {
         shownFavourites.none { isSameStation(it, station) }
     }
 }
+
+/** What the radio row/card must say right now (v3.82). */
+enum class RadioPlaybackUiState { NONE, LOADING, PLAYING, FAILED }
+
+object RadioPlaybackPolicy {
+    // Media3 Player states, kept as ints so this stays pure.
+    const val STATE_IDLE = 1
+    const val STATE_BUFFERING = 2
+    const val STATE_READY = 3
+    const val STATE_ENDED = 4
+
+    fun state(
+        hasStation: Boolean,
+        playbackState: Int,
+        isPlaying: Boolean,
+        hasError: Boolean,
+    ): RadioPlaybackUiState = when {
+        !hasStation -> RadioPlaybackUiState.NONE
+        hasError -> RadioPlaybackUiState.FAILED
+        isPlaying && playbackState == STATE_READY ->
+            RadioPlaybackUiState.PLAYING
+        playbackState == STATE_ENDED ->
+            RadioPlaybackUiState.FAILED
+        else -> RadioPlaybackUiState.LOADING
+    }
+
+    /** Cache younger than this reopens with no fetch at all. */
+    const val CACHE_FRESH_MS = 30L * 60L * 1000L
+
+    fun cacheIsFresh(savedAtMs: Long, nowMs: Long): Boolean =
+        savedAtMs > 0L && nowMs >= savedAtMs &&
+            nowMs - savedAtMs < CACHE_FRESH_MS
+}

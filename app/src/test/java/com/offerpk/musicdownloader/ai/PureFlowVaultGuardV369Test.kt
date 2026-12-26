@@ -367,7 +367,8 @@ class PureFlowVaultGuardV369Test {
             ),
         )
         assertEquals(3, AiSongsPolicy.remainingToday(entries, day))
-        assertEquals(2, AiSongsPolicy.dailyCountToday(entries, day))
+        // v3.82: today count is every origin, no daily cap.
+        assertEquals(5, AiSongsPolicy.dailyCountToday(entries, day))
     }
 
     @Test

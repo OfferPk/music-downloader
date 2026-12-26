@@ -174,8 +174,31 @@ data class AiCategoryProfile(
 
 object AiSongsPolicy {
 
-    const val DAILY_LIMIT = 5
+    /** Songs per batch (v3.82): NO hard daily cap any more. */
+    const val BATCH_SIZE = 5
+    const val DAILY_LIMIT = BATCH_SIZE
+    /** New batch every 2 hours (Chief: har 2-3 ghantay). */
+    const val BATCH_INTERVAL_MS = 2L * 60 * 60 * 1000
     const val MAX_ATTEMPTS = 3
+
+    /**
+     * Batch due truth (v3.82): after every app update a
+     * fresh batch of five is due at once, then every
+     * [BATCH_INTERVAL_MS]. No per-day ceiling: a day can
+     * bring several batches, each taste-matched, deleted
+     * songs still never return.
+     */
+    fun batchDue(
+        lastBatchAtMs: Long,
+        lastVersionCode: Long,
+        currentVersionCode: Long,
+        nowMs: Long,
+        force: Boolean = false,
+    ): Boolean = force ||
+        currentVersionCode != lastVersionCode ||
+        lastBatchAtMs <= 0L ||
+        nowMs - lastBatchAtMs >= BATCH_INTERVAL_MS ||
+        nowMs < lastBatchAtMs
     const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
     fun songWeight(song: Song): Double =
@@ -655,6 +678,7 @@ object AiSongsPolicy {
         mutedSources: Set<String> = emptySet(),
         batchLimit: Int = 0,
         owned: List<OwnedFingerprint> = emptyList(),
+        relaxed: Boolean = false,
     ): List<SearchResult> {
         val artistWeights = profile.artists.toMap()
         val moodWeights = profile.moods.toMap()
@@ -711,9 +735,16 @@ object AiSongsPolicy {
                 // candidates go to Review instead.
                 val detected = ContentCategoryClassifier
                     .classifyForAi(result.title, result.artist)
+                // Relaxed second pass (v3.82, gate sakht
+                // zero nahi): unknown category may enter
+                // with mood/word evidence too; an explicit
+                // OTHER category still never mixes in.
                 if (detected != profile.category &&
                     !(detected == null &&
-                        artistMatch(result) > 0.0)
+                        (artistMatch(result) > 0.0 ||
+                            (relaxed &&
+                                (moodMatch(result) > 0.0 ||
+                                    wordMatch(result) > 0.0))))
                 ) {
                     return@filter false
                 }
@@ -769,7 +800,7 @@ object AiSongsPolicy {
                 // candidate matching no liked artist, mood,
                 // genre or liked-title word is a guess — skip
                 // it, do not download it.
-                if (strongTaste &&
+                if (strongTaste && !relaxed &&
                     artistMatch(result) <= 0.0 &&
                     moodMatch(result) <= 0.0 &&
                     wordMatch(result) <= 0.0
@@ -1030,7 +1061,7 @@ object AiSongsPolicy {
      * queue actually accepted.
      */
     /** Search-failure backoff window (v3.75): 3 hours. */
-    const val SEARCH_BACKOFF_MS = 3L * 60 * 60 * 1000
+    const val SEARCH_BACKOFF_MS = 30L * 60 * 1000
 
     /**
      * After a search failure the daily run rests (v3.75)
@@ -1091,20 +1122,25 @@ object AiSongsPolicy {
         lastRunDay: String,
         lastStatus: String,
     ): DailyStatus {
-        val remaining = remainingToday(entries, today)
         return DailyStatus(
             enabled = enabled,
-            todayCount = DAILY_LIMIT - remaining,
-            remaining = remaining,
+            todayCount = dailyCountToday(entries, today),
+            // No daily ceiling (v3.82): a batch is always
+            // five more when due.
+            remaining = BATCH_SIZE,
             lastRunDay = lastRunDay,
             lastStatus = lastStatus,
-            due = enabled && remaining > 0,
+            due = enabled,
         )
     }
 
-    /** Daily count shown in Settings: same truth as above. */
+    /** AI songs queued/downloaded today, every origin. */
     fun dailyCountToday(entries: List<AiSongEntry>, day: String): Int =
-        DAILY_LIMIT - remainingToday(entries, day)
+        entries.filter {
+            productionDay(it.day) == day &&
+                (it.status == AiSongStatus.QUEUED ||
+                    it.status == AiSongStatus.DOWNLOADED)
+        }.distinctBy { it.videoId to it.category }.size
 }
 
 /**
@@ -1217,6 +1253,9 @@ class AiSongsStore(private val context: Context) {
         val lastStatus: String = "",
         /** Last run attempt, epoch ms (v3.71 status). */
         val lastAttemptAtMs: Long = 0L,
+        /** Last completed batch + its app version (v3.82). */
+        val lastBatchAtMs: Long = 0L,
+        val lastVersionCode: Long = 0L,
     )
 
     fun load(): State {
@@ -1237,6 +1276,10 @@ class AiSongsStore(private val context: Context) {
                 lastStatus = root.optString("lastStatus"),
                 lastAttemptAtMs = root.optLong("lastAttemptAtMs")
                     .coerceAtLeast(0L),
+                lastBatchAtMs = root.optLong("lastBatchAtMs")
+                    .coerceAtLeast(0L),
+                lastVersionCode = root.optLong("lastVersionCode")
+                    .coerceAtLeast(0L),
             )
         }.getOrDefault(State())
     }
@@ -1254,6 +1297,8 @@ class AiSongsStore(private val context: Context) {
                 .put("lastRunDay", state.lastRunDay)
                 .put("lastStatus", state.lastStatus)
                 .put("lastAttemptAtMs", state.lastAttemptAtMs)
+                .put("lastBatchAtMs", state.lastBatchAtMs)
+                .put("lastVersionCode", state.lastVersionCode)
         return AiVault.writeResult(
             file, root.toString(), ::isValidSchema,
         )
@@ -1441,8 +1486,27 @@ object AiDailySongsManager {
      * app open and from WorkManager; the mutex + daily count
      * make double runs harmless.
      */
-    suspend fun runIfDue(app: MusicApp): String =
-        runBatch(app, extra = 0, forcedCategory = null)
+    suspend fun runIfDue(
+        app: MusicApp,
+        force: Boolean = false,
+    ): String = runBatch(
+        app, extra = 0, forcedCategory = null, force = force,
+    )
+
+    private fun currentVersionCode(app: MusicApp): Long =
+        runCatching {
+            val info = app.packageManager.getPackageInfo(
+                app.packageName, 0,
+            )
+            if (android.os.Build.VERSION.SDK_INT >=
+                android.os.Build.VERSION_CODES.P
+            ) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        }.getOrDefault(0L)
 
     /**
      * "Do you like these songs? Try download more" (v3.66):
@@ -1460,6 +1524,7 @@ object AiDailySongsManager {
         app: MusicApp,
         extra: Int,
         forcedCategory: ContentCategory?,
+        force: Boolean = false,
     ): String {
         return mutex.withLock {
             val settings = app.settings
@@ -1471,7 +1536,12 @@ object AiDailySongsManager {
             // forced Try More, or a gate failure (off /
             // Wi-Fi / storage / engine), never makes the
             // daily batch look done for today.
-            fun finish(status: String, markDay: Boolean = false) {
+            val versionCode = currentVersionCode(app)
+            fun finish(
+                status: String,
+                markDay: Boolean = false,
+                markBatch: Boolean = false,
+            ) {
                 state = state.copy(
                     lastRunDay = if (markDay &&
                         forcedCategory == null
@@ -1483,8 +1553,31 @@ object AiDailySongsManager {
                     lastStatus = status,
                     lastAttemptAtMs =
                     System.currentTimeMillis(),
+                    lastBatchAtMs = if (markBatch) {
+                        System.currentTimeMillis()
+                    } else {
+                        state.lastBatchAtMs
+                    },
+                    lastVersionCode = if (markBatch) {
+                        versionCode
+                    } else {
+                        state.lastVersionCode
+                    },
                 )
                 store.save(state)
+            }
+            // Batch due (v3.82): update install ke baad 5
+            // lazmi, phir har 2 ghantay; daily hard cap nahi.
+            if (forcedCategory == null &&
+                !AiSongsPolicy.batchDue(
+                    state.lastBatchAtMs,
+                    state.lastVersionCode,
+                    versionCode,
+                    System.currentTimeMillis(),
+                    force = force,
+                )
+            ) {
+                return@withLock "waiting_next_batch"
             }
             if (!settings.aiDailySongsEnabled) {
                 finish("off")
@@ -1505,7 +1598,7 @@ object AiDailySongsManager {
                 finish("engine_not_ready")
                 return@withLock "engine_not_ready"
             }
-            if (forcedCategory == null &&
+            if (forcedCategory == null && !force &&
                 AiSongsPolicy.searchBackoffActive(
                     state.lastStatus,
                     state.lastAttemptAtMs,
@@ -1626,14 +1719,12 @@ object AiDailySongsManager {
                 )
                 store.save(state)
             }
+            // No daily ceiling (v3.82): every due batch
+            // brings five more taste-matched songs.
             val remaining = if (extra > 0) {
                 extra
             } else {
-                AiSongsPolicy.remainingToday(state.entries, today)
-            }
-            if (remaining == 0) {
-                finish("done_today", markDay = true)
-                return@withLock "done_today"
+                AiSongsPolicy.BATCH_SIZE
             }
             // Playlist mood (v3.66): the user's own playlists
             // are the strongest style evidence. Names and
@@ -1736,22 +1827,57 @@ object AiDailySongsManager {
                     ideas.tombstones, mutedKeys,
                     batchLimit = count, owned = owned,
                 )
-                // Mood gate left too few: search the local
-                // mood query too, same gate, before giving up.
-                val localQuery = AiSongsPolicy.localQuery(profile)
-                if (ranked.size < count && localQuery != query) {
-                    val localSearch = app.searchEngine
-                        .search(localQuery, maxResults = 30)
-                    if (localSearch.isFailure) {
+                // Gate sakht zero nahi (v3.82): try more
+                // taste queries, then a relaxed pass —
+                // tombstone/muted/disliked/explicit other
+                // category still block, deleted never
+                // returns, categories never mix.
+                val variantQueries = listOf(
+                    AiSongsPolicy.localQuery(profile),
+                    listOfNotNull(
+                        profile.artists.firstOrNull()?.first,
+                        when (category) {
+                            ContentCategory.SONGS -> "song"
+                            ContentCategory.NAAT -> "naat"
+                            ContentCategory.QAWWALI -> "qawwali"
+                        },
+                    ).joinToString(" "),
+                    listOfNotNull(
+                        profile.moods.firstOrNull()?.first,
+                        profile.genres.firstOrNull()?.first,
+                        when (category) {
+                            ContentCategory.SONGS -> "song"
+                            ContentCategory.NAAT -> "naat"
+                            ContentCategory.QAWWALI -> "qawwali"
+                        },
+                    ).joinToString(" "),
+                ).filter { it.isNotBlank() && it != query }
+                    .distinct()
+                for (variant in variantQueries) {
+                    if (ranked.size >= count) break
+                    val variantSearch = app.searchEngine
+                        .search(variant, maxResults = 30)
+                    if (variantSearch.isFailure) {
                         searchFailed = true
                     }
-                    candidates = candidates + localSearch
+                    candidates = candidates + variantSearch
                         .getOrDefault(emptyList())
                     ranked = AiSongsPolicy.rankCandidates(
                         candidates, profile, excluded,
                         ideas.tombstones, mutedKeys,
                         batchLimit = count, owned = owned,
                     )
+                }
+                if (ranked.size < count) {
+                    val relaxedRanked =
+                        AiSongsPolicy.rankCandidates(
+                            candidates, profile, excluded,
+                            ideas.tombstones, mutedKeys,
+                            batchLimit = count, owned = owned,
+                            relaxed = true,
+                        )
+                    ranked = (ranked + relaxedRanked)
+                        .distinctBy { it.videoId }
                 }
                 // Anti-Mix Firewall (v3.68, unknown v3.71):
                 // doubtful/unknown category candidates are
@@ -1853,7 +1979,11 @@ object AiDailySongsManager {
             // done (v3.75): after backoff it may retry today.
             finish(
                 status,
-                markDay = !status.startsWith("search_failed"),
+                markDay = true,
+                // Gate failures above never mark the batch,
+                // so an update batch still lands once Wi-Fi
+                // / storage / engine allow it.
+                markBatch = true,
             )
             status
         }
@@ -1900,7 +2030,7 @@ class AiDailySongsWorker(
 
 object AiDailySongsWork {
 
-    private const val UNIQUE_WORK = "ai-daily-songs"
+    private const val UNIQUE_WORK = "ai-songs-2h"
 
     /**
      * Keep the daily period anchored (v3.71): sync runs
@@ -1919,8 +2049,9 @@ object AiDailySongsWork {
             workManager.cancelUniqueWork(UNIQUE_WORK)
             return
         }
+        workManager.cancelUniqueWork("ai-daily-songs")
         val request = PeriodicWorkRequestBuilder<AiDailySongsWorker>(
-            24, TimeUnit.HOURS,
+            2, TimeUnit.HOURS,
         )
             .setConstraints(
                 Constraints.Builder()
