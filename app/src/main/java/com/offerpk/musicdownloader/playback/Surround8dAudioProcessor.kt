@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
  * PCM are declined in [onConfigure], leaving playback exactly
  * as it was rather than guessing at a layout.
  */
-@OptIn(UnstableApi::class)
+@UnstableApi
 class Surround8dAudioProcessor : BaseAudioProcessor() {
 
     @Volatile

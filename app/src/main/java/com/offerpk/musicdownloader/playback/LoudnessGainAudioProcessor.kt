@@ -31,7 +31,7 @@ import kotlin.math.exp
  * [onConfigure], which leaves playback untouched rather than
  * guessing at a layout.
  */
-@OptIn(UnstableApi::class)
+@UnstableApi
 class LoudnessGainAudioProcessor : BaseAudioProcessor() {
 
     @Volatile
@@ -164,7 +164,7 @@ class LoudnessGainAudioProcessor : BaseAudioProcessor() {
  * final guard on total gain. Each player (main and crossfade
  * overlap) gets its own pair, fed the same settings.
  */
-@OptIn(UnstableApi::class)
+@UnstableApi
 class LoudnessRenderersFactory(
     context: Context,
     private val processor: LoudnessGainAudioProcessor,

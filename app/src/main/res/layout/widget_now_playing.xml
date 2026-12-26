@@ -76,8 +76,7 @@
         android:background="@android:color/transparent"
         android:contentDescription="@string/widget_previous"
         android:padding="12dp"
-        android:src="@android:drawable/ic_media_previous"
-        android:tint="#FFFFFF" />
+        android:src="@drawable/ic_widget_previous" />
 
     <ImageButton
         android:id="@+id/widget_play"
@@ -86,8 +85,7 @@
         android:background="@android:color/transparent"
         android:contentDescription="@string/widget_play"
         android:padding="10dp"
-        android:src="@android:drawable/ic_media_play"
-        android:tint="#FFFFFF" />
+        android:src="@drawable/ic_widget_play" />
 
     <ImageButton
         android:id="@+id/widget_pause"
@@ -96,8 +94,7 @@
         android:background="@android:color/transparent"
         android:contentDescription="@string/widget_pause"
         android:padding="10dp"
-        android:src="@android:drawable/ic_media_pause"
-        android:tint="#FFFFFF"
+        android:src="@drawable/ic_widget_pause"
         android:visibility="gone" />
 
     <ImageButton
@@ -107,6 +104,5 @@
         android:background="@android:color/transparent"
         android:contentDescription="@string/widget_next"
         android:padding="12dp"
-        android:src="@android:drawable/ic_media_next"
-        android:tint="#FFFFFF" />
+        android:src="@drawable/ic_widget_next" />
 </LinearLayout>

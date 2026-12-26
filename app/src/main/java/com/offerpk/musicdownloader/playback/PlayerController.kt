@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -416,6 +417,7 @@ class PlayerController(
         }
     }
 
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     fun connect() {
         startDeleteWatcher()
         // Guard against a second connect while one is already in
@@ -1112,6 +1114,7 @@ class PlayerController(
         if (c.isPlaying) c.pause() else c.play()
     }
 
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     fun applyEqualizer() {
         val c = controller
         if (c == null) {
@@ -1133,6 +1136,7 @@ class PlayerController(
      * a running fade. Safe before connecting — remembered and
      * sent on connect, like the equalizer apply.
      */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     fun applySurround8d() {
         val c = controller
         if (c == null) {
@@ -1154,6 +1158,7 @@ class PlayerController(
      * on connect. Arming also cancels any crossfade already
      * running in the service and restores the listening volume.
      */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     fun setSleepTimerArmed(armed: Boolean) {
         sleepTimerArmed = armed
         val c = controller ?: return
@@ -1244,6 +1249,7 @@ class PlayerController(
      * before connecting — the choice is remembered and sent on
      * connect if the service has no count running.
      */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     fun setRepeatTarget(target: Int, fallbackRepeatMode: Int) {
         // A counted repeat belongs to a library track only: while a
         // preview/podcast streams, refuse it outright instead of
@@ -1269,6 +1275,7 @@ class PlayerController(
      * in the service; repeat-one stays in force until the final
      * counted play.
      */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     fun setRepeatFallback(fallbackRepeatMode: Int) {
         val c = controller
         if (c == null) {
@@ -1285,6 +1292,7 @@ class PlayerController(
     }
 
     /** Cancel the service counter without changing the repeat mode. */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     fun cancelRepeatCounter() {
         desiredRepeatTarget = null
         val c = controller ?: return
@@ -1344,6 +1352,7 @@ class PlayerController(
     }
 
     /** Parse the service's counter state from session extras. */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     private fun applyRepeatExtras(extras: Bundle) {
         if (!extras.containsKey(PlaybackService.EXTRA_REPEAT_TARGET)) return
         val trackId = extras.getLong(PlaybackService.EXTRA_REPEAT_TRACK_ID, -1L)
@@ -1520,6 +1529,7 @@ class PlayerController(
      * instead of overwriting a newer queue with a stale one.
      * [queueUpdating] stays on for exactly the latest run.
      */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     private fun refreshFromController() {
         val generation = ++queueRefreshGeneration
         // A direct refresh makes any debounced one redundant.

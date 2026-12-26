@@ -99,6 +99,16 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
+            <!-- Voice "play X" (v3.88): Assistant/Gemini media
+                 search lands on the service that owns the
+                 player and the library search, never on an
+                 activity — a car voice command must not open
+                 phone UI. Handling is category-scoped: top
+                 hit, its section only (MediaSearchPolicy). -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </service>
 
         <!-- Keeps downloads alive in the background (dataSync type:

@@ -106,13 +106,6 @@ class TikTokAudioEngine(
     /** For the MediaStore publish copy after a download (IO work). */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    init {
-        // Scan once at app start (off the main thread) so the
-        // one-time v3.12 library backfill runs even if the
-        // user never opens the TikTok tab.
-        scope.launch { refreshSongs() }
-    }
-
     /**
      * The shared MusicDownloader folder. YouTube downloads still live
      * here directly; TikTok downloads used to as well (see
@@ -147,6 +140,18 @@ class TikTokAudioEngine(
 
     /** Rescue override (R1): internal folder took over. */
     @Volatile private var musicDirOverride: File? = null
+
+    init {
+        // Scan once at app start (off the main thread) so the
+        // one-time v3.12 library backfill runs even if the
+        // user never opens the TikTok tab. This launch must
+        // stay after [chosenChoice] is declared: the IO thread
+        // can run refreshSongs() before the constructor
+        // finishes, and reading the lazy delegate before its
+        // field is assigned crashed app start with an NPE
+        // (update-proof, v3.88).
+        scope.launch { refreshSongs() }
+    }
 
     val musicDir: File
         get() = (musicDirOverride ?: chosenChoice.dir)
