@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -233,7 +234,9 @@ fun CarModeScreen(
                     )
                 },
                 modifier = Modifier.fillMaxWidth()
-                    .heightIn(min = 64.dp),
+                    .heightIn(
+                        min = CarControlSizes.MIN_TOUCH_DP.dp,
+                    ),
             ) {
                 Text(
                     text = stringResource(R.string.autodj_one_tap),
@@ -732,10 +735,20 @@ private fun CarSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    // v3.72: the whole 72dp row is the touch target, not
+    // just the small switch thumb — a glance-and-tap anywhere
+    // on the row toggles, and the switch itself is display
+    // only so one tap can never toggle twice.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = CarControlSizes.MIN_TOUCH_DP.dp),
+            .heightIn(min = CarControlSizes.MIN_TOUCH_DP.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .semantics { contentDescription = title },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -752,10 +765,7 @@ private fun CarSwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.semantics {
-                contentDescription = title
-            },
+            onCheckedChange = null,
         )
     }
 }

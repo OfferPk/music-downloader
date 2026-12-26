@@ -33,6 +33,7 @@ import com.offerpk.musicdownloader.data.LibraryWithCount
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.playback.AutoDjAnalysisManager
+import com.offerpk.musicdownloader.playback.AutoDjFreshness
 import com.offerpk.musicdownloader.playback.AutoDjMode
 import com.offerpk.musicdownloader.playback.AutoDjPolicy
 import com.offerpk.musicdownloader.playback.AutoDjSource
@@ -46,17 +47,32 @@ import kotlin.math.roundToInt
  * and measurements sanitized, so NaN/Infinity BPM or
  * energy reads as unknown, never as known.
  */
-fun Song.toAutoDjTrack(): AutoDjTrack? {
+fun Song.toAutoDjTrack(
+    nowMs: Long = System.currentTimeMillis(),
+): AutoDjTrack? {
     val parsed = ContentCategory.parseStrict(category)
         ?: return null
+    // v3.72: a stale measurement (30+ days, or legacy row
+    // with no timestamp) reads as unknown tempo until the
+    // scan re-measures it. Nothing is deleted; the stored
+    // row simply stops speaking while it is out of date.
     return AutoDjPolicy.sanitizeTrack(
         AutoDjTrack(
             id = id,
             category = parsed,
-            bpm = djBpm,
-            energy = djEnergy,
-            confidence = djConfidence,
+            bpm = AutoDjFreshness.effectiveBpm(
+                djBpm, djAnalyzedAt, nowMs,
+            ),
+            energy = AutoDjFreshness.effectiveEnergy(
+                djBpm, djEnergy, djAnalyzedAt, nowMs,
+            ),
+            confidence = AutoDjFreshness.effectiveConfidence(
+                djBpm, djConfidence, djAnalyzedAt, nowMs,
+            ),
             isFavourite = isFavourite,
+            // Artist diversity safeguard (v3.72): the
+            // planner caps same-artist runs at two.
+            artist = uploader,
         ),
     )
 }
@@ -273,6 +289,24 @@ fun AutoDjSection(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    // Read-only freshness diagnostic (v3.72): how many
+    // measurements are fresh, stale (ignored until
+    // re-measured, never deleted) and still unknown.
+    val freshness = remember(pool) {
+        AutoDjFreshness.counts(
+            pool.map { it.djBpm to it.djAnalyzedAt },
+            System.currentTimeMillis(),
+        )
+    }
+    if (freshness.stale > 0) {
+        Text(
+            text = stringResource(
+                R.string.autodj_stale_count, freshness.stale,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     if (scan.running) {
         LinearProgressIndicator(
             progress = {

@@ -424,6 +424,38 @@ object CrossfadePolicy {
 
     const val MIN_NORMALIZATION_GAIN: Float = 0.25f
 
+    /**
+     * Smoothed fade progress for one step (v3.72). The raw
+     * progress is derived from the outgoing track's
+     * remaining time, which can jump: the monitor polls at
+     * 200 ms so a fade can start already part-way in, and
+     * the overlap player may only become audible after
+     * buffering, landing its first samples at a mid-fade
+     * gain. Progress therefore never runs backwards and
+     * advances at most [MAX_PROGRESS_STEP_FACTOR] steps'
+     * worth per step, so the gains glide to the raw curve
+     * over a few steps instead of clicking onto it. The
+     * hand-over itself still happens on the raw remaining
+     * time, so a smoothed lag can never stretch the fade
+     * past the track's end.
+     */
+    const val MAX_PROGRESS_STEP_FACTOR: Float = 3f
+
+    fun smoothedProgress(
+        previous: Float,
+        target: Float,
+        durationMs: Long,
+        stepMs: Long = 50L,
+    ): Float {
+        val goal = sanitizeUnit(target)
+        val from = sanitizeUnit(previous)
+        if (goal <= from) return from
+        if (durationMs <= 0L || stepMs <= 0L) return goal
+        val maxAdvance = stepMs.toFloat() / durationMs.toFloat() *
+            MAX_PROGRESS_STEP_FACTOR
+        return minOf(goal, from + maxAdvance)
+    }
+
     private fun sanitizeSpeed(speed: Float): Float =
         if (speed.isNaN() || speed <= 0f) 1f else speed.coerceIn(0.5f, 2f)
 
@@ -433,6 +465,49 @@ object CrossfadePolicy {
     /** Normalisation may only attenuate: anything above 1 is 1. */
     private fun sanitizeAttenuation(gain: Float): Float =
         if (gain.isNaN()) 1f else gain.coerceIn(0f, 1f)
+}
+
+/**
+ * Short volume ramps for the moments that used to jump in
+ * one step (v3.72 ducking/cancel smoothing): an audio-focus
+ * duck (listening volume to 20% and back) and a cancelled
+ * crossfade restoring the listening volume from mid-fade.
+ * Pure steps, smoothstep-eased so neither end clicks:
+ * monotonic toward the target, every step inside 0..1,
+ * and the last step is the target exactly, so the level
+ * the rest of the system remembers (ducked volume, base
+ * volume) is the level the player ends at.
+ */
+object VolumeRampPolicy {
+
+    /** Duck/restore/cancel glide length. */
+    const val RAMP_DURATION_MS: Long = 240L
+
+    /** One volume write per step. */
+    const val RAMP_STEP_MS: Long = 25L
+
+    /**
+     * Volumes to write, one per [RAMP_STEP_MS], from [from]
+     * to [to]. Empty when already there (within a hair), so
+     * callers write nothing and the remembered level stands.
+     */
+    fun steps(from: Float, to: Float): List<Float> {
+        val start = if (from.isNaN()) 0f else from.coerceIn(0f, 1f)
+        val end = if (to.isNaN()) 0f else to.coerceIn(0f, 1f)
+        if (kotlin.math.abs(end - start) < 0.001f) return emptyList()
+        val count = (RAMP_DURATION_MS / RAMP_STEP_MS)
+            .toInt().coerceAtLeast(1)
+        return (1..count).map { step ->
+            if (step == count) {
+                end
+            } else {
+                val t = step.toFloat() / count
+                // Smoothstep: gentle at both ends, no click.
+                val eased = t * t * (3f - 2f * t)
+                (start + (end - start) * eased).coerceIn(0f, 1f)
+            }
+        }
+    }
 }
 
 /**

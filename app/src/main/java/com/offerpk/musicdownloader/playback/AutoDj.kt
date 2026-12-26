@@ -65,6 +65,13 @@ data class AutoDjTrack(
     val energy: Float? = null,
     val confidence: Float? = null,
     val isFavourite: Boolean = false,
+    /**
+     * Artist/uploader as the library holds it (v3.72
+     * diversity safeguard). Blank = unknown, and unknown
+     * artists never block each other. On-device only: it
+     * orders the mix and is never saved or sent anywhere.
+     */
+    val artist: String = "",
 ) {
     val known: Boolean
         get() = bpm != null && bpm.isFinite() &&
@@ -174,8 +181,27 @@ object AutoDjPolicy {
         val unknown = inCategory.filter { !it.known }
             .sortedBy { it.id }
         val orderedKnown = orderKnown(known, mode, seedId)
-        val tracks = (orderedKnown + unknown)
+        // Artist diversity (v3.72): no artist more than
+        // twice in a row while another artist is still
+        // waiting in the same segment. The limit takes
+        // first, so selection and the known/unknown counts
+        // are exactly as before; only the order inside the
+        // taken mix is repaired. Known and unknown segments
+        // repair separately (an unknown-tempo track is
+        // never pulled into the measured ramp), with the
+        // known segment's closing run carried across the
+        // seam so the join cannot make three in a row.
+        val taken = (orderedKnown + unknown)
             .take(limit.coerceIn(1, MAX_MIX_TRACKS))
+        val takenKnown = taken.filter { it.known }
+        val takenUnknown = taken.filter { !it.known }
+        val diverseKnown = applyArtistDiversity(takenKnown)
+        val diverseUnknown = applyArtistDiversity(
+            takenUnknown,
+            initialRunArtist = trailingRunArtist(diverseKnown),
+            initialRunCount = trailingRunCount(diverseKnown),
+        )
+        val tracks = diverseKnown + diverseUnknown
         return AutoDjPlan(
             tracks = tracks,
             category = category,
@@ -192,6 +218,80 @@ object AutoDjPolicy {
             ContentCategory.NAAT,
             ContentCategory.QAWWALI,
         ).maxByOrNull { counts[it] ?: 0 } ?: ContentCategory.SONGS
+    }
+
+    /** Most same-artist tracks allowed back to back. */
+    const val MAX_CONSECUTIVE_SAME_ARTIST: Int = 2
+
+    /**
+     * Artist identity for diversity: case/space-insensitive,
+     * blank = unknown (null) and never blocks another track,
+     * matching Smart Shuffle's rule.
+     */
+    private fun artistKey(track: AutoDjTrack): String? =
+        track.artist.trim().lowercase()
+            .replace(Regex("\\s+"), " ")
+            .ifEmpty { null }
+
+    private fun trailingRunArtist(
+        tracks: List<AutoDjTrack>,
+    ): String? = tracks.lastOrNull()?.let { artistKey(it) }
+
+    private fun trailingRunCount(tracks: List<AutoDjTrack>): Int {
+        val artist = trailingRunArtist(tracks) ?: return 0
+        return tracks.takeLastWhile { artistKey(it) == artist }
+            .size
+    }
+
+    /**
+     * Repair [ordered] so no artist plays more than
+     * [MAX_CONSECUTIVE_SAME_ARTIST] times in a row while a
+     * different artist is still waiting later in the list:
+     * the track that would make three waits, and the first
+     * later different-artist track takes its place. Every
+     * other relative order is preserved, the opener never
+     * moves, and when only one artist remains the run is
+     * allowed — a track is never dropped for diversity.
+     * [initialRunArtist]/[initialRunCount] carry a run in
+     * from the segment before this one (the known/unknown
+     * seam). Deterministic: same input, same output.
+     */
+    fun applyArtistDiversity(
+        ordered: List<AutoDjTrack>,
+        initialRunArtist: String? = null,
+        initialRunCount: Int = 0,
+    ): List<AutoDjTrack> {
+        if (ordered.size <= 1) return ordered
+        val waiting = ordered.toMutableList()
+        val out = ArrayList<AutoDjTrack>(ordered.size)
+        var runArtist = initialRunArtist
+        var runCount = if (initialRunArtist == null) {
+            0
+        } else {
+            initialRunCount.coerceAtLeast(0)
+        }
+        while (waiting.isNotEmpty()) {
+            var pick = 0
+            val headArtist = artistKey(waiting[0])
+            if (headArtist != null && headArtist == runArtist &&
+                runCount >= MAX_CONSECUTIVE_SAME_ARTIST
+            ) {
+                val alternative = waiting.indexOfFirst {
+                    artistKey(it) != headArtist
+                }
+                if (alternative > 0) pick = alternative
+            }
+            val next = waiting.removeAt(pick)
+            out += next
+            val nextArtist = artistKey(next)
+            if (nextArtist != null && nextArtist == runArtist) {
+                runCount++
+            } else {
+                runArtist = nextArtist
+                runCount = if (nextArtist == null) 0 else 1
+            }
+        }
+        return out
     }
 
     private fun orderKnown(

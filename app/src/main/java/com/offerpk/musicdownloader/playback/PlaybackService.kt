@@ -205,6 +205,19 @@ class PlaybackService : MediaLibraryService() {
     private var crossfadePlayer: ExoPlayer? = null
     private var crossfadeState: CrossfadeState? = null
 
+    /**
+     * Short volume glide (v3.72): audio-focus duck/restore
+     * and crossfade-cancel restore ramp over
+     * [VolumeRampPolicy.RAMP_DURATION_MS] instead of
+     * jumping in one step. [volumeRampTarget] is the level
+     * the glide will end at; while it runs, that target —
+     * not the mid-glide player volume — is the level the
+     * focus/crossfade logic must reason about, so a duck
+     * restore or a fade base captured mid-glide is exact.
+     */
+    private var volumeRampJob: Job? = null
+    private var volumeRampTarget: Float? = null
+
     /** Track whose fade failed/was cancelled: do not retry it. */
     private var crossfadeBlockedForId: String? = null
     private var skipMonitorJob: Job? = null
@@ -223,6 +236,13 @@ class PlaybackService : MediaLibraryService() {
         val category: ContentCategory? = null,
         /** Next track's measured loudness gain (1 = unknown/off). */
         val nextLoudnessGain: Float = 1f,
+        /**
+         * Last smoothed fade progress applied (v3.72): the
+         * raw remaining-time progress can jump (200 ms
+         * monitor poll, overlap buffering), so gains follow
+         * [CrossfadePolicy.smoothedProgress] from here.
+         */
+        var lastProgress: Float = 0f,
     )
 
     /**
@@ -688,16 +708,83 @@ class PlaybackService : MediaLibraryService() {
                         (player.playWhenReady &&
                             mapped != AudioFocusPolicy.Change
                                 .LOSS_TRANSIENT_CAN_DUCK),
-                    currentVolume = player.volume,
+                    currentVolume = effectivePlayerVolume(),
                 ),
             )
         }
+
+    /**
+     * The level volume logic must reason about: a running
+     * glide's target, else the player's volume (v3.72).
+     */
+    private fun effectivePlayerVolume(): Float =
+        volumeRampTarget ?: player.volume
+
+    /**
+     * Glide the player volume to [target] (v3.72) instead
+     * of jumping. While a crossfade or the sleep fade owns
+     * the volume the old instant write stands — those
+     * engines rewrite the volume on their own steps and a
+     * glide would fight them; everywhere else (duck,
+     * duck-restore, crossfade-cancel restore) the level
+     * eases over [VolumeRampPolicy.RAMP_DURATION_MS] and
+     * lands on the target exactly.
+     */
+    private fun rampPlayerVolume(target: Float) {
+        val end = target.coerceIn(0f, 1f)
+        if (crossfadeState != null || sleepTimerArmed) {
+            volumeRampJob?.cancel()
+            volumeRampJob = null
+            volumeRampTarget = null
+            player.volume = end
+            return
+        }
+        val steps = VolumeRampPolicy.steps(player.volume, end)
+        volumeRampJob?.cancel()
+        if (steps.isEmpty()) {
+            volumeRampJob = null
+            volumeRampTarget = null
+            player.volume = end
+            return
+        }
+        volumeRampTarget = end
+        volumeRampJob = serviceScope.launch {
+            for (step in steps) {
+                delay(VolumeRampPolicy.RAMP_STEP_MS)
+                // A crossfade/sleep fade took the volume
+                // over mid-glide: stop writing; that engine
+                // captured the glide target as its base.
+                if (crossfadeState != null || sleepTimerArmed) {
+                    break
+                }
+                player.volume = step
+            }
+            if (volumeRampTarget == end) {
+                volumeRampTarget = null
+                volumeRampJob = null
+            }
+        }
+    }
+
+    /**
+     * End a running glide at its target at once (v3.72):
+     * the sleep fade and a starting crossfade capture the
+     * listening level, and it must be the exact remembered
+     * level, not wherever a glide had reached.
+     */
+    private fun finishVolumeRamp() {
+        val target = volumeRampTarget ?: return
+        volumeRampJob?.cancel()
+        volumeRampJob = null
+        volumeRampTarget = null
+        if (::player.isInitialized) player.volume = target
+    }
 
     private fun applyFocusDecision(
         decision: AudioFocusPolicy.Decision,
     ) {
         focusState = decision.state
-        decision.setVolume?.let { player.volume = it }
+        decision.setVolume?.let { rampPlayerVolume(it) }
         if (decision.pause &&
             (player.isPlaying || player.playWhenReady)
         ) {
@@ -789,8 +876,9 @@ class PlaybackService : MediaLibraryService() {
     private fun refreshAudioFocusMode() {
         if (!::player.isInitialized) return
         if (focusModeApplied == app.settings.focusDuckMode) return
-        AudioFocusPolicy.restoreVolumeFor(focusState, player.volume)
-            ?.let { player.volume = it }
+        AudioFocusPolicy.restoreVolumeFor(
+            focusState, effectivePlayerVolume(),
+        )?.let { rampPlayerVolume(it) }
         focusState = focusState.copy(
             duckedVolume = null,
             volumeBeforeDuck = null,
@@ -1207,6 +1295,11 @@ class PlaybackService : MediaLibraryService() {
         tag: String? = null,
         category: ContentCategory? = null,
     ) {
+        // A duck/restore glide may still be running: its
+        // target is the listening level this fade must
+        // restore to, and the glide ends there at once so
+        // the fade owns the volume from its first step.
+        finishVolumeRamp()
         val baseVolume = player.volume.coerceIn(0f, 1f)
         // The overlap player carries the next track's own
         // measured gain from its first sample; the volume fade
@@ -1333,10 +1426,20 @@ class PlaybackService : MediaLibraryService() {
                     skipRangeForItem(player.currentMediaItem),
                     player.duration,
                 ) - player.currentPosition
-                val progress = (
+                val rawProgress = (
                     1f - remaining.toFloat() /
                         state.durationMs.toFloat()
                     ).coerceIn(0f, 1f)
+                // Smoothed (v3.72): gains glide onto the raw
+                // curve instead of jumping when the fade
+                // started late or the overlap buffered; the
+                // hand-over below still keys on raw remaining.
+                val progress = CrossfadePolicy.smoothedProgress(
+                    previous = state.lastProgress,
+                    target = rawProgress,
+                    durationMs = state.durationMs,
+                )
+                state.lastProgress = progress
                 // Normalisation lives in each player's PCM gain
                 // stage (current track on the main player, next
                 // track on the overlap), so the fade maths here
@@ -1426,7 +1529,13 @@ class PlaybackService : MediaLibraryService() {
         crossfadePlayer = null
         if (blockRetry) crossfadeBlockedForId = state.fromId
         if (restoreVolume && ::player.isInitialized) {
-            player.volume = state.baseVolume
+            // Glide back to the listening level (v3.72):
+            // a mid-fade cancel used to jump from the
+            // faded gain to full in one step. Under an
+            // armed sleep timer rampPlayerVolume writes
+            // instantly, so the sleep fade captures the
+            // exact base.
+            rampPlayerVolume(state.baseVolume)
         }
     }
 
@@ -1894,6 +2003,9 @@ class PlaybackService : MediaLibraryService() {
         listeningFlushJob?.cancel()
         listeningFlushJob = null
         cancelCrossfade(restoreVolume = false)
+        volumeRampJob?.cancel()
+        volumeRampJob = null
+        volumeRampTarget = null
         eqRampJob?.cancel()
         bassRampJob?.cancel()
         releaseEqualizer()
@@ -2380,7 +2492,7 @@ class PlaybackService : MediaLibraryService() {
                 applyFocusDecision(
                     AudioFocusPolicy.onUserPause(
                         focusState,
-                        player.volume,
+                        effectivePlayerVolume(),
                     ),
                 )
             }
@@ -2705,7 +2817,7 @@ class PlaybackService : MediaLibraryService() {
                 applyFocusDecision(
                     AudioFocusPolicy.onUserPause(
                         focusState,
-                        player.volume,
+                        effectivePlayerVolume(),
                     ),
                 )
                 // Final counted play at the end of the queue with the
@@ -3325,6 +3437,10 @@ class PlaybackService : MediaLibraryService() {
                 // listening volume before its fade captures it.
                 if (sleepTimerArmed) {
                     cancelCrossfade(blockRetry = true)
+                    // Any duck/restore glide ends at its exact
+                    // target now, so the sleep fade captures
+                    // the true listening level (v3.72).
+                    finishVolumeRamp()
                 }
                 return Futures.immediateFuture(
                     SessionResult(SessionResult.RESULT_SUCCESS),

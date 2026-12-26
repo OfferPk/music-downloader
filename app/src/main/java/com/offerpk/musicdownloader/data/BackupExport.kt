@@ -62,6 +62,14 @@ import org.json.JSONObject
  *  - settings from the backup are applied (that is what restoring
  *    preferences means) and the number actually changed is reported
  *    in the summary, so the change is never silent;
+ *  - podcast subscriptions (v3.72) travel as canonical
+ *    channel/playlist URLs plus the user's auto-download toggles
+ *    only — never show titles, seen episode ids, check times or
+ *    errors, and never episode audio or resume points. Import is
+ *    add-only: a subscription already on the phone is untouched,
+ *    a new one arrives unchecked so its first check seeds a
+ *    baseline instead of flooding. Absent in older backups =
+ *    the phone's subscriptions are left exactly as they are;
  *  - nothing is deleted, and no download is started. Songs not on the
  *    phone yet are reported in [ImportResult.missingSongs] (with a
  *    count of how many of them carry lyrics waiting for them).
@@ -142,6 +150,8 @@ data class BackupSong(
     val djBpm: Float? = null,
     val djEnergy: Float? = null,
     val djConfidence: Float? = null,
+    /** v3.72: asal measurement waqt, taake stale purani naap restore par fresh na lage. */
+    val djAnalyzedAt: Long? = null,
 )
 
 /**
@@ -170,6 +180,46 @@ data class BackupLibrary(
     /** Managed custom-cover file name only, never bytes or a path. */
     val customArtworkFileName: String? = null,
 )
+
+/**
+ * One podcast subscription as stored in a backup (v3.72):
+ * identity and the user's own toggles only. The show title,
+ * seen episode ids and check state deliberately never travel
+ * (privacy + no flood on restore; see file header).
+ */
+data class BackupPodcastSubscription(
+    /** Canonical channel/playlist URL (planner-normalised). */
+    val url: String,
+    val autoDownload: Boolean = false,
+    val autoWifiOnly: Boolean = true,
+    val addedAtMs: Long = 0L,
+)
+
+/** Cap on subscriptions one backup may carry (hand-edited guard). */
+const val MAX_BACKUP_PODCAST_SUBSCRIPTIONS = 500
+
+/**
+ * Which backup subscriptions are genuinely new on this phone:
+ * canonicalised, de-duplicated, capped, and never one the phone
+ * already has — import adds, it never overwrites or removes.
+ * Pure, so the rule is unit-tested.
+ */
+fun podcastSubscriptionsToAdd(
+    existingUrls: Set<String>,
+    backup: List<BackupPodcastSubscription>,
+): List<BackupPodcastSubscription> {
+    val seen = existingUrls.toMutableSet()
+    return backup.mapNotNull { sub ->
+        val url = com.offerpk.musicdownloader.download
+            .PodcastSubscriptionPlanner
+            .normalizeSubscriptionUrl(sub.url) ?: return@mapNotNull null
+        if (!seen.add(url)) return@mapNotNull null
+        sub.copy(
+            url = url,
+            addedAtMs = sub.addedAtMs.coerceAtLeast(0L),
+        )
+    }.take(MAX_BACKUP_PODCAST_SUBSCRIPTIONS)
+}
 
 /**
  * Restorable preferences. Every field is nullable: null means the
@@ -306,6 +356,12 @@ data class BackupData(
     val songs: List<BackupSong>,
     val libraries: List<BackupLibrary>,
     val settings: BackupSettings? = null,
+    /**
+     * Podcast subscriptions (v3.72). Null = the backup predates
+     * them and says nothing; import leaves the phone's list
+     * alone. Empty = the backup carried none.
+     */
+    val podcastSubscriptions: List<BackupPodcastSubscription>? = null,
 )
 
 /** What an import actually did, for showing the user a summary. */
@@ -339,6 +395,8 @@ data class ImportResult(
     val bookmarksRestored: Int = 0,
     /** Missing songs that carry bookmarks, restored on re-import. */
     val bookmarksForMissingSongs: Int = 0,
+    /** Podcast subscriptions added (add-only; existing kept). */
+    val podcastSubscriptionsRestored: Int = 0,
     /**
      * Inverse of everything this restore changed (v3.08), for the
      * guarded undo. Null when nothing changed. Also persisted by
@@ -535,6 +593,12 @@ object BackupFormat {
     private const val KEY_SONGS = "songs"
     private const val KEY_LIBRARIES = "libraries"
     private const val KEY_SETTINGS = "settings"
+    private const val KEY_PODCAST_SUBSCRIPTIONS =
+        "podcastSubscriptions"
+    private const val KEY_AUTO_DOWNLOAD = "autoDownload"
+    private const val KEY_AUTO_WIFI_ONLY = "autoWifiOnly"
+    private const val KEY_ADDED_AT_MS = "addedAtMs"
+    private const val KEY_URL = "url"
     private const val KEY_VIDEO_ID = "videoId"
     private const val KEY_TITLE = "title"
     private const val KEY_UPLOADER = "uploader"
@@ -687,6 +751,7 @@ object BackupFormat {
             song.djBpm?.let { obj.put("djBpm", it.toDouble()) }
             song.djEnergy?.let { obj.put("djEnergy", it.toDouble()) }
             song.djConfidence?.let { obj.put("djConfidence", it.toDouble()) }
+            song.djAnalyzedAt?.let { obj.put("djAnalyzedAt", it) }
             songs.put(obj)
         }
         val libraries = JSONArray()
@@ -705,6 +770,28 @@ object BackupFormat {
             .put(KEY_SONGS, songs)
             .put(KEY_LIBRARIES, libraries)
         data.settings?.let { root.put(KEY_SETTINGS, settingsToJson(it)) }
+        // Podcast subscriptions (v3.72): omitted entirely when
+        // the exporter had none to report (null), so an older
+        // app reading this file simply ignores the key and a
+        // newer one can tell "not carried" from "carried none".
+        // Only canonical URLs + toggles are written — a
+        // hand-built BackupData cannot smuggle a title, an
+        // episode id or a token-bearing URL into the file.
+        data.podcastSubscriptions?.let { subscriptions ->
+            val array = JSONArray()
+            podcastSubscriptionsToAdd(emptySet(), subscriptions)
+                .forEach { sub ->
+                    val obj = JSONObject()
+                        .put(KEY_URL, sub.url)
+                        .put(KEY_AUTO_DOWNLOAD, sub.autoDownload)
+                        .put(KEY_AUTO_WIFI_ONLY, sub.autoWifiOnly)
+                    if (sub.addedAtMs > 0L) {
+                        obj.put(KEY_ADDED_AT_MS, sub.addedAtMs)
+                    }
+                    array.put(obj)
+                }
+            root.put(KEY_PODCAST_SUBSCRIPTIONS, array)
+        }
         return root.toString(2)
     }
 
@@ -947,6 +1034,7 @@ object BackupFormat {
                 djBpm = (obj.opt("djBpm") as? Number)?.toFloat()?.takeIf { it.isFinite() && it in 60f..180f },
                 djEnergy = (obj.opt("djEnergy") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
                 djConfidence = (obj.opt("djConfidence") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
+                djAnalyzedAt = (obj.opt("djAnalyzedAt") as? Number)?.toLong()?.takeIf { it > 0 },
             )
         }
 
@@ -980,7 +1068,35 @@ object BackupFormat {
             songs = songs,
             libraries = libraries,
             settings = root.optJSONObject(KEY_SETTINGS)?.let { parseSettings(it) },
+            podcastSubscriptions = parsePodcastSubscriptions(
+                root.optJSONArray(KEY_PODCAST_SUBSCRIPTIONS),
+            ),
         )
+    }
+
+    /**
+     * Podcast subscriptions from a backup (v3.72). Null array =
+     * older backup, says nothing. Each row must canonicalise to
+     * a channel/playlist URL or it is dropped, never fatal;
+     * duplicates collapse and the cap holds. Any title/seen-id
+     * keys a hand-edited file carries are ignored by design.
+     */
+    private fun parsePodcastSubscriptions(
+        array: JSONArray?,
+    ): List<BackupPodcastSubscription>? {
+        if (array == null) return null
+        val rows = mutableListOf<BackupPodcastSubscription>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            rows += BackupPodcastSubscription(
+                url = obj.optString(KEY_URL).trim(),
+                autoDownload = obj.optBoolean(KEY_AUTO_DOWNLOAD, false),
+                autoWifiOnly = obj.optBoolean(KEY_AUTO_WIFI_ONLY, true),
+                addedAtMs = obj.optLong(KEY_ADDED_AT_MS, 0L)
+                    .coerceAtLeast(0L),
+            )
+        }
+        return podcastSubscriptionsToAdd(emptySet(), rows)
     }
 
     /**
@@ -1321,6 +1437,17 @@ class BackupManager(
     private val artworkDir: java.io.File? = null,
     /** Bookmarks/chapters/notes (v2.79); absent = not exported/restored. */
     private val bookmarkRepository: TrackBookmarkRepository? = null,
+    /**
+     * Podcast subscriptions (v3.72), supplied by their owner so
+     * this file never reaches into podcast storage itself.
+     * Absent provider = not exported; absent restorer = a
+     * backup's subscriptions are reported as not restored
+     * rather than silently dropped into the wrong place.
+     */
+    private val podcastSubscriptionsProvider:
+        (() -> List<BackupPodcastSubscription>)? = null,
+    private val podcastSubscriptionsRestorer:
+        ((List<BackupPodcastSubscription>) -> Int)? = null,
 ) {
     /** Builds the backup JSON for everything currently in the database. */
     suspend fun exportJson(): String {
@@ -1382,6 +1509,7 @@ class BackupManager(
                 djBpm = song.djBpm,
                 djEnergy = song.djEnergy,
                 djConfidence = song.djConfidence,
+                djAnalyzedAt = song.djAnalyzedAt,
                 bookmarks = bookmarksBySongId[song.id].orEmpty().map { mark ->
                     BackupBookmark(
                         positionMs = mark.positionMs,
@@ -1415,6 +1543,8 @@ class BackupManager(
                 songs = songs,
                 libraries = libraries,
                 settings = settings?.let { snapshotSettings(it) },
+                podcastSubscriptions =
+                    podcastSubscriptionsProvider?.invoke(),
             ),
         )
     }
@@ -1728,6 +1858,13 @@ class BackupManager(
             } else {
                 0
             },
+            podcastSubscriptionsToAdd =
+                backup.podcastSubscriptions?.let { carried ->
+                    val existing = podcastSubscriptionsProvider
+                        ?.invoke()?.map { it.url }?.toSet()
+                        ?: emptySet()
+                    podcastSubscriptionsToAdd(existing, carried).size
+                } ?: 0,
         )
     }
 
@@ -1901,7 +2038,7 @@ class BackupManager(
                     backupSong.djBpm,
                     backupSong.djEnergy ?: 0.5f,
                     backupSong.djConfidence ?: 0f,
-                    System.currentTimeMillis(),
+                    backupSong.djAnalyzedAt ?: 0L,
                     if (file.isFile) file.length() else 0L,
                     if (file.isFile) file.lastModified() else 0L,
                 )
@@ -2080,6 +2217,15 @@ class BackupManager(
         }
 
         val settingsRestored = backup.settings?.let { applySettings(it) } ?: 0
+        // Podcast subscriptions (v3.72), add-only through their
+        // owner. Not in the undo journal: undoing a restore must
+        // never unsubscribe the user from a show (zero deletion);
+        // an added subscription is removed only by the user's
+        // own Unsubscribe tap.
+        val podcastSubscriptionsRestored =
+            backup.podcastSubscriptions?.let { carried ->
+                podcastSubscriptionsRestorer?.invoke(carried) ?: 0
+            } ?: 0
         if (backup.settings?.carAutoPlaylistName != null) {
             resolveCarAutoPlaylistId()
         }
@@ -2123,6 +2269,8 @@ class BackupManager(
             lyricsKeptExisting = lyricsKeptExisting,
             lyricsForMissingSongs = lyricsForMissingSongs,
             settingsRestored = settingsRestored,
+            podcastSubscriptionsRestored =
+                podcastSubscriptionsRestored,
             metadataRestored = metadataRestored,
             bookmarksRestored = bookmarksRestored,
             bookmarksForMissingSongs = bookmarksForMissingSongs,

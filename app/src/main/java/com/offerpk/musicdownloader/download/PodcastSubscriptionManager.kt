@@ -12,6 +12,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.BackupPodcastSubscription
+import com.offerpk.musicdownloader.data.podcastSubscriptionsToAdd
 import com.offerpk.musicdownloader.search.SearchEngine
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -190,13 +192,27 @@ object PodcastSubscriptionManager {
             // an hour (network required), instead of silently
             // waiting for the next 12-hour periodic run.
             appContext?.let { context ->
+                val now = System.currentTimeMillis()
                 val summary = PodcastSubscriptionPlanner
-                    .checkSummary(
-                        _subscriptions.value,
-                        System.currentTimeMillis(),
-                    )
+                    .checkSummary(_subscriptions.value, now)
                 if (summary.failed > 0) {
-                    PodcastCheckWork.scheduleRetry(context)
+                    // Wake for the earliest backed-off retry,
+                    // not a flat hour (v3.72): a feed that keeps
+                    // failing backs off 1h/2h/4h/8h/12h.
+                    val earliestRetry = _subscriptions.value
+                        .filter { !it.lastError.isNullOrBlank() }
+                        .minOfOrNull {
+                            PodcastSubscriptionPlanner
+                                .nextCheckMs(it, now)
+                        } ?: now
+                    val delayMs = (earliestRetry - now)
+                        .coerceIn(
+                            60L * 1000L,
+                            PodcastSubscriptionPlanner
+                                .FAILURE_BACKOFF_MAX_HOURS *
+                                60L * 60L * 1000L,
+                        )
+                    PodcastCheckWork.scheduleRetry(context, delayMs)
                 }
             }
         }
@@ -299,6 +315,54 @@ object PodcastSubscriptionManager {
     }
 
     /**
+     * What a backup may carry about subscriptions (v3.72): the
+     * canonical channel/playlist URL and the user's own two
+     * toggles only. Show titles, seen episode ids, check times
+     * and errors stay on this phone — a restored subscription
+     * re-resolves its title and seeds a fresh baseline on its
+     * first check, so nothing floods and no private title or
+     * episode id ever leaves the device in a backup.
+     */
+    fun backupSnapshot(): List<BackupPodcastSubscription> =
+        _subscriptions.value.map { sub ->
+            BackupPodcastSubscription(
+                url = sub.url,
+                autoDownload = sub.autoDownload,
+                autoWifiOnly = sub.autoWifiOnly,
+                addedAtMs = sub.addedAtMs,
+            )
+        }
+
+    /**
+     * Merge subscriptions from a backup, add-only (v3.72): a
+     * subscription already on this phone keeps its title,
+     * toggles and seen baseline exactly; only genuinely new
+     * ones are added, unchecked, so their first check seeds
+     * instead of flooding. Nothing is ever removed or
+     * overwritten. Returns how many were added.
+     */
+    fun restoreFromBackup(
+        restored: List<BackupPodcastSubscription>,
+    ): Int {
+        val toAdd = podcastSubscriptionsToAdd(
+            existingUrls = _subscriptions.value.map { it.url }.toSet(),
+            backup = restored,
+        )
+        if (toAdd.isEmpty()) return 0
+        save(
+            _subscriptions.value + toAdd.map { sub ->
+                PodcastSubscription(
+                    url = sub.url,
+                    autoDownload = sub.autoDownload,
+                    autoWifiOnly = sub.autoWifiOnly,
+                    addedAtMs = sub.addedAtMs,
+                )
+            },
+        )
+        return toAdd.size
+    }
+
+    /**
      * Delete played downloaded episode files — only with explicit
      * confirmation from the UI, only the candidates the planner
      * names. Episode entries, resume points and unplayed
@@ -355,15 +419,17 @@ object PodcastCheckWork {
     private const val RETRY_WORK = "podcast-subscription-retry"
 
     /**
-     * One bounded retry an hour after a failed check, network
-     * required. KEEP: repeated failures never stack wake-ups.
+     * One bounded retry after a failed check, at the backed-off
+     * delay the planner computed (v3.72), network required.
+     * KEEP: repeated failures never stack wake-ups.
      */
-    fun scheduleRetry(context: Context) {
+    fun scheduleRetry(
+        context: Context,
+        delayMs: Long = PodcastSubscriptionPlanner
+            .FAILURE_RETRY_HOURS * 60L * 60L * 1000L,
+    ) {
         val request = OneTimeWorkRequestBuilder<PodcastCheckWorker>()
-            .setInitialDelay(
-                PodcastSubscriptionPlanner.FAILURE_RETRY_HOURS,
-                TimeUnit.HOURS,
-            )
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)

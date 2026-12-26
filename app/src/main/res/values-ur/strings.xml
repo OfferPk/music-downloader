@@ -492,6 +492,7 @@
     <string name="backup_preview_categories">Categories wapas aayengi: %1$d (aapki wali rakhi jayegi: %2$d)</string>
     <string name="backup_preview_lyrics">Lyrics wapas aayenge: %1$d (aapke wale rakhe jayenge: %2$d)</string>
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes judenge: %1$d</string>
+    <string name="backup_preview_podcast_subscriptions">Podcast subscriptions judengi: %1$d</string>
     <string name="backup_preview_playlists">Backup mein playlists: %1$d (nayi: %2$d, gaane judenge: %3$d)</string>
     <string name="backup_preview_settings">Backup mein settings: %1$d (badlengi: %2$d)</string>
     <string name="backup_preview_nothing">Ye backup is phone par kuch nahi badlega — is mein jo hai, woh pehle se yahan hai.</string>
@@ -1340,6 +1341,7 @@
     <string name="bookmarks_next_chapter">Agla chapter</string>
     <string name="bookmarks_delete_note">Delete karne se sirf bookmark hat ta hai, audio kabhi nahi.</string>
     <string name="backup_summary_bookmarks">Bookmarks wapas aaye: %1$d</string>
+    <string name="backup_summary_podcast_subscriptions">Podcast subscriptions jud gayin: %1$d</string>
     <string name="repair_title">Repair Center — masla aur hal</string>
     <string name="repair_category_kept">Retry par section %1$s hi rahega.</string>
     <string name="repair_copy_link">Link Copy Karo</string>
@@ -1757,6 +1759,8 @@
     <string name="autodj_analyzing">Naap raha hai… %1$d / %2$d</string>
     <string name="autodj_analyze_cancel">Rok dein</string>
     <string name="autodj_known">%1$d gaane naape hue, %2$d baqi</string>
+    <string name="autodj_stale_count">%1$d naap purani ho gayi hain, dobara naapi jayengi. Kuch delete nahi hota.</string>
+    <string name="diagnostics_cache_health">Cache ki haalat: %2$s hadd mein se %1$s (%3$d%%). Sirf jaanch hai — yahan kuch delete nahi hota.</string>
     <string name="autodj_preview">Mix ki jhalak</string>
     <string name="autodj_empty">Is qisam mein koi gaana nahi hai.</string>
     <string name="autodj_excluded">%1$d gaane doosri qisam ke thay, mix mein nahi aaye.</string>
@@ -1880,6 +1884,15 @@
     <string name="default100_already">یہ گانا پہلے سے ڈاؤن لوڈ ہو رہا ہے یا آپ کی Library میں ہے۔</string>
     <string name="default100_no_match">پکا میل نہیں ملا، اس لیے اندازے پر کچھ ڈاؤن لوڈ نہیں ہوا۔ دوبارہ کوشش کریں، یا Search والے حصے میں تلاش کریں۔</string>
     <string name="default100_failed">ابھی گانے تک نہیں پہنچ سکے۔ رابطہ جانچ کر دوبارہ کوشش کریں۔</string>
+    <string name="default100_bulk_button">دکھائے گئے سب ڈاؤن لوڈ کریں (%1$d)</string>
+    <string name="default100_bulk_confirm_title">%1$d گانے ڈاؤن لوڈ کریں؟</string>
+    <string name="default100_bulk_confirm_body">ہر گانا ایک ایک کر کے تلاش ہو کر قطار میں لگے گا، انہی Wi-Fi، بجٹ اور وقت کے اصولوں کے ساتھ جو ایک ڈاؤن لوڈ پر لگتے ہیں۔ جو گانے پہلے سے آپ کی Library میں ہیں وہ چھوڑ دیے جائیں گے۔ آپ کسی بھی وقت روک سکتے ہیں؛ جو ڈاؤن لوڈ قطار میں لگ چکے ہیں وہ رہیں گے۔</string>
+    <string name="default100_bulk_start">شروع کریں</string>
+    <string name="default100_bulk_not_now">ابھی نہیں</string>
+    <string name="default100_bulk_progress">فہرست ڈاؤن لوڈ ہو رہی ہے: %2$d میں سے %1$d ہو گئے</string>
+    <string name="default100_bulk_stop">روکیں — قطار والے ڈاؤن لوڈ رہیں گے</string>
+    <string name="default100_bulk_done">اجتماعی ڈاؤن لوڈ مکمل: %2$d میں سے %1$d جانچے گئے۔ شروع %3$d، انتظار میں %4$d، پہلے سے موجود %5$d، پکا میل نہیں ملا %6$d، ناکام %7$d۔</string>
+    <string name="default100_bulk_cancelled">اجتماعی ڈاؤن لوڈ روک دیا گیا: %2$d میں سے %1$d جانچے گئے۔ شروع %3$d، انتظار میں %4$d، پہلے سے موجود %5$d، پکا میل نہیں ملا %6$d، ناکام %7$d۔ قطار والے ڈاؤن لوڈ رہیں گے۔</string>
     <string name="default100_meta">%1$s • %2$s</string>
     <string name="default100_meta_year">%1$s • %2$s • %3$d</string>
     <string name="surround_8d_title">8D Bass</string>

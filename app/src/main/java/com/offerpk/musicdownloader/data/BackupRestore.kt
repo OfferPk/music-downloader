@@ -62,13 +62,16 @@ data class BackupPreview(
     val settingsPresent: Int,
     /** Of those, how many differ from this phone and will change. */
     val settingsThatWillChange: Int,
+    /** Podcast subscriptions this backup would add (v3.72). */
+    val podcastSubscriptionsToAdd: Int = 0,
 ) {
     /** True when confirming would change nothing on this phone. */
     val changesNothing: Boolean
         get() = favouritesToRestore == 0 && categoriesToApply == 0 &&
             lyricsToRestore == 0 && bookmarksToAdd == 0 &&
             librariesToCreate == 0 && linksToAdd == 0 &&
-            settingsThatWillChange == 0
+            settingsThatWillChange == 0 &&
+            podcastSubscriptionsToAdd == 0
 }
 
 /** The song fields a restore can touch, before and after. */

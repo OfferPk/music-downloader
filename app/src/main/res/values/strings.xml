@@ -492,6 +492,7 @@
     <string name="backup_preview_categories">Categories to restore: %1$d (yours kept: %2$d)</string>
     <string name="backup_preview_lyrics">Lyrics to restore: %1$d (yours kept: %2$d)</string>
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes to add: %1$d</string>
+    <string name="backup_preview_podcast_subscriptions">Podcast subscriptions to add: %1$d</string>
     <string name="backup_preview_playlists">Playlists in backup: %1$d (new: %2$d, songs to link: %3$d)</string>
     <string name="backup_preview_settings">Settings in backup: %1$d (will change: %2$d)</string>
     <string name="backup_preview_nothing">This backup would change nothing on this phone — everything in it is already here.</string>
@@ -1340,6 +1341,7 @@
     <string name="bookmarks_next_chapter">Next chapter</string>
     <string name="bookmarks_delete_note">Deleting removes only the bookmark, never the audio.</string>
     <string name="backup_summary_bookmarks">Bookmarks restored: %1$d</string>
+    <string name="backup_summary_podcast_subscriptions">Podcast subscriptions added: %1$d</string>
     <string name="repair_title">Repair Center — problem and fix</string>
     <string name="repair_category_kept">Retry keeps the %1$s section.</string>
     <string name="repair_copy_link">Copy Link</string>
@@ -1757,6 +1759,8 @@
     <string name="autodj_analyzing">Naap raha hai… %1$d / %2$d</string>
     <string name="autodj_analyze_cancel">Rok dein</string>
     <string name="autodj_known">%1$d gaane naape hue, %2$d baqi</string>
+    <string name="autodj_stale_count">%1$d measurements are out of date and will be re-measured. Nothing is deleted.</string>
+    <string name="diagnostics_cache_health">Cache health: %1$s of %2$s limit (%3$d%%). Read-only check — nothing is deleted here.</string>
     <string name="autodj_preview">Mix ki jhalak</string>
     <string name="autodj_empty">Is qisam mein koi gaana nahi hai.</string>
     <string name="autodj_excluded">%1$d gaane doosri qisam ke thay, mix mein nahi aaye.</string>
@@ -1880,6 +1884,15 @@
     <string name="default100_already">This song is already downloading or in your Library.</string>
     <string name="default100_no_match">No certain match found, so nothing was downloaded on a guess. Try again, or search in the Search tab.</string>
     <string name="default100_failed">Could not reach the song right now. Check your connection and try again.</string>
+    <string name="default100_bulk_button">Download all shown (%1$d)</string>
+    <string name="default100_bulk_confirm_title">Download %1$d songs?</string>
+    <string name="default100_bulk_confirm_body">Each song is found and queued one by one, with the same Wi-Fi, budget and schedule rules as a single download. Songs already in your Library are skipped. You can stop any time; downloads already queued stay queued.</string>
+    <string name="default100_bulk_start">Start</string>
+    <string name="default100_bulk_not_now">Not now</string>
+    <string name="default100_bulk_progress">Downloading list: %1$d of %2$d done</string>
+    <string name="default100_bulk_stop">Stop — queued downloads stay</string>
+    <string name="default100_bulk_done">Bulk download finished: %1$d of %2$d checked. Started %3$d, waiting %4$d, already there %5$d, no certain match %6$d, failed %7$d.</string>
+    <string name="default100_bulk_cancelled">Bulk download stopped: %1$d of %2$d checked. Started %3$d, waiting %4$d, already there %5$d, no certain match %6$d, failed %7$d. Queued downloads stay queued.</string>
     <string name="default100_meta">%1$s • %2$s</string>
     <string name="default100_meta_year">%1$s • %2$s • %3$d</string>
     <string name="surround_8d_title">8D Bass</string>

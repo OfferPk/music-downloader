@@ -319,7 +319,14 @@ class AutoDjAnalysisManager(
     fun needsAnalysis(song: Song): Boolean {
         val file = File(song.filePath)
         if (!file.isFile || file.length() <= 0L) return false
-        val current = song.djBpm != null &&
+        // v3.72: a measurement for this exact file still goes
+        // stale with age (or unknown age on a legacy row). It
+        // is ignored and re-measured in place — the file and
+        // the stored row are never deleted.
+        val current = AutoDjFreshness.isFresh(
+            song.djBpm, song.djAnalyzedAt,
+            System.currentTimeMillis(),
+        ) &&
             song.djFileSize == file.length() &&
             song.djFileModifiedAt == file.lastModified()
         if (current) return false

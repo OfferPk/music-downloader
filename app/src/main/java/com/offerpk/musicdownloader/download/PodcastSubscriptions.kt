@@ -54,6 +54,12 @@ data class PodcastSubscription(
     val lastAttemptMs: Long = 0L,
     /** Last failed attempt; 0 = no failure recorded. */
     val lastFailureMs: Long = 0L,
+    /**
+     * Failed checks in a row (v3.72); reset by any success.
+     * Drives the exponential retry backoff so a dead feed on an
+     * offline phone stops waking the radio every hour.
+     */
+    val consecutiveFailures: Int = 0,
 )
 
 /** One entry a subscription check found on the channel/playlist. */
@@ -92,6 +98,26 @@ object PodcastSubscriptionPlanner {
 
     /** A failed check may retry in the background after this. */
     const val FAILURE_RETRY_HOURS = 1L
+
+    /** Backoff ceiling: never rarer than the normal cadence. */
+    const val FAILURE_BACKOFF_MAX_HOURS = BACKGROUND_INTERVAL_HOURS
+
+    /** Stored failure streak cap; beyond it the delay is flat. */
+    const val FAILURE_STREAK_CAP = 10
+
+    /**
+     * Exponential retry delay after [consecutiveFailures]
+     * failures in a row (v3.72): 1h, 2h, 4h, 8h, then capped at
+     * the normal 12h cadence. An old save with an error but no
+     * streak recorded counts as one failure, so its retry time
+     * is exactly what it was before backoff existed.
+     */
+    fun failureBackoffHours(consecutiveFailures: Int): Long {
+        val streak = consecutiveFailures.coerceIn(1, FAILURE_STREAK_CAP)
+        var hours = FAILURE_RETRY_HOURS
+        repeat(streak - 1) { hours *= 2L }
+        return hours.coerceAtMost(FAILURE_BACKOFF_MAX_HOURS)
+    }
 
     private val HANDLE = Regex("^@[A-Za-z0-9._-]{3,30}$")
     private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
@@ -210,6 +236,7 @@ object PodcastSubscriptionPlanner {
             lastError = null,
             lastAttemptMs = nowMs,
             lastFailureMs = 0L,
+            consecutiveFailures = 0,
             seenIds = seen,
         ) to newEntries
     }
@@ -223,6 +250,8 @@ object PodcastSubscriptionPlanner {
         lastError = message,
         lastAttemptMs = nowMs.coerceAtLeast(0L),
         lastFailureMs = nowMs.coerceAtLeast(0L),
+        consecutiveFailures = (subscription.consecutiveFailures + 1)
+            .coerceIn(1, FAILURE_STREAK_CAP),
     )
 
     enum class CheckStatus { NEVER, FAILED, DUE, SCHEDULED }
@@ -256,7 +285,9 @@ object PodcastSubscriptionPlanner {
                 subscription.lastAttemptMs,
             ).firstOrNull { it > 0L } ?: return 0L
             if (base > nowMs) return nowMs
-            return base + FAILURE_RETRY_HOURS * hour
+            return base + failureBackoffHours(
+                subscription.consecutiveFailures,
+            ) * hour
         }
         if (subscription.lastCheckedMs <= 0L) return 0L
         if (subscription.lastCheckedMs > nowMs) return nowMs
@@ -364,6 +395,7 @@ object PodcastSubscriptionStoreCodec {
                 sub.addedAtMs.toString(),
                 sub.lastAttemptMs.toString(),
                 sub.lastFailureMs.toString(),
+                sub.consecutiveFailures.toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -396,6 +428,10 @@ object PodcastSubscriptionStoreCodec {
                         ?.toLongOrNull() ?: 0L,
                     lastFailureMs = fields.getOrNull(10)
                         ?.toLongOrNull() ?: 0L,
+                    // Appended in v3.72; older saves read as no
+                    // streak, which backoff treats as one.
+                    consecutiveFailures = fields.getOrNull(11)
+                        ?.toIntOrNull() ?: 0,
                 )
             }.getOrNull()
         }
@@ -414,6 +450,12 @@ object PodcastSubscriptionStoreCodec {
                         .coerceAtLeast(0L),
                     lastFailureMs = sub.lastFailureMs
                         .coerceAtLeast(0L),
+                    consecutiveFailures = sub.consecutiveFailures
+                        .coerceIn(
+                            0,
+                            PodcastSubscriptionPlanner
+                                .FAILURE_STREAK_CAP,
+                        ),
                 )
             }
             .toList()

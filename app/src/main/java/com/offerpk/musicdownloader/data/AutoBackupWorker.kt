@@ -85,6 +85,13 @@ class AutoBackupWorker(
             settings,
             CustomArtworkStore.directory(context),
             TrackBookmarkRepository(database.trackBookmarkDao()),
+            // Podcast subscriptions ride the auto-backup too
+            // (v3.72): URLs + toggles only, via their owner,
+            // initialised in MusicApp before any worker runs.
+            podcastSubscriptionsProvider = {
+                com.offerpk.musicdownloader.download
+                    .PodcastSubscriptionManager.backupSnapshot()
+            },
         ).exportJson()
         val now = System.currentTimeMillis()
         val file = tree.createFile(

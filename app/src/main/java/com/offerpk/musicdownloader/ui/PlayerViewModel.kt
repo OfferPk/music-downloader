@@ -128,6 +128,28 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
     /**
+     * Original order of the playing queue (v3.72): captured
+     * when a shuffled queue is built, when shuffle is
+     * switched on over a playing queue, and as the exact
+     * order of a planned/restored queue. Switching shuffle
+     * off restores the upcoming tracks to this order
+     * instead of sorting them by title. In-memory only —
+     * it holds queue ids for this process, never leaves
+     * the device, and a stale baseline is refused by
+     * [com.offerpk.musicdownloader.playback
+     * .ShuffleOffRestorationPolicy] rather than applied
+     * to a queue it was not captured from.
+     */
+    private var shuffleBaseline:
+        com.offerpk.musicdownloader.playback.ShuffleBaseline? =
+        null
+
+    private fun captureShuffleBaseline(queue: List<Song>) {
+        shuffleBaseline = com.offerpk.musicdownloader.playback
+            .ShuffleOffRestorationPolicy.capture(queue)
+    }
+
+    /**
      * 8D Bass player toggle (v3.67). Saved in settings (and
      * backups); the service ramps it click-free on both the
      * main and crossfade players, no restart, file untouched.
@@ -332,7 +354,21 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         if (songs.isEmpty()) return
         // Plain queue: the live tag clears on load, so the
         // derived Auto-DJ active state turns off by itself.
-        controller.playQueue(lazyQueue(songs))
+        // Shuffle-off baseline (v3.72): the ordered build of
+        // the same list, so toggling shuffle off returns to
+        // favourites-first library order, not title order.
+        val baseline = if (_shuffleEnabled.value) {
+            buildOrderedSectionQueue(songs)
+        } else {
+            null
+        }
+        if (controller.playQueue(lazyQueue(songs))) {
+            if (baseline != null) {
+                captureShuffleBaseline(baseline)
+            } else {
+                shuffleBaseline = null
+            }
+        }
         applyModes()
     }
 
@@ -346,14 +382,27 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         if (songs.isEmpty()) return
         // Intentional mixed playlist: preserved exactly,
         // categories and all (v3.70 boundary never
-        // re-sorts the user's own list).
-        controller.playQueue(
+        // re-sorts the user's own list). Its own list order
+        // is the shuffle-off baseline (v3.72).
+        val baseline = if (_shuffleEnabled.value) {
+            buildIntentionalListQueue(songs, shuffle = false)
+        } else {
+            null
+        }
+        val started = controller.playQueue(
             buildIntentionalListQueue(
                 songs, shuffle = _shuffleEnabled.value,
                 smartShuffleEnabled = settings.smartShuffleEnabled,
                 seed = settings.smartShuffleSeedOrNull,
             ),
         )
+        if (started) {
+            if (baseline != null) {
+                captureShuffleBaseline(baseline)
+            } else {
+                shuffleBaseline = null
+            }
+        }
         applyModes()
     }
 
@@ -365,7 +414,14 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      */
     fun playFromIntentionalList(song: Song, songs: List<Song>) {
         if (songs.isEmpty()) return
-        controller.playQueue(
+        val baseline = if (_shuffleEnabled.value) {
+            buildIntentionalListQueue(
+                songs, startSong = song, shuffle = false,
+            )
+        } else {
+            null
+        }
+        val started = controller.playQueue(
             buildIntentionalListQueue(
                 songs, startSong = song,
                 shuffle = _shuffleEnabled.value,
@@ -373,6 +429,13 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
                 seed = settings.smartShuffleSeedOrNull,
             ),
         )
+        if (started) {
+            if (baseline != null) {
+                captureShuffleBaseline(baseline)
+            } else {
+                shuffleBaseline = null
+            }
+        }
         applyModes()
     }
 
@@ -385,7 +448,21 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun playSong(song: Song, allSongs: List<Song>) {
         val section = sectionSongs(allSongs, song.category)
             .ifEmpty { listOf(song) }
-        controller.playQueue(lazyQueue(section, startSong = song))
+        val baseline = if (_shuffleEnabled.value) {
+            buildOrderedSectionQueue(section, startSong = song)
+        } else {
+            null
+        }
+        if (controller.playQueue(
+                lazyQueue(section, startSong = song),
+            )
+        ) {
+            if (baseline != null) {
+                captureShuffleBaseline(baseline)
+            } else {
+                shuffleBaseline = null
+            }
+        }
         applyModes()
     }
 
@@ -418,6 +495,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
                 .TaggedCrossfadePolicy.arcTag(),
         )
         if (started) {
+            // Exact planned order is the shuffle-off
+            // baseline (v3.72).
+            captureShuffleBaseline(exact)
             applyModes()
         }
         return started
@@ -440,6 +520,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         // refused or unplayable mix loads no tag, so the
         // derived state never claims the DJ is running.
         if (started) {
+            captureShuffleBaseline(exact)
             applyModes()
         }
         return started
@@ -536,6 +617,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             startIndex = index,
             startPositionMs = positionMs.value,
         )
+        captureShuffleBaseline(songs)
         applyModes()
         if (!wasPlaying) controller.pause()
     }
@@ -601,6 +683,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
                     queueSource = plan.queueTag,
                 )
                 if (loaded) {
+                    // The restored exact order is what
+                    // shuffle-off returns to (v3.72).
+                    captureShuffleBaseline(plan.queue)
                     applyModes()
                 }
                 loaded
@@ -681,6 +766,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             queueSource = plan.queueTag,
         )
         if (loaded) {
+            captureShuffleBaseline(plan.queue)
             applyModes()
         }
         refreshQueueHistory(songs)
@@ -749,6 +835,27 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             autoPlay = autoPlay,
         )
         if (loaded) {
+            if (_shuffleEnabled.value) {
+                val category = com.offerpk.musicdownloader
+                    .playback.defaultQueueCategory(
+                        songs, lastSongId,
+                    )
+                val start = songs.firstOrNull {
+                    it.id == lastSongId
+                }
+                if (category != null) {
+                    captureShuffleBaseline(
+                        buildOrderedSectionQueue(
+                            sectionSongs(songs, category),
+                            startSong = start,
+                        ),
+                    )
+                } else {
+                    shuffleBaseline = null
+                }
+            } else {
+                shuffleBaseline = null
+            }
             applyModes()
         }
         return loaded
@@ -971,9 +1078,11 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     /**
      * Turn shuffle on or off. If a queue is playing, it is rebuilt
      * around the current song (same song, same position): the songs
-     * still to come are shuffled, or put in title order when shuffle
-     * goes off — the library's original order is not kept in the
-     * queue, so title order is the predictable one.
+     * still to come are shuffled, or restored to the queue's
+     * original order when shuffle goes off (v3.72 baseline,
+     * captured when the shuffled queue was built or shuffle was
+     * switched on). Title order remains only as the fallback
+     * when no baseline applies to this queue.
      */
     fun toggleShuffle() {
         val newEnabled = !_shuffleEnabled.value
@@ -984,6 +1093,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         if (current == null || currentIndex !in queueNow.indices ||
             queueNow[currentIndex].id != current.id
         ) {
+            shuffleBaseline = null
             _shuffleEnabled.value = newEnabled
             settings.shuffleEnabled = newEnabled
             return
@@ -996,6 +1106,14 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         // playlist stays that playlist.
         val upcoming = queueNow.drop(currentIndex + 1)
         if (upcoming.isEmpty()) {
+            // Nothing to reorder, but the baseline still
+            // tracks the switch: on captures this queue's
+            // order, off clears it.
+            if (newEnabled) {
+                captureShuffleBaseline(queueNow)
+            } else {
+                shuffleBaseline = null
+            }
             _shuffleEnabled.value = newEnabled
             settings.shuffleEnabled = newEnabled
             return
@@ -1011,7 +1129,15 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
                 seededShuffle(upcoming, settings.smartShuffleSeedOrNull)
             }
         } else {
-            upcoming.sortedBy { it.title.lowercase() }
+            // Deterministic restoration (v3.72): baseline
+            // order for the tracks that came from it,
+            // newcomers after them; title order only when
+            // the baseline is missing or stale.
+            val restoration = com.offerpk.musicdownloader
+                .playback.ShuffleOffRestorationPolicy
+            restoration.restoreUpcoming(
+                upcoming, shuffleBaseline,
+            ) ?: restoration.titleOrder(upcoming)
         }
         val policy = com.offerpk.musicdownloader.playback
             .TaggedQueueShufflePolicy
@@ -1031,9 +1157,18 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             queueSource = tagAfter,
         )
         if (!started) {
-            // Nothing changed: setting, tag and active
-            // state keep describing the live queue.
+            // Nothing changed: setting, tag, baseline and
+            // active state keep describing the live queue.
             return
+        }
+        // Baseline follows the switch only on success:
+        // switching on captures the order being shuffled
+        // away from; switching off has restored it and
+        // the next switch-on captures afresh.
+        if (newEnabled) {
+            captureShuffleBaseline(queueNow)
+        } else {
+            shuffleBaseline = null
         }
         _shuffleEnabled.value = newEnabled
         settings.shuffleEnabled = newEnabled

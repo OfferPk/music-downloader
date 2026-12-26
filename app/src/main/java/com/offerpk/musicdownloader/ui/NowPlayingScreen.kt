@@ -996,6 +996,13 @@ fun NowPlayingScreen(
             // (v2.26), so a long queue reorders past the visible
             // rows without letting go.
             var draggingQueueIndex by remember { mutableStateOf<Int?>(null) }
+            // Where the drag started, so dropping the row in a
+            // new place can confirm with a haptic tick (v3.72;
+            // drag start and each swap already ticked, the
+            // drop itself was silent).
+            var dragStartQueueIndex by remember {
+                mutableStateOf<Int?>(null)
+            }
             val queueListState = rememberLazyListState()
             var dragOffsetY by remember { mutableFloatStateOf(0f) }
             var queueRowHeightPx by remember { mutableIntStateOf(0) }
@@ -1045,6 +1052,7 @@ fun NowPlayingScreen(
                         // row where it is instead of scrolling a
                         // track that is no longer Up Next.
                         draggingQueueIndex = null
+                        dragStartQueueIndex = null
                         dragOffsetY = 0f
                         break
                     }
@@ -1261,17 +1269,30 @@ fun NowPlayingScreen(
                                         onDragStart = {
                                             draggingQueueIndex =
                                                 latestCurrentIndex + 1 + latestIndex
+                                            dragStartQueueIndex =
+                                                draggingQueueIndex
                                             dragOffsetY = 0f
                                             haptics.performHapticFeedback(
                                                 HapticFeedbackType.LongPress,
                                             )
                                         },
                                         onDragEnd = {
+                                            if (draggingQueueIndex !=
+                                                dragStartQueueIndex
+                                            ) {
+                                                haptics
+                                                    .performHapticFeedback(
+                                                        HapticFeedbackType
+                                                            .TextHandleMove,
+                                                    )
+                                            }
                                             draggingQueueIndex = null
+                                            dragStartQueueIndex = null
                                             dragOffsetY = 0f
                                         },
                                         onDragCancel = {
                                             draggingQueueIndex = null
+                                            dragStartQueueIndex = null
                                             dragOffsetY = 0f
                                         },
                                         onVerticalDrag = { change, dragAmount ->
