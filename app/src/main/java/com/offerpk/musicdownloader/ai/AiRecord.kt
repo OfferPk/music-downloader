@@ -188,6 +188,62 @@ object AiRecordPolicy {
             if (event.kept) 4.0 else 0.0
     }
 
+    /**
+     * Category move (v3.71): merge two record events for
+     * the same song into [to] — counts add, kept is OR,
+     * the newest play percent wins. Nothing is lost and
+     * the moved song carries no deleted penalty.
+     */
+    fun mergeEvents(
+        a: AiRecordEvent,
+        b: AiRecordEvent,
+        to: ContentCategory,
+    ): AiRecordEvent {
+        val newest = if (a.updatedAtMs >= b.updatedAtMs) a else b
+        return AiRecordEvent(
+            videoId = a.videoId,
+            fullPlays = a.fullPlays + b.fullPlays,
+            skips = a.skips + b.skips,
+            kept = a.kept || b.kept,
+            earlySkips = a.earlySkips + b.earlySkips,
+            likedPlays = a.likedPlays + b.likedPlays,
+            lastPlayPercent = newest.lastPlayPercent,
+            updatedAtMs = maxOf(a.updatedAtMs, b.updatedAtMs),
+            category = to,
+        )
+    }
+
+    /**
+     * Move [videoId]'s event from [from] to [to]. A legacy
+     * unscoped event is claimed by the move (it was this
+     * song's hisaab); an event already in [to] merges.
+     * Other songs and other sections are untouched.
+     */
+    fun migrateCategory(
+        events: List<AiRecordEvent>,
+        videoId: String,
+        from: ContentCategory,
+        to: ContentCategory,
+    ): List<AiRecordEvent> {
+        if (from == to || videoId.isBlank()) return events
+        val moving = events.filter {
+            it.videoId == videoId &&
+                (it.category == from || it.category == null)
+        }
+        if (moving.isEmpty()) return events
+        val existing = events.filter {
+            it.videoId == videoId && it.category == to
+        }
+        val rest = events.filter {
+            !(it.videoId == videoId &&
+                (it.category == from || it.category == null ||
+                    it.category == to))
+        }
+        val merged = (moving + existing)
+            .reduce { acc, event -> mergeEvents(acc, event, to) }
+        return rest + merged
+    }
+
     /** Aggregate counts only — safe for a Gemini summary. */
     fun summaryForGemini(totals: AiRecordTotals): String =
         "AI record counts: brought ${totals.total}, " +
@@ -314,6 +370,22 @@ class AiRecordStore(context: Context) {
         kept: Boolean,
         category: ContentCategory? = null,
     ) = update(videoId, category) { it.copy(kept = kept) }
+
+    /** Category move hook (v3.71); see policy above. */
+    fun migrateCategory(
+        videoId: String,
+        from: ContentCategory,
+        to: ContentCategory,
+    ) {
+        if (from == to || videoId.isBlank()) return
+        AiVault.locked {
+            val events = load()
+            val moved = AiRecordPolicy.migrateCategory(
+                events, videoId, from, to,
+            )
+            if (moved != events) save(moved)
+        }
+    }
 
     fun reset() {
         AiVault.delete(file)

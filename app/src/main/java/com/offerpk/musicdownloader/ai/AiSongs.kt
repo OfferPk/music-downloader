@@ -483,16 +483,18 @@ object AiSongsPolicy {
         val candidate = query?.trim()
             ?.replace(Regex("\\s+"), " ").orEmpty()
         if (candidate.isBlank()) return local
-        // Query validation (v3.70 Boundary): bounded,
-        // no links, and the query itself must belong to
-        // this category — a Gemini "naat sharif" query can
-        // never drive a Songs Try More (or the reverse).
-        // Anything doubtful falls back to the local query.
+        // Query validation (v3.70 Boundary, v3.71 unknown):
+        // bounded, no links, and the query itself must
+        // carry explicit evidence of this category — a
+        // Gemini "naat sharif" query can never drive a
+        // Songs Try More (or the reverse), and an unknown
+        // query is never read as Songs. Anything doubtful
+        // falls back to the local query.
         if (candidate.length !in 3..120 ||
             candidate.split(" ").size > 12 ||
             candidate.contains("http", ignoreCase = true) ||
             candidate.contains("www.", ignoreCase = true) ||
-            ContentCategoryClassifier.classify(candidate) !=
+            ContentCategoryClassifier.classifyForAi(candidate) !=
             profile.category
         ) {
             return local
@@ -510,12 +512,57 @@ object AiSongsPolicy {
         }
     }
 
+    /** One recording already owned/brought, for fingerprinting. */
+    data class OwnedFingerprint(
+        val title: String,
+        val artist: String,
+        val durationSec: Long,
+    )
+
+    /**
+     * Duration/live gate (v3.71): unknown length, shorts
+     * and clips under a minute, over-long uploads for the
+     * category, and explicit live streams never auto-pick.
+     * A live RECORDING of a normal-length track still can.
+     */
+    fun passesDurationLiveGate(
+        result: SearchResult,
+        category: ContentCategory,
+    ): Boolean {
+        val maxSec = when (category) {
+            ContentCategory.SONGS -> 15L * 60L
+            ContentCategory.NAAT -> 20L * 60L
+            ContentCategory.QAWWALI -> 30L * 60L
+        }
+        if (result.durationSec < 60L ||
+            result.durationSec > maxSec
+        ) {
+            return false
+        }
+        val title = result.title.lowercase()
+        return listOf(
+            "#shorts", "live stream", "livestream",
+            "live now", "🔴", "24/7", "non stop",
+            "nonstop", "jukebox",
+        ).none { it in title }
+    }
+
+    /**
+     * Artist soft cap (v3.71): in one batch of [batchLimit]
+     * at most 2 picks per artist lead the list; extra
+     * same-artist candidates stay behind as backfill, so
+     * diversity never costs a filled batch.
+     */
+    const val MAX_PER_ARTIST_IN_BATCH = 2
+
     fun rankCandidates(
         candidates: List<SearchResult>,
         profile: AiCategoryProfile,
         excludedIds: Set<String>,
         tombstones: List<AiTombstone> = emptyList(),
         mutedSources: Set<String> = emptySet(),
+        batchLimit: Int = 0,
+        owned: List<OwnedFingerprint> = emptyList(),
     ): List<SearchResult> {
         val artistWeights = profile.artists.toMap()
         val moodWeights = profile.moods.toMap()
@@ -546,7 +593,6 @@ object AiSongsPolicy {
             }?.let { value += it.value }
             val minutes = result.durationSec / 60.0
             value += when {
-                result.durationSec <= 0L -> 0.0
                 minutes < 1.5 -> -10.0
                 minutes in 2.0..12.0 -> 4.0
                 minutes > 20 -> -4.0
@@ -557,16 +603,45 @@ object AiSongsPolicy {
             }
             return value
         }
-        return candidates
+        val ranked = candidates
             .filter { result ->
                 if (result.videoId.isBlank() ||
-                    result.videoId in excludedIds ||
-                    // Category truth: a candidate the classifier
-                    // puts in another category never enters this
-                    // category's five.
-                    ContentCategoryClassifier.classify(
-                        result.title, result.artist,
-                    ) != profile.category
+                    result.videoId in excludedIds
+                ) {
+                    return@filter false
+                }
+                // Category truth (v3.71 unknown-aware): an
+                // explicit other category never enters this
+                // section; unknown (no explicit evidence,
+                // never Songs by default) enters only with
+                // category-scoped taste evidence — a liked
+                // artist of THIS category. Mood-only unknown
+                // candidates go to Review instead.
+                val detected = ContentCategoryClassifier
+                    .classifyForAi(result.title, result.artist)
+                if (detected != profile.category &&
+                    !(detected == null &&
+                        artistMatch(result) > 0.0)
+                ) {
+                    return@filter false
+                }
+                if (!passesDurationLiveGate(
+                        result, profile.category,
+                    )
+                ) {
+                    return@filter false
+                }
+                // Fingerprint (v3.71): the same recording
+                // already in this section's library/AI
+                // record never re-downloads as a re-upload.
+                if (owned.any { item ->
+                        AiGeminiIdeasPolicy.sameFingerprint(
+                            result.title, result.artist,
+                            result.durationSec,
+                            item.title, item.artist,
+                            item.durationSec,
+                        )
+                    }
                 ) {
                     return@filter false
                 }
@@ -577,6 +652,7 @@ object AiSongsPolicy {
                         result.title, result.artist,
                         result.durationSec, profile.category,
                         tombstones, mutedSources,
+                        unknownAllowed = detected == null,
                     ) != null
                 ) {
                     return@filter false
@@ -612,6 +688,49 @@ object AiSongsPolicy {
             }
             .distinctBy { it.videoId }
             .sortedByDescending { score(it) }
+        // Fingerprint dedupe inside the batch (v3.71):
+        // keep the best-ranked copy of each recording.
+        val deduped = mutableListOf<SearchResult>()
+        for (result in ranked) {
+            val duplicate = deduped.any { other ->
+                AiGeminiIdeasPolicy.sameFingerprint(
+                    result.title, result.artist,
+                    result.durationSec,
+                    other.title, other.artist,
+                    other.durationSec,
+                )
+            }
+            if (!duplicate) deduped += result
+        }
+        if (batchLimit <= 0) return deduped
+        // Artist soft cap: first [batchLimit] picks hold
+        // at most MAX_PER_ARTIST_IN_BATCH per artist; the
+        // rest follow in score order as backfill.
+        val lead = mutableListOf<SearchResult>()
+        val overflow = mutableListOf<SearchResult>()
+        val perArtist = mutableMapOf<String, Int>()
+        for (result in deduped) {
+            val key = AiGeminiIdeasPolicy
+                .normalizeKey(result.artist)
+                .ifBlank { result.videoId }
+            val count = perArtist[key] ?: 0
+            if (lead.size < batchLimit &&
+                count < MAX_PER_ARTIST_IN_BATCH
+            ) {
+                lead += result
+                perArtist[key] = count + 1
+            } else {
+                overflow += result
+            }
+        }
+        // Cap is on the first batchLimit picks: excess
+        // same-artist tracks are backfill only once the
+        // lead is full, never the 5th pick by default.
+        return if (lead.size >= batchLimit) {
+            lead + overflow
+        } else {
+            lead
+        }
     }
 
     /**
@@ -623,16 +742,24 @@ object AiSongsPolicy {
         profiles: List<AiCategoryProfile>,
         totals: AiRecordTotals? = null,
     ): String {
+        // Aggregate only (v3.71): top names are sanitised
+        // (no links/control/instruction punctuation from
+        // remote metadata) and capped; titles, ids, the
+        // library list and the key never leave the phone.
         val base = profiles.filter { it.weight > 0 }
             .joinToString("; ") { profile ->
             "${profile.category.name}: artists " +
-                profile.artists.take(4).joinToString(", ") { it.first } +
+                AiAggregatePolicy.cleanNames(
+                    profile.artists.map { it.first }, 4,
+                ).joinToString(", ").ifBlank { "unknown" } +
                 ", moods " +
-                profile.moods.take(3).joinToString(", ") { it.first }
-                    .ifBlank { "unknown" } +
+                AiAggregatePolicy.cleanNames(
+                    profile.moods.map { it.first }, 3,
+                ).joinToString(", ").ifBlank { "unknown" } +
                 ", genres " +
-                profile.genres.take(3).joinToString(", ") { it.first }
-                    .ifBlank { "unknown" }
+                AiAggregatePolicy.cleanNames(
+                    profile.genres.map { it.first }, 3,
+                ).joinToString(", ").ifBlank { "unknown" }
             }.ifBlank { "no listening history yet" }
         return if (totals == null) {
             base
@@ -690,26 +817,55 @@ object AiSongsPolicy {
     }
 
     /**
-     * Queued picks a run may retry (v3.70 Boundary):
-     * bounded attempts, a real PAST day only (never today,
-     * never a "today+more" extra on the same day, never a
-     * future-dated row), and a forced Try More run retries
-     * only its own category's own Try-More extras — it
-     * never re-downloads another section's or the daily
-     * batch's queued picks as a side effect. The daily
-     * run keeps retrying every origin, as before.
+     * Production day of an entry (v3.71): Try More rows
+     * were stored as "yyyy-MM-dd+more", which the old
+     * length-10 retry check could never match — a queued
+     * Try More pick neither retried nor failed, ever.
+     * The base day is the real calendar day it was made.
+     */
+    fun productionDay(day: String): String? {
+        val base = day.removeSuffix("+more")
+        if (base.length != 10) return null
+        val valid = runCatching {
+            java.time.LocalDate.parse(base)
+        }.isSuccess
+        return if (valid) base else null
+    }
+
+    /**
+     * Queued picks a run may retry (v3.70 Boundary,
+     * v3.71 production day): bounded attempts, a real
+     * PAST production day only (never today, never a
+     * future-dated row; yesterday's "day+more" extra
+     * retries like any other past pick), and a forced
+     * Try More run retries only its own category's own
+     * Try-More extras — it never re-downloads another
+     * section's or the daily batch's queued picks as a
+     * side effect. The daily run retries every origin.
      */
     fun retryable(
         entries: List<AiSongEntry>,
         today: String,
         forcedCategory: ContentCategory?,
     ): List<AiSongEntry> = entries.filter { entry ->
+        val day = productionDay(entry.day)
         entry.status == AiSongStatus.QUEUED &&
             entry.attempts < MAX_ATTEMPTS &&
-            entry.day.length == 10 && entry.day < today &&
+            day != null && day < today &&
             (forcedCategory == null ||
                 (entry.category == forcedCategory &&
                     entry.origin == AiSongEntry.ORIGIN_MORE))
+    }
+
+    /**
+     * Exhausted queued picks from a past production day
+     * fail honestly (v3.71) instead of sitting QUEUED
+     * forever, Try More rows included.
+     */
+    fun isExhausted(entry: AiSongEntry, today: String): Boolean {
+        val day = productionDay(entry.day) ?: return false
+        return entry.status == AiSongStatus.QUEUED &&
+            day < today && entry.attempts >= MAX_ATTEMPTS
     }
 
     /**
@@ -722,9 +878,218 @@ object AiSongsPolicy {
     fun maxFillAttempts(count: Int): Int =
         (count.coerceAtLeast(0) * 2).coerceAtMost(count + 5)
 
+    /** What one queue hand-off actually did (v3.71). */
+    enum class QueueTruth {
+        /** Accepted into the download queue. */
+        QUEUED,
+
+        /** Saved and held (Wi-Fi/budget/schedule/held). */
+        WAITING,
+
+        /** Duplicate check running; not queued yet. */
+        CHECKING,
+
+        /** Already in the queue; AI added nothing. */
+        ALREADY,
+
+        /** Not started / not saved; nothing was added. */
+        NOT_ADDED,
+    }
+
+    /**
+     * Queue outcome truth (v3.71): only QUEUED may ever
+     * be reported as added/downloading. WAITING and
+     * CHECKING fill a batch slot (so a later queueing
+     * cannot overfill the five) but must be reported as
+     * waiting/checking; ALREADY and NOT_ADDED fill
+     * nothing and the batch backfills past them.
+     */
+    fun queueTruth(
+        outcome: ShareDownloadOutcome,
+    ): QueueTruth = when (outcome) {
+        ShareDownloadOutcome.QUEUED -> QueueTruth.QUEUED
+        ShareDownloadOutcome.WAITING_WIFI,
+        ShareDownloadOutcome.WAITING_BUDGET,
+        ShareDownloadOutcome.WAITING_SCHEDULE,
+        ShareDownloadOutcome.HELD_SAVED,
+        -> QueueTruth.WAITING
+        ShareDownloadOutcome.CHECKING_DUPLICATE ->
+            QueueTruth.CHECKING
+        ShareDownloadOutcome.ALREADY_QUEUED ->
+            QueueTruth.ALREADY
+        ShareDownloadOutcome.PAUSED_NOT_SAVED,
+        ShareDownloadOutcome.NOT_STARTED,
+        -> QueueTruth.NOT_ADDED
+    }
+
+    fun fillsBatch(truth: QueueTruth): Boolean =
+        truth == QueueTruth.QUEUED ||
+            truth == QueueTruth.WAITING ||
+            truth == QueueTruth.CHECKING
+
+    /**
+     * Truthful batch status (v3.71), one grammar for the
+     * daily run and Try More:
+     * added_<n> / waiting_<n> / checking_<n> when uniform,
+     * mixed_q<q>_w<w>_c<c> when mixed, already_queued
+     * when every try was already queued, no_candidates
+     * when nothing matched. A forced category appends
+     * _<CATEGORY>. "added" is claimed only for songs the
+     * queue actually accepted.
+     */
+    fun batchStatus(
+        queued: Int,
+        waiting: Int,
+        checking: Int,
+        already: Int,
+        forcedCategory: ContentCategory?,
+    ): String {
+        val suffix = forcedCategory?.let { "_${it.name}" }
+            .orEmpty()
+        val kinds = listOf(queued, waiting, checking)
+            .count { it > 0 }
+        return when {
+            kinds == 0 && already > 0 ->
+                "already_queued$suffix"
+            kinds == 0 -> "no_candidates$suffix"
+            kinds > 1 ->
+                "mixed_q${queued}_w${waiting}_c$checking$suffix"
+            queued > 0 -> "added_$queued$suffix"
+            waiting > 0 -> "waiting_$waiting$suffix"
+            else -> "checking_$checking$suffix"
+        }
+    }
+
+    /** Daily trigger/status snapshot for Settings/Home. */
+    data class DailyStatus(
+        val enabled: Boolean,
+        val todayCount: Int,
+        val remaining: Int,
+        val lastRunDay: String,
+        val lastStatus: String,
+        /** A run now could still bring songs today. */
+        val due: Boolean,
+    )
+
+    fun dailyStatus(
+        enabled: Boolean,
+        entries: List<AiSongEntry>,
+        today: String,
+        lastRunDay: String,
+        lastStatus: String,
+    ): DailyStatus {
+        val remaining = remainingToday(entries, today)
+        return DailyStatus(
+            enabled = enabled,
+            todayCount = DAILY_LIMIT - remaining,
+            remaining = remaining,
+            lastRunDay = lastRunDay,
+            lastStatus = lastStatus,
+            due = enabled && remaining > 0,
+        )
+    }
+
     /** Daily count shown in Settings: same truth as above. */
     fun dailyCountToday(entries: List<AiSongEntry>, day: String): Int =
         DAILY_LIMIT - remainingToday(entries, day)
+}
+
+/**
+ * Category-move migration for AI entries (v3.71): the
+ * entry follows its song to the new section, so the AI
+ * tag, hisaab and source score move with it and the old
+ * section never reads the moved song as deleted.
+ */
+object AiEntryMovePolicy {
+
+    private fun statusRank(status: AiSongStatus): Int =
+        when (status) {
+            AiSongStatus.DOWNLOADED -> 3
+            AiSongStatus.QUEUED -> 2
+            AiSongStatus.REMOVED -> 1
+            AiSongStatus.FAILED -> 0
+        }
+
+    /**
+     * Merge the moving entry with any entry already in
+     * the target section: strongest status wins (a song
+     * present in the new section is downloaded there,
+     * never removed/failed), attempts take the max,
+     * earliest day/addedAt and any real reason/source
+     * are kept. One song, one entry, no double hisaab.
+     */
+    fun merge(
+        moving: AiSongEntry,
+        existing: AiSongEntry?,
+        to: ContentCategory,
+    ): AiSongEntry {
+        if (existing == null) return moving.copy(category = to)
+        val winner = if (
+            statusRank(moving.status) >=
+            statusRank(existing.status)
+        ) {
+            moving
+        } else {
+            existing
+        }
+        return winner.copy(
+            category = to,
+            attempts = maxOf(moving.attempts, existing.attempts),
+            addedAtMs = minOf(
+                moving.addedAtMs.takeIf { it > 0 }
+                    ?: existing.addedAtMs,
+                existing.addedAtMs.takeIf { it > 0 }
+                    ?: moving.addedAtMs,
+            ),
+            day = listOf(moving.day, existing.day)
+                .mapNotNull { AiSongsPolicy.productionDay(it) }
+                .minOrNull() ?: winner.day,
+            sourceQuery = winner.sourceQuery.ifBlank {
+                listOf(moving, existing)
+                    .firstOrNull { it.sourceQuery.isNotBlank() }
+                    ?.sourceQuery.orEmpty()
+            },
+            durationSec = maxOf(
+                moving.durationSec, existing.durationSec,
+            ),
+            reason = winner.reason.ifBlank {
+                listOf(moving, existing)
+                    .firstOrNull { it.reason.isNotBlank() }
+                    ?.reason.orEmpty()
+            },
+            removedReason = if (
+                winner.status == AiSongStatus.REMOVED
+            ) {
+                winner.removedReason
+            } else {
+                ""
+            },
+        )
+    }
+
+    fun migrateCategory(
+        entries: List<AiSongEntry>,
+        videoId: String,
+        from: ContentCategory,
+        to: ContentCategory,
+    ): List<AiSongEntry> {
+        if (from == to || videoId.isBlank()) return entries
+        val moving = entries.filter {
+            it.videoId == videoId && it.category == from
+        }
+        if (moving.isEmpty()) return entries
+        val existing = entries.firstOrNull {
+            it.videoId == videoId && it.category == to
+        }
+        val rest = entries.filter {
+            !(it.videoId == videoId &&
+                (it.category == from || it.category == to))
+        }
+        val merged = moving.fold(existing) { acc, entry ->
+            merge(entry, acc, to)
+        }
+        return rest + listOfNotNull(merged)
+    }
 }
 
 /** AI entries + last-run status, phone-only (noBackupFilesDir). */
@@ -737,6 +1102,8 @@ class AiSongsStore(private val context: Context) {
         val entries: List<AiSongEntry> = emptyList(),
         val lastRunDay: String = "",
         val lastStatus: String = "",
+        /** Last run attempt, epoch ms (v3.71 status). */
+        val lastAttemptAtMs: Long = 0L,
     )
 
     fun load(): State {
@@ -755,6 +1122,8 @@ class AiSongsStore(private val context: Context) {
                 },
                 lastRunDay = root.optString("lastRunDay"),
                 lastStatus = root.optString("lastStatus"),
+                lastAttemptAtMs = root.optLong("lastAttemptAtMs")
+                    .coerceAtLeast(0L),
             )
         }.getOrDefault(State())
     }
@@ -771,6 +1140,7 @@ class AiSongsStore(private val context: Context) {
                 )
                 .put("lastRunDay", state.lastRunDay)
                 .put("lastStatus", state.lastStatus)
+                .put("lastAttemptAtMs", state.lastAttemptAtMs)
         return AiVault.writeResult(
             file, root.toString(), ::isValidSchema,
         )
@@ -901,6 +1271,24 @@ class AiSongsStore(private val context: Context) {
         }
     }
 
+    /** Category move hook (v3.71); see policy above. */
+    fun migrateCategory(
+        videoId: String,
+        from: ContentCategory,
+        to: ContentCategory,
+    ) {
+        if (from == to || videoId.isBlank()) return
+        AiVault.locked {
+            val state = load()
+            val moved = AiEntryMovePolicy.migrateCategory(
+                state.entries, videoId, from, to,
+            )
+            if (moved != state.entries) {
+                save(state.copy(entries = moved))
+            }
+        }
+    }
+
     fun resetLearning() {
         AiGeminiIdeasStore(context).reset()
         AiVault.delete(file)
@@ -912,6 +1300,12 @@ class AiSongsStore(private val context: Context) {
             val root = runCatching { JSONObject(text) }
                 .getOrNull() ?: return false
             if (root.optJSONArray("entries") == null) {
+                return false
+            }
+            if (root.has("lastAttemptAtMs") &&
+                !root.isNull("lastAttemptAtMs") &&
+                root.opt("lastAttemptAtMs") !is Number
+            ) {
                 return false
             }
             return listOf("lastRunDay", "lastStatus").all {
@@ -974,6 +1368,8 @@ object AiDailySongsManager {
                         state.lastRunDay
                     },
                     lastStatus = status,
+                    lastAttemptAtMs =
+                    System.currentTimeMillis(),
                 )
                 store.save(state)
             }
@@ -1012,10 +1408,7 @@ object AiDailySongsManager {
                             (entry.videoId to
                                 entry.category.name) in libraryKeys ->
                             entry.copy(status = AiSongStatus.DOWNLOADED)
-                        entry.status == AiSongStatus.QUEUED &&
-                            entry.day.length == 10 &&
-                            entry.day < today &&
-                            entry.attempts >= AiSongsPolicy.MAX_ATTEMPTS ->
+                        AiSongsPolicy.isExhausted(entry, today) ->
                             entry.copy(status = AiSongStatus.FAILED)
                         else -> entry
                     }
@@ -1041,10 +1434,18 @@ object AiDailySongsManager {
             }
             val mutedKeys =
                 AiGeminiIdeasPolicy.activeMutedKeys(ideas.muted)
-            // Bounded, gated retry (v3.70): past-day only,
+            // Bounded, gated retry (v3.70, production day
+            // and queue truth v3.71): past production day
+            // only (yesterday's Try More extra included),
             // Try More only its own extras, and every retry
-            // passes the common gate — a tombstoned or
-            // muted queued pick fails instead of returning.
+            // passes the common gate — a tombstoned, muted
+            // or explicitly wrong-category queued pick fails
+            // instead of returning. Unknown category is
+            // allowed here only because the entry's section
+            // was already chosen when it was created.
+            // ALREADY_QUEUED burns no attempt (the job is
+            // already in flight); NOT_ADDED burns one and
+            // exhausts honestly at the bound.
             AiSongsPolicy.retryable(
                 state.entries, today, forcedCategory,
             ).forEach { entry ->
@@ -1055,6 +1456,7 @@ object AiDailySongsManager {
                     userChoseCategory =
                     entry.origin == AiSongEntry.ORIGIN_REVIEW ||
                         entry.origin == AiSongEntry.ORIGIN_INDEX,
+                    unknownAllowed = true,
                 )
                 val outcome = if (block == null) {
                     app.downloadEngine.download(
@@ -1064,20 +1466,29 @@ object AiDailySongsManager {
                 } else {
                     null
                 }
+                val truth = outcome?.let {
+                    AiSongsPolicy.queueTruth(it)
+                }
                 state = state.copy(
                     entries = state.entries.map {
                         if (it.videoId == entry.videoId &&
                             it.category == entry.category
                         ) {
+                            val burnsAttempt =
+                                truth !=
+                                AiSongsPolicy.QueueTruth.ALREADY
+                            val attempts = it.attempts +
+                                if (burnsAttempt) 1 else 0
                             it.copy(
-                                attempts = it.attempts + 1,
+                                attempts = attempts,
                                 status = when {
                                     block != null ->
                                         AiSongStatus.FAILED
-                                    outcome ==
-                                        ShareDownloadOutcome
-                                            .NOT_STARTED &&
-                                        it.attempts + 1 >=
+                                    truth ==
+                                        AiSongsPolicy
+                                            .QueueTruth
+                                            .NOT_ADDED &&
+                                        attempts >=
                                         AiSongsPolicy
                                             .MAX_ATTEMPTS ->
                                         AiSongStatus.FAILED
@@ -1089,6 +1500,7 @@ object AiDailySongsManager {
                         }
                     },
                 )
+                store.save(state)
             }
             val remaining = if (extra > 0) {
                 extra
@@ -1158,18 +1570,44 @@ object AiDailySongsManager {
             val excluded = (libraryIds +
                 state.entries.map { it.videoId }.toSet())
                 .toMutableSet()
-            var added = 0
+            // Queue truth counts (v3.71): added is claimed
+            // only for queue-accepted songs; waiting and
+            // checking are reported as themselves.
+            var queuedCount = 0
+            var waitingCount = 0
+            var checkingCount = 0
+            var alreadyCount = 0
             for ((category, count) in allocation) {
                 val profile = profiles.first { it.category == category }
                 val query = AiSongsPolicy.ensureMoodQuery(
                     geminiQueries[category], profile,
                 )
+                // Owned fingerprints in THIS section only
+                // (v3.71): a re-upload of a song already in
+                // the section never re-downloads; the same
+                // recording in another section is untouched.
+                val owned = songs
+                    .filter { it.category == category.name }
+                    .map {
+                        AiSongsPolicy.OwnedFingerprint(
+                            it.title, it.uploader,
+                            it.durationSec,
+                        )
+                    } + state.entries
+                    .filter { it.category == category }
+                    .map {
+                        AiSongsPolicy.OwnedFingerprint(
+                            it.title, it.artist,
+                            it.durationSec,
+                        )
+                    }
                 var candidates = app.searchEngine
                     .search(query, maxResults = 30)
                     .getOrDefault(emptyList())
                 var ranked = AiSongsPolicy.rankCandidates(
                     candidates, profile, excluded,
                     ideas.tombstones, mutedKeys,
+                    batchLimit = count, owned = owned,
                 )
                 // Mood gate left too few: search the local
                 // mood query too, same gate, before giving up.
@@ -1181,11 +1619,12 @@ object AiDailySongsManager {
                     ranked = AiSongsPolicy.rankCandidates(
                         candidates, profile, excluded,
                         ideas.tombstones, mutedKeys,
+                        batchLimit = count, owned = owned,
                     )
                 }
-                // Anti-Mix Firewall (v3.68): doubtful
-                // category candidates are held for Review,
-                // never auto-downloaded into a category.
+                // Anti-Mix Firewall (v3.68, unknown v3.71):
+                // doubtful/unknown category candidates are
+                // held for Review, never auto-downloaded.
                 ideasStore.addReview(
                     AiGeminiIdeasPolicy.reviewCandidates(
                         candidates, profile, excluded,
@@ -1194,8 +1633,9 @@ object AiDailySongsManager {
                     ).map { it.copy(sourceQuery = query) },
                 )
                 // Bounded fill (v3.70): backfill past a
-                // failed start from the ranked list, at
-                // most maxFillAttempts tries for [count].
+                // failed/already-queued start from the
+                // ranked list, at most maxFillAttempts
+                // tries for [count].
                 var filled = 0
                 var fillAttempts = 0
                 for (result in ranked) {
@@ -1212,13 +1652,10 @@ object AiDailySongsManager {
                         title = result.title,
                         artist = result.artist,
                         category = category,
-                        // Extra "more" batch does not eat the
-                        // daily five's count.
-                        day = if (extra > 0) {
-                            "$today+more"
-                        } else {
-                            today
-                        },
+                        // Real production day (v3.71); the
+                        // origin, not a "+more" suffix, keeps
+                        // Try More out of the daily five.
+                        day = today,
                         attempts = 1,
                         sourceQuery = query,
                         durationSec = result.durationSec,
@@ -1237,7 +1674,25 @@ object AiDailySongsManager {
                         result.watchUrl,
                         category = category,
                     )
-                    if (outcome == ShareDownloadOutcome.NOT_STARTED) {
+                    val truth = AiSongsPolicy.queueTruth(outcome)
+                    when (truth) {
+                        AiSongsPolicy.QueueTruth.QUEUED ->
+                            queuedCount++
+                        AiSongsPolicy.QueueTruth.WAITING ->
+                            waitingCount++
+                        AiSongsPolicy.QueueTruth.CHECKING ->
+                            checkingCount++
+                        AiSongsPolicy.QueueTruth.ALREADY ->
+                            alreadyCount++
+                        AiSongsPolicy.QueueTruth.NOT_ADDED ->
+                            Unit
+                    }
+                    if (AiSongsPolicy.fillsBatch(truth)) {
+                        filled++
+                    } else {
+                        // Nothing was added by AI: the entry
+                        // fails honestly (no AI tag, no daily
+                        // count) and the batch backfills.
                         state = state.copy(
                             entries = state.entries.map {
                                 if (it.videoId == entry.videoId &&
@@ -1251,18 +1706,17 @@ object AiDailySongsManager {
                                 }
                             },
                         )
-                    } else {
-                        added++
-                        filled++
+                        store.save(state)
                     }
                 }
             }
-            val status = when {
-                added > 0 && forcedCategory != null ->
-                    "added_${added}_${forcedCategory.name}"
-                added > 0 -> "added_$added"
-                else -> "no_candidates"
-            }
+            val status = AiSongsPolicy.batchStatus(
+                queued = queuedCount,
+                waiting = waitingCount,
+                checking = checkingCount,
+                already = alreadyCount,
+                forcedCategory = forcedCategory,
+            )
             finish(status, markDay = true)
             status
         }
@@ -1278,9 +1732,32 @@ class AiDailySongsWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? MusicApp
             ?: return Result.success()
-        if (!app.downloadEngine.engineReady.value) return Result.retry()
-        runCatching { AiDailySongsManager.runIfDue(app) }
-        return Result.success()
+        // Bounded retry (v3.71): only engine-not-ready
+        // retries, and only a few times — a gated status
+        // (off / Wi-Fi / storage / done) is a real result
+        // the next period or app open re-checks, never a
+        // retry storm.
+        if (!app.downloadEngine.engineReady.value) {
+            return if (runAttemptCount < MAX_WORKER_RETRIES) {
+                Result.retry()
+            } else {
+                Result.success()
+            }
+        }
+        val status = runCatching {
+            AiDailySongsManager.runIfDue(app)
+        }.getOrNull()
+        return if (status == "engine_not_ready" &&
+            runAttemptCount < MAX_WORKER_RETRIES
+        ) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
+    }
+
+    private companion object {
+        const val MAX_WORKER_RETRIES = 3
     }
 }
 
@@ -1288,7 +1765,17 @@ object AiDailySongsWork {
 
     private const val UNIQUE_WORK = "ai-daily-songs"
 
-    fun sync(context: Context) {
+    /**
+     * Keep the daily period anchored (v3.71): sync runs
+     * on every app open, and UPDATE restarted the 24h
+     * period each time, so the worker could be pushed
+     * forever by daily opens. Default KEEP preserves the
+     * period; Settings toggles pass [updateExisting] to
+     * apply new constraints at once. The run itself
+     * re-checks every gate, so a stale constraint can
+     * never spend mobile data against the switches.
+     */
+    fun sync(context: Context, updateExisting: Boolean = false) {
         val app = context.applicationContext as? MusicApp ?: return
         val workManager = WorkManager.getInstance(context)
         if (!app.settings.aiDailySongsEnabled) {
@@ -1313,7 +1800,11 @@ object AiDailySongsWork {
             .build()
         workManager.enqueueUniquePeriodicWork(
             UNIQUE_WORK,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            if (updateExisting) {
+                ExistingPeriodicWorkPolicy.UPDATE
+            } else {
+                ExistingPeriodicWorkPolicy.KEEP
+            },
             request,
         )
     }

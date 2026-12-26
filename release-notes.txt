@@ -1,7 +1,7 @@
-# version: 3.70
-- AI data ab last-good copy se mehfooz; kharab file par sachha notice.
-- Mini Arc/AutoDJ category kabhi mix nahi, shuffle tartib/tag mehfooz.
-- Try More sirf apni category, hisaab aur muted source saaf.
-- AI home ke button seedha asal jagah, Back theek, Tools search behtar.
-- Key aur pasand phone par hi; backup mein sirf AI switches.
-- Songs, Naat, Qawwali alag. Update oopar, uninstall na karein.
+# version: 3.71
+- AI Try More retry aur download hisaab ab sachha; podcast sirf asal podcast.
+- Naat/Qawwali Songs mein nahi girenge; category badalne par AI tag saath.
+- Arc/AutoDJ tag restore/edit par mehfooz; AI skip hisaab asal sunne se.
+- Podcast Urdu tab badalne par bhi chale; AI card band khul sakta hai.
+- Privacy switch aur sachhi maloomat; Tools Back/search behtar.
+- Update oopar, uninstall na karein.

@@ -1772,7 +1772,7 @@
     <string name="autodj_one_tap">Auto-DJ</string>
 
     <string name="ai_settings_title">AI — Gemini اور روزانہ گانے</string>
-    <string name="ai_settings_desc">اپنی Gemini API key خود شامل کریں۔ یہ صرف اس فون میں خفیہ محفوظ رہے گی — backup، log یا screenshot میں کبھی نہیں۔ key نہ ہو تو سفارش آپ کے مقامی سننے کے انداز سے بنے گی۔</string>
+    <string name="ai_settings_desc">اپنی Gemini API key خود شامل کریں۔ یہ صرف اس فون میں خفیہ محفوظ رہے گی — backup، log یا screenshot میں کبھی نہیں۔ Gemini کو صرف مجموعی خلاصہ ملتا ہے (بڑے گلوکار، مزاج، موضوع اور گنتی) — آپ کی لائبریری کی فہرست، گانوں کے نام، شناخت یا فائلیں کبھی نہیں۔ key نہ ہو تو سفارش آپ کے مقامی سننے کے انداز سے بنے گی۔</string>
     <string name="ai_key_label">Gemini API key</string>
     <string name="ai_key_saved">key اس فون میں محفوظ ہے</string>
     <string name="ai_key_not_saved">ابھی کوئی key محفوظ نہیں</string>
@@ -1832,7 +1832,7 @@
     <string name="ai_index_empty">یہاں فہرست خالی ہے۔ نیٹ ملنے پر بھر جائے گی، پھر بغیر نیٹ بھی چلے گی۔</string>
 
     <string name="ai_review_title">جائزہ — قسم میں شک</string>
-    <string name="ai_review_desc">یہ آپ کی پسند سے ملے مگر دوسری قسم لگتے ہیں، اس لیے AI نے ڈاؤن لوڈ نہیں کیے۔ درست قسم چنیں یا چھوڑ دیں۔</string>
+    <string name="ai_review_desc">یہ آپ کی پسند سے ملے مگر دوسری قسم لگتے ہیں، یا ان کی قسم واضح نہیں، اس لیے AI نے ڈاؤن لوڈ نہیں کیے۔ درست قسم چنیں یا چھوڑ دیں۔</string>
     <string name="ai_review_row">%1$s لگتا ہے، تلاش %2$s کے لیے تھی</string>
     <string name="ai_review_dismiss">چھوڑ دیں</string>
     <string name="ai_arc_title">منی ریڈیو آرک</string>
@@ -1904,7 +1904,7 @@
     <string name="pc_urdu_tts_missing">اس فون میں اردو آواز موجود نہیں، اس لیے اردو صرف لکھی نظر آئے گی اور اصل آواز چلے گی۔ سننے کے لیے اردو آواز انسٹال کریں۔</string>
     <string name="pc_urdu_tts_install">اردو آواز انسٹال کریں</string>
     <string name="pc_urdu_sentence_label">اردو جملہ</string>
-    <string name="ai_backup_note">بیک اپ میں صرف اوپر والے دو AI سوئچ جاتے ہیں۔ آپ کی Gemini چابی، پسند، بند گانے اور AI حساب اس فون سے کبھی باہر نہیں جاتے۔</string>
+    <string name="ai_backup_note">ایپ بیک اپ میں صرف AI روزانہ کے دو سوئچ جاتے ہیں۔ رازداری سوئچ، آپ کی Gemini چابی، پسند، بند گانے، دیکھی ہوئی پوڈکاسٹ اور AI حساب صرف اسی فون میں رہتے ہیں اور بیک اپ میں کبھی نہیں جاتے۔</string>
     <string name="ai_reset_confirm_title">AI سیکھا ہوا ختم کریں؟</string>
     <string name="ai_reset_confirm_desc">اس فون پر پسند، بند گانے، بند ذرائع اور AI حساب بھلا دیا جائے گا۔ ہٹائے گئے گانے واپس آ سکتے ہیں۔ لائبریری فائلیں اور Gemini چابی رہیں گی۔</string>
     <string name="ai_key_delete_confirm_title">Gemini چابی حذف کریں؟</string>
@@ -1913,6 +1913,20 @@
     <string name="ai_gate_blocked">بند ہے: یہ گانا پہلے حذف ہوا تھا یا اس کا ذریعہ اس زمرے میں بند ہے، اس لیے ڈاؤن لوڈ نہیں ہوا۔</string>
     <string name="ai_download_failed_stay">ڈاؤن لوڈ شروع نہیں ہوا۔ یہ یہیں رہے گا — دوبارہ کوشش کریں۔</string>
     <string name="ai_more_added_count">%1$d مزید صرف اسی زمرے میں ڈاؤن لوڈ ہو رہے ہیں۔ AI نشان لائبریری میں نظر آئے گا۔</string>
+    <string name="ai_more_waiting_count">%1$d مزید صرف اسی زمرے میں محفوظ ہیں اور انتظار میں ہیں (Wi-Fi، بجٹ یا وقت)۔ یہ خود شروع ہو جائیں گے۔</string>
+    <string name="ai_more_checking_count">%1$d مزید صرف اسی زمرے میں آپ کی لائبریری سے جانچے جا رہے ہیں۔ ابھی کچھ ڈاؤن لوڈ نہیں ہو رہا۔</string>
+    <string name="ai_more_mixed_count">قطار میں %1$d، انتظار میں %2$d، جانچ میں %3$d — صرف اسی زمرے میں۔</string>
+    <string name="ai_more_already_queued">وہ گانے پہلے سے ڈاؤن لوڈ قطار میں ہیں — نیا کچھ شامل نہیں ہوا۔</string>
+    <string name="ai_podcast_auto_network">پوڈکاسٹ AI خودکار نیٹ ورک</string>
+    <string name="ai_podcast_auto_network_desc">روزانہ پوڈکاسٹ، پوڈکاسٹ والا حصہ کھولنے پر خود Gemini سے پوچھ اور تلاش کر سکتی ہے۔ بند ہو تو صرف آپ کے دبانے پر نیٹ استعمال ہوگا؛ بغیر نیٹ والی پسند پھر بھی چلے گی۔</string>
+    <string name="ai_index_auto_network">AI فہرست خودکار تازہ کاری</string>
+    <string name="ai_index_auto_network_desc">GitHub کی عوامی AI فہرست، AI ڈاؤن لوڈ کھلنے پر خود تازہ ہو سکتی ہے۔ کچھ بھی کبھی اوپر نہیں بھیجا جاتا۔ بند ہو تو محفوظ فہرست استعمال ہوگی جب تک آپ خود تازہ نہ کریں۔</string>
+    <string name="ai_auto_network_wifi">پوڈکاسٹ اور فہرست صرف Wi-Fi پر</string>
+    <string name="ai_auto_network_wifi_desc">بہتر یہی ہے: خودکار پوڈکاسٹ اور فہرست کا نیٹ موبائل ڈیٹا کبھی استعمال نہ کرے۔ آپ کا اپنا دبانا ہمیشہ چلے گا۔</string>
+    <string name="ai_daily_last_status">آخری AI کوشش: %1$s</string>
+    <string name="ai_review_unknown">قسم واضح نہیں، تلاش اس کے لیے تھی: %1$s</string>
+    <string name="pc_ai_cap_reached">آج کی Skip حد پوری ہو گئی — نئی پوڈکاسٹ کل آئے گی۔</string>
+    <string name="pc_ai_offline_pick">اس فون سے بغیر نیٹ والی پسند</string>
     <string name="ai_empty_cta">ابھی یہاں کچھ نہیں۔ مزید ڈاؤن لوڈ آزمائیں دبائیں، یا سیٹنگز میں AI روزانہ گانے آن کریں — گانے صرف اسی زمرے میں آئیں گے۔</string>
     <string name="ai_cleanup_desc2">%1$d AI گانے 14 دن میں کبھی نہیں چلے۔ صرف AI ڈاؤن لوڈز سے ہٹائیں؟ فائلیں لائبریری میں رہیں گی، گانے ہمیشہ بند نہیں ہوں گے، اور ان کے ذریعے کو سزا نہیں ملے گی۔</string>
     <string name="ai_tombstone_clear">بند گانوں کو دوبارہ اجازت دیں</string>
@@ -1943,4 +1957,34 @@
     <string name="library_show_more">مزید دکھائیں (%1$d از %2$d دکھائے جا رہے ہیں)</string>
     <string name="ai_tombstone_legacy_count">پرانا (تمام زمرے): %1$d</string>
     <string name="ai_vault_recovered">AI ڈیٹا آخری اچھی کاپی سے محفوظ واپس آ گیا۔ کچھ حذف نہیں ہوا۔</string>
+    <!-- v3.71 UI: privacy truth, auto-network switches, collapsed AI Downloads, Tools rows -->
+    <string name="ai_privacy_title">رازداری — اس فون سے کیا باہر جاتا ہے</string>
+    <string name="ai_privacy_truth">آپ کی Gemini چابی، پسند، روکے گئے گانے اور سننے کی تاریخ اسی فون پر رہتی ہے۔ جب AI، Gemini سے پوچھتا ہے تو صرف مختصر مجموعی خلاصہ جاتا ہے (گنتی اور اہم موضوعات/چینل) — آپ کے سنے گانوں کے نام، فائل نام یا چابی کبھی نہیں۔ GitHub AI فہرست صرف عوامی ناموں کی فہرست ڈاؤن لوڈ کرتی ہے؛ آپ کے بارے میں کچھ نہیں بھیجا جاتا۔ پوڈکاسٹ اردو کے کیپشن اسی قسط کے لیے آتے ہیں جو آپ چلاتے ہیں، اور ترجمہ اسی فون پر ہوتا ہے۔</string>
+    <string name="ai_podcast_auto_title">پوڈکاسٹ AI انتخاب خود بخود</string>
+    <string name="ai_podcast_auto_desc">پوڈکاسٹ ٹیب کھلنے پر آج کا AI پوڈکاسٹ انتخاب خود لے آئے۔ بند ہو تو کچھ نہیں آئے گا جب تک آپ دوبارہ کوشش نہ چھوئیں۔</string>
+    <string name="ai_index_auto_title">AI فہرست خود بخود تازہ ہو</string>
+    <string name="ai_index_auto_desc">لائبریری کھلنے پر GitHub AI فہرست خود تازہ ہو جائے۔ بند ہو تو محفوظ فہرست دکھے گی جب تک آپ فہرست تازہ کریں نہ چھوئیں۔</string>
+    <string name="ai_auto_wifi_title">خودکار AI نیٹ ورک صرف وائی فائی پر</string>
+    <string name="ai_auto_wifi_desc">تجویز: اوپر والے دونوں خودکار کام وائی فائی کا انتظار کریں اور موبائل ڈیٹا کبھی استعمال نہ کریں۔ آپ کے اپنے چھونے پر ہر کنکشن پر کام ہوگا۔</string>
+    <string name="pc_ai_auto_off">خودکار پوڈکاسٹ انتخاب بند ہے، یا وائی فائی کا انتظار ہے۔ ابھی لانے کے لیے دوبارہ کوشش چھوئیں، یا AI سیٹنگز میں بدلیں۔</string>
+    <string name="ai_index_refresh">فہرست تازہ کریں</string>
+    <string name="ai_index_auto_off">محفوظ فہرست دکھ رہی ہے۔ خودکار تازگی بند ہے، یا وائی فائی کا انتظار ہے — ابھی تازہ کرنے کے لیے فہرست تازہ کریں چھوئیں۔</string>
+    <string name="ai_downloads_summary">اس زمرے میں %1$d AI گانے • لائبریری میں %2$d • پسند %3$d</string>
+    <string name="ai_downloads_review_waiting">%1$d آپ کے جائزے کے منتظر اندر ہیں</string>
+    <string name="ai_downloads_expand">AI Downloads دکھائیں</string>
+    <string name="ai_downloads_collapse">AI Downloads چھپائیں</string>
+    <string name="ai_show_more_all">تمام %1$d دکھائیں</string>
+    <string name="ai_show_less">کم دکھائیں</string>
+    <string name="tools_naat_title">نعت</string>
+    <string name="tools_naat_sub">لائبریری میں نعت کا حصہ کھولیں</string>
+    <string name="tools_qawwali_title">قوالی</string>
+    <string name="tools_qawwali_sub">لائبریری میں قوالی کا حصہ کھولیں</string>
+    <string name="tools_favourites_title">پسندیدہ</string>
+    <string name="tools_favourites_sub">پہلے سے کھلے حصے کے پسندیدہ گانے</string>
+    <string name="tools_playlists_title">پلے لسٹس</string>
+    <string name="tools_playlists_sub">لائبریری میں آپ کی پلے لسٹس (میری لائبریریز)</string>
+    <string name="tools_8d_title">8D Bass</string>
+    <string name="tools_8d_sub">Now Playing میں 8D سوئچ — پہلے گانا چلائیں، ہیڈ فون بہتر</string>
+    <string name="tools_podcast_title">پوڈکاسٹ</string>
+    <string name="tools_podcast_sub">پوڈکاسٹ ٹیب — لنک لگائیں، اقساط اور سبسکرپشنز</string>
 </resources>

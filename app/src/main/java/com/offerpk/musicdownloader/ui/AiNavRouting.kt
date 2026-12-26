@@ -57,9 +57,43 @@ object AiNavRouting {
         section = ContentCategory.SONGS,
         filterName = "DEFAULT100",
     )
+
+    /**
+     * Tools hub section landing (v3.71): Naat / Qawwali open
+     * exactly that section's All list — never mixed, nothing
+     * plays. Songs needs no row (it is the Library default).
+     */
+    fun sectionLanding(section: ContentCategory): LibraryLanding =
+        LibraryLanding(
+            kind = LibraryLandingKind.FILTER_ONLY,
+            section = section,
+            filterName = "ALL",
+        )
+
+    /**
+     * Tools hub Favourites landing (v3.71): favourites of the
+     * section already open (null section keeps it), so a Naat
+     * listener is never forced into Songs favourites.
+     */
+    fun favouritesLanding(): LibraryLanding = LibraryLanding(
+        kind = LibraryLandingKind.FILTER_ONLY,
+        section = null,
+        filterName = "FAVOURITES",
+    )
+
+    /** Tools hub Playlists landing: My Libraries segment. */
+    fun playlistsLanding(): LibraryLanding = LibraryLanding(
+        kind = LibraryLandingKind.FILTER_ONLY,
+        section = null,
+        filterName = "LIBRARIES",
+    )
 }
 
-enum class LibraryLandingKind { AI_DOWNLOADS, DEFAULT100 }
+enum class LibraryLandingKind {
+    AI_DOWNLOADS, DEFAULT100,
+    // Section/filter only, no scroll anchor (v3.71 Tools).
+    FILTER_ONLY,
+}
 
 /**
  * One exact Library landing. [filterName] names the Library

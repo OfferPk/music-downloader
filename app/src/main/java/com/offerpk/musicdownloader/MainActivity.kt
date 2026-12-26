@@ -55,6 +55,9 @@ import com.offerpk.musicdownloader.download.extractFacebookUrl
 import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
+import com.offerpk.musicdownloader.playback.PlayerController
+import com.offerpk.musicdownloader.podcast.PodcastLanguage
+import com.offerpk.musicdownloader.podcast.PodcastUrduController
 import com.offerpk.musicdownloader.playback.CarConnectSettings
 import com.offerpk.musicdownloader.playback.EXTRA_OPEN_CAR_MODE
 import com.offerpk.musicdownloader.playback.carOpenOnLaunch
@@ -94,6 +97,8 @@ import com.offerpk.musicdownloader.ui.Tab
 import com.offerpk.musicdownloader.ui.isIgnoringBatteryOptimizations
 import com.offerpk.musicdownloader.ui.openBatterySettings
 import com.offerpk.musicdownloader.ui.AiNavRouting
+import com.offerpk.musicdownloader.ui.PodcastUrduDriverAction
+import com.offerpk.musicdownloader.ui.PodcastUrduDriverPolicy
 import com.offerpk.musicdownloader.ui.LibraryLandingRequest
 import com.offerpk.musicdownloader.ui.ToolsDestination
 import com.offerpk.musicdownloader.ui.ToolsStudioScreen
@@ -105,6 +110,7 @@ import com.offerpk.musicdownloader.playback.VoiceRefusal
 import com.offerpk.musicdownloader.ui.UpdateDialog
 import com.offerpk.musicdownloader.update.UpdateState
 import com.offerpk.musicdownloader.update.UpdateViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -355,6 +361,77 @@ private fun MainScreen(
     val tiktokViewModel: TikTokViewModel = viewModel(factory = factory)
     val podcastViewModel: PodcastViewModel = viewModel(factory = factory)
     val playerViewModel: PlayerViewModel = viewModel(factory = factory)
+
+    // Podcast Urdu single controller (v3.71 core 8): owned
+    // here, above the tab switch and every overlay return
+    // below, so leaving the Podcast tab or backgrounding the
+    // app never shuts Urdu down or strands the ducked
+    // original volume. The Podcast screen only observes and
+    // commands this one instance. Shutdown happens only when
+    // this root composition itself goes away (activity end).
+    val podcastTransport = remember(app) {
+        PlayerController(app, app.repository)
+    }
+    val podcastUrduController = remember(app, podcastTransport) {
+        PodcastUrduController(app) { volume ->
+            podcastTransport.setVolume(volume)
+        }
+    }
+    DisposableEffect(podcastTransport, podcastUrduController) {
+        podcastTransport.connect()
+        onDispose {
+            podcastUrduController.shutdown()
+            podcastTransport.disconnect()
+        }
+    }
+    // Urdu driver loop: reads the saved language/volume and
+    // the player clock from flows (never lifecycle-collected
+    // UI state), so pause, seek, speed, stop, language change
+    // and a song taking over all land here on any tab and in
+    // the background. Decision is pure (PodcastUrduDriverPolicy);
+    // a Fallback stays bound, so it is never retried in a loop.
+    LaunchedEffect(podcastUrduController) {
+        while (true) {
+            val track = (podcastViewModel.state.value
+                as? PodcastState.Playing)?.track
+            when (PodcastUrduDriverPolicy.decide(
+                urduChosen = app.settings.podcastLanguage ==
+                    PodcastLanguage.URDU,
+                playingVideoId = track?.videoId,
+                podcastStreamActive =
+                    playerViewModel.podcast.value != null,
+                activeVideoId = podcastUrduController.activeVideoId,
+            )) {
+                PodcastUrduDriverAction.START_AND_TICK -> {
+                    if (track != null) {
+                        podcastUrduController.start(
+                            track.videoId,
+                            app.settings.podcastUrduOriginalVolume,
+                        )
+                    }
+                    podcastUrduController.onTick(
+                        playerViewModel.positionMs.value,
+                        playerViewModel.isPlaying.value,
+                        playerViewModel.playbackSpeed.value,
+                    )
+                }
+                PodcastUrduDriverAction.TICK -> {
+                    podcastUrduController.setVolumeChoice(
+                        app.settings.podcastUrduOriginalVolume,
+                    )
+                    podcastUrduController.onTick(
+                        playerViewModel.positionMs.value,
+                        playerViewModel.isPlaying.value,
+                        playerViewModel.playbackSpeed.value,
+                    )
+                }
+                PodcastUrduDriverAction.STOP ->
+                    podcastUrduController.stop()
+                PodcastUrduDriverAction.IDLE -> Unit
+            }
+            delay(250L)
+        }
+    }
     val searchViewModel: SearchViewModel = viewModel(factory = factory)
     val discoverViewModel: DiscoverViewModel = viewModel(factory = factory)
     val updateViewModel: UpdateViewModel = viewModel(factory = factory)
@@ -613,6 +690,19 @@ private fun MainScreen(
     // Tools & Studio hub (v3.32): one more door to the
     // existing tools/settings; nothing moves or is removed.
     var showToolsHub by rememberSaveable { mutableStateOf(false) }
+    // Back-to-hub (v3.71): an overlay opened FROM the Tools
+    // hub returns to the hub on Back (button or system),
+    // instead of dropping the user on the tab underneath.
+    // Overlays opened anywhere else keep their old Back.
+    var overlayReturnToHub by rememberSaveable {
+        mutableStateOf(false)
+    }
+    fun returnToHubIfNeeded() {
+        if (overlayReturnToHub) {
+            overlayReturnToHub = false
+            showToolsHub = true
+        }
+    }
     var showAiHome by rememberSaveable { mutableStateOf(false) }
     // Exact-landing requests (v3.70 NAV): each deep link
     // carries a growing nonce; the target screen lands
@@ -654,6 +744,17 @@ private fun MainScreen(
         libraryLandingRequest = LibraryLandingRequest(
             AiNavRouting.default100Landing(),
             libraryLandingNonce,
+        )
+        tab = Tab.LIBRARY
+    }
+    fun openLibraryLanding(
+        landing: com.offerpk.musicdownloader.ui.LibraryLanding,
+    ) {
+        showAiHome = false
+        showToolsHub = false
+        libraryLandingNonce++
+        libraryLandingRequest = LibraryLandingRequest(
+            landing, libraryLandingNonce,
         )
         tab = Tab.LIBRARY
     }
@@ -1082,7 +1183,10 @@ private fun MainScreen(
     }
 
     if (showCarMode) {
-        BackHandler { showCarMode = false }
+        BackHandler {
+            showCarMode = false
+            returnToHubIfNeeded()
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1118,7 +1222,10 @@ private fun MainScreen(
                 },
                 onNext = { playerViewModel.next() },
                 onPrevious = { playerViewModel.previous() },
-                onExit = { showCarMode = false },
+                onExit = {
+                    showCarMode = false
+                    returnToHubIfNeeded()
+                },
                 onAutoDj = { pool ->
                     playerViewModel.startAutoDjFromPool(pool)
                 },
@@ -1197,6 +1304,7 @@ private fun MainScreen(
                 showLyrics = false
             } else {
                 showNowPlaying = false
+                returnToHubIfNeeded()
             }
         }
         // Queue history rows follow the library as it is now
@@ -1287,7 +1395,10 @@ private fun MainScreen(
                 onSetSurround8d = {
                     playerViewModel.setSurround8d(it)
                 },
-                onBack = { showNowPlaying = false },
+                onBack = {
+                    showNowPlaying = false
+                    returnToHubIfNeeded()
+                },
             )
             val lyricsSong = currentSong
             if (showLyrics && lyricsSong != null) {
@@ -1389,7 +1500,10 @@ private fun MainScreen(
         return
     }
     if (showEqualizer) {
-        BackHandler { showEqualizer = false }
+        BackHandler {
+            showEqualizer = false
+            returnToHubIfNeeded()
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1397,7 +1511,10 @@ private fun MainScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
-                    onClick = { showEqualizer = false },
+                    onClick = {
+                        showEqualizer = false
+                        returnToHubIfNeeded()
+                    },
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 EqualizerScreen(
                     settings = app.settings,
@@ -1421,7 +1538,10 @@ private fun MainScreen(
         return
     }
     if (showDownloads) {
-        BackHandler { showDownloads = false }
+        BackHandler {
+            showDownloads = false
+            returnToHubIfNeeded()
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1429,7 +1549,10 @@ private fun MainScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
-                    onClick = { showDownloads = false },
+                    onClick = {
+                        showDownloads = false
+                        returnToHubIfNeeded()
+                    },
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 DownloadsQueueScreen(
                     onRetry = { job ->
@@ -1550,7 +1673,10 @@ private fun MainScreen(
 
 
     if (showDiagnostics) {
-        BackHandler { showDiagnostics = false }
+        BackHandler {
+            showDiagnostics = false
+            returnToHubIfNeeded()
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1558,7 +1684,10 @@ private fun MainScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
-                    onClick = { showDiagnostics = false },
+                    onClick = {
+                        showDiagnostics = false
+                        returnToHubIfNeeded()
+                    },
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 DiagnosticsScreen(
                     engineReady = downloadViewModel.engineReady,
@@ -1580,7 +1709,10 @@ private fun MainScreen(
     }
 
     if (showLibraryHealth) {
-        BackHandler { showLibraryHealth = false }
+        BackHandler {
+            showLibraryHealth = false
+            returnToHubIfNeeded()
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1588,7 +1720,10 @@ private fun MainScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
-                    onClick = { showLibraryHealth = false },
+                    onClick = {
+                        showLibraryHealth = false
+                        returnToHubIfNeeded()
+                    },
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 LibraryHealthScreen(
                     songs = songs,
@@ -1676,7 +1811,10 @@ private fun MainScreen(
     }
 
     if (showStorageAnalyzer) {
-        BackHandler { showStorageAnalyzer = false }
+        BackHandler {
+            showStorageAnalyzer = false
+            returnToHubIfNeeded()
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1684,7 +1822,10 @@ private fun MainScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
-                    onClick = { showStorageAnalyzer = false },
+                    onClick = {
+                        showStorageAnalyzer = false
+                        returnToHubIfNeeded()
+                    },
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 StorageAnalyzerScreen(
                     songs = songs,
@@ -1828,6 +1969,25 @@ private fun MainScreen(
                         // Songs / Naat / Qawwali stay isolated.
                         showToolsHub = false
                         toolsNewReturnToHub = true
+                        // Overlays opened from here return to
+                        // the hub on Back (v3.71); tab landings
+                        // are destinations, not overlays.
+                        overlayReturnToHub = when (destination) {
+                            ToolsDestination.EQUALIZER,
+                            ToolsDestination.DOWNLOADS_QUEUE,
+                            ToolsDestination.DIAGNOSTICS,
+                            ToolsDestination.LIBRARY_HEALTH,
+                            ToolsDestination.STORAGE_ANALYZER,
+                            ToolsDestination.CAR_MODE -> true
+                            // Now Playing only opens as an
+                            // overlay when a song is current;
+                            // otherwise this lands on Library.
+                            ToolsDestination
+                                .NOW_PLAYING_OR_LIBRARY,
+                            ToolsDestination.NOW_PLAYING_8D ->
+                                currentSong != null
+                            else -> false
+                        }
                         when (destination) {
                             ToolsDestination.EQUALIZER ->
                                 showEqualizer = true
@@ -1865,6 +2025,41 @@ private fun MainScreen(
                                 } else {
                                     tab = Tab.LIBRARY
                                 }
+                            ToolsDestination.LIBRARY_NAAT ->
+                                openLibraryLanding(
+                                    AiNavRouting.sectionLanding(
+                                        ContentCategory.NAAT,
+                                    ),
+                                )
+                            ToolsDestination.LIBRARY_QAWWALI ->
+                                openLibraryLanding(
+                                    AiNavRouting.sectionLanding(
+                                        ContentCategory.QAWWALI,
+                                    ),
+                                )
+                            ToolsDestination.LIBRARY_FAVOURITES ->
+                                openLibraryLanding(
+                                    AiNavRouting
+                                        .favouritesLanding(),
+                                )
+                            ToolsDestination.LIBRARY_PLAYLISTS ->
+                                openLibraryLanding(
+                                    AiNavRouting
+                                        .playlistsLanding(),
+                                )
+                            ToolsDestination.NOW_PLAYING_8D ->
+                                if (currentSong != null) {
+                                    // 8D toggle lives in Now
+                                    // Playing; Back returns here.
+                                    showNowPlaying = true
+                                } else {
+                                    tab = Tab.LIBRARY
+                                }
+                            ToolsDestination.PODCAST_PLAIN -> {
+                                // Plain Podcast tab: language
+                                // choice is left exactly as saved.
+                                tab = Tab.PODCAST
+                            }
                         }
                     },
                 )
@@ -1903,7 +2098,10 @@ private fun MainScreen(
                 positionMs = positionMs,
                 durationMs = durationMs,
                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
-                onMiniPlayerTap = { showNowPlaying = true },
+                onMiniPlayerTap = {
+                    overlayReturnToHub = false
+                    showNowPlaying = true
+                },
             )
         },
     ) { padding ->
@@ -1925,8 +2123,14 @@ private fun MainScreen(
                     }
                 },
                 onCleanupBroken = { libraryViewModel.cleanupBrokenEntries() },
-                onOpenDownloads = { showDownloads = true },
-                onOpenDiagnostics = { showDiagnostics = true },
+                onOpenDownloads = {
+                    overlayReturnToHub = false
+                    showDownloads = true
+                },
+                onOpenDiagnostics = {
+                    overlayReturnToHub = false
+                    showDiagnostics = true
+                },
                 onOpenToolsHub = { showToolsHub = true },
                 onOpenWorldRadio = {
                     toolsNewReturnToHub = false
@@ -1980,6 +2184,8 @@ private fun MainScreen(
             Tab.PODCAST -> PodcastScreen(
                 viewModel = podcastViewModel,
                 playerViewModel = playerViewModel,
+                urduController = podcastUrduController,
+                transport = podcastTransport,
                 urduLandingRequest = podcastUrduRequest,
                 onUrduLandingRequestConsumed = {
                     podcastUrduRequest = 0
@@ -2065,11 +2271,18 @@ private fun MainScreen(
                 autoSortRunning = autoSortRunning,
                 autoSortResult = autoSortResult,
                 playlistMessage = playlistMessage,
-                onOpenLibraryHealth = { showLibraryHealth = true },
+                onOpenLibraryHealth = {
+                    overlayReturnToHub = false
+                    showLibraryHealth = true
+                },
                 onOpenStorageAnalyzer = {
+                    overlayReturnToHub = false
                     showStorageAnalyzer = true
                 },
-                onOpenCarMode = { showCarMode = true },
+                onOpenCarMode = {
+                    overlayReturnToHub = false
+                    showCarMode = true
+                },
                 onOpenToolsHub = { showToolsHub = true },
                 onOpenWorldRadio = {
                     toolsNewReturnToHub = false

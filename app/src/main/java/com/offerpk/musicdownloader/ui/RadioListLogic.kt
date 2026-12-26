@@ -1,0 +1,109 @@
+package com.offerpk.musicdownloader.ui
+
+import com.offerpk.musicdownloader.playback.RadioBrowser
+import com.offerpk.musicdownloader.playback.RadioStation
+
+/**
+ * World Live Radio list truth (v3.71 enhancement): favourite
+ * de-duplication and search scope for the radio screen.
+ *
+ * Before this, the favourites block always showed every saved
+ * station — even while a search was applied — and a favourite
+ * that also matched the browse results appeared twice on the
+ * same screen (once under Favourites, once in the results).
+ * Saved favourites could also hold the same station twice
+ * when the directory gave it a different uuid for the same
+ * stream URL, because identity keyed on uuid alone.
+ *
+ * Rules here (display + toggle only; nothing is deleted from
+ * the phone beyond the duplicate copy of the same station):
+ *  - Two stations are the same when their identity (uuid, or
+ *    stream URL when uuid-less) matches OR their stream URL
+ *    matches. First copy wins, order is preserved.
+ *  - Favourites follow the applied search scope: with a
+ *    search applied, only favourites matching it (name,
+ *    country, language, tags) show; a half-typed query that
+ *    was never applied changes nothing, exactly like results.
+ *  - Browse results never repeat a favourite already shown
+ *    above them.
+ */
+object RadioListLogic {
+
+    /** Same station? Identity match or same stream URL. */
+    fun isSameStation(a: RadioStation, b: RadioStation): Boolean =
+        RadioBrowser.identity(a) == RadioBrowser.identity(b) ||
+            (a.streamUrl.isNotBlank() && a.streamUrl == b.streamUrl)
+
+    /** [stations] with duplicate copies removed, first wins. */
+    fun dedupe(stations: List<RadioStation>): List<RadioStation> {
+        val kept = ArrayList<RadioStation>(stations.size)
+        for (station in stations) {
+            if (kept.none { isSameStation(it, station) }) {
+                kept += station
+            }
+        }
+        return kept
+    }
+
+    /** URL-aware favourite check (uuid or stream URL). */
+    fun isFavourite(
+        favourites: List<RadioStation>,
+        station: RadioStation,
+    ): Boolean = favourites.any { isSameStation(it, station) }
+
+    /**
+     * Add [station] to favourites, or remove every copy of it
+     * when it is already there. The result is always deduped,
+     * so toggling can never create a second copy.
+     */
+    fun toggleFavourite(
+        favourites: List<RadioStation>,
+        station: RadioStation,
+    ): List<RadioStation> =
+        if (isFavourite(favourites, station)) {
+            dedupe(favourites.filterNot { isSameStation(it, station) })
+        } else {
+            dedupe(favourites + station)
+        }
+
+    /**
+     * Does [station] fall inside the applied search scope?
+     * Blank search = everything. Every search word must appear
+     * in name / country / language / tags, matching the fields
+     * the radio search box promises, with the same EN/Roman
+     * Urdu/Urdu-script normalization as library search.
+     */
+    fun matchesSearchScope(
+        station: RadioStation,
+        appliedSearch: String,
+    ): Boolean {
+        val tokens = LibrarySearchText.tokens(appliedSearch)
+        if (tokens.isEmpty()) return true
+        val haystack = LibrarySearchText.normalize(
+            listOf(
+                station.name, station.country,
+                station.language, station.tags,
+            ).joinToString(" "),
+        )
+        return tokens.all { it in haystack } ||
+            tokens.joinToString("") in haystack.replace(" ", "")
+    }
+
+    /** Favourites to show for this applied search, deduped. */
+    fun visibleFavourites(
+        favourites: List<RadioStation>,
+        appliedSearch: String,
+    ): List<RadioStation> = dedupe(favourites)
+        .filter { matchesSearchScope(it, appliedSearch) }
+
+    /**
+     * Browse results to show under the favourites block:
+     * deduped, and never repeating a favourite already shown.
+     */
+    fun visibleStations(
+        stations: List<RadioStation>,
+        shownFavourites: List<RadioStation>,
+    ): List<RadioStation> = dedupe(stations).filter { station ->
+        shownFavourites.none { isSameStation(it, station) }
+    }
+}

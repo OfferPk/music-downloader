@@ -47,11 +47,33 @@ object ContentCategoryClassifier {
         "قوالی", "قوال",
     )
 
-    fun classify(
+    /**
+     * Explicit Songs evidence for the AI boundary (v3.71):
+     * a generic title with none of these words is UNKNOWN
+     * to the AI, never Songs by default. Naat/Qawwali
+     * keywords are checked first, so "Punjabi Naat" stays
+     * Naat and "Qawwali remix" stays Qawwali.
+     */
+    private val SONGS_KEYWORDS = listOf(
+        "song", "songs", "music", "remix", "dj", "bhangra",
+        "punjabi", "hindi", "bollywood", "ghazal", "anthem",
+        "track", "album", "lyrics", "lofi", "lo-fi",
+        "acoustic", "unplugged", "rap", "hip hop", "pop",
+        "rock", "party", "dance", "گیت", "گانا", "موسیقی",
+    )
+
+    /**
+     * AI classifier (v3.71 Truth & Boundary): returns the
+     * category only on explicit evidence, null when the
+     * title/artist/tags say nothing clear. AI paths must
+     * treat null as unknown — hold for Review or require
+     * category-scoped taste evidence — never as Songs.
+     */
+    fun classifyForAi(
         title: String,
         artist: String = "",
         tags: String = "",
-    ): ContentCategory {
+    ): ContentCategory? {
         val haystack = " $title $artist $tags ".lowercase()
         // Qawwali first: "Rahat Fateh Ali qawwali" must not fall to Naat.
         if (QAWWALI_KEYWORDS.any { matches(haystack, it) }) {
@@ -60,8 +82,23 @@ object ContentCategoryClassifier {
         if (NAAT_KEYWORDS.any { matches(haystack, it) }) {
             return ContentCategory.NAAT
         }
-        return ContentCategory.SONGS
+        if (SONGS_KEYWORDS.any { matches(haystack, it) }) {
+            return ContentCategory.SONGS
+        }
+        return null
     }
+
+    /**
+     * Legacy classifier for downloads/auto-sort, where a
+     * stored category is required: unknown still files as
+     * Songs there. AI paths use [classifyForAi] instead.
+     */
+    fun classify(
+        title: String,
+        artist: String = "",
+        tags: String = "",
+    ): ContentCategory = classifyForAi(title, artist, tags)
+        ?: ContentCategory.SONGS
 
     private fun matches(haystack: String, keyword: String): Boolean {
         val needle = keyword.lowercase()

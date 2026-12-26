@@ -79,6 +79,17 @@ enum class ToolsDestination {
     // v3.70: Default 100 exact landing (Songs + segment),
     // not just the Library tab.
     DEFAULT100,
+    // v3.71: missing search doors. Naat/Qawwali land on
+    // exactly that section, Favourites/Playlists on their
+    // Library segment, 8D on Now Playing (its toggle), and
+    // Podcast on the plain Podcast tab (no language forced;
+    // PODCAST_TAB above remains the Urdu landing).
+    LIBRARY_NAAT,
+    LIBRARY_QAWWALI,
+    LIBRARY_FAVOURITES,
+    LIBRARY_PLAYLISTS,
+    NOW_PLAYING_8D,
+    PODCAST_PLAIN,
 }
 
 enum class ToolsGroup { STUDIO, TOOLS, SETTINGS }
@@ -276,6 +287,38 @@ object ToolsCatalog {
             ToolsDestination.PODCAST_TAB,
             "podcast urdu english listen tarjuma پوڈکاسٹ اردو ترجمہ",
         ),
+        // v3.71: Naat / Qawwali / Favourites / Playlists /
+        // 8D / Podcast were unfindable from hub search.
+        ToolsEntry(
+            "naat", ToolsGroup.TOOLS,
+            ToolsDestination.LIBRARY_NAAT,
+            "naat naats hamd islamic section library نعت حمد",
+        ),
+        ToolsEntry(
+            "qawwali", ToolsGroup.TOOLS,
+            ToolsDestination.LIBRARY_QAWWALI,
+            "qawwali qawali sufi section library قوالی صوفی",
+        ),
+        ToolsEntry(
+            "favourites", ToolsGroup.TOOLS,
+            ToolsDestination.LIBRARY_FAVOURITES,
+            "favourites favorites liked pasandeeda dil پسندیدہ",
+        ),
+        ToolsEntry(
+            "playlists", ToolsGroup.TOOLS,
+            ToolsDestination.LIBRARY_PLAYLISTS,
+            "playlists playlist my libraries fehrist پلے لسٹ فہرست",
+        ),
+        ToolsEntry(
+            "8d", ToolsGroup.STUDIO,
+            ToolsDestination.NOW_PLAYING_8D,
+            "8d 8 d bass surround headphone headphones spatial آٹھ ڈی",
+        ),
+        ToolsEntry(
+            "podcast", ToolsGroup.TOOLS,
+            ToolsDestination.PODCAST_PLAIN,
+            "podcast episode episodes subscription subscriptions listen پوڈکاسٹ قسط",
+        ),
     )
 
     /**
@@ -366,6 +409,12 @@ private fun titleRes(id: String): Int = when (id) {
     "ai" -> R.string.tools_ai_title
     "default100" -> R.string.tools_default100_title
     "podcast_urdu" -> R.string.tools_podcast_urdu_title
+    "naat" -> R.string.tools_naat_title
+    "qawwali" -> R.string.tools_qawwali_title
+    "favourites" -> R.string.tools_favourites_title
+    "playlists" -> R.string.tools_playlists_title
+    "8d" -> R.string.tools_8d_title
+    "podcast" -> R.string.tools_podcast_title
     else -> R.string.tools_hub_title
 }
 
@@ -405,6 +454,12 @@ private fun subtitleRes(id: String): Int = when (id) {
     "ai" -> R.string.tools_ai_sub
     "default100" -> R.string.tools_default100_sub
     "podcast_urdu" -> R.string.tools_podcast_urdu_sub
+    "naat" -> R.string.tools_naat_sub
+    "qawwali" -> R.string.tools_qawwali_sub
+    "favourites" -> R.string.tools_favourites_sub
+    "playlists" -> R.string.tools_playlists_sub
+    "8d" -> R.string.tools_8d_sub
+    "podcast" -> R.string.tools_podcast_sub
     else -> R.string.tools_hub_sub
 }
 
@@ -517,6 +572,12 @@ fun ToolsStudioScreen(
                     "podcast urdu" to
                         R.string.tools_podcast_urdu_title,
                     "backup" to R.string.tools_backup_title,
+                    "naat" to R.string.tools_naat_title,
+                    "qawwali" to R.string.tools_qawwali_title,
+                    "favourites" to R.string.tools_favourites_title,
+                    "playlists" to R.string.tools_playlists_title,
+                    "8d" to R.string.tools_8d_title,
+                    "podcast" to R.string.tools_podcast_title,
                 ).forEach { (word, labelRes) ->
                     AssistChip(
                         onClick = { query = word },

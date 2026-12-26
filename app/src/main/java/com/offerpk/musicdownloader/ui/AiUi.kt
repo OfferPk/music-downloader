@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,6 +92,18 @@ fun GeminiSettingsSection(settings: SettingsStore) {
         mutableStateOf(settings.aiDailySongsEnabled)
     }
     var wifiOnly by remember { mutableStateOf(settings.aiDailyWifiOnly) }
+    // Privacy / auto-network switches (v3.71 core 10): keys
+    // and defaults live in AiPrivacySettings; manual taps are
+    // never blocked, only automatic fetches are.
+    var podcastAuto by remember {
+        mutableStateOf(AiPrivacySettings.podcastAiAutoNetwork(context))
+    }
+    var indexAuto by remember {
+        mutableStateOf(AiPrivacySettings.aiIndexAutoNetwork(context))
+    }
+    var autoWifiOnly by remember {
+        mutableStateOf(AiPrivacySettings.autoNetworkWifiOnly(context))
+    }
     val todayCount = remember(dailyEnabled) {
         AiSongsPolicy.dailyCountToday(
             AiSongsStore(context).load().entries,
@@ -214,6 +227,55 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                     settings.aiDailyWifiOnly = it
                     AiDailySongsWork.sync(context)
                 },
+            )
+            AiSwitchRow(
+                title = stringResource(R.string.ai_podcast_auto_title),
+                description = stringResource(
+                    R.string.ai_podcast_auto_desc,
+                ),
+                checked = podcastAuto,
+                onCheckedChange = {
+                    podcastAuto = it
+                    AiPrivacySettings.setPodcastAiAutoNetwork(
+                        context, it,
+                    )
+                },
+            )
+            AiSwitchRow(
+                title = stringResource(R.string.ai_index_auto_title),
+                description = stringResource(
+                    R.string.ai_index_auto_desc,
+                ),
+                checked = indexAuto,
+                onCheckedChange = {
+                    indexAuto = it
+                    AiPrivacySettings.setAiIndexAutoNetwork(
+                        context, it,
+                    )
+                },
+            )
+            AiSwitchRow(
+                title = stringResource(R.string.ai_auto_wifi_title),
+                description = stringResource(
+                    R.string.ai_auto_wifi_desc,
+                ),
+                checked = autoWifiOnly,
+                onCheckedChange = {
+                    autoWifiOnly = it
+                    AiPrivacySettings.setAutoNetworkWifiOnly(
+                        context, it,
+                    )
+                },
+            )
+            Text(
+                text = stringResource(R.string.ai_privacy_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.ai_privacy_truth),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 text = stringResource(
@@ -372,6 +434,9 @@ fun PodcastAiCard(
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var started by remember { mutableStateOf(false) }
+    // Auto fetch held back by the privacy switches / Wi-Fi
+    // gate: said plainly, with Try again as the manual door.
+    var autoBlocked by remember { mutableStateOf(false) }
 
     suspend fun generate() {
         if (loading) return
@@ -474,8 +539,26 @@ fun PodcastAiCard(
     LaunchedEffect(engineReady) {
         if (!started) {
             started = true
-            generate()
-        } else if (engineReady && recommendation == null && failed) {
+            // Today's saved pick needs no network and always
+            // shows. A fresh pick is automatic network use, so
+            // the privacy switch + Wi-Fi gate decide (v3.71).
+            val saved = store.load().today
+            if (saved != null &&
+                PodcastAiPolicy.isForToday(
+                    saved, PodcastAiPolicy.today(),
+                )
+            ) {
+                recommendation = saved
+            } else if (AiPrivacySettings
+                    .mayAutoFetchPodcastAi(context)
+            ) {
+                generate()
+            } else {
+                autoBlocked = true
+            }
+        } else if (engineReady && recommendation == null && failed &&
+            AiPrivacySettings.mayAutoFetchPodcastAi(context)
+        ) {
             generate()
         }
     }
@@ -634,11 +717,22 @@ fun PodcastAiCard(
                 }
                 else -> {
                     Text(
-                        text = stringResource(R.string.pc_ai_none),
+                        text = stringResource(
+                            if (autoBlocked) {
+                                R.string.pc_ai_auto_off
+                            } else {
+                                R.string.pc_ai_none
+                            },
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     OutlinedButton(
-                        onClick = { scope.launch { generate() } },
+                        onClick = {
+                            // The user's own tap: never gated.
+                            autoBlocked = false
+                            scope.launch { generate() }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.pc_ai_refresh))
                     }
@@ -675,8 +769,22 @@ fun AiDownloadsSection(
     var indexDeleted by remember {
         mutableStateOf(AiIndexStore(context).deletedKeys())
     }
+    // Index refresh is automatic network use: the privacy
+    // switch + Wi-Fi gate decide (v3.71 core 10). The saved
+    // list always shows; Refresh index is the manual door.
+    var indexAutoBlocked by remember(section) {
+        mutableStateOf(
+            !AiPrivacySettings.mayAutoFetchAiIndex(context),
+        )
+    }
     LaunchedEffect(section) {
-        indexEntries = AiIndexStore(context).fetchOrCache()
+        if (AiPrivacySettings.mayAutoFetchAiIndex(context)) {
+            indexAutoBlocked = false
+            indexEntries = AiIndexStore(context).fetchOrCache()
+        } else {
+            indexAutoBlocked = true
+            indexEntries = AiIndexStore(context).cached()
+        }
     }
     val entries = remember(songs, section, refresh) {
         AiSongsStore(context).load().entries
@@ -686,7 +794,6 @@ fun AiDownloadsSection(
                     it.status != AiSongStatus.FAILED
             }
             .sortedByDescending { it.addedAtMs }
-            .take(20)
     }
     val allEntries = remember(songs, section, refresh) {
         AiSongsStore(context).load().entries
@@ -756,6 +863,13 @@ fun AiDownloadsSection(
     var indexDeleteItem by remember {
         mutableStateOf<AiIndexEntry?>(null)
     }
+    // Collapsed summary first (v3.71 core 9): Library songs
+    // stay first; expanding shows one page, Show more all.
+    var expanded by remember(section) { mutableStateOf(false) }
+    var showAllEntries by remember(section) {
+        mutableStateOf(false)
+    }
+    var showAllIndex by remember(section) { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
@@ -782,6 +896,39 @@ fun AiDownloadsSection(
                     label = { Text(stringResource(R.string.ai_badge)) },
                 )
             }
+            Text(
+                text = stringResource(
+                    R.string.ai_downloads_summary,
+                    entries.size, totals.inLibrary, totals.liked,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (reviewItems.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.ai_downloads_review_waiting,
+                        reviewItems.size,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            OutlinedButton(
+                onClick = { expanded = !expanded },
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text(
+                    stringResource(
+                        if (expanded) {
+                            R.string.ai_downloads_collapse
+                        } else {
+                            R.string.ai_downloads_expand
+                        },
+                    ),
+                )
+            }
+            if (expanded) {
             Text(
                 text = stringResource(R.string.ai_downloads_desc),
                 style = MaterialTheme.typography.bodySmall,
@@ -1306,7 +1453,11 @@ fun AiDownloadsSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                entries.forEach { entry ->
+                entries.take(
+                    AiDownloadsListPolicy.visibleCount(
+                        entries.size, expanded, showAllEntries,
+                    ),
+                ).forEach { entry ->
                     val song = songByKey[entry.videoId to section.name]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1508,11 +1659,42 @@ fun AiDownloadsSection(
                     }
                 }
             }
+            if (AiDownloadsListPolicy.hasMore(
+                    entries.size, expanded, showAllEntries,
+                )
+            ) {
+                OutlinedButton(
+                    onClick = { showAllEntries = true },
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.ai_show_more_all, entries.size,
+                        ),
+                    )
+                }
+            } else if (showAllEntries &&
+                entries.size > AiDownloadsListPolicy.PAGE_SIZE
+            ) {
+                OutlinedButton(
+                    onClick = { showAllEntries = false },
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.ai_show_less))
+                }
+            }
             // GitHub AI index (v3.64): metadata only, cached
             // for offline; audio downloads on this phone.
-            val visibleIndex = AiIndexPolicy.visible(
+            val allVisibleIndex = AiIndexPolicy.visible(
                 indexEntries, section, indexDeleted,
-            ).take(10)
+            )
+            val visibleIndex = allVisibleIndex.take(
+                AiDownloadsListPolicy.visibleCount(
+                    allVisibleIndex.size, expanded, showAllIndex,
+                ),
+            )
             Text(
                 text = stringResource(R.string.ai_index_title),
                 style = MaterialTheme.typography.titleSmall,
@@ -1523,6 +1705,27 @@ fun AiDownloadsSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (indexAutoBlocked) {
+                Text(
+                    text = stringResource(R.string.ai_index_auto_off),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    // The user's own tap: never gated.
+                    indexAutoBlocked = false
+                    scope.launch {
+                        indexEntries =
+                            AiIndexStore(context).fetchOrCache()
+                    }
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.ai_index_refresh))
+            }
             if (visibleIndex.isEmpty()) {
                 Text(
                     text = stringResource(R.string.ai_index_empty),
@@ -1662,6 +1865,34 @@ fun AiDownloadsSection(
                     }
                 }
             }
+            if (AiDownloadsListPolicy.hasMore(
+                    allVisibleIndex.size, expanded, showAllIndex,
+                )
+            ) {
+                OutlinedButton(
+                    onClick = { showAllIndex = true },
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.ai_show_more_all,
+                            allVisibleIndex.size,
+                        ),
+                    )
+                }
+            } else if (showAllIndex &&
+                allVisibleIndex.size >
+                AiDownloadsListPolicy.PAGE_SIZE
+            ) {
+                OutlinedButton(
+                    onClick = { showAllIndex = false },
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.ai_show_less))
+                }
+            }
             indexDeleteItem?.let { item ->
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { indexDeleteItem = null },
@@ -1706,6 +1937,7 @@ fun AiDownloadsSection(
                     },
                 )
             }
+            } // if (expanded)
         }
     }
 }

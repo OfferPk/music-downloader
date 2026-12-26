@@ -72,6 +72,15 @@ class PodcastUrduController(
 
     private var job: Job? = null
     private var videoId: String? = null
+
+    /**
+     * Episode Urdu is currently bound to, or null when idle
+     * (v3.71): the activity-level driver starts Urdu only
+     * when this differs from the playing episode, so a
+     * Fallback (no captions / model missing) is never
+     * retried in a loop by the tick driver.
+     */
+    val activeVideoId: String? get() = videoId
     private var sentences: List<CaptionSentence> = emptyList()
     private var urduTexts: List<String> = emptyList()
     private var manualCaptions: Boolean = false

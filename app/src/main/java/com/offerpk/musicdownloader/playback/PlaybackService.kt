@@ -259,43 +259,206 @@ class PlaybackService : MediaLibraryService() {
      */
     private val playCountTracker = PlayCountTracker()
 
-    /** AI record (v3.64): previous library song for full/skip. */
-    private var aiRecordSongId: Long? = null
-    /** When the AI-record song started (v3.68 play %). */
-    private var aiRecordStartedAtMs: Long = 0L
+    /**
+     * AI record (v3.64, outcome truth v3.71): the current
+     * track instance's played media segments. Internal
+     * advances (crossfade/outro) record FULL, errors record
+     * nothing, manual moves record SKIP with the segment
+     * percent — never wall clock. See [AiOutcomePolicy].
+     */
+    private val aiPlayedSegments = PlayedSegmentTracker()
 
-    private fun recordAiOutcome(songId: Long?, full: Boolean) {
-        val song = songId?.let { loudnessBySongId[it] } ?: return
-        val videoId = song.videoId
-        // Play percent (v3.68): elapsed against duration.
-        // Full end = 100; a manual skip before 20% is a
-        // clear dislike, 80%+ a clear like.
-        val percent = when {
-            full -> 100
-            song.durationSec > 0 && aiRecordStartedAtMs > 0 -> (
-                (System.currentTimeMillis() -
-                    aiRecordStartedAtMs) * 100 /
-                    (song.durationSec * 1000)
-                ).toInt().coerceIn(0, 100)
-            else -> -1
+    /**
+     * A service-internal advance in flight (crossfade
+     * completion / outro-skip advance): the exact from/to
+     * pair its seek will transition between, with a deadline
+     * so a stale flag can never reclassify a later manual
+     * Next from the same song as a full play.
+     */
+    private var internalAdvanceFromId: Long? = null
+    private var internalAdvanceToId: Long? = null
+    private var internalAdvanceDeadlineMs: Long = 0L
+
+    /** Same exact-pair guard for the error skip (neutral). */
+    private var errorAdvanceFromId: Long? = null
+    private var errorAdvanceToId: Long? = null
+    private var errorAdvanceDeadlineMs: Long = 0L
+
+    private fun markInternalAdvance(fromId: Long?, toId: Long?) {
+        internalAdvanceFromId = fromId
+        internalAdvanceToId = toId
+        internalAdvanceDeadlineMs =
+            SystemClock.elapsedRealtime() + ADVANCE_FLAG_WINDOW_MS
+    }
+
+    private fun markErrorAdvance(fromId: Long?, toId: Long?) {
+        errorAdvanceFromId = fromId
+        errorAdvanceToId = toId
+        errorAdvanceDeadlineMs =
+            SystemClock.elapsedRealtime() + ADVANCE_FLAG_WINDOW_MS
+    }
+
+    /**
+     * Consume an advance flag only for its exact from/to
+     * transition inside its window; any transition clears
+     * both flags so nothing stale survives into the next
+     * track instance.
+     */
+    private fun consumeAdvanceFlags(
+        previousSongId: Long?,
+        newSongId: Long?,
+    ): Pair<Boolean, Boolean> {
+        val now = SystemClock.elapsedRealtime()
+        val internal = previousSongId != null &&
+            internalAdvanceFromId == previousSongId &&
+            internalAdvanceToId == newSongId &&
+            now <= internalAdvanceDeadlineMs
+        val error = previousSongId != null &&
+            errorAdvanceFromId == previousSongId &&
+            errorAdvanceToId == newSongId &&
+            now <= errorAdvanceDeadlineMs
+        internalAdvanceFromId = null
+        internalAdvanceToId = null
+        errorAdvanceFromId = null
+        errorAdvanceToId = null
+        return internal to error
+    }
+
+    /**
+     * Record one classified outcome. NEUTRAL records nothing
+     * at all (error / never sounded / same-track rebuild);
+     * FULL and SKIP land in the section the song really
+     * played in, with the percent [AiOutcomePolicy] chose.
+     */
+    private fun recordAiOutcome(outcome: AiOutcome?) {
+        if (outcome == null ||
+            outcome.kind == AiOutcomeKind.NEUTRAL
+        ) {
+            return
         }
-        // (videoId, category) hisaab (v3.70): the outcome
-        // lands in the section the song really played in.
+        val song = loudnessBySongId[outcome.songId] ?: return
+        val videoId = song.videoId
         val category = ContentCategory.parseStrict(song.category)
         serviceScope.launch(Dispatchers.IO) {
             runCatching {
                 val store = AiRecordStore(app)
-                if (full) {
-                    store.recordFullPlay(videoId, category)
-                } else {
-                    store.recordSkip(videoId, category)
+                when (outcome.kind) {
+                    AiOutcomeKind.FULL ->
+                        store.recordFullPlay(videoId, category)
+                    AiOutcomeKind.SKIP ->
+                        store.recordSkip(videoId, category)
+                    AiOutcomeKind.NEUTRAL -> Unit
                 }
-                if (percent >= 0) {
+                if (outcome.percent >= 0) {
                     store.recordPlayPercent(
-                        videoId, percent, category,
+                        videoId, outcome.percent, category,
                     )
                 }
             }
+        }
+    }
+
+    /** Effective range + duration for one item's segments. */
+    private fun aiSegmentRange(
+        item: MediaItem?,
+    ): Triple<Long, Long, Long> {
+        val songId = item?.mediaId?.toLongOrNull()
+        val song = songId?.let { loudnessBySongId[it] }
+        val metadataDurationMs =
+            item?.mediaMetadata?.durationMs?.takeIf { it > 0L }
+        val durationMs = when {
+            item != null &&
+                player.currentMediaItem?.mediaId == item.mediaId &&
+                player.duration > 0L -> player.duration
+            metadataDurationMs != null -> metadataDurationMs
+            song != null -> song.durationSec * 1000L
+            else -> 0L
+        }
+        val range = SkipRangePolicy.sanitize(
+            song?.skipStartMs, song?.skipEndMs, durationMs,
+        )
+        return Triple(
+            durationMs,
+            range.startMs ?: 0L,
+            range.endMs ?: durationMs,
+        )
+    }
+
+    /**
+     * Sample the sounding track into the segment tracker.
+     * Called from the 200 ms skip monitor and on play/pause
+     * edges; paused/buffering time adds nothing, and a track
+     * sitting at/past its outro end starts no new instance
+     * (its full outcome was already recorded there).
+     */
+    private fun sampleAiSegments() {
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem ?: return
+        val songId = item.mediaId.toLongOrNull() ?: return
+        val (durationMs, rangeStartMs, rangeEndMs) =
+            aiSegmentRange(item)
+        if (aiPlayedSegments.songId == null &&
+            rangeEndMs > 0L &&
+            player.currentPosition >= rangeEndMs
+        ) {
+            return
+        }
+        aiPlayedSegments.sample(
+            songId = songId,
+            durationMs = durationMs,
+            rangeStartMs = rangeStartMs,
+            rangeEndMs = rangeEndMs,
+            positionMs = player.currentPosition,
+            isPlaying = player.isPlaying,
+            speed = player.playbackParameters.speed,
+            nowMs = SystemClock.elapsedRealtime(),
+        )
+    }
+
+    /**
+     * Begin (or carry over) segment tracking for the track
+     * that just became current. A same-track rebuild landing
+     * where the old instance left off carries its segments;
+     * anything else is a fresh instance.
+     */
+    private fun beginAiSegmentInstance(
+        item: MediaItem?,
+        carry: Boolean,
+        seedHeardFromRangeStart: Boolean = false,
+    ) {
+        val songId = item?.mediaId?.toLongOrNull()
+        if (songId == null) {
+            aiPlayedSegments.clear()
+            return
+        }
+        val (durationMs, rangeStartMs, rangeEndMs) =
+            aiSegmentRange(item)
+        if (carry && aiPlayedSegments.songId == songId) {
+            aiPlayedSegments.carryOver(
+                durationMs = durationMs,
+                rangeStartMs = rangeStartMs,
+                rangeEndMs = rangeEndMs,
+                positionMs = player.currentPosition,
+                isPlaying = player.isPlaying,
+                nowMs = SystemClock.elapsedRealtime(),
+            )
+        } else {
+            aiPlayedSegments.start(
+                songId = songId,
+                durationMs = durationMs,
+                rangeStartMs = rangeStartMs,
+                rangeEndMs = rangeEndMs,
+                positionMs = player.currentPosition,
+                isPlaying = player.isPlaying,
+                nowMs = SystemClock.elapsedRealtime(),
+                // Crossfade overlap already sounded this
+                // track from its effective start.
+                heardFromMs = if (seedHeardFromRangeStart) {
+                    rangeStartMs
+                } else {
+                    null
+                },
+            )
         }
     }
 
@@ -1228,6 +1391,14 @@ class PlaybackService : MediaLibraryService() {
         // stage takes that track's measured gain (the transition
         // listener re-resolves it from the cache as well).
         loudnessProcessor.setTargetGain(state.nextLoudnessGain)
+        // Internal advance (v3.71): this seek is the fade
+        // hand-over, not a manual Next — the outgoing track
+        // reached its effective end and records FULL.
+        sampleAiSegments()
+        markInternalAdvance(
+            state.fromId.toLongOrNull(),
+            state.toId.toLongOrNull(),
+        )
         player.seekTo(state.toIndex, targetPosition)
         player.volume = state.baseVolume
     }
@@ -1304,7 +1475,13 @@ class PlaybackService : MediaLibraryService() {
         skipMonitorJob = serviceScope.launch {
             while (true) {
                 delay(200L)
-                if (!::player.isInitialized || !player.isPlaying) continue
+                if (!::player.isInitialized) continue
+                // Played-segment sampling (v3.71) runs even
+                // during a crossfade (the outgoing track is
+                // still sounding on the main player) and on
+                // pause, so percent is media really heard.
+                sampleAiSegments()
+                if (!player.isPlaying) continue
                 if (crossfadeState != null) continue
                 val item = player.currentMediaItem ?: continue
                 if (skipOverrideForId == item.mediaId) continue
@@ -1325,6 +1502,38 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /**
+     * The track reached its outro-skip end: an internal
+     * advance (v3.71), so its AI outcome is FULL exactly
+     * like a natural end — the seek that follows must never
+     * read as a manual Next/skip.
+     */
+    private fun recordOutroFullAndRestart(startMs: Long) {
+        sampleAiSegments()
+        recordAiOutcome(
+            AiOutcomePolicy.outcome(
+                AiTransitionKind.AUTO,
+                aiPlayedSegments.songId,
+                aiPlayedSegments.songId,
+                internalAdvance = true,
+                playedMs = aiPlayedSegments.playedMs(),
+                segmentPercent = aiPlayedSegments.percent(),
+            ),
+        )
+        val item = player.currentMediaItem
+        val (durationMs, rangeStartMs, rangeEndMs) =
+            aiSegmentRange(item)
+        aiPlayedSegments.start(
+            songId = item?.mediaId?.toLongOrNull(),
+            durationMs = durationMs,
+            rangeStartMs = rangeStartMs,
+            rangeEndMs = rangeEndMs,
+            positionMs = startMs,
+            isPlaying = player.isPlaying,
+            nowMs = SystemClock.elapsedRealtime(),
+        )
+    }
+
     private fun advancePastSkipEnd(range: SkipRange) {
         val start = range.startMs ?: 0L
         val counterActive = repeatCounter.isActive &&
@@ -1335,12 +1544,14 @@ class PlaybackService : MediaLibraryService() {
             if (counterActive && !repeatCounter.isFinalPlay) {
                 applyRepeatAction(repeatCounter.onRepeatTransition(currentSongId()))
                 playCountTracker.onTransition(currentSongId())
+                recordOutroFullAndRestart(start)
                 suppressSkipSeekMark = true
                 player.seekTo(player.currentMediaItemIndex, start)
                 maybeRecordPlay()
                 return
             }
             if (!counterActive) {
+                recordOutroFullAndRestart(start)
                 suppressSkipSeekMark = true
                 player.seekTo(player.currentMediaItemIndex, start)
                 return
@@ -1351,11 +1562,42 @@ class PlaybackService : MediaLibraryService() {
         }
         val next = player.nextMediaItemIndex
         suppressSkipSeekMark = true
+        sampleAiSegments()
         when {
-            next != C.INDEX_UNSET -> player.seekToNextMediaItem()
-            player.repeatMode == Player.REPEAT_MODE_ALL && player.mediaItemCount > 0 ->
+            next != C.INDEX_UNSET -> {
+                markInternalAdvance(
+                    currentSongId(),
+                    player.getMediaItemAt(next).mediaId
+                        .toLongOrNull(),
+                )
+                player.seekToNextMediaItem()
+            }
+            player.repeatMode == Player.REPEAT_MODE_ALL && player.mediaItemCount > 0 -> {
+                markInternalAdvance(
+                    currentSongId(),
+                    player.getMediaItemAt(0).mediaId
+                        .toLongOrNull(),
+                )
                 player.seekTo(0, skipRangeForItem(player.getMediaItemAt(0)).startMs ?: 0L)
-            else -> player.pause()
+            }
+            else -> {
+                // Outro end with nowhere to advance: the
+                // track completed its effective range. FULL
+                // now, tracker cleared, so a later manual
+                // move cannot turn it into a skip.
+                recordAiOutcome(
+                    AiOutcomePolicy.outcome(
+                        AiTransitionKind.ENDED,
+                        aiPlayedSegments.songId,
+                        null,
+                        internalAdvance = true,
+                        playedMs = aiPlayedSegments.playedMs(),
+                        segmentPercent = aiPlayedSegments.percent(),
+                    ),
+                )
+                aiPlayedSegments.clear()
+                player.pause()
+            }
         }
     }
 
@@ -1848,6 +2090,22 @@ class PlaybackService : MediaLibraryService() {
             )
         }
 
+    /**
+     * Restored items with the saved queue tag stamped on
+     * every item (v3.71): Bluetooth auto-play, media-button
+     * play and playback resumption restore an Auto-DJ/Arc
+     * queue as that queue — crossfade, exact order, session
+     * re-save and the UI's derived active state all keep
+     * describing it. A plain queue stamps nothing.
+     */
+    private fun restoredMediaItems(
+        plan: PlaybackRestorePlan,
+    ): List<MediaItem> {
+        val source =
+            LiveQueueTagPolicy.restoreQueueSource(plan.queueTag)
+        return plan.queue.map { it.toMediaItem(source) }
+    }
+
     /** Apply a restore plan's repeat/shuffle to player + settings. */
     private fun applyRestoredModes(plan: PlaybackRestorePlan) {
         player.repeatMode = plan.repeatMode
@@ -1891,7 +2149,7 @@ class PlaybackService : MediaLibraryService() {
             val startPos = if (plan.startPositionMs > 0L) plan.startPositionMs
                 else first?.skipStartMs ?: 0L
             player.setMediaItems(
-                plan.queue.map { it.toMediaItem() }, plan.startIndex, startPos,
+                restoredMediaItems(plan), plan.startIndex, startPos,
             )
             player.prepare(); player.play()
             settings.carAutoLastResult = "started"
@@ -1926,8 +2184,23 @@ class PlaybackService : MediaLibraryService() {
             settings.carAutoLastResult = "empty"
             return
         }
+        // A car playlist is the user's intentional list:
+        // stamp its exact library source so its mixed
+        // membership stays provably intentional live;
+        // section/favourite sources stay plain one-section.
+        val queueSource = if (
+            source == CarAutoSource.PLAYLIST &&
+            settings.carAutoPlaylistId > 0
+        ) {
+            ExternalIntentionalPolicy.librarySource(
+                settings.carAutoPlaylistId,
+            )
+        } else {
+            null
+        }
         player.setMediaItems(
-            queue.map { it.toMediaItem() }, 0, queue.first().skipStartMs ?: 0L,
+            queue.map { it.toMediaItem(queueSource) },
+            0, queue.first().skipStartMs ?: 0L,
         )
         player.prepare(); player.play()
         settings.carAutoLastResult = "started"
@@ -2001,14 +2274,12 @@ class PlaybackService : MediaLibraryService() {
         // item carries the same strict tag, so restore
         // never stamps the tag onto an inserted plain
         // track it did not belong to.
-        val itemTags = (0 until player.mediaItemCount).map {
-            player.getMediaItemAt(it).mediaMetadata.extras
-                ?.getString(EXTRA_QUEUE_SOURCE)
-        }
-        val queueTag = itemTags.distinct().singleOrNull()
-            ?.takeIf {
-                TaggedCrossfadePolicy.taggedSeconds(it) != null
-            }
+        val queueTag = LiveQueueTagPolicy.derive(
+            (0 until player.mediaItemCount).map {
+                player.getMediaItemAt(it).mediaMetadata.extras
+                    ?.getString(EXTRA_QUEUE_SOURCE)
+            },
+        )
         val session = PlaybackSessionPolicy.build(
             entries = entries,
             currentIndex = player.currentMediaItemIndex,
@@ -2050,7 +2321,18 @@ class PlaybackService : MediaLibraryService() {
             player.getMediaItemAt(index).mediaId.toLongOrNull()
         }
         if (ids != cached.queueIds) return
+        // Tag truth (v3.71): same ids, but the live items may
+        // have exited the Auto-DJ/Arc tag since the cached
+        // save (queue edit / shuffle) — the sync save carries
+        // the live tag, never resurrects the cached one.
+        val liveTag = LiveQueueTagPolicy.derive(
+            (0 until player.mediaItemCount).map { index ->
+                player.getMediaItemAt(index).mediaMetadata.extras
+                    ?.getString(EXTRA_QUEUE_SOURCE)
+            },
+        )
         val updated = cached.copy(
+            queueTag = liveTag,
             currentIndex = player.currentMediaItemIndex
                 .coerceIn(0, cached.queueIds.lastIndex),
             positionMs = player.currentPosition.coerceAtLeast(0L),
@@ -2105,6 +2387,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // Segment edge (v3.71): pause closes the sounding
+            // segment exactly here, play opens a new one —
+            // paused wall-clock time never counts as played.
+            sampleAiSegments()
             // Pause/stop cancels a running crossfade at once:
             // the overlap must never keep playing on its own.
             if (!isPlaying) cancelCrossfade()
@@ -2165,11 +2451,46 @@ class PlaybackService : MediaLibraryService() {
                 // the state, so this is a no-op for it.
                 cancelCrossfade()
                 if (suppressSkipSeekMark) {
+                    // Our own internal seek (intro entry, outro
+                    // advance): segment sampling's
+                    // jump detection handles it; an exact
+                    // onSeek here would double-count a repeat
+                    // wrap's fresh instance.
                     suppressSkipSeekMark = false
                 } else if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+                    // Manual in-track seek: close the segment
+                    // where it left, open where it landed.
+                    if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                        aiPlayedSegments.onSeek(
+                            oldPosition.positionMs,
+                            newPosition.positionMs,
+                            player.isPlaying,
+                            SystemClock.elapsedRealtime(),
+                        )
+                    }
                     // Deliberate in-track seek wins over skip range
                     // until the next track.
                     skipOverrideForId = player.currentMediaItem?.mediaId
+                } else if (
+                    reason == Player.DISCONTINUITY_REASON_SEEK &&
+                    oldPosition.mediaItemIndex in
+                    0 until player.mediaItemCount &&
+                    aiPlayedSegments.songId ==
+                    player.getMediaItemAt(
+                        oldPosition.mediaItemIndex,
+                    ).mediaId.toLongOrNull()
+                ) {
+                    // Seek away to another item (manual Next /
+                    // jump, internal crossfade/outro, error
+                    // skip): close the outgoing segment exactly
+                    // where it left. Guarded to the tracker's
+                    // own song, so a discontinuity arriving
+                    // after the transition cannot pollute the
+                    // new instance.
+                    aiPlayedSegments.closeAt(
+                        oldPosition.positionMs,
+                        SystemClock.elapsedRealtime(),
+                    )
                 }
                 savePlaybackSession()
             }
@@ -2245,21 +2566,49 @@ class PlaybackService : MediaLibraryService() {
             // (app, lock screen or car), PLAYLIST_CHANGED = a new
             // queue / preview / podcast replaced the counted track.
             val newSongId = mediaItem?.mediaId?.toLongOrNull()
-            // AI record: natural end/repeat = full play, manual
-            // Next/Previous (SEEK) away from a song = skip.
-            when (reason) {
-                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
-                Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
-                -> recordAiOutcome(aiRecordSongId, full = true)
+            // AI outcome truth (v3.71): internal crossfade /
+            // outro advances and natural end/repeat are FULL,
+            // the error skip is NEUTRAL, a manual move away
+            // from a sounded track is SKIP with its played-
+            // segment percent, and a same-track rebuild
+            // (queue-edit exit, shuffle, Stop Auto-DJ) is
+            // neutral with segments carried over.
+            val previousSongId = aiPlayedSegments.songId
+            val previousPositionMs = aiPlayedSegments.lastPositionMs
+            val (internalAdvance, errorAdvance) =
+                consumeAdvanceFlags(previousSongId, newSongId)
+            val transitionKind = when (reason) {
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ->
+                    AiTransitionKind.AUTO
+                Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT ->
+                    AiTransitionKind.REPEAT
                 Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ->
-                    if (aiRecordSongId != null &&
-                        aiRecordSongId != newSongId
-                    ) {
-                        recordAiOutcome(aiRecordSongId, full = false)
-                    }
+                    AiTransitionKind.SEEK
+                else -> AiTransitionKind.PLAYLIST_CHANGED
             }
-            aiRecordSongId = newSongId
-            aiRecordStartedAtMs = System.currentTimeMillis()
+            recordAiOutcome(
+                AiOutcomePolicy.outcome(
+                    transitionKind,
+                    previousSongId,
+                    newSongId,
+                    internalAdvance = internalAdvance,
+                    errorAdvance = errorAdvance,
+                    playedMs = aiPlayedSegments.playedMs(),
+                    segmentPercent = aiPlayedSegments.percent(),
+                ),
+            )
+            beginAiSegmentInstance(
+                mediaItem,
+                carry = AiOutcomePolicy.carrySegments(
+                    transitionKind,
+                    previousSongId,
+                    newSongId,
+                    previousPositionMs,
+                    player.currentPosition,
+                ),
+                seedHeardFromRangeStart = internalAdvance &&
+                    transitionKind == AiTransitionKind.SEEK,
+            )
             // New playback instance for the stats counter; it is
             // recorded only once it is really playing (below and
             // in onIsPlayingChanged / STATE_READY), so a paused
@@ -2337,8 +2686,20 @@ class PlaybackService : MediaLibraryService() {
                 maybeRecordPlay()
             }
             if (playbackState == Player.STATE_ENDED) {
-                recordAiOutcome(aiRecordSongId, full = true)
-                aiRecordSongId = null
+                // Queue end is a full play (v3.71), unless the
+                // outro advance already recorded it and
+                // cleared the instance — then nothing doubles.
+                sampleAiSegments()
+                recordAiOutcome(
+                    AiOutcomePolicy.outcome(
+                        AiTransitionKind.ENDED,
+                        aiPlayedSegments.songId,
+                        null,
+                        playedMs = aiPlayedSegments.playedMs(),
+                        segmentPercent = aiPlayedSegments.percent(),
+                    ),
+                )
+                aiPlayedSegments.clear()
                 // Queue finished: hand the sound back and
                 // restore any duck for the next play.
                 applyFocusDecision(
@@ -2383,9 +2744,20 @@ class PlaybackService : MediaLibraryService() {
                 PlaybackErrorSkip.Action.SKIP_KEEP_PLAYING -> {
                     // The counted track is unreadable: cancel its
                     // target instead of transferring it to the
-                    // next track.
+                    // next track. The error advance is NEUTRAL
+                    // for the AI record (v3.71): a corrupt file
+                    // is not a dislike.
                     cancelRepeatOnNextTransition =
                         repeatCounter.isActive
+                    markErrorAdvance(
+                        currentSongId(),
+                        player.nextMediaItemIndex
+                            .takeIf { it != C.INDEX_UNSET }
+                            ?.let {
+                                player.getMediaItemAt(it).mediaId
+                                    .toLongOrNull()
+                            },
+                    )
                     player.seekToNextMediaItem()
                     player.prepare()
                     player.play()
@@ -2393,6 +2765,15 @@ class PlaybackService : MediaLibraryService() {
                 PlaybackErrorSkip.Action.SKIP_STAY_PAUSED -> {
                     cancelRepeatOnNextTransition =
                         repeatCounter.isActive
+                    markErrorAdvance(
+                        currentSongId(),
+                        player.nextMediaItemIndex
+                            .takeIf { it != C.INDEX_UNSET }
+                            ?.let {
+                                player.getMediaItemAt(it).mediaId
+                                    .toLongOrNull()
+                            },
+                    )
                     player.seekToNextMediaItem()
                     player.prepare()
                     // Land paused on the next track: preparing a
@@ -2404,6 +2785,11 @@ class PlaybackService : MediaLibraryService() {
                     // than retrying the corrupt file or leaving
                     // playWhenReady on in an error state; pressing
                     // play again stays the user's own choice.
+                    // Neutral outcome: clear the instance so a
+                    // later manual move cannot skip-penalise
+                    // the unreadable track; a successful retry
+                    // starts fresh segments when it sounds.
+                    aiPlayedSegments.clear()
                     player.pause()
                 }
             }
@@ -2579,7 +2965,9 @@ class PlaybackService : MediaLibraryService() {
             )
         }
         parentId.startsWith(LIBRARY_PREFIX) -> {
-            val id = parentId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
+            // Strict node id only (v3.71): "library:05" is
+            // not library 5, here or anywhere else.
+            val id = ExternalIntentionalPolicy.libraryIdOf(parentId)
             if (id == null) emptyList()
             else withContext(Dispatchers.IO) {
                 playableCarSongs(
@@ -2652,7 +3040,7 @@ class PlaybackService : MediaLibraryService() {
                 browsableNode(mediaId, sectionLabel(category))
             }
         mediaId.startsWith(LIBRARY_PREFIX) -> {
-            val id = mediaId.removePrefix(LIBRARY_PREFIX).toLongOrNull()
+            val id = ExternalIntentionalPolicy.libraryIdOf(mediaId)
                 ?: return null
             app.libraryRepository.getLibraryById(id)
                 ?.let {
@@ -2697,30 +3085,84 @@ class PlaybackService : MediaLibraryService() {
      * - a single song expands to its source list when tagged
      *   (section / section favourites / custom library), else to
      *   its own section's lazy queue — car Next then stays inside
-     *   that section instead of repeating one track;
-     * - a multi-track list is scoped to the start track's section
-     *   unless tagged as a custom library, so a mixed list (old
-     *   cached All node, search results) can never cross sections
-     *   on Next/Previous. If the car strips the source tag, the
-     *   strict section scope is the fallback.
-     * Returns the queue and its start index.
+     *   that section instead of repeating one track. A library
+     *   expansion happens only when the song really is a member
+     *   of that exact library;
+     * - a multi-track list may mix sections only when it is
+     *   provably the user's custom library exactly (v3.71):
+     *   every item carries the same strict "library:<id>" tag
+     *   AND the requested ids are exactly that library's
+     *   playable membership. One tagged item never vouches for
+     *   the rest; a subset/extra/duplicate/different-library
+     *   list is scoped to the start track's section, so a mixed
+     *   list (old cached All node, search results, forged tag)
+     *   can never cross sections on Next/Previous. If the car
+     *   strips the source tags, the strict section scope is the
+     *   fallback. An exact intentional playlist keeps its exact
+     *   requested order and membership, mixed categories and
+     *   all, and its items are stamped with the library source.
+     * Returns the queue, its start index and the source to
+     * stamp on its items (the exact library, or null).
      */
     private suspend fun resolveExternalQueue(
         mediaItems: List<MediaItem>,
         startIndex: Int,
-    ): Pair<List<Song>, Int> {
+    ): Triple<List<Song>, Int, String?> {
         val all = carPlayableSongs()
         val byId = all.associateBy { it.id }
         val resolved = mediaItems.mapNotNull { item ->
             item.mediaId.toLongOrNull()?.let { byId[it] }
         }
-        val source = mediaItems.firstNotNullOfOrNull { item ->
+        val sources = mediaItems.map { item ->
             item.mediaMetadata.extras?.getString(EXTRA_QUEUE_SOURCE)
         }
-        val intentional = source?.startsWith(LIBRARY_PREFIX) == true
         if (resolved.size == 1 && mediaItems.size == 1) {
             val song = resolved.first()
-            val sourceSongs = source?.let { songsOf(it) }.orEmpty()
+            val source = sources.singleOrNull()
+            val libraryId =
+                ExternalIntentionalPolicy.libraryIdOf(source)
+            if (libraryId != null) {
+                val librarySongs = songsOf(
+                    ExternalIntentionalPolicy
+                        .librarySource(libraryId),
+                )
+                val memberId = ExternalIntentionalPolicy
+                    .singleMemberLibraryId(
+                        source, song.id,
+                        librarySongs.map { it.id },
+                    )
+                if (memberId != null) {
+                    return Triple(
+                        buildIntentionalListQueue(
+                            librarySongs,
+                            startSong = song,
+                            shuffle = false,
+                        ),
+                        0,
+                        ExternalIntentionalPolicy
+                            .librarySource(memberId),
+                    )
+                }
+                // Tagged with a library it does not belong
+                // to: never expand that library, never mix.
+                return Triple(
+                    buildLazyQueue(
+                        all, startSong = song,
+                        smartShuffleEnabled =
+                            app.settings.smartShuffleEnabled,
+                        seed = app.settings.smartShuffleSeedOrNull,
+                    ),
+                    0,
+                    null,
+                )
+            }
+            // A forged library tag ("library:05") is no source
+            // at all; other node sources expand as before.
+            val nodeSource = source?.takeUnless {
+                it.startsWith(LIBRARY_PREFIX)
+            }
+            val sourceSongs = nodeSource?.let { songsOf(it) }
+                .orEmpty()
             val queue = when {
                 sourceSongs.any { it.id == song.id } ->
                     buildIntentionalListQueue(
@@ -2732,21 +3174,48 @@ class PlaybackService : MediaLibraryService() {
                     seed = app.settings.smartShuffleSeedOrNull,
                 )
             }
-            return queue to 0
+            return Triple(queue, 0, null)
         }
         if (resolved.isEmpty()) {
             // A browsable node sent as a single item, or nothing
-            // resolvable: expand the node, else stay empty.
-            val nodeSongs = mediaItems.firstOrNull()
-                ?.let { songsOf(it.mediaId) }.orEmpty()
-            return nodeSongs to 0
+            // resolvable: expand the node, else stay empty. An
+            // exact library node stamps its source; every
+            // other node stays plain.
+            val nodeId = mediaItems.firstOrNull()?.mediaId
+            val nodeSongs = nodeId?.let { songsOf(it) }.orEmpty()
+            val nodeLibraryId =
+                ExternalIntentionalPolicy.libraryIdOf(nodeId)
+            return Triple(
+                nodeSongs,
+                0,
+                nodeLibraryId?.takeIf { nodeSongs.isNotEmpty() }
+                    ?.let {
+                        ExternalIntentionalPolicy.librarySource(it)
+                    },
+            )
         }
+        val requestedIds = mediaItems.map {
+            it.mediaId.toLongOrNull()
+        }
+        val claimedLibraryId =
+            ExternalIntentionalPolicy.claimedLibraryId(sources)
+        val exactLibraryId = claimedLibraryId?.let { libraryId ->
+            val librarySongs = songsOf(
+                ExternalIntentionalPolicy.librarySource(libraryId),
+            )
+            ExternalIntentionalPolicy.exactIntentionalLibraryId(
+                sources,
+                requestedIds,
+                librarySongs.map { it.id },
+            )
+        }
+        val intentional = exactLibraryId != null
         // startIndex indexes the requested list, not the
         // resolved one: items that dropped out before it must
         // not shift the section the queue is scoped to.
         val scoped = scopeExternalQueueForRequest(
             resolved,
-            mediaItems.map { it.mediaId.toLongOrNull() },
+            requestedIds,
             startIndex,
             intentional,
         )
@@ -2754,11 +3223,17 @@ class PlaybackService : MediaLibraryService() {
         // dropped other-section track): start at the next
         // survivor after it instead of a shifted index.
         val newStart = carQueueStartIndex(
-            mediaItems.map { it.mediaId.toLongOrNull() },
+            requestedIds,
             startIndex,
             scoped.map { it.id },
         )
-        return scoped to newStart
+        return Triple(
+            scoped,
+            newStart,
+            exactLibraryId?.let {
+                ExternalIntentionalPolicy.librarySource(it)
+            },
+        )
     }
 
     @OptIn(UnstableApi::class)
@@ -2897,7 +3372,7 @@ class PlaybackService : MediaLibraryService() {
                     if (plan.queue.isNotEmpty()) {
                         applyRestoredModes(plan)
                         player.setMediaItems(
-                            plan.queue.map { it.toMediaItem() },
+                            restoredMediaItems(plan),
                             plan.startIndex,
                             plan.startPositionMs,
                         )
@@ -2924,7 +3399,7 @@ class PlaybackService : MediaLibraryService() {
                 applyRestoredModes(plan)
                 future.set(
                     MediaSession.MediaItemsWithStartPosition(
-                        plan.queue.map { it.toMediaItem() },
+                        restoredMediaItems(plan),
                         plan.startIndex,
                         plan.startPositionMs,
                     ),
@@ -2935,8 +3410,13 @@ class PlaybackService : MediaLibraryService() {
 
         /**
          * External add-to-queue: never insert another section into
-         * a one-section playing queue. Our own controller already
-         * guards this and is passed through untouched.
+         * a one-section playing queue, and never insert into a
+         * tagged Auto-DJ/Arc queue or an exact intentional
+         * library queue at all (v3.71) — an external insert
+         * cannot be an explicit exit, so it is refused rather
+         * than silently breaking the planned order/membership.
+         * Our own controller already guards this (explicit
+         * exit in PlayerController) and passes through.
          */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
@@ -2954,6 +3434,22 @@ class PlaybackService : MediaLibraryService() {
                     playableCarSongs(all) {
                         app.repository.audioFileExists(it)
                     }.map { it.id }.toSet()
+                }
+                val currentSources =
+                    (0 until player.mediaItemCount).map { index ->
+                        player.getMediaItemAt(index)
+                            .mediaMetadata.extras
+                            ?.getString(EXTRA_QUEUE_SOURCE)
+                    }
+                val protectedQueue =
+                    LiveQueueTagPolicy.derive(currentSources) !=
+                        null ||
+                        ExternalIntentionalPolicy
+                            .claimedLibraryId(currentSources) !=
+                        null
+                if (protectedQueue) {
+                    future.set(emptyList())
+                    return@launch
                 }
                 val currentCategories = (0 until player.mediaItemCount)
                     .mapNotNull { index ->
@@ -3001,11 +3497,11 @@ class PlaybackService : MediaLibraryService() {
             val future =
                 SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             serviceScope.launch {
-                val (queue, newStart) =
+                val (queue, newStart, queueSource) =
                     resolveExternalQueue(mediaItems, startIndex)
                 future.set(
                     MediaSession.MediaItemsWithStartPosition(
-                        queue.map { it.toMediaItem() },
+                        queue.map { it.toMediaItem(queueSource) },
                         newStart,
                         startPositionMs,
                     ),
@@ -3115,6 +3611,13 @@ class PlaybackService : MediaLibraryService() {
 
         /** How often the session position is saved while playing. */
         private const val SESSION_SAVE_INTERVAL_MS = 5_000L
+
+        /**
+         * How long an internal/error advance flag may match
+         * its transition (v3.71): the seek lands at once, so
+         * anything later is a different, manual move.
+         */
+        private const val ADVANCE_FLAG_WINDOW_MS = 5_000L
 
         /** Custom command the notification's Stop button sends. */
         const val COMMAND_STOP_PODCAST = "com.offerpk.musicdownloader.STOP_PODCAST"
