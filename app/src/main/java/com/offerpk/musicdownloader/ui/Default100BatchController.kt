@@ -49,6 +49,21 @@ data class Default100BulkProgress(
     val finished: Boolean
         get() = cancelled || done >= total
 
+    /**
+     * Entries never checked (v3.73): after Stop this is the
+     * exact cancelled remainder, including an entry stopped
+     * mid-check (it was never counted as an outcome). A
+     * download already accepted into the queue before Stop
+     * is counted under started/waiting, never here, and
+     * keeps its normal queue life — nothing is deleted.
+     */
+    val notChecked: Int
+        get() = (total - done).coerceAtLeast(0)
+
+    /** Outcome counts; always equals [done] by construction. */
+    val outcomeSum: Int
+        get() = started + waiting + already + noMatch + failed
+
     internal fun record(result: Default100ActionResult):
         Default100BulkProgress = copy(
         done = done + 1,

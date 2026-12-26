@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.ui
 
 import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -44,6 +46,7 @@ import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.YtdlpUpdatePolicy
+import com.offerpk.musicdownloader.data.MusicDatabase
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.playback.CacheHealthPolicy
 import com.offerpk.musicdownloader.update.SignerIdentity
@@ -126,6 +129,11 @@ fun DiagnosticsScreen(
     var networkState by remember {
         mutableStateOf(DownloadHealth.NetworkState.UNKNOWN)
     }
+    var dbIntegrity by remember { mutableStateOf("unknown") }
+    val snapshotRecovery = remember {
+        runCatching { SettingsStore(context).lastSnapshotRecovery }
+            .getOrNull()
+    }
 
     LaunchedEffect(refresh) {
         copied = false
@@ -133,6 +141,23 @@ fun DiagnosticsScreen(
         networkState = probeNetworkState(context)
         withContext(Dispatchers.IO) {
             runCatching { ErrorHistoryStore.load(context) }
+        }
+        // DB integrity (v3.73): read-only quick_check on IO,
+        // status word only — no rows, titles or paths.
+        dbIntegrity = withContext(Dispatchers.IO) {
+            runCatching {
+                MusicDatabase.getInstance(context)
+                    .openHelper.readableDatabase
+                    .query("PRAGMA quick_check(1)").use { cursor ->
+                        if (cursor.moveToFirst() &&
+                            cursor.getString(0) == "ok"
+                        ) {
+                            "ok"
+                        } else {
+                            "problem"
+                        }
+                    }
+            }.getOrDefault("unknown")
         }
         val scanned = withContext(Dispatchers.IO) {
             val musicRoot = context.getExternalFilesDir(
@@ -279,6 +304,12 @@ fun DiagnosticsScreen(
                 errors = errors,
                 health = health,
                 saveRecord = lastSaveRecord.ifBlank { null },
+                cacheBytes = currentSummary
+                    .total(StorageSafety.Bucket.CACHE).bytes,
+                cacheLimitBytes = StorageSafety.CACHE_LIMIT_BYTES,
+                dbIntegrity = dbIntegrity,
+                snapshotRecoveryCode = snapshotRecovery?.first,
+                snapshotRecoveryAtMs = snapshotRecovery?.second ?: 0L,
             ),
         )
     }
@@ -501,12 +532,32 @@ fun DiagnosticsScreen(
                         .total(StorageSafety.Bucket.CACHE).bytes,
                     StorageSafety.CACHE_LIMIT_BYTES,
                 )
+                val cachePercent = cacheHealth.percentOfLimit
+                Text(
+                    if (cachePercent == null) {
+                        stringResource(
+                            R.string.diagnostics_cache_unknown,
+                            mb(cacheHealth.cacheBytes),
+                        )
+                    } else {
+                        stringResource(
+                            R.string.diagnostics_cache_health,
+                            mb(cacheHealth.cacheBytes),
+                            mb(cacheHealth.limitBytes),
+                            cachePercent,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
                     stringResource(
-                        R.string.diagnostics_cache_health,
-                        mb(cacheHealth.cacheBytes),
-                        mb(cacheHealth.limitBytes),
-                        cacheHealth.percentOfLimit ?: 0,
+                        when (dbIntegrity) {
+                            "ok" -> R.string.diagnostics_db_ok
+                            "problem" ->
+                                R.string.diagnostics_db_problem
+                            else -> R.string.diagnostics_db_unknown
+                        },
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -679,9 +730,51 @@ fun DiagnosticsScreen(
             ) {
                 Text(stringResource(R.string.diagnostics_copy))
             }
-            OutlinedButton(onClick = { refresh++ }) {
-                Text(stringResource(R.string.diagnostics_refresh))
+            OutlinedButton(
+                onClick = {
+                    // Same sanitized text as Copy (v3.73):
+                    // one report string, text only, no file.
+                    report?.let { text ->
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                            putExtra(
+                                Intent.EXTRA_SUBJECT,
+                                context.getString(
+                                    R.string
+                                        .diagnostics_share_subject,
+                                ),
+                            )
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(
+                                    send,
+                                    context.getString(
+                                        R.string.diagnostics_share,
+                                    ),
+                                ),
+                            )
+                        }.onFailure {
+                            Toast.makeText(
+                                context,
+                                R.string.diagnostics_share_failed,
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }
+                },
+                enabled = report != null,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(stringResource(R.string.diagnostics_share))
             }
+        }
+        OutlinedButton(
+            onClick = { refresh++ },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.diagnostics_refresh))
         }
         if (copied) {
             Text(

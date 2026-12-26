@@ -74,6 +74,14 @@ object DiagnosticsReport {
          * sanitized again here before it can be copied.
          */
         val saveRecord: String? = null,
+        /** Cache size/limit (v3.73); numbers only. */
+        val cacheBytes: Long? = null,
+        val cacheLimitBytes: Long = 0L,
+        /** DB integrity: ok / problem / unknown only. */
+        val dbIntegrity: String? = null,
+        /** Snapshot recovery code + time; no ids/titles. */
+        val snapshotRecoveryCode: String? = null,
+        val snapshotRecoveryAtMs: Long = 0L,
     )
 
     const val MAX_ERRORS = 5
@@ -81,6 +89,20 @@ object DiagnosticsReport {
 
     private val KNOWN_OWNERS = setOf(
         "youtube", "facebook", "tiktok", "instagram", "web", "podcast",
+    )
+
+    private val KNOWN_BUCKETS = setOf(
+        "library", "tiktok", "video", "partial",
+        "quarantine", "orphan_temp", "cache", "other",
+    )
+
+    private val KNOWN_RECOVERY_CODES = setOf(
+        "backup_recovered_blank",
+        "backup_recovered_checksum_mismatch",
+        "backup_recovered_undecodable",
+        "snapshot_unusable_blank",
+        "snapshot_unusable_checksum_mismatch",
+        "snapshot_unusable_undecodable",
     )
 
     /** Count queue jobs by status name (DownloadQueue.JobStatus). */
@@ -134,6 +156,19 @@ object DiagnosticsReport {
         // Cookie material first (v3.31): headers, session
         // assignments, Netscape lines, --cookies path.
         var out = SecretScrub.scrub(text)
+        // v3.73 title/key holes: a Destination line or a
+        // title/track/song assignment names the user's own
+        // music, and dotted key shapes slip past the long
+        // contiguous-secret rule below.
+        out = Regex("""(?im)^.*\bDestination:.*$""")
+            .replace(out, "[path removed]")
+        out = Regex("""(?i)\b(?:title|track|song)\s*[:=]\s*[^,;|]+""")
+            .replace(out, "title=[removed]")
+        out = Regex(
+            """AIza[0-9A-Za-z_\-]{35}|AQ\.[0-9A-Za-z_\-]{10,}""" +
+                """|sk-(?:proj-)?[0-9A-Za-z_\-]{20,}""" +
+                """|eyJ[0-9A-Za-z_\-]+\.[0-9A-Za-z_\-]+\.[0-9A-Za-z_\-]+""",
+        ).replace(out, "[token removed]")
         out = Regex("""(?i)\b(?:https?|ftp)://\S+""")
             .replace(out, "[link removed]")
         out = Regex("""(?i)\bwww\.\S+""").replace(out, "[link removed]")
@@ -144,7 +179,8 @@ object DiagnosticsReport {
                 """|\bgithub_pat_\S+|\bBearer\s+\S+""",
         ).replace(out, "[token removed]")
         out = Regex(
-            """(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|""" +
+            """(?i)\b(x-goog-api-key|api[_-]?key|access[_-]?token|""" +
+                """auth[_-]?token|""" +
                 """token|password|passwd|secret|authorization|cookie)""" +
                 """\s*[:=]\s*\S+""",
         ).replace(out) { "${it.groupValues[1]}=[removed]" }
@@ -255,9 +291,8 @@ object DiagnosticsReport {
             lines += "- not scanned yet"
         } else {
             input.storage.forEach { line ->
-                val bucket = line.bucket
-                    .filter { it.isLetterOrDigit() || it in " _-" }
-                    .ifBlank { "other" }
+                val bucket = line.bucket.trim().lowercase(Locale.US)
+                    .takeIf { it in KNOWN_BUCKETS } ?: "other"
                 lines += "- $bucket: ${line.count.coerceAtLeast(0)} file(s), " +
                     formatBytes(line.bytes)
             }
@@ -268,6 +303,39 @@ object DiagnosticsReport {
             lines += "- device free: ${formatBytes(input.deviceFreeBytes)}" +
                 " of ${formatBytes(input.deviceTotalBytes)}"
         }
+        input.cacheBytes?.let { rawCache ->
+            val cache = rawCache.coerceAtLeast(0L)
+            val limit = input.cacheLimitBytes
+            if (limit > 0L) {
+                val percent = (cache * 100L / limit)
+                    .coerceIn(0L, 999L)
+                val headroom = (limit - cache).coerceAtLeast(0L)
+                val over = if (cache > limit) {
+                    ", over limit by " +
+                        formatBytes(cache - limit)
+                } else {
+                    ", headroom " + formatBytes(headroom)
+                }
+                lines += "- cache health: " + formatBytes(cache) +
+                    " of " + formatBytes(limit) +
+                    " limit ($percent%)" + over
+            } else {
+                lines += "- cache health: " + formatBytes(cache) +
+                    ", limit unknown"
+            }
+        }
+        input.dbIntegrity?.trim()?.lowercase(Locale.US)
+            ?.takeIf { it in setOf("ok", "problem", "unknown") }
+            ?.let { lines += "Library database: $it" }
+        input.snapshotRecoveryCode?.trim()
+            ?.takeIf { it in KNOWN_RECOVERY_CODES }
+            ?.let { code ->
+                val time = formatErrorTime(
+                    input.snapshotRecoveryAtMs,
+                )
+                lines += "Last queue recovery: $code" +
+                    if (time.isBlank()) "" else " ($time)"
+            }
         lines += ""
         val q = input.queue
         lines += "Download queue: active ${q.active}, queued ${q.queued}, " +

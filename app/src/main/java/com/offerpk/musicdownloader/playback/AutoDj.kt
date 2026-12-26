@@ -164,6 +164,7 @@ object AutoDjPolicy {
         mode: AutoDjMode,
         seedId: Long? = null,
         limit: Int = MAX_MIX_TRACKS,
+        history: Map<ContentCategory, AutoDjHistory> = emptyMap(),
     ): AutoDjPlan {
         val distinct = pool.map { sanitizeTrack(it) }
             .distinctBy { it.id }
@@ -195,11 +196,33 @@ object AutoDjPolicy {
             .take(limit.coerceIn(1, MAX_MIX_TRACKS))
         val takenKnown = taken.filter { it.known }
         val takenUnknown = taken.filter { !it.known }
-        val diverseKnown = applyArtistDiversity(takenKnown)
+        // Cold-start memory (v3.73): the last session's
+        // trailing run for THIS category seeds the repair,
+        // so the mix cannot open with a third track by
+        // that artist while another artist waits. History
+        // from another category never speaks here.
+        val seedHistory = history[category]?.takeIf {
+            it.runCount > 0
+        }
+        val diverseKnown = applyArtistDiversity(
+            takenKnown,
+            initialRunArtist = seedHistory?.artistKey,
+            initialRunCount = seedHistory?.runCount ?: 0,
+        )
+        val seamArtist = if (diverseKnown.isEmpty()) {
+            seedHistory?.artistKey
+        } else {
+            trailingRunArtist(diverseKnown)
+        }
+        val seamCount = if (diverseKnown.isEmpty()) {
+            seedHistory?.runCount ?: 0
+        } else {
+            trailingRunCount(diverseKnown)
+        }
         val diverseUnknown = applyArtistDiversity(
             takenUnknown,
-            initialRunArtist = trailingRunArtist(diverseKnown),
-            initialRunCount = trailingRunCount(diverseKnown),
+            initialRunArtist = seamArtist,
+            initialRunCount = seamCount,
         )
         val tracks = diverseKnown + diverseUnknown
         return AutoDjPlan(

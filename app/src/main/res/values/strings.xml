@@ -679,6 +679,13 @@
     <string name="diagnostics_no_errors">No download errors recorded.</string>
     <string name="diagnostics_copy">Copy Report</string>
     <string name="diagnostics_copied">Report copied ✓</string>
+    <string name="diagnostics_share">Share Report</string>
+    <string name="diagnostics_share_subject">Music Downloader diagnostics</string>
+    <string name="diagnostics_share_failed">Could not open sharing. Copy Report still works.</string>
+    <string name="diagnostics_cache_unknown">Cache health: %1$s, limit unknown. Read-only check — nothing is deleted here.</string>
+    <string name="diagnostics_db_ok">Library database: ok</string>
+    <string name="diagnostics_db_problem">Library database: problem found — your songs are not deleted; share this report for help.</string>
+    <string name="diagnostics_db_unknown">Library database: checking…</string>
     <string name="diagnostics_refresh">Refresh</string>
     <string name="health_title">Library Health</string>
     <string name="health_open">Library Health Check</string>
@@ -945,6 +952,7 @@
     <string name="pc_subs_checking_one">Checking %1$s (%2$d of %3$d)…</string>
     <string name="pc_subs_check_due">A check is due now. Tap Check now, or the background check will run when Android allows.</string>
     <string name="pc_subs_retry_at">Background retry after %1$s if the phone has network; Android may delay it. You can also tap Check now.</string>
+    <string name="pc_subs_backing_off">Backing off: %1$d failed checks in a row, next try waits about %2$d hours. Check now still works.</string>
     <string name="pc_subs_next_check">Next background check after %1$s; Android picks the exact moment and may delay it.</string>
     <string name="pc_cleanup_played">Clean played downloads (%1$s)</string>
     <string name="pc_cleanup_confirm_title">Delete played downloads?</string>
@@ -1892,7 +1900,7 @@
     <string name="default100_bulk_progress">Downloading list: %1$d of %2$d done</string>
     <string name="default100_bulk_stop">Stop — queued downloads stay</string>
     <string name="default100_bulk_done">Bulk download finished: %1$d of %2$d checked. Started %3$d, waiting %4$d, already there %5$d, no certain match %6$d, failed %7$d.</string>
-    <string name="default100_bulk_cancelled">Bulk download stopped: %1$d of %2$d checked. Started %3$d, waiting %4$d, already there %5$d, no certain match %6$d, failed %7$d. Queued downloads stay queued.</string>
+    <string name="default100_bulk_cancelled">Bulk download stopped: %1$d of %2$d checked. Started %3$d, waiting %4$d, already there %5$d, no certain match %6$d, failed %7$d, not checked %8$d. Queued downloads stay queued.</string>
     <string name="default100_meta">%1$s • %2$s</string>
     <string name="default100_meta_year">%1$s • %2$s • %3$d</string>
     <string name="surround_8d_title">8D Bass</string>

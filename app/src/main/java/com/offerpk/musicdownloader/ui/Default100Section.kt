@@ -202,20 +202,30 @@ fun Default100Section(
                 onProgress = { bulkProgress = it },
             )
             bulkProgress = final
-            message = context.getString(
-                if (final.cancelled) {
-                    R.string.default100_bulk_cancelled
-                } else {
-                    R.string.default100_bulk_done
-                },
-                final.done,
-                final.total,
-                final.started,
-                final.waiting,
-                final.already,
-                final.noMatch,
-                final.failed,
-            )
+            message = if (final.cancelled) {
+                context.getString(
+                    R.string.default100_bulk_cancelled,
+                    final.done,
+                    final.total,
+                    final.started,
+                    final.waiting,
+                    final.already,
+                    final.noMatch,
+                    final.failed,
+                    final.notChecked,
+                )
+            } else {
+                context.getString(
+                    R.string.default100_bulk_done,
+                    final.done,
+                    final.total,
+                    final.started,
+                    final.waiting,
+                    final.already,
+                    final.noMatch,
+                    final.failed,
+                )
+            }
         }
     }
 

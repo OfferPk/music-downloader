@@ -73,6 +73,11 @@ class MusicApp : Application(), ImageLoaderFactory {
         .playback.AutoDjAnalysisManager
         private set
 
+    /** Played-artist run per category (v3.73, phone-only). */
+    lateinit var autoDjHistory: com.offerpk.musicdownloader
+        .playback.AutoDjHistoryStore
+        private set
+
     private val bluetoothReceiver = BluetoothReceiver()
 
     override fun onCreate() {
@@ -91,6 +96,8 @@ class MusicApp : Application(), ImageLoaderFactory {
         loudnessAnalysis = LoudnessAnalysisManager(repository, settings)
         autoDjAnalysis = com.offerpk.musicdownloader.playback
             .AutoDjAnalysisManager(repository)
+        autoDjHistory = com.offerpk.musicdownloader.playback
+            .AutoDjHistoryStore(this)
         downloadEngine = DownloadEngine(this, settings, repository)
         downloadEngine.init()
         // Podcast episode queue (v2.62): app-scoped and foreground-

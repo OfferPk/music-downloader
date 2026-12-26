@@ -33,8 +33,18 @@ class AccessibilityStringsTest {
         return regex.findAll(file.readText()).associate { it.groupValues[1] to it.groupValues[2] }
     }
 
+    /**
+     * Full format-spec tuples (v3.73): index, flags, width,
+     * precision and conversion, so %1\$.2f vs %1\$.1f (or a
+     * swapped index) can no longer pass silently. %% is a
+     * literal percent, never an argument.
+     */
     private fun formatArgs(value: String): List<String> =
-        Regex("""%\d+\$[a-zA-Z]""").findAll(value).map { it.value }.sorted().toList()
+        Regex(
+            """%(\d+)\$([-#+ 0,(<]*)(\d+)?(?:\.(\d+))?([a-zA-Z])""",
+        ).findAll(value).map { match ->
+            match.groupValues.drop(1).joinToString("|")
+        }.sorted().toList()
 
     @Test
     fun englishAndUrduKeysMatch() {
@@ -60,15 +70,22 @@ class AccessibilityStringsTest {
                 names.toSet().size,
             )
             for ((key, value) in parse(stringsFile(relative))) {
-                // Every format specifier must be positional (%1$s),
+                // Every format specifier must be positional (%1\$s),
                 // never bare (%s), and indices must run 1..n with no
                 // gaps, so EN/UR word order can differ safely.
-                val bare = Regex("%(?![0-9]+\\$|%)[a-zA-Z]")
+                val bare = Regex(
+                    "%(?![0-9]+\\$|%)(?:[a-zA-Z]|" +
+                        "[-#+0,(<]*[0-9]+(?:\\.[0-9]+)?[a-zA-Z]|" +
+                        "\\.[0-9]+[a-zA-Z])",
+                )
                 assertTrue(
                     "bare format arg in $relative:$key",
                     !bare.containsMatchIn(value),
                 )
-                val indices = Regex("%([0-9]+)\\$[a-zA-Z]")
+                val indices = Regex(
+                    "%([0-9]+)\\$[-#+ 0,(<]*[0-9]*" +
+                        "(?:\\.[0-9]+)?[a-zA-Z]",
+                )
                     .findAll(value)
                     .map { it.groupValues[1].toInt() }
                     .toSet()
@@ -149,6 +166,33 @@ class AccessibilityStringsTest {
         // Plurals parity (v3.70): same names, same quantities,
         // same format args, non-empty in both languages, so a
         // quantity can never fall back or crash when formatted.
+        // Duplicate plurals names/quantities must fail, not
+        // silently overwrite in associate (v3.73).
+        for (relative in listOf(
+            "src/main/res/values/strings.xml",
+            "src/main/res/values-ur/strings.xml",
+        )) {
+            val text = stringsFile(relative).readText()
+            val names = Regex("<plurals name=\"([^\"]+)\"")
+                .findAll(text).map { it.groupValues[1] }.toList()
+            assertEquals(
+                "duplicate plurals in $relative",
+                names.size, names.toSet().size,
+            )
+            Regex(
+                "<plurals name=\"[^\"]+\">(.*?)</plurals>",
+                RegexOption.DOT_MATCHES_ALL,
+            ).findAll(text).forEach { block ->
+                val quantities = Regex(
+                    "<item quantity=\"([^\"]+)\"",
+                ).findAll(block.groupValues[1])
+                    .map { it.groupValues[1] }.toList()
+                assertEquals(
+                    "duplicate quantity in $relative",
+                    quantities.size, quantities.toSet().size,
+                )
+            }
+        }
         val en = parsePlurals(
             stringsFile("src/main/res/values/strings.xml"),
         )
@@ -209,16 +253,23 @@ class AccessibilityStringsTest {
             "java",
         )
         assertTrue("main java dir found", mainDir.isDirectory)
-        val literalText = Regex(
-            "Text\\(\\s*(?:text\\s*=\\s*)?\"([^\"]*)\"",
+        val literalPatterns = listOf(
+            Regex(
+                "Text\\(\\s*(?:text\\s*=\\s*)?\"([^\"]*)\"",
+            ),
+            Regex("contentDescription\\s*=\\s*\"([^\"]*)\""),
+            Regex("setContentTitle\\(\"([^\"]*)\""),
+            Regex("setContentText\\(\"([^\"]*)\""),
+            Regex("AnnotatedString\\(\"([^\"]*)\""),
         )
         val word = Regex("[A-Za-z]{2,}")
         val offenders = mutableListOf<String>()
         mainDir.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .forEach { file ->
-                literalText.findAll(file.readText())
-                    .forEach { match ->
+                literalPatterns.flatMap { pattern ->
+                    pattern.findAll(file.readText()).toList()
+                }.forEach { match ->
                         val literal = match.groupValues[1]
                         if (literal in allowed) return@forEach
                         if ("$" in literal) return@forEach
@@ -233,5 +284,83 @@ class AccessibilityStringsTest {
             emptyList<String>(),
             offenders,
         )
+    }
+
+    @Test
+    fun formatSpecPrecisionAndIndexAreCompared() {
+        // v3.73 parser proof: precision or index drift fails,
+        // reordered positional args still pass.
+        assertTrue(
+            formatArgs("%1\$.2f") != formatArgs("%1\$.1f"),
+        )
+        assertTrue(
+            formatArgs("%1\$.2f") != formatArgs("%2\$.2f"),
+        )
+        assertEquals(
+            formatArgs("%1\$s %2\$d"),
+            formatArgs("%2\$d %1\$s"),
+        )
+        assertEquals(
+            emptyList<String>(),
+            formatArgs("100%%"),
+        )
+    }
+
+    @Test
+    fun identicalEnglishUrduRatchet() {
+        // 244 keys are legitimately identical today (brand,
+        // format labels, EN file itself Roman Urdu). The
+        // ratchet stops a NEW untranslated string landing
+        // silently: fix an old one or allowlist with reason.
+        val en = parse(stringsFile("src/main/res/values/strings.xml"))
+        val ur = parse(
+            stringsFile("src/main/res/values-ur/strings.xml"),
+        )
+        val identical = en.keys.filter { en[it] == ur[it] }
+        assertTrue(
+            "new identical EN/UR strings: $identical",
+            identical.size <= 244,
+        )
+        val longIdentical = identical.count {
+            en[it].orEmpty().split(Regex("\\s+")).size >= 4
+        }
+        assertTrue(
+            "new long identical EN/UR strings",
+            longIdentical <= 32,
+        )
+    }
+
+    @Test
+    fun stringArrayParityWhenPresent() {
+        fun arrays(relative: String):
+            Map<String, List<String>> {
+            val text = stringsFile(relative).readText()
+            val block = Regex(
+                "<string-array name=\"([^\"]+)\">(.*?)</string-array>",
+                RegexOption.DOT_MATCHES_ALL,
+            )
+            val item = Regex(
+                "<item>(.*?)</item>",
+                RegexOption.DOT_MATCHES_ALL,
+            )
+            return block.findAll(text).associate { match ->
+                match.groupValues[1] to item
+                    .findAll(match.groupValues[2])
+                    .map { it.groupValues[1] }.toList()
+            }
+        }
+        val en = arrays("src/main/res/values/strings.xml")
+        val ur = arrays("src/main/res/values-ur/strings.xml")
+        assertEquals(en.keys, ur.keys)
+        for ((name, items) in en) {
+            assertEquals(
+                "string-array size differs for $name",
+                items.size, ur[name]?.size,
+            )
+            items.zip(ur[name].orEmpty()).forEach { (a, b) ->
+                assertTrue(a.isNotBlank() && b.isNotBlank())
+                assertEquals(formatArgs(a), formatArgs(b))
+            }
+        }
     }
 }

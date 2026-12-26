@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,8 +58,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -1554,6 +1559,40 @@ private fun PodcastSubscriptionCard(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            // Backoff badge (v3.73): amber dot + exact streak
+            // and delay while a failed feed waits; no polling.
+            val backoff = PodcastSubscriptionPlanner.backoffState(
+                subscription,
+                System.currentTimeMillis(),
+            )
+            if (backoff.backingOff && !checkingThis) {
+                val badgeText = stringResource(
+                    R.string.pc_subs_backing_off,
+                    backoff.streak,
+                    backoff.delayHours,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.semantics {
+                        contentDescription = badgeText
+                    },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF59E0B)),
+                    )
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            }
             // Honest next-check truth (v3.46): failure retries
             // after an hour, success after roughly 12 hours;
             // Android may still delay the background moment.
@@ -1589,7 +1628,14 @@ private fun PodcastSubscriptionCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = subscription.autoDownload,
+                        role = Role.Switch,
+                        onValueChange = onAutoDownload,
+                    )
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1601,11 +1647,19 @@ private fun PodcastSubscriptionCard(
                 )
                 Switch(
                     checked = subscription.autoDownload,
-                    onCheckedChange = onAutoDownload,
+                    onCheckedChange = null,
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = subscription.autoWifiOnly,
+                        enabled = subscription.autoDownload,
+                        role = Role.Switch,
+                        onValueChange = onAutoWifiOnly,
+                    )
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1615,7 +1669,7 @@ private fun PodcastSubscriptionCard(
                 )
                 Switch(
                     checked = subscription.autoWifiOnly,
-                    onCheckedChange = onAutoWifiOnly,
+                    onCheckedChange = null,
                     enabled = subscription.autoDownload,
                 )
             }

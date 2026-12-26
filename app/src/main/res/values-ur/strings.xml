@@ -679,6 +679,13 @@
     <string name="diagnostics_no_errors">کوئی ڈاؤن لوڈ خرابی درج نہیں۔</string>
     <string name="diagnostics_copy">رپورٹ کاپی کریں</string>
     <string name="diagnostics_copied">رپورٹ کاپی ہو گئی ✓</string>
+    <string name="diagnostics_share">رپورٹ شیئر کریں</string>
+    <string name="diagnostics_share_subject">Music Downloader کی تشخیصی رپورٹ</string>
+    <string name="diagnostics_share_failed">شیئرنگ نہیں کھل سکی۔ رپورٹ کاپی کرنا اب بھی کام کرتا ہے۔</string>
+    <string name="diagnostics_cache_unknown">Cache کی حالت: %1$s، حد معلوم نہیں۔ صرف جانچ ہے — یہاں کچھ حذف نہیں ہوتا۔</string>
+    <string name="diagnostics_db_ok">Library ڈیٹا بیس: ٹھیک ہے</string>
+    <string name="diagnostics_db_problem">Library ڈیٹا بیس: مسئلہ ملا — آپ کے گانے حذف نہیں ہوئے؛ مدد کے لیے یہ رپورٹ شیئر کریں۔</string>
+    <string name="diagnostics_db_unknown">Library ڈیٹا بیس: جانچ ہو رہی ہے…</string>
     <string name="diagnostics_refresh">تازہ کریں</string>
     <string name="health_title">لائبریری کی صحت</string>
     <string name="health_open">لائبریری صحت کی جانچ</string>
@@ -945,6 +952,7 @@
     <string name="pc_subs_checking_one">%1$s کی جانچ ہو رہی ہے (%2$d از %3$d)…</string>
     <string name="pc_subs_check_due">جانچ اب واجب ہے۔ ابھی جانچ کریں، یا پس منظر کی جانچ اینڈرائیڈ کی اجازت پر چلے گی۔</string>
     <string name="pc_subs_retry_at">فون پر نیٹ ورک ہو تو %1$s کے بعد پس منظر میں دوبارہ کوشش ہوگی؛ اینڈرائیڈ اسے مؤخر کر سکتا ہے۔ آپ ابھی بھی جانچ کر سکتے ہیں۔</string>
+    <string name="pc_subs_backing_off">وقفہ جاری ہے: لگاتار %1$d جانچیں ناکام ہوئیں، اگلی کوشش تقریباً %2$d گھنٹے بعد ہوگی۔ ابھی جانچ پھر بھی کام کرتی ہے۔</string>
     <string name="pc_subs_next_check">اگلی پس منظر جانچ %1$s کے بعد ہوگی؛ درست وقت اینڈرائیڈ طے کرتا ہے اور مؤخر بھی کر سکتا ہے۔</string>
     <string name="pc_cleanup_played">Sune hue downloads saaf karo (%1$s)</string>
     <string name="pc_cleanup_confirm_title">Sune hue downloads delete karoon?</string>
@@ -1892,7 +1900,7 @@
     <string name="default100_bulk_progress">فہرست ڈاؤن لوڈ ہو رہی ہے: %2$d میں سے %1$d ہو گئے</string>
     <string name="default100_bulk_stop">روکیں — قطار والے ڈاؤن لوڈ رہیں گے</string>
     <string name="default100_bulk_done">اجتماعی ڈاؤن لوڈ مکمل: %2$d میں سے %1$d جانچے گئے۔ شروع %3$d، انتظار میں %4$d، پہلے سے موجود %5$d، پکا میل نہیں ملا %6$d، ناکام %7$d۔</string>
-    <string name="default100_bulk_cancelled">اجتماعی ڈاؤن لوڈ روک دیا گیا: %2$d میں سے %1$d جانچے گئے۔ شروع %3$d، انتظار میں %4$d، پہلے سے موجود %5$d، پکا میل نہیں ملا %6$d، ناکام %7$d۔ قطار والے ڈاؤن لوڈ رہیں گے۔</string>
+    <string name="default100_bulk_cancelled">اجتماعی ڈاؤن لوڈ روک دیا گیا: %2$d میں سے %1$d جانچے گئے۔ شروع %3$d، انتظار میں %4$d، پہلے سے موجود %5$d، پکا میل نہیں ملا %6$d، ناکام %7$d، جانچے نہیں گئے %8$d۔ قطار والے ڈاؤن لوڈ رہیں گے۔</string>
     <string name="default100_meta">%1$s • %2$s</string>
     <string name="default100_meta_year">%1$s • %2$s • %3$d</string>
     <string name="surround_8d_title">8D Bass</string>

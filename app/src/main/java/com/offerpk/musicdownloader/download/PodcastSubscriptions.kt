@@ -256,6 +256,35 @@ object PodcastSubscriptionPlanner {
 
     enum class CheckStatus { NEVER, FAILED, DUE, SCHEDULED }
 
+    /**
+     * Backoff badge state (v3.73): backing off only while a
+     * failed feed's retry is still in the future. Streak and
+     * delay are the exact numbers the UI shows; a due retry
+     * or a healthy feed never wears the badge.
+     */
+    data class BackoffState(
+        val backingOff: Boolean,
+        val streak: Int,
+        val delayHours: Long,
+        val retryAtMs: Long,
+    )
+
+    fun backoffState(
+        subscription: PodcastSubscription,
+        nowMs: Long,
+    ): BackoffState {
+        val streak = subscription.consecutiveFailures
+            .coerceIn(0, FAILURE_STREAK_CAP)
+        val retryAt = nextCheckMs(subscription, nowMs)
+        return BackoffState(
+            backingOff = !subscription.lastError.isNullOrBlank() &&
+                retryAt > nowMs,
+            streak = maxOf(streak, 1),
+            delayHours = failureBackoffHours(streak),
+            retryAtMs = retryAt,
+        )
+    }
+
     data class CheckSummary(
         val total: Int = 0,
         val never: Int = 0,
