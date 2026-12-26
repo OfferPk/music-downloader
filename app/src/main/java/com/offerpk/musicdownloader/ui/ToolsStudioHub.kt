@@ -101,6 +101,39 @@ enum class ToolsDestination {
 
 enum class ToolsGroup { STUDIO, TOOLS, SETTINGS }
 
+/**
+ * Exact Download-tab anchors (v3.84): every DOWNLOAD_TAB
+ * hub entry lands on its own card, not just the tab.
+ * Navigation only; landing changes no setting.
+ */
+enum class DownloadAnchor {
+    THEME, BACKUP, WIFI, DATA_SAVER, SCHEDULE, COOKIES,
+    QUALITY, AUTO_BACKUP, ENCRYPTED_BACKUP, UPDATE, BATTERY,
+}
+
+object DownloadAnchors {
+    private val byEntryId = mapOf(
+        "theme" to DownloadAnchor.THEME,
+        "backup" to DownloadAnchor.BACKUP,
+        "wifi" to DownloadAnchor.WIFI,
+        "data_saver" to DownloadAnchor.DATA_SAVER,
+        "schedule" to DownloadAnchor.SCHEDULE,
+        "cookies" to DownloadAnchor.COOKIES,
+        "quality" to DownloadAnchor.QUALITY,
+        "auto_backup" to DownloadAnchor.AUTO_BACKUP,
+        "encrypted_backup" to DownloadAnchor.ENCRYPTED_BACKUP,
+        "update" to DownloadAnchor.UPDATE,
+        "battery" to DownloadAnchor.BATTERY,
+    )
+
+    fun forEntry(entry: ToolsEntry): DownloadAnchor? =
+        if (entry.destination == ToolsDestination.DOWNLOAD_TAB) {
+            byEntryId[entry.id]
+        } else {
+            null
+        }
+}
+
 data class ToolsEntry(
     val id: String,
     val group: ToolsGroup,

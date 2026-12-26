@@ -2063,4 +2063,18 @@
     <string name="ai_reason_next">Next batch in about 2-3 hours. Tap Try again for 5 now.</string>
     <string name="ai_reason_backoff">Search just failed; resting a little. Tap Try again.</string>
     <string name="ai_reason_trying">Trying now…</string>
+    <string name="move_undo_button">Undo last move</string>
+    <string name="move_undo_none">There is no move to undo.</string>
+    <string name="move_undo_done">%1$d moved back, %2$d left as is.</string>
+    <string name="move_undo_stopped">Undo stopped. Nothing was deleted.</string>
+    <string name="menu_copy_public">Copy to public folder</string>
+    <string name="copy_public_done">Copied to the public %1$s folder.</string>
+    <string name="copy_public_already">Already in the public %1$s folder.</string>
+    <string name="copy_public_failed">Public copy failed. Your song is safe in the library.</string>
+    <string name="ai_review_defer">Later</string>
+    <string name="ai_review_deferred">Kept for later. It will stay in Review.</string>
+    <string name="ai_review_detected_pill">Looks like %1$s</string>
+    <string name="ai_review_unknown_pill">Section unclear</string>
+    <string name="tools_back_to_hub">Back to Tools &amp; Studio</string>
+    <string name="podcast_cap_held">Waiting for a free auto-download slot</string>
 </resources>

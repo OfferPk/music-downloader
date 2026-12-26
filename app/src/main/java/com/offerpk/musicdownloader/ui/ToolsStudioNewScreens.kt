@@ -17,6 +17,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -835,12 +839,17 @@ private fun LiveRadioSection(
                                 contentDescription = favouriteLabel
                             },
                     ) {
-                        Text(
-                            if (RadioListLogic.isFavourite(favourites, current)) {
-                                "♥"
+                        Icon(
+                            imageVector = if (
+                                RadioListLogic.isFavourite(
+                                    favourites, current,
+                                )
+                            ) {
+                                Icons.Filled.Favorite
                             } else {
-                                "♡"
+                                Icons.Filled.FavoriteBorder
                             },
+                            contentDescription = null,
                         )
                     }
                 }
@@ -1070,9 +1079,13 @@ private fun StationRow(
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics { contentDescription = favouriteLabel },
             ) {
-                Text(
-                    text = if (isFavourite) "♥" else "♡",
-                    style = MaterialTheme.typography.titleLarge,
+                Icon(
+                    imageVector = if (isFavourite) {
+                        Icons.Filled.Favorite
+                    } else {
+                        Icons.Filled.FavoriteBorder
+                    },
+                    contentDescription = null,
                 )
             }
         }

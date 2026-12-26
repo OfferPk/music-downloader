@@ -107,6 +107,68 @@ object MediaStorePublisher {
         }
     }
 
+    enum class PublicCopyOutcome { COPIED, ALREADY_THERE, FAILED }
+
+    /**
+     * True when [path] already sits in this app's public
+     * category folder (v3.84). Pure so the same-file guard
+     * is unit-tested: exporting such a file through
+     * [publish] could delete its own byte-identical copy
+     * in deleteOwnedDuplicates, so export must no-op.
+     */
+    fun isAlreadyPublic(
+        path: String,
+        category: ContentCategory,
+        isVideo: Boolean = false,
+    ): Boolean {
+        val normalized = path.replace('\\', '/')
+        val root = if (isVideo) "Movies" else "Music"
+        return normalized.contains(
+            "/$root/$FOLDER/${category.folder}/",
+        )
+    }
+
+    fun isVideoFile(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase() in
+            setOf("mp4", "mkv", "webm", "mov", "3gp")
+
+    /**
+     * User-triggered public copy (v3.84): always a copy,
+     * never a move or delete, into the existing
+     * Music/MusicDownloader/<category> root (the guards,
+     * share paths and duplicate checks are scoped there;
+     * no new top-level folder). The library row is not
+     * touched by this call.
+     */
+    fun copyToPublic(
+        context: Context,
+        source: File,
+        category: ContentCategory,
+        title: String? = null,
+        artist: String? = null,
+    ): PublicCopyOutcome {
+        if (!source.isFile || source.length() == 0L) {
+            return PublicCopyOutcome.FAILED
+        }
+        val video = isVideoFile(source.name)
+        if (isAlreadyPublic(
+                source.absolutePath, category, video,
+            )
+        ) {
+            return PublicCopyOutcome.ALREADY_THERE
+        }
+        val published = publish(
+            context, source, video, title, artist,
+            subfolder = category.folder,
+            displayName = source.name,
+        )
+        return if (published != null) {
+            PublicCopyOutcome.COPIED
+        } else {
+            PublicCopyOutcome.FAILED
+        }
+    }
+
     /** Android 10+: insert into MediaStore as pending, copy, then unpend. */
     private fun publishScoped(
         context: Context,

@@ -291,7 +291,7 @@
     <string name="share_engine_failed">Downloader shuru nahi ho saka — app ek dafa khol kar dobara try karein.</string>
     <string name="share_unsupported_title">Download link nahi mila</string>
     <string name="share_unsupported_body">Is share mein koi video ya gaane ka link nahi tha. TikTok, YouTube, Instagram ya Facebook ka link share karein, yahan download ho jayega.</string>
-    <string name="download_quality">Download quality</string>
+    <string name="download_quality">ڈاؤن لوڈ کا معیار</string>
     <string name="queue_play_next">Agla chalao</string>
     <string name="queue_add">Queue mein dalo</string>
     <string name="queue_favourite">Favourites mein dalo</string>
@@ -327,7 +327,7 @@
     <string name="duplicate_body">"%1$s" pehle se download hai. Abhi chalaoon ya dobara download karoon?</string>
     <string name="duplicate_play">Abhi Chalao</string>
     <string name="duplicate_anyway">Phir Bhi Download</string>
-    <string name="storage_title">Storage &amp; Downloads</string>
+    <string name="storage_title">اسٹوریج اور ڈاؤن لوڈ</string>
     <string name="storage_breakdown">Music Library %1$s · TikTok folder %2$s · Videos %3$s · Cache %4$s</string>
     <string name="storage_leftovers">Bachi hui files: %1$d partial (%2$s) · %3$d quarantined (%4$s) · %5$d temp (%6$s). Partial aur quarantined files 7 din baad, temp files 1 din baad khud saaf hoti hain. Songs aur videos kabhi khud delete nahi hote.</string>
     <string name="storage_scanning">Storage check ho raha hai…</string>
@@ -445,7 +445,7 @@
     <string name="network_auto_retry">Fail Downloads Khud Dobara Try Karo</string>
     <string name="network_auto_retry_desc">3 dafa tak, ruk ruk kar dobara try</string>
     <string name="network_max_concurrent">Ek Saath Zyada Se Zyada Downloads</string>
-    <string name="data_saver_title">Download Data Saver</string>
+    <string name="data_saver_title">ڈاؤن لوڈ ڈیٹا کی بچت</string>
     <string name="data_saver_desc">Speed limit har download par downloader ki apni limit se lagti hai; global limit ek saath chalne wale downloads mein bant jati hai. Jo download pehle se chal raha hai woh apna hissa rakhta hai, is liye kuch dair total global limit se zyada ho sakta hai. Info aur thumbnail par limit nahi lagti aur woh ginay bhi nahi jatay.</string>
     <string name="data_saver_global_speed">Global Speed Limit (saare downloads mila kar)</string>
     <string name="data_saver_per_download_speed">Har Download Ki Speed Limit</string>
@@ -1149,7 +1149,7 @@
     <string name="transition_gapless">Gapless</string>
     <string name="transition_crossfade">Crossfade</string>
     <string name="transition_note">Off mein gaane pehle ki tarah ek ke baad ek chalte hain. Gapless mein baghair pause aur baghair overlap ke jud jate hain. Crossfade mein agla gaana ahista ahista shuru hota hai jab ye khatam ho raha ho. Sections kabhi overlap nahi hotay, aur repeat-one ya sleep timer hamesha crossfade par jeetega.</string>
-    <string name="transition_seconds">Crossfade length: %1$d seconds</string>
+    <string name="transition_seconds">کراس فیڈ کی لمبائی: %1$d سیکنڈ</string>
     <string name="transition_allow_naat_qawwali">Naat aur Qawwali mein crossfade allow karein</string>
     <string name="transition_naat_qawwali_note">Default off hai, ehtiram ki wajah se: Naat aur Qawwali normal tareeqay se badlenge jab tak aap ye on na karein. Crossfade sections ke darmiyan kabhi nahi hoga.</string>
     <string name="loudness_title">Volume levelling</string>
@@ -1212,7 +1212,7 @@
     <string name="queued_schedule_reason_quiet">Quiet hours on hain (%1$s–%2$s), is liye naye downloads rukay hain.</string>
     <string name="queued_schedule_reason_wifi">Wi-Fi (bina meter walay connection) ka intezar hai.</string>
     <string name="queued_schedule_reason_charging">Phone ke charging par lagne ka intezar hai.</string>
-    <string name="scheduler_title">Download Scheduler</string>
+    <string name="scheduler_title">ڈاؤن لوڈ کا وقت مقرر کریں</string>
     <string name="scheduler_desc">Naye downloads sirf aap ke tay kiye waqt mein shuru honge. Jo download chal raha hai woh kabhi nahi rukta. Rukay hue downloads app band honay aur phone restart honay par bhi save rehte hain, aur Phir Bhi Abhi Download hamesha schedule ko bypass kar deta hai. Phone gehri neend mein ho to Android scheduled start thoda late kar sakta hai; phir ye aglay jagny par ya app khulne par shuru ho jata hai.</string>
     <string name="scheduler_enable">Download Scheduler Istemal Karein</string>
     <string name="scheduler_enable_desc">Naye downloads ko window aur shartein poori honay tak rokein</string>
@@ -1576,14 +1576,14 @@
     <string name="dl_health_issue_repeated_errors">Haal ki download errors baar baar aa rahi hain (%1$d dafa). Neeche Last errors dekhein; agar wahi wajah repeat ho to pehle woh theek karein, phir retry karein.</string>
     <string name="tools_hub_title">اوزار اور اسٹوڈیو</string>
     <string name="tools_hub_sub">ہر اوزار اور ترتیب ایک ہی جگہ۔ نام لکھ کر ڈھونڈیں — انگریزی، رومن اردو یا اردو۔ کچھ بھی ہٹا نہیں: ہر قطار وہی پرانی اسکرین کھولتی ہے۔</string>
-    <string name="tools_hub_button">Tools &amp; Studio — settings dhundein</string>
-    <string name="tools_search_hint">Tools aur settings dhundein</string>
-    <string name="tools_search_clear">Search saaf karein</string>
-    <string name="tools_search_count">%1$d nateeja</string>
-    <string name="tools_search_none">Kuch nahi mila. Doosra lafz aazmayein, masalan wifi, backup ya bass.</string>
+    <string name="tools_hub_button">اوزار اور اسٹوڈیو — سیٹنگ تلاش کریں</string>
+    <string name="tools_search_hint">اوزار اور سیٹنگ تلاش کریں</string>
+    <string name="tools_search_clear">تلاش صاف کریں</string>
+    <string name="tools_search_count">%1$d نتیجہ</string>
+    <string name="tools_search_none">کچھ نہیں ملا۔ دوسرا لفظ آزمائیں، مثلاً وائی فائی، بیک اپ یا باس۔</string>
     <string name="tools_play_song_first">پہلے گانا چلائیں، پھر یہ Now Playing میں کھلے گا۔</string>
-    <string name="tools_search_try">In mein se koi aazmayein:</string>
-    <string name="tools_open">Kholein</string>
+    <string name="tools_search_try">ان میں سے کوئی آزمائیں:</string>
+    <string name="tools_open">کھولیں</string>
     <string name="tools_group_studio">اسٹوڈیو — آواز اور انداز</string>
     <string name="tools_group_tools">اوزار</string>
     <string name="tools_group_settings">ترتیبات</string>
@@ -2063,4 +2063,18 @@
     <string name="ai_reason_next">اگلا گروپ تقریباً 2-3 گھنٹے میں۔ ابھی 5 کے لیے دوبارہ آزمائیں دبائیں۔</string>
     <string name="ai_reason_backoff">تلاش ابھی ناکام ہوئی؛ تھوڑا آرام ہے۔ دوبارہ آزمائیں دبائیں۔</string>
     <string name="ai_reason_trying">ابھی کوشش ہو رہی ہے…</string>
+    <string name="move_undo_button">آخری منتقلی واپس کریں</string>
+    <string name="move_undo_none">واپس کرنے کے لیے کوئی منتقلی نہیں ہے۔</string>
+    <string name="move_undo_done">%1$d واپس ہو گئے، %2$d ویسے ہی رہے۔</string>
+    <string name="move_undo_stopped">واپسی رک گئی۔ کچھ حذف نہیں ہوا۔</string>
+    <string name="menu_copy_public">عوامی فولڈر میں نقل کریں</string>
+    <string name="copy_public_done">عوامی %1$s فولڈر میں نقل ہو گیا۔</string>
+    <string name="copy_public_already">پہلے سے عوامی %1$s فولڈر میں ہے۔</string>
+    <string name="copy_public_failed">عوامی نقل نہیں ہوئی۔ آپ کا گانا لائبریری میں محفوظ ہے۔</string>
+    <string name="ai_review_defer">بعد میں</string>
+    <string name="ai_review_deferred">بعد کے لیے رکھ لیا۔ یہ جائزے میں رہے گا۔</string>
+    <string name="ai_review_detected_pill">%1$s لگتا ہے</string>
+    <string name="ai_review_unknown_pill">قسم واضح نہیں</string>
+    <string name="tools_back_to_hub">اوزار اور اسٹوڈیو پر واپس</string>
+    <string name="podcast_cap_held">خودکار ڈاؤن لوڈ کی خالی جگہ کا انتظار</string>
 </resources>

@@ -105,6 +105,8 @@ import com.offerpk.musicdownloader.ui.AiNavRouting
 import com.offerpk.musicdownloader.ui.PodcastUrduDriverAction
 import com.offerpk.musicdownloader.ui.PodcastUrduDriverPolicy
 import com.offerpk.musicdownloader.ui.LibraryLandingRequest
+import com.offerpk.musicdownloader.ui.DownloadAnchor
+import com.offerpk.musicdownloader.ui.DownloadAnchors
 import com.offerpk.musicdownloader.ui.ToolsDestination
 import com.offerpk.musicdownloader.ui.ToolsStudioScreen
 import com.offerpk.musicdownloader.ui.VoiceFeedback
@@ -465,6 +467,12 @@ private fun MainScreen(
         .collectAsStateWithLifecycle()
     val autoSortResult by libraryViewModel.autoSortResult
         .collectAsStateWithLifecycle()
+    val canUndoMove by libraryViewModel.canUndoMove
+        .collectAsStateWithLifecycle()
+    val moveUndoRunning by libraryViewModel.moveUndoRunning
+        .collectAsStateWithLifecycle()
+    val moveUndoMessage by libraryViewModel.moveUndoMessage
+        .collectAsStateWithLifecycle()
     val playlistMessage by libraryViewModel.playlistMessage
         .collectAsStateWithLifecycle()
     val bulkMessage by libraryViewModel.bulkMessage
@@ -739,6 +747,27 @@ private fun MainScreen(
     }
     var podcastUrduRequest by rememberSaveable {
         mutableIntStateOf(0)
+    }
+    // Exact Download anchor + back-to-hub (v3.84): a hub
+    // DOWNLOAD_TAB entry lands on its card; Back (system
+    // or the on-screen door) returns to the hub only for
+    // that landing. A bottom-tab tap clears the flag, so
+    // ordinary Back keeps its old behaviour.
+    var downloadAnchorRequest by remember {
+        mutableStateOf<Pair<DownloadAnchor, Int>?>(null)
+    }
+    var downloadAnchorNonce by rememberSaveable {
+        mutableIntStateOf(0)
+    }
+    var tabReturnToHub by rememberSaveable {
+        mutableStateOf(false)
+    }
+    BackHandler(
+        enabled = tabReturnToHub && tab == Tab.DOWNLOAD &&
+            !showToolsHub,
+    ) {
+        tabReturnToHub = false
+        showToolsHub = true
     }
     fun openGeminiSettings() {
         showAiHome = false
@@ -2091,8 +2120,18 @@ private fun MainScreen(
                                 showStorageAnalyzer = true
                             ToolsDestination.CAR_MODE ->
                                 showCarMode = true
-                            ToolsDestination.DOWNLOAD_TAB ->
+                            ToolsDestination.DOWNLOAD_TAB -> {
                                 tab = Tab.DOWNLOAD
+                                val anchor = DownloadAnchors
+                                    .forEntry(entry)
+                                if (anchor != null) {
+                                    downloadAnchorNonce++
+                                    downloadAnchorRequest =
+                                        anchor to
+                                            downloadAnchorNonce
+                                    tabReturnToHub = true
+                                }
+                            }
                             ToolsDestination.LIBRARY_TAB ->
                                 if (entry.id == "smart") {
                                     openLibraryLanding(
@@ -2188,7 +2227,10 @@ private fun MainScreen(
         bottomBar = {
             MainBottomBar(
                 tab = tab,
-                onTabSelected = { tab = it },
+                onTabSelected = {
+                    tabReturnToHub = false
+                    tab = it
+                },
                 currentSong = currentSong,
                 isPlaying = isPlaying,
                 positionMs = positionMs,
@@ -2261,6 +2303,15 @@ private fun MainScreen(
                 geminiSettingsRequest = geminiSettingsRequest,
                 onGeminiSettingsRequestConsumed = {
                     geminiSettingsRequest = 0
+                },
+                downloadAnchorRequest = downloadAnchorRequest,
+                onDownloadAnchorConsumed = {
+                    downloadAnchorRequest = null
+                },
+                showBackToHub = tabReturnToHub,
+                onBackToHub = {
+                    tabReturnToHub = false
+                    showToolsHub = true
                 },
                 modifier = Modifier
                     .fillMaxSize()
@@ -2369,6 +2420,9 @@ private fun MainScreen(
                 onMoveCategory = { song, cat ->
                     libraryViewModel.moveCategory(song, cat)
                 },
+                onCopyPublic = { song ->
+                    libraryViewModel.copyToPublic(song)
+                },
                 repeatBadge = repeatBadge,
                 onRepeatTarget = { playerViewModel.setRepeatTarget(it) },
                 onAutoSortExisting = {
@@ -2376,6 +2430,13 @@ private fun MainScreen(
                 },
                 autoSortRunning = autoSortRunning,
                 autoSortResult = autoSortResult,
+                canUndoMove = canUndoMove,
+                moveUndoRunning = moveUndoRunning,
+                moveUndoMessage = moveUndoMessage,
+                onUndoMove = { libraryViewModel.undoLastMove() },
+                onRefreshMoveUndo = {
+                    libraryViewModel.refreshMoveUndo()
+                },
                 playlistMessage = playlistMessage,
                 onOpenLibraryHealth = {
                     overlayReturnToHub = false

@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.items
@@ -107,6 +108,12 @@ fun DownloadScreen(
      */
     geminiSettingsRequest: Int = 0,
     onGeminiSettingsRequestConsumed: () -> Unit = {},
+    /** Exact anchor landing (v3.84): anchor + nonce. */
+    downloadAnchorRequest: Pair<DownloadAnchor, Int>? = null,
+    onDownloadAnchorConsumed: () -> Unit = {},
+    /** Back-to-hub door, only after a hub anchor landing. */
+    showBackToHub: Boolean = false,
+    onBackToHub: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
@@ -130,6 +137,24 @@ fun DownloadScreen(
     val quality by viewModel.quality.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
     val geminiSettingsAnchor = remember { BringIntoViewRequester() }
+    val downloadAnchors = remember {
+        DownloadAnchor.entries.associateWith {
+            BringIntoViewRequester()
+        }
+    }
+    fun anchorModifier(anchor: DownloadAnchor): Modifier =
+        Modifier.bringIntoViewRequester(downloadAnchors.getValue(anchor))
+    LaunchedEffect(downloadAnchorRequest) {
+        val request = downloadAnchorRequest
+        if (request != null) {
+            delay(60)
+            runCatching {
+                downloadAnchors.getValue(request.first)
+                    .bringIntoView()
+            }
+            onDownloadAnchorConsumed()
+        }
+    }
     LaunchedEffect(geminiSettingsRequest) {
         if (geminiSettingsRequest > 0) {
             // Let the card lay out, then land exactly on it.
@@ -284,6 +309,15 @@ fun DownloadScreen(
             onClick = onOpenToolsHub,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(stringResource(R.string.tools_hub_button)) }
+        if (showBackToHub) {
+            OutlinedButton(
+                onClick = onBackToHub,
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.tools_back_to_hub))
+            }
+        }
 
         OutlinedTextField(
             value = url,
@@ -393,7 +427,10 @@ fun DownloadScreen(
         }
 
         // Format choice.
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = anchorModifier(DownloadAnchor.QUALITY),
+        ) {
             Text(
                 text = stringResource(R.string.download_quality),
                 style = MaterialTheme.typography.labelLarge,
@@ -640,6 +677,9 @@ fun DownloadScreen(
                 Text(
                     text = stringResource(R.string.cookies_title),
                     style = MaterialTheme.typography.titleSmall,
+                    modifier = anchorModifier(
+                        DownloadAnchor.COOKIES,
+                    ).semantics { heading() },
                 )
                 Text(
                     text = stringResource(R.string.cookies_desc),
@@ -787,10 +827,14 @@ fun DownloadScreen(
             GeminiSettingsSection(settings = settings)
         }
         // Theme Studio (v2.81): colours, mode, section accents.
-        ThemeStudioSection(
-            config = themeConfig,
-            onConfigChange = onThemeConfigChange,
-        )
+        Box(
+            modifier = anchorModifier(DownloadAnchor.THEME),
+        ) {
+            ThemeStudioSection(
+                config = themeConfig,
+                onConfigChange = onThemeConfigChange,
+            )
+        }
         // Smart Shuffle (v2.82): artist spread + category balance,
         // with an optional fixed seed for a repeatable order.
         SettingRow(
@@ -1048,9 +1092,15 @@ fun DownloadScreen(
         // Battery guide card (v3.33, Gemini P6): permanent
         // door to the one-time guide's settings, with the
         // phone's live restricted/unrestricted status.
-        BatteryGuideCard()
+        Box(
+            modifier = anchorModifier(DownloadAnchor.BATTERY),
+        ) { BatteryGuideCard() }
 
-        NetworkBackupSection(settings = settings, backupManager = backupManager)
+        NetworkBackupSection(
+            settings = settings,
+            backupManager = backupManager,
+            anchors = downloadAnchors,
+        )
 
         StorageManagerSection(onCleanupBroken = onCleanupBroken)
 
@@ -1075,6 +1125,8 @@ fun DownloadScreen(
         Text(
             text = stringResource(R.string.settings_updates_title),
             style = MaterialTheme.typography.titleMedium,
+            modifier = anchorModifier(DownloadAnchor.UPDATE)
+                .semantics { heading() },
         )
         Row(
             modifier = Modifier.fillMaxWidth(),

@@ -113,6 +113,8 @@ fun SongRow(
     /** When set, the menu offers the metadata editor (v2.69). */
     onEditMetadata: ((Song) -> Unit)? = null,
     onMoveCategory: ((Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit)? = null,
+    /** When set, the menu offers a public-folder copy (v3.84). */
+    onCopyPublic: ((Song) -> Unit)? = null,
     /** Multi-select: long-press handler; null disables long-press. */
     onLongPress: (() -> Unit)? = null,
     selectionMode: Boolean = false,
@@ -390,6 +392,19 @@ fun SongRow(
                     if (onTrim != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.menu_trim_ringtone)) },
                         onClick = { showMenu = false; onTrim(song) },
+                    )
+                    if (onCopyPublic != null) DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.menu_copy_public,
+                                ),
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onCopyPublic(song)
+                        },
                     )
                     if (onMoveCategory != null) {
                         com.offerpk.musicdownloader.data.ContentCategory.entries

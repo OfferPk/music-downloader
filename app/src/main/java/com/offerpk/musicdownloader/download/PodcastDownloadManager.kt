@@ -53,6 +53,14 @@ object PodcastDownloadManager {
     private var engine: DownloadEngine? = null
 
     private var initialised = false
+
+    /**
+     * Cap-slot freed hook (v3.84): set by the subscription
+     * manager so cap-held episodes promote when a download
+     * finishes, fails or is cancelled. Null = no promotion.
+     */
+    @Volatile
+    var onAutoSlotFreed: (() -> Unit)? = null
     private val downloadGate = PodcastDownloadGate()
     private var lastPositionSavedId: String? = null
     private var lastPositionSavedMs: Long = -1L
@@ -223,6 +231,37 @@ object PodcastDownloadManager {
         _episodeError.value = null
     }
 
+    /** Mark episodes held only by the auto cap (v3.84). */
+    fun markCapHeld(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        saveEpisodes(
+            _episodes.value.map { episode ->
+                if (episode.id in ids &&
+                    episode.status ==
+                    PodcastDownloadStatus.NOT_DOWNLOADED
+                ) {
+                    episode.copy(capHeld = true)
+                } else {
+                    episode
+                }
+            },
+        )
+    }
+
+    /** Clear stale cap-held markers (auto off / unsubscribed). */
+    fun clearCapHeld(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        saveEpisodes(
+            _episodes.value.map { episode ->
+                if (episode.id in ids && episode.capHeld) {
+                    episode.copy(capHeld = false)
+                } else {
+                    episode
+                }
+            },
+        )
+    }
+
     /** Refresh title/show from a resolved stream; never loses state. */
     fun upsertResolved(episode: PodcastEpisode) {
         saveEpisodes(PodcastEpisodePlanner.upsert(_episodes.value, episode))
@@ -386,6 +425,7 @@ object PodcastDownloadManager {
                             durationMs = result.durationMs,
                         ),
                     )
+                    onAutoSlotFreed?.invoke()
                     startNextEpisodeDownload()
                 }
             },
@@ -398,6 +438,7 @@ object PodcastDownloadManager {
                             _episodes.value, next.id,
                         ),
                     )
+                    onAutoSlotFreed?.invoke()
                     startNextEpisodeDownload()
                 }
             },
@@ -416,6 +457,7 @@ object PodcastDownloadManager {
             engine?.cancelPodcastDownload()
         }
         saveEpisodes(PodcastEpisodePlanner.dequeue(_episodes.value, id))
+        onAutoSlotFreed?.invoke()
         startNextEpisodeDownload()
     }
 

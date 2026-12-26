@@ -470,6 +470,47 @@ object PodcastSubscriptionPlanner {
     }
 
     /**
+     * Cap-held promotion (v3.84): when an auto slot opens,
+     * the newest cap-held episodes promote first, at most
+     * [AUTO_QUEUE_PER_CHECK] at a time and never past
+     * [AUTO_QUEUE_GLOBAL] active auto episodes. Only
+     * episodes the cap itself held (marker + subscription
+     * provenance + still not downloaded) can promote — a
+     * manual not-downloaded episode never auto-queues.
+     */
+    fun capHeldPromotionIds(
+        episodes: List<PodcastEpisode>,
+        existingAutoActive: Int,
+    ): List<String> {
+        val room = (AUTO_QUEUE_GLOBAL - existingAutoActive)
+            .coerceAtLeast(0)
+        if (room == 0) return emptyList()
+        return episodes
+            .filter {
+                it.capHeld &&
+                    it.status ==
+                    PodcastDownloadStatus.NOT_DOWNLOADED &&
+                    it.sourceSubscriptionUrl.isNotBlank()
+            }
+            .sortedByDescending { it.addedAtMs }
+            .take(minOf(AUTO_QUEUE_PER_CHECK, room))
+            .map { it.id }
+    }
+
+    /** Count of auto episodes occupying cap slots. */
+    fun autoActiveCount(episodes: List<PodcastEpisode>): Int =
+        episodes.count {
+            it.autoQueued &&
+                it.status in setOf(
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.WAITING_BUDGET,
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                    PodcastDownloadStatus.DOWNLOADING,
+                )
+        }
+
+    /**
      * Played-cleanup candidates: downloaded episodes already
      * played, with a safe podcast-folder file name. Nothing else
      * is ever a candidate — unplayed, queued, streaming-only and

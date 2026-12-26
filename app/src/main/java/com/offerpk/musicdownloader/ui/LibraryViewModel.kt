@@ -12,6 +12,9 @@ import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.CustomArtworkStore
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
+import com.offerpk.musicdownloader.data.MoveJournalEntry
+import com.offerpk.musicdownloader.data.MoveJournalPolicy
+import com.offerpk.musicdownloader.data.MoveJournalStore
 import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.BulkMetadataPlanner
 import com.offerpk.musicdownloader.data.LibraryWithCount
@@ -124,7 +127,140 @@ class LibraryViewModel(
 
     /** Move a track to another section + its folder, safely. */
     fun moveCategory(song: Song, category: ContentCategory) {
-        viewModelScope.launch { moveCategorySafely(song, category) }
+        viewModelScope.launch {
+            moveCategorySafely(song, category)
+            refreshMoveUndo()
+        }
+    }
+
+    // ---- Move journal / Undo last move (v3.84) ----
+    private val _canUndoMove = MutableStateFlow(false)
+    val canUndoMove: StateFlow<Boolean> = _canUndoMove.asStateFlow()
+    private val _moveUndoMessage = MutableStateFlow<String?>(null)
+    val moveUndoMessage: StateFlow<String?> =
+        _moveUndoMessage.asStateFlow()
+    private val _moveUndoRunning = MutableStateFlow(false)
+    val moveUndoRunning: StateFlow<Boolean> =
+        _moveUndoRunning.asStateFlow()
+
+    /**
+     * Copy one song to the public category folder (v3.84).
+     * Copy only: the library row and file stay exactly as
+     * they are; the toast states the real outcome.
+     */
+    fun copyToPublic(song: Song) {
+        viewModelScope.launch {
+            val category = ContentCategory.parseStrict(
+                song.category,
+            )
+            val outcome = if (category == null) {
+                MediaStorePublisher.PublicCopyOutcome.FAILED
+            } else {
+                withContext(Dispatchers.IO) {
+                    MediaStorePublisher.copyToPublic(
+                        context,
+                        java.io.File(song.filePath),
+                        category,
+                        title = song.title,
+                        artist = song.uploader,
+                    )
+                }
+            }
+            val message = when (outcome) {
+                MediaStorePublisher.PublicCopyOutcome.COPIED ->
+                    context.getString(
+                        R.string.copy_public_done,
+                        category?.label ?: "",
+                    )
+                MediaStorePublisher.PublicCopyOutcome
+                    .ALREADY_THERE -> context.getString(
+                    R.string.copy_public_already,
+                    category?.label ?: "",
+                )
+                MediaStorePublisher.PublicCopyOutcome.FAILED ->
+                    context.getString(
+                        R.string.copy_public_failed,
+                    )
+            }
+            android.widget.Toast.makeText(
+                context, message,
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    fun refreshMoveUndo() {
+        viewModelScope.launch {
+            _canUndoMove.value = withContext(Dispatchers.IO) {
+                MoveJournalStore(context).lastBatch() != null
+            }
+        }
+    }
+
+    /**
+     * Undo the last recorded move batch (v3.84), guarded:
+     * only rows still in the journal's after-state move
+     * back, through the same safe mover (AI entry follows,
+     * audio never deleted). The batch leaves the journal
+     * only when every undoable entry went back; a partial
+     * undo keeps it so a retry only touches what remains.
+     */
+    fun undoLastMove() {
+        if (_moveUndoRunning.value) return
+        viewModelScope.launch {
+            _moveUndoRunning.value = true
+            try {
+                val store = MoveJournalStore(context)
+                val batch = withContext(Dispatchers.IO) {
+                    store.lastBatch()
+                }
+                if (batch == null) {
+                    _canUndoMove.value = false
+                    _moveUndoMessage.value = context.getString(
+                        R.string.move_undo_none,
+                    )
+                    return@launch
+                }
+                val current = repository.getAllSongsOnce()
+                val undoable = MoveJournalPolicy.undoable(
+                    batch, current,
+                )
+                val byId = current.associateBy { it.id }
+                var restored = 0
+                var failed = 0
+                val discard = mutableListOf<MoveJournalEntry>()
+                for (entry in undoable) {
+                    val song = byId[entry.songId] ?: continue
+                    when (
+                        moveCategorySafely(
+                            song, entry.fromCategory, discard,
+                        )
+                    ) {
+                        MoveOutcome.MOVED,
+                        MoveOutcome.CATEGORY_ONLY,
+                        -> restored++
+                        MoveOutcome.FAILED -> failed++
+                    }
+                }
+                val skipped = batch.entries.size - undoable.size
+                if (failed == 0) {
+                    withContext(Dispatchers.IO) {
+                        store.removeBatch(batch.batchId)
+                    }
+                }
+                _moveUndoMessage.value = context.getString(
+                    R.string.move_undo_done,
+                    restored, skipped + failed,
+                )
+                refreshMoveUndo()
+            } catch (_: Exception) {
+                _moveUndoMessage.value = context.getString(
+                    R.string.move_undo_stopped,
+                )
+            } finally {
+                _moveUndoRunning.value = false
+            }
+        }
     }
 
     /**
@@ -146,13 +282,20 @@ class LibraryViewModel(
                 var moved = 0
                 var categoryOnly = 0
                 var failed = 0
+                val journal = mutableListOf<MoveJournalEntry>()
                 for (move in preview.moves) {
-                    when (moveCategorySafely(move.song, move.to)) {
+                    when (
+                        moveCategorySafely(move.song, move.to, journal)
+                    ) {
                         MoveOutcome.MOVED -> moved++
                         MoveOutcome.CATEGORY_ONLY -> categoryOnly++
                         MoveOutcome.FAILED -> failed++
                     }
                 }
+                withContext(Dispatchers.IO) {
+                    MoveJournalStore(context).record(journal)
+                }
+                refreshMoveUndo()
                 _autoSortResult.value = if (preview.moveCount == 0) {
                     context.getString(
                         R.string.autosort_all_correct,
@@ -225,6 +368,7 @@ class LibraryViewModel(
     private suspend fun moveCategorySafely(
         song: Song,
         category: ContentCategory,
+        journal: MutableList<MoveJournalEntry>? = null,
     ): MoveOutcome {
         val outcome = moveCategoryFileSafely(song, category)
         if (outcome != MoveOutcome.FAILED) {
@@ -233,6 +377,31 @@ class LibraryViewModel(
                 runCatching {
                     com.offerpk.musicdownloader.ai.AiCategoryMove
                         .migrate(context, song, from, category)
+                }
+                // Journal (v3.84): batch collectors record
+                // once at the end; a single move records its
+                // own batch of one. A journal write failure
+                // never undoes the user's move.
+                val fresh = runCatching {
+                    repository.getSongById(song.id)
+                }.getOrNull()
+                val entry = MoveJournalEntry(
+                    songId = song.id,
+                    videoId = song.videoId,
+                    fromCategory = from,
+                    toCategory = category,
+                    fromPath = song.filePath,
+                    toPath = fresh?.filePath ?: song.filePath,
+                )
+                if (journal != null) {
+                    journal += entry
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            MoveJournalStore(context)
+                                .record(listOf(entry))
+                        }
+                    }
                 }
             }
         }
@@ -1360,13 +1529,20 @@ class LibraryViewModel(
                 var moved = 0
                 var categoryOnly = 0
                 var failed = 0
+                val journal = mutableListOf<MoveJournalEntry>()
                 for (song in plan.toMove) {
-                    when (moveCategorySafely(song, target)) {
+                    when (
+                        moveCategorySafely(song, target, journal)
+                    ) {
                         MoveOutcome.MOVED -> moved++
                         MoveOutcome.CATEGORY_ONLY -> categoryOnly++
                         MoveOutcome.FAILED -> failed++
                     }
                 }
+                withContext(Dispatchers.IO) {
+                    MoveJournalStore(context).record(journal)
+                }
+                refreshMoveUndo()
                 _bulkMessage.value = buildString {
                     append(
                         context.getString(
