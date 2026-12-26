@@ -54,7 +54,11 @@ fun Song.toMediaItem(queueSource: String? = null): MediaItem {
                     // category, stamped here so nobody has to guess
                     // or look it up. Queues stay one-section as
                     // before; this only labels the item.
-                    putString(EXTRA_CATEGORY, category)
+                    putString(
+                        EXTRA_CATEGORY,
+                        MediaContentKind
+                            .forLibraryCategory(category).name,
+                    )
                     if (queueSource != null) {
                         putString(EXTRA_QUEUE_SOURCE, queueSource)
                     }
@@ -94,7 +98,7 @@ fun PreviewTrack.toPreviewMediaItem(): MediaItem {
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
                 .setExtras(Bundle().apply {
-                    putString(EXTRA_CATEGORY, "PREVIEW")
+                    putString(EXTRA_CATEGORY, MediaContentKind.PREVIEW.name)
                 })
                 .build(),
         )
@@ -120,7 +124,7 @@ fun PreviewTrack.toPodcastMediaItem(): MediaItem {
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
                 .setExtras(Bundle().apply {
-                    putString(EXTRA_CATEGORY, "PODCAST")
+                    putString(EXTRA_CATEGORY, MediaContentKind.PODCAST.name)
                 })
                 .build(),
         )
@@ -147,7 +151,7 @@ fun RadioStation.toRadioMediaItem(): MediaItem {
                 .setArtworkUri(favicon?.let { Uri.parse(it) })
                 .setIsPlayable(true)
                 .setExtras(Bundle().apply {
-                    putString(EXTRA_CATEGORY, "RADIO")
+                    putString(EXTRA_CATEGORY, MediaContentKind.RADIO.name)
                 })
                 .build(),
         )

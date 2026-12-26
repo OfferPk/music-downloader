@@ -1,6 +1,5 @@
-# version: 3.85
-- Backup restore ab file aur AI nishan bhi saath le jata hai; ruk jaye to saaf khabar.
-- Podcast cap par ruki qist par nishan; jagah khulne par khud queue.
-- Radio card TalkBack par ek saaf naam; public copy dobara tap par pehle se mojood.
-- Tools search/scroll yaad rehta hai; setting par focus bhi jata hai.
+# version: 3.86
+- Restore aur category move se pehle mehfooz snapshot; ruk jaye to exact hisaab.
+- Ek waqt mein ek hi move, taaza row check; purani public copy ghalat section mein nahi rehti.
+- Tools hub wapas aane par wohi card focus; TalkBack elaan source se destination tak.
 - Update oopar, uninstall na karein.

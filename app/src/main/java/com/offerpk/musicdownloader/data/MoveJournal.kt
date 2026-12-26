@@ -5,6 +5,8 @@ import com.offerpk.musicdownloader.ai.AiVault
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Category-move journal (v3.84): manual, bulk and auto-sort
@@ -376,13 +378,13 @@ class MoveJournalStore(context: Context) {
      */
     fun pruneOnBoot(
         nowMs: Long = System.currentTimeMillis(),
-    ): Boolean {
+    ): Boolean = storeLock.withLock {
         val decision = MoveJournalPolicy.pruneOnBoot(
             AiVault.read(file, MoveJournalPolicy::isValid),
             nowMs,
         )
-        if (!decision.shouldPersist) return false
-        return AiVault.write(
+        if (!decision.shouldPersist) return@withLock false
+        AiVault.write(
             file,
             MoveJournalPolicy.encode(decision.batches),
             MoveJournalPolicy::isValid,
@@ -393,11 +395,14 @@ class MoveJournalStore(context: Context) {
     fun record(
         entries: List<MoveJournalEntry>,
         nowMs: Long = System.currentTimeMillis(),
-    ): Boolean {
+    ): Boolean = storeLock.withLock {
+        // Whole load-modify-write under one lock (v3.86):
+        // concurrent records can no longer overwrite each
+        // other between load and write.
         val real = entries.filter {
             it.fromCategory != it.toCategory
         }
-        if (real.isEmpty()) return true
+        if (real.isEmpty()) return@withLock true
         val batches = MoveJournalPolicy.prune(
             load(nowMs) + MoveJournalBatch(
                 batchId = nowMs,
@@ -406,7 +411,7 @@ class MoveJournalStore(context: Context) {
             ),
             nowMs,
         )
-        return AiVault.write(
+        AiVault.write(
             file,
             MoveJournalPolicy.encode(batches),
             MoveJournalPolicy::isValid,
@@ -414,12 +419,25 @@ class MoveJournalStore(context: Context) {
     }
 
     /** Drop one batch after a successful undo. */
-    fun removeBatch(batchId: Long): Boolean {
-        val batches = load().filter { it.batchId != batchId }
-        return AiVault.write(
-            file,
-            MoveJournalPolicy.encode(batches),
-            MoveJournalPolicy::isValid,
-        )
+    fun removeBatch(batchId: Long): Boolean =
+        storeLock.withLock {
+            val current = load()
+            val batches = current.filter {
+                it.batchId != batchId
+            }
+            // Persist-on-change (v3.86): absent batch, no write.
+            if (batches.size == current.size) {
+                return@withLock true
+            }
+            AiVault.write(
+                file,
+                MoveJournalPolicy.encode(batches),
+                MoveJournalPolicy::isValid,
+            )
+        }
+
+    companion object {
+        /** One lock for every journal store instance. */
+        private val storeLock = ReentrantLock()
     }
 }

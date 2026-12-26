@@ -179,6 +179,13 @@ class MusicApp : Application(), ImageLoaderFactory {
                     .MoveJournalStore(this@MusicApp)
                     .pruneOnBoot()
             }
+            // Snapshot metadata cleanup (v3.86): only
+            // completed/acknowledged snapshots older than
+            // 7 days; in-progress/corrupt never age-delete.
+            runCatching {
+                settings.restoreJournalStore
+                    .cleanupOldSnapshots()
+            }
             // Pending public publishes (R1): one bounded
             // retry pass; success/missing clears only the
             // entry, nothing is ever deleted.

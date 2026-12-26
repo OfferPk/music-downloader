@@ -28,6 +28,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -526,6 +530,15 @@ fun ToolsStudioScreen(
     hoistedQuery: androidx.compose.runtime.MutableState<String>? =
         null,
     hoistedListState: LazyListState? = null,
+    /**
+     * Back-to-hub focus restoration (v3.86): entry id to
+     * focus on this hub entry, only after an explicit
+     * return-to-hub transition. Fresh hub opens pass null
+     * so focus never jumps unasked.
+     */
+    focusEntryId: String? = null,
+    focusNonce: Int = 0,
+    onFocusConsumed: () -> Unit = {},
 ) {
     val queryState = hoistedQuery
         ?: rememberSaveable { mutableStateOf("") }
@@ -550,6 +563,22 @@ fun ToolsStudioScreen(
             stringResource(subtitleRes(entry.id))
     }
     val groups = ToolsCatalog.grouped(query, titleSubtitleById)
+    val cardFocus = remember {
+        ToolsCatalog.entries.associate {
+            it.id to FocusRequester()
+        }
+    }
+    LaunchedEffect(focusNonce, focusEntryId) {
+        if (focusNonce > 0 && focusEntryId != null) {
+            // Let the returning list compose first; if the
+            // card is filtered out, focus simply stays put.
+            kotlinx.coroutines.delay(60)
+            runCatching {
+                cardFocus[focusEntryId]?.requestFocus()
+            }
+            onFocusConsumed()
+        }
+    }
     val matchCount = groups.sumOf { it.second.size }
     val clearLabel = stringResource(R.string.tools_search_clear)
     val configuration = LocalConfiguration.current
@@ -789,6 +818,11 @@ fun ToolsStudioScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
+                            .then(
+                                cardFocus[entry.id]?.let {
+                                    Modifier.focusRequester(it)
+                                } ?: Modifier,
+                            )
                             .semantics(mergeDescendants = true) {
                                 contentDescription =
                                     cardDescription

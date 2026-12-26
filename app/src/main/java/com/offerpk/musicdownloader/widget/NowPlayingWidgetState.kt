@@ -128,8 +128,10 @@ object NowPlayingWidgetPolicy {
                 "SONGS" -> WidgetCategory.SONGS
                 "NAAT" -> WidgetCategory.NAAT
                 "QAWWALI" -> WidgetCategory.QAWWALI
-                "PODCAST" -> WidgetCategory.PODCAST
-                "PREVIEW" -> WidgetCategory.PREVIEW
+                // Strict tag (v3.86): PODCAST/PREVIEW are
+                // proven by the media-id prefix above only.
+                // A library row carrying that extra is
+                // corrupt and reads UNKNOWN, never Podcast.
                 else -> WidgetCategory.UNKNOWN
             }
         }

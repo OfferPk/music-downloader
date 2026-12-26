@@ -520,8 +520,8 @@
     <string name="backup_undo_summary">Undo ho gaya — gaane wapas: %1$d, lyrics: %2$d, bookmarks hataye: %3$d, playlists hatayi: %4$d, links hataye: %5$d, settings wapas: %6$d. Aapki nayi tabdeeliyan rakhi gayein: %7$d.</string>
     <string name="backup_encrypted_unlock_preview">Kholo aur Preview Dekho</string>
     <string name="backup_summary_category_move_failed">Category moves jo nahi ho sakay: %1$d (woh gaane wahin rahe jahan thay)</string>
-    <string name="backup_restore_interrupted">Ek restore mukammal honay se pehle ruk gaya tha. Jo kuch woh pehle hi merge kar chuka tha, woh yahin hai — kuch wapas nahi liya gaya aur kuch delete nahi hua. Wohi backup dobara restore karke usay mukammal kar saktay hain.</string>
-    <string name="backup_restore_interrupted_dismiss">Samajh gaya</string>
+    <string name="backup_restore_interrupted">بحالی مکمل ہونے سے پہلے رک گئی۔ جو کچھ شامل ہو چکا تھا وہ یہیں ہے — کچھ واپس نہیں کیا گیا اور کچھ حذف نہیں ہوا۔ آپ وہی بیک اپ دوبارہ بحال کر کے اسے مکمل کر سکتے ہیں۔</string>
+    <string name="backup_restore_interrupted_dismiss">سمجھ گیا</string>
     <string name="trash_move_title">Trash mein bhejein?</string>
     <string name="trash_move_body">Ye gaana 30 din walay trash (Library Health) mein jayega. Wahan se bilkul waisa hi wapas aa sakta hai — favourite, playlists aur bookmarks samait. Permanent delete sirf trash se hota hai, aapki tasdeeq ke saath. 30 din baad bhi kuch khud delete nahi hota.</string>
     <string name="trash_move_confirm">Trash Mein Bhejo</string>
@@ -2082,5 +2082,9 @@
     <string name="podcast_cap_held">خودکار ڈاؤن لوڈ کی خالی جگہ کا انتظار</string>
     <string name="podcast_auto_queued">سبسکرپشن سے خودکار طور پر قطار میں لگا</string>
     <string name="move_undo_breakdown">%1$d فائلیں واپس ہو گئیں، %2$d صرف قسم واپس ہوئی، %3$d نہیں ملے، %4$d بعد میں بدل گئے، %5$d ناکام ہوئے۔</string>
-    <string name="move_done_undo_available">%1$s میں بھیج دیا گیا۔ آخری تبدیلی واپس لینا موجود ہے۔</string>
+    <string name="move_done_undo_available">%1$s سے %2$s میں بھیج دیا گیا۔ آخری تبدیلی واپس لینا موجود ہے۔</string>
+    <string name="move_done_category_only">قسم %1$s سے %2$s ہو گئی۔ آخری تبدیلی واپس لینا موجود ہے۔</string>
+    <string name="move_failed_stayed">%1$s سے %2$s میں نہیں بھیجا جا سکا۔ یہ وہیں رہا جہاں تھا۔</string>
+    <string name="bulk_category_only_part"> %1$d صرف قسم بدلی۔</string>
+    <string name="backup_interrupted_snapshot_counts">منصوبہ %1$d کا تھا: %2$d ہدف قسم میں پہنچ گئے، %3$d اصل قسم میں رہے، %4$d بعد میں بدل گئے، %5$d نہیں ملے۔ کچھ واپس نہیں کیا گیا اور کچھ حذف نہیں ہوا۔</string>
 </resources>

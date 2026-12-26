@@ -108,7 +108,8 @@ internal object LibraryBulkPlanner {
         selected: List<Song>,
         target: ContentCategory,
     ): BulkCategoryPlan {
-        val toMove = selected.filter { it.category != target.name }
+        val toMove = selected.distinctBy { it.id }
+            .filter { it.category != target.name }
         return BulkCategoryPlan(
             target = target,
             toMove = toMove,

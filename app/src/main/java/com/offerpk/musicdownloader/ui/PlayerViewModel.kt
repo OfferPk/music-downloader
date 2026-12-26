@@ -585,14 +585,9 @@ class PlayerViewModel(
         category: com.offerpk.musicdownloader.data
             .ContentCategory?,
     ): List<Song>? {
-        if (songs.isEmpty()) return null
-        val parsed = songs.map {
-            com.offerpk.musicdownloader.data.ContentCategory
-                .parseStrict(it.category) ?: return null
-        }
-        val wanted = category ?: parsed.first()
-        if (parsed.any { it != wanted }) return null
-        return songs.distinctBy { it.id }
+        return com.offerpk.musicdownloader.playback
+            .CategoryBoundaryValidator
+            .exactQueue(songs, category)
     }
 
     /**

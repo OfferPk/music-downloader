@@ -173,6 +173,44 @@ object MediaStorePublisher {
      * only earns a content hash comparison — it never by
      * itself claims the copy is already there.
      */
+    /**
+     * Renamed identical-copy name (v3.86), pure: exact name
+     * or MediaStore's `base (n).ext` rename (n >= 1, same
+     * extension). When a different-content same-name file
+     * already sat in the public folder, the first export
+     * landed as `name (1).mp3`; without this the next tap
+     * missed it and created `name (2)`, `name (3)`...
+     */
+    fun isPublicCopyNameVariant(
+        expectedDisplayName: String,
+        actualDisplayName: String,
+    ): Boolean {
+        if (actualDisplayName == expectedDisplayName) {
+            return true
+        }
+        val expectedBase = expectedDisplayName
+            .substringBeforeLast('.', expectedDisplayName)
+        val expectedExt = expectedDisplayName
+            .substringAfterLast('.', "")
+        val actualBase = actualDisplayName
+            .substringBeforeLast('.', actualDisplayName)
+        val actualExt = actualDisplayName
+            .substringAfterLast('.', "")
+        if (actualExt != expectedExt) return false
+        val prefix = "$expectedBase ("
+        if (!actualBase.startsWith(prefix) ||
+            !actualBase.endsWith(")")
+        ) {
+            return false
+        }
+        val number = actualBase.substring(
+            prefix.length, actualBase.length - 1,
+        )
+        return number.isNotEmpty() &&
+            number.all { it.isDigit() } &&
+            (number.toIntOrNull() ?: 0) >= 1
+    }
+
     fun isPublicCopyCandidate(
         candidate: PublicCopyCandidate,
         expectedDisplayName: String,
@@ -181,7 +219,9 @@ object MediaStorePublisher {
     ): Boolean =
         sourceSizeBytes > 0L &&
             !candidate.isPending &&
-            candidate.displayName == expectedDisplayName &&
+            isPublicCopyNameVariant(
+                expectedDisplayName, candidate.displayName,
+            ) &&
             candidate.sizeBytes == sourceSizeBytes &&
             normalizeRelativePath(candidate.relativePath) ==
             normalizeRelativePath(expectedRelativePath)
@@ -259,13 +299,13 @@ object MediaStorePublisher {
                     MediaStore.MediaColumns.SIZE,
                     MediaStore.MediaColumns.IS_PENDING,
                 ),
-                "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
-                    "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?)",
+                "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?) AND " +
+                    "${MediaStore.MediaColumns.SIZE} = ?",
                 arrayOf(
-                    source.name,
                     expectedRelativePath,
                     "$expectedRelativePath/",
+                    source.length().toString(),
                 ),
                 null,
             )?.use { cursor ->
@@ -536,7 +576,16 @@ object MediaStorePublisher {
         // existing copy is already published — keep and return it.
         // A different same-named file is kept untouched and the new
         // copy goes to the first free "name (n).ext".
-        val existing = File(publicDir, displayName)
+        val existing = publicDir.listFiles()
+            ?.filter { file ->
+                file.isFile &&
+                    file.length() == source.length() &&
+                    isPublicCopyNameVariant(
+                        displayName, file.name,
+                    )
+            }
+            ?.firstOrNull { filesIdentical(it, source) }
+            ?: File(publicDir, displayName)
         if (existing.isFile && filesIdentical(existing, source)) {
             MediaScannerConnection.scanFile(
                 context.applicationContext,

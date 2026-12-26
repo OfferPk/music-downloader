@@ -444,11 +444,15 @@ fun DownloadScreen(
         // Format choice.
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = anchorModifier(DownloadAnchor.QUALITY),
         ) {
+            // Anchor + heading on the same node (v3.86):
+            // TalkBack focus lands on the QUALITY heading
+            // itself, not an empty column.
             Text(
                 text = stringResource(R.string.download_quality),
                 style = MaterialTheme.typography.labelLarge,
+                modifier = anchorModifier(DownloadAnchor.QUALITY)
+                    .semantics { heading() },
             )
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
@@ -842,8 +846,14 @@ fun DownloadScreen(
             GeminiSettingsSection(settings = settings)
         }
         // Theme Studio (v2.81): colours, mode, section accents.
+        val themeAnchorLabel =
+            stringResource(R.string.theme_studio_title)
         Box(
-            modifier = anchorModifier(DownloadAnchor.THEME),
+            modifier = anchorModifier(DownloadAnchor.THEME)
+                .semantics {
+                    contentDescription = themeAnchorLabel
+                    heading()
+                },
         ) {
             ThemeStudioSection(
                 config = themeConfig,
@@ -1107,14 +1117,21 @@ fun DownloadScreen(
         // Battery guide card (v3.33, Gemini P6): permanent
         // door to the one-time guide's settings, with the
         // phone's live restricted/unrestricted status.
+        val batteryAnchorLabel =
+            stringResource(R.string.battery_card_title)
         Box(
-            modifier = anchorModifier(DownloadAnchor.BATTERY),
+            modifier = anchorModifier(DownloadAnchor.BATTERY)
+                .semantics {
+                    contentDescription = batteryAnchorLabel
+                    heading()
+                },
         ) { BatteryGuideCard() }
 
         NetworkBackupSection(
             settings = settings,
             backupManager = backupManager,
             anchors = downloadAnchors,
+            anchorFocus = anchorFocus,
         )
 
         StorageManagerSection(onCleanupBroken = onCleanupBroken)

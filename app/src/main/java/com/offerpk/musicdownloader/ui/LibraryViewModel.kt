@@ -6,7 +6,16 @@ import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.CategoryMoveGate
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.FreshMoveDecision
+import com.offerpk.musicdownloader.data.FreshMovePolicy
+import com.offerpk.musicdownloader.data.JournalSnapshot
+import com.offerpk.musicdownloader.data.JournalSnapshotEntry
+import com.offerpk.musicdownloader.data.JournalSnapshotKind
+import com.offerpk.musicdownloader.data.JournalSnapshotPolicy
+import com.offerpk.musicdownloader.data.JournalSnapshotState
+import com.offerpk.musicdownloader.data.JournalSnapshotStore
 import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.CustomArtworkStore
@@ -125,15 +134,106 @@ class LibraryViewModel(
 
     private enum class MoveOutcome { MOVED, CATEGORY_ONLY, FAILED }
 
+    /** Localized section name for announcements (v3.86). */
+    private fun sectionName(category: ContentCategory): String =
+        context.getString(
+            when (category) {
+                ContentCategory.SONGS ->
+                    R.string.auto_section_songs
+                ContentCategory.NAAT -> R.string.auto_section_naat
+                ContentCategory.QAWWALI ->
+                    R.string.auto_section_qawwali
+            },
+        )
+
+    private fun snapshotStore(): JournalSnapshotStore =
+        JournalSnapshotStore(
+            java.io.File(
+                context.noBackupFilesDir, "backup",
+            ),
+        )
+
+    /**
+     * Write-ahead category-move snapshot (v3.86), written
+     * inside the move lock before the first mutation.
+     * False = do not start moving.
+     */
+    private suspend fun writeMoveSnapshot(
+        entries: List<JournalSnapshotEntry>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        snapshotStore().write(
+            JournalSnapshot(
+                operationId = now,
+                kind = JournalSnapshotKind.CATEGORY_MOVE,
+                state = JournalSnapshotState.IN_PROGRESS,
+                startedAtMs = now,
+                completedAtMs = 0L,
+                entries = entries.distinctBy { it.songId },
+            ),
+        )
+    }
+
+    private suspend fun completeMoveSnapshot() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                snapshotStore().complete(
+                    JournalSnapshotKind.CATEGORY_MOVE,
+                )
+            }
+        }
+    }
+
     /** Move a track to another section + its folder, safely. */
     fun moveCategory(song: Song, category: ContentCategory) {
         viewModelScope.launch {
-            val outcome = moveCategorySafely(song, category)
+            val from = ContentCategory.parseStrict(song.category)
+            val outcome = CategoryMoveGate.withMoveLock {
+                val fresh = repository.getSongById(song.id)
+                val freshFrom = fresh?.let {
+                    ContentCategory.parseStrict(it.category)
+                }
+                val planned = if (fresh != null &&
+                    freshFrom != null && freshFrom != category
+                ) {
+                    listOf(
+                        JournalSnapshotPolicy.entryFor(
+                            fresh, freshFrom, category,
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+                if (planned.isNotEmpty() &&
+                    !writeMoveSnapshot(planned)
+                ) {
+                    MoveOutcome.FAILED
+                } else {
+                    val result = moveCategorySafely(
+                        song, category,
+                    )
+                    if (result != MoveOutcome.FAILED &&
+                        !lastMoveJournalFailed
+                    ) {
+                        completeMoveSnapshot()
+                    }
+                    result
+                }
+            }
+            _moveUndoMessage.value = context.getString(
+                when (outcome) {
+                    MoveOutcome.MOVED ->
+                        R.string.move_done_undo_available
+                    MoveOutcome.CATEGORY_ONLY ->
+                        R.string.move_done_category_only
+                    MoveOutcome.FAILED ->
+                        R.string.move_failed_stayed
+                },
+                from?.let { sectionName(it) } ?: song.category,
+                sectionName(category),
+            )
+            _moveAnnouncementNonce.value += 1
             if (outcome != MoveOutcome.FAILED) {
-                _moveUndoMessage.value = context.getString(
-                    R.string.move_done_undo_available,
-                    category.label,
-                )
                 _moveUndoFocusNonce.value += 1
             }
             refreshMoveUndo()
@@ -151,15 +251,48 @@ class LibraryViewModel(
         fromCategory: String,
         toCategory: String,
     ): Boolean {
-        val song = repository.getSongById(songId) ?: return false
         val to = ContentCategory.parseStrict(toCategory)
             ?: return false
-        if (song.category == toCategory) return true
-        val discard = mutableListOf<MoveJournalEntry>()
-        val outcome = moveCategorySafely(song, to, discard)
-        if (outcome == MoveOutcome.FAILED) return false
-        return repository.getSongById(songId)?.category ==
-            toCategory
+        val from = ContentCategory.parseStrict(fromCategory)
+        return CategoryMoveGate.withMoveLock {
+            val song = repository.getSongById(songId)
+                ?: return@withMoveLock false
+            if (song.category == toCategory) {
+                return@withMoveLock true
+            }
+            // Restore snapshot already covers the batch; a
+            // lone hook call still gets its own write-ahead
+            // entry so a crash here is accounted for.
+            val freshFrom = ContentCategory.parseStrict(
+                song.category,
+            )
+            val restoreCovered = withContext(Dispatchers.IO) {
+                snapshotStore().read(
+                    JournalSnapshotKind.RESTORE,
+                )?.state == JournalSnapshotState.IN_PROGRESS
+            }
+            if (!restoreCovered && freshFrom != null &&
+                freshFrom != to && !writeMoveSnapshot(
+                    listOf(
+                        JournalSnapshotPolicy.entryFor(
+                            song, freshFrom, to,
+                        ),
+                    ),
+                )
+            ) {
+                return@withMoveLock false
+            }
+            val discard = mutableListOf<MoveJournalEntry>()
+            val outcome = moveCategorySafely(
+                song, to, discard, expectedFrom = from,
+            )
+            if (outcome == MoveOutcome.FAILED) {
+                return@withMoveLock false
+            }
+            if (!restoreCovered) completeMoveSnapshot()
+            repository.getSongById(songId)?.category ==
+                toCategory
+        }
     }
 
     // ---- Move journal / Undo last move (v3.84) ----
@@ -171,6 +304,22 @@ class LibraryViewModel(
     private val _moveUndoFocusNonce = MutableStateFlow(0)
     val moveUndoFocusNonce: StateFlow<Int> =
         _moveUndoFocusNonce.asStateFlow()
+
+    /**
+     * Announcement nonces (v3.86): every completion bumps
+     * its nonce so an identical repeated message is spoken
+     * again and the live-region node is recreated.
+     */
+    private val _moveAnnouncementNonce = MutableStateFlow(0)
+    val moveAnnouncementNonce: StateFlow<Int> =
+        _moveAnnouncementNonce.asStateFlow()
+    private val _bulkAnnouncementNonce = MutableStateFlow(0)
+    val bulkAnnouncementNonce: StateFlow<Int> =
+        _bulkAnnouncementNonce.asStateFlow()
+    private val _autoSortAnnouncementNonce =
+        MutableStateFlow(0)
+    val autoSortAnnouncementNonce: StateFlow<Int> =
+        _autoSortAnnouncementNonce.asStateFlow()
     private val _moveUndoRunning = MutableStateFlow(false)
     val moveUndoRunning: StateFlow<Boolean> =
         _moveUndoRunning.asStateFlow()
@@ -180,8 +329,18 @@ class LibraryViewModel(
      * Copy only: the library row and file stay exactly as
      * they are; the toast states the real outcome.
      */
+    /** Per-song public-copy in-flight guard (v3.86). */
+    private val publicCopyInFlight =
+        java.util.Collections.synchronizedSet(
+            mutableSetOf<Long>(),
+        )
+
     fun copyToPublic(song: Song) {
+        // Double-tap guard: a second tap while this song's
+        // copy runs must not start a duplicate export.
+        if (!publicCopyInFlight.add(song.id)) return
         viewModelScope.launch {
+          try {
             val category = ContentCategory.parseStrict(
                 song.category,
             )
@@ -202,12 +361,12 @@ class LibraryViewModel(
                 MediaStorePublisher.PublicCopyOutcome.COPIED ->
                     context.getString(
                         R.string.copy_public_done,
-                        category?.label ?: "",
+                        category?.let { sectionName(it) } ?: "",
                     )
                 MediaStorePublisher.PublicCopyOutcome
                     .ALREADY_THERE -> context.getString(
                     R.string.copy_public_already,
-                    category?.label ?: "",
+                    category?.let { sectionName(it) } ?: "",
                 )
                 MediaStorePublisher.PublicCopyOutcome.FAILED ->
                     context.getString(
@@ -218,6 +377,9 @@ class LibraryViewModel(
                 context, message,
                 android.widget.Toast.LENGTH_LONG,
             ).show()
+          } finally {
+            publicCopyInFlight.remove(song.id)
+          }
         }
     }
 
@@ -251,26 +413,45 @@ class LibraryViewModel(
                     _moveUndoMessage.value = context.getString(
                         R.string.move_undo_none,
                     )
+                    _moveAnnouncementNonce.value += 1
                     return@launch
                 }
-                val current = repository.getAllSongsOnce()
+                lateinit var current: List<Song>
+                val outcomes = mutableMapOf<
+                    Long,
+                    com.offerpk.musicdownloader.data
+                        .MoveUndoEntryOutcome,
+                    >()
+                CategoryMoveGate.withMoveLock {
+                current = repository.getAllSongsOnce()
                 val undoable = MoveJournalPolicy.undoable(
                     batch, current,
                 )
                 val byId = current.associateBy { it.id }
                 var failed = 0
                 val discard = mutableListOf<MoveJournalEntry>()
-                val outcomes = mutableMapOf<
-                    Long,
-                    com.offerpk.musicdownloader.data
-                        .MoveUndoEntryOutcome,
-                    >()
+                val planned = undoable.mapNotNull { entry ->
+                    byId[entry.songId]?.let { song ->
+                        JournalSnapshotPolicy.entryFor(
+                            song, entry.toCategory,
+                            entry.fromCategory,
+                        )
+                    }
+                }
+                val snapshotOk = planned.isEmpty() ||
+                    writeMoveSnapshot(planned)
                 for (entry in undoable) {
                     val song = byId[entry.songId] ?: continue
                     when (
-                        moveCategorySafely(
-                            song, entry.fromCategory, discard,
-                        )
+                        if (!snapshotOk) {
+                            MoveOutcome.FAILED
+                        } else {
+                            moveCategorySafely(
+                                song, entry.fromCategory,
+                                discard,
+                                expectedFrom = entry.toCategory,
+                            )
+                        }
                     ) {
                         MoveOutcome.MOVED -> outcomes[entry.songId] =
                             com.offerpk.musicdownloader.data
@@ -289,9 +470,11 @@ class LibraryViewModel(
                     }
                 }
                 if (failed == 0) {
-                    withContext(Dispatchers.IO) {
+                    val removed = withContext(Dispatchers.IO) {
                         store.removeBatch(batch.batchId)
                     }
+                    if (removed) completeMoveSnapshot()
+                }
                 }
                 val breakdown = MoveJournalPolicy.breakdown(
                     batch, current, outcomes,
@@ -304,11 +487,13 @@ class LibraryViewModel(
                     breakdown.skippedChanged,
                     breakdown.failed,
                 )
+                _moveAnnouncementNonce.value += 1
                 refreshMoveUndo()
             } catch (_: Exception) {
                 _moveUndoMessage.value = context.getString(
                     R.string.move_undo_stopped,
                 )
+                _moveAnnouncementNonce.value += 1
             } finally {
                 _moveUndoRunning.value = false
             }
@@ -328,24 +513,48 @@ class LibraryViewModel(
             _autoSortRunning.value = true
             _autoSortResult.value = null
             try {
-                val preview = LibraryAutoSortPlanner.preview(
-                    repository.getAllSongsOnce(),
-                )
+                lateinit var preview:
+                    com.offerpk.musicdownloader.data.AutoSortPreview
                 var moved = 0
                 var categoryOnly = 0
                 var failed = 0
+                CategoryMoveGate.withMoveLock {
+                preview = LibraryAutoSortPlanner.preview(
+                    repository.getAllSongsOnce(),
+                )
                 val journal = mutableListOf<MoveJournalEntry>()
+                val planned = preview.moves.mapNotNull { move ->
+                    ContentCategory.parseStrict(
+                        move.song.category,
+                    )?.takeIf { it != move.to }?.let { from ->
+                        JournalSnapshotPolicy.entryFor(
+                            move.song, from, move.to,
+                        )
+                    }
+                }
+                val snapshotOk = planned.isEmpty() ||
+                    writeMoveSnapshot(planned)
                 for (move in preview.moves) {
                     when (
-                        moveCategorySafely(move.song, move.to, journal)
+                        if (!snapshotOk) {
+                            MoveOutcome.FAILED
+                        } else {
+                            moveCategorySafely(
+                                move.song, move.to, journal,
+                            )
+                        }
                     ) {
                         MoveOutcome.MOVED -> moved++
                         MoveOutcome.CATEGORY_ONLY -> categoryOnly++
                         MoveOutcome.FAILED -> failed++
                     }
                 }
-                withContext(Dispatchers.IO) {
+                val recorded = withContext(Dispatchers.IO) {
                     MoveJournalStore(context).record(journal)
+                }
+                if (recorded && snapshotOk) {
+                    completeMoveSnapshot()
+                }
                 }
                 refreshMoveUndo()
                 _autoSortResult.value = if (preview.moveCount == 0) {
@@ -385,9 +594,11 @@ class LibraryViewModel(
                         )
                     }
                 }
+                _autoSortAnnouncementNonce.value += 1
             } catch (_: Exception) {
                 _autoSortResult.value =
                     context.getString(R.string.autosort_stopped)
+                _autoSortAnnouncementNonce.value += 1
             } finally {
                 _autoSortRunning.value = false
             }
@@ -417,43 +628,150 @@ class LibraryViewModel(
      * itself is unchanged; an AI-store failure never
      * undoes or blocks the user's move.
      */
+    /** Set under the move lock when a lone journal write fails. */
+    private var lastMoveJournalFailed = false
+
     private suspend fun moveCategorySafely(
         song: Song,
         category: ContentCategory,
         journal: MutableList<MoveJournalEntry>? = null,
+        expectedFrom: ContentCategory? = null,
     ): MoveOutcome {
-        val outcome = moveCategoryFileSafely(song, category)
+        lastMoveJournalFailed = false
+        // Fresh-row validation inside the move lock (v3.86):
+        // the planned Song object may be stale; the row on
+        // the phone now decides identity, source and path.
+        val freshBefore = repository.getSongById(song.id)
+        when (
+            FreshMovePolicy.decide(
+                expectedVideoId = song.videoId,
+                expectedFrom = expectedFrom,
+                target = category,
+                fresh = freshBefore,
+            )
+        ) {
+            FreshMoveDecision.FAILED_MISSING,
+            FreshMoveDecision.FAILED_IDENTITY,
+            FreshMoveDecision.FAILED_CHANGED ->
+                return MoveOutcome.FAILED
+            FreshMoveDecision.ALREADY_TARGET -> {
+                if (expectedFrom != null) {
+                    return MoveOutcome.CATEGORY_ONLY
+                }
+            }
+            FreshMoveDecision.PROCEED -> Unit
+        }
+        val current = freshBefore ?: return MoveOutcome.FAILED
+        val outcome = moveCategoryFileSafely(current, category)
         if (outcome != MoveOutcome.FAILED) {
-            val from = ContentCategory.parseStrict(song.category)
+            val from = ContentCategory.parseStrict(
+                current.category,
+            )
             if (from != null && from != category) {
                 runCatching {
                     com.offerpk.musicdownloader.ai.AiCategoryMove
-                        .migrate(context, song, from, category)
+                        .migrate(context, current, from, category)
+                }
+                val fresh = runCatching {
+                    repository.getSongById(current.id)
+                }.getOrNull()
+                // Public/private stale copies (v3.86): a copy
+                // published earlier into the old section
+                // folder must not stay there mixing sections
+                // for car USB / folder browsers. Existing
+                // guard moves proven copies to
+                // MovedDuplicates, never deletes, and never
+                // touches the file the library points at.
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val keepPath = fresh?.filePath
+                            ?: current.filePath
+                        val ext = java.io.File(keepPath)
+                            .extension.lowercase()
+                        MediaStorePublisher
+                            .relocateStaleCategoryCopies(
+                                context = context,
+                                isVideo = ext in setOf(
+                                    "mp4", "mkv", "webm", "mov",
+                                ),
+                                idToken = current.videoId,
+                                correctSubfolder =
+                                    category.folder,
+                                categoryFolders =
+                                    ContentCategory.entries
+                                        .map { it.folder },
+                                keepPath = keepPath,
+                            )
+                        val parent = java.io.File(
+                            current.filePath,
+                        ).parentFile
+                        val folders = ContentCategory.entries
+                            .map { it.folder }
+                        val root = if (
+                            parent?.name in folders
+                        ) {
+                            parent?.parentFile
+                        } else {
+                            parent
+                        }
+                        val privateRoots = listOfNotNull(
+                            context.filesDir.absolutePath,
+                            context.getExternalFilesDir(null)
+                                ?.absolutePath,
+                        )
+                        if (root != null && privateRoots.any {
+                                root.absolutePath.startsWith(it)
+                            }
+                        ) {
+                            CategoryCopyGuard
+                                .relocatePrivateCopies(
+                                    categoryDirs =
+                                        ContentCategory.entries
+                                            .map {
+                                                java.io.File(
+                                                    root, it.folder,
+                                                )
+                                            },
+                                    correctDir = java.io.File(
+                                        root, category.folder,
+                                    ),
+                                    quarantineDir =
+                                        java.io.File(
+                                            root,
+                                            CategoryCopyGuard
+                                                .QUARANTINE_FOLDER,
+                                        ),
+                                    idToken = current.videoId,
+                                    keepPath = keepPath,
+                                )
+                        }
+                    }
                 }
                 // Journal (v3.84): batch collectors record
                 // once at the end; a single move records its
                 // own batch of one. A journal write failure
-                // never undoes the user's move.
-                val fresh = runCatching {
-                    repository.getSongById(song.id)
-                }.getOrNull()
+                // never undoes the user's move, but the
+                // write-ahead snapshot then stays in progress
+                // instead of claiming a clean finish.
                 val entry = MoveJournalEntry(
-                    songId = song.id,
-                    videoId = song.videoId,
+                    songId = current.id,
+                    videoId = current.videoId,
                     fromCategory = from,
                     toCategory = category,
-                    fromPath = song.filePath,
-                    toPath = fresh?.filePath ?: song.filePath,
+                    fromPath = current.filePath,
+                    toPath = fresh?.filePath
+                        ?: current.filePath,
                 )
                 if (journal != null) {
                     journal += entry
                 } else {
-                    withContext(Dispatchers.IO) {
+                    val recorded = withContext(Dispatchers.IO) {
                         runCatching {
                             MoveJournalStore(context)
                                 .record(listOf(entry))
-                        }
+                        }.getOrDefault(false)
                     }
+                    lastMoveJournalFailed = !recorded
                 }
             }
         }
@@ -1574,35 +1892,72 @@ class LibraryViewModel(
         viewModelScope.launch {
             _bulkRunning.value = true
             try {
-                val plan = LibraryBulkPlanner.planCategoryChange(
-                    selected,
-                    target,
-                )
+                lateinit var plan: BulkCategoryPlan
                 var moved = 0
                 var categoryOnly = 0
                 var failed = 0
+                CategoryMoveGate.withMoveLock {
+                // Fresh rows inside the lock (v3.86): the
+                // selection may be stale by confirm time.
+                val freshById = repository.getAllSongsOnce()
+                    .associateBy { it.id }
+                val freshSelected = selected.mapNotNull {
+                    freshById[it.id]
+                }.distinctBy { it.id }
+                plan = LibraryBulkPlanner.planCategoryChange(
+                    freshSelected,
+                    target,
+                )
                 val journal = mutableListOf<MoveJournalEntry>()
+                val planned = plan.toMove.mapNotNull { song ->
+                    ContentCategory.parseStrict(song.category)
+                        ?.takeIf { it != target }?.let { from ->
+                            JournalSnapshotPolicy.entryFor(
+                                song, from, target,
+                            )
+                        }
+                }
+                val snapshotOk = planned.isEmpty() ||
+                    writeMoveSnapshot(planned)
                 for (song in plan.toMove) {
                     when (
-                        moveCategorySafely(song, target, journal)
+                        if (!snapshotOk) {
+                            MoveOutcome.FAILED
+                        } else {
+                            moveCategorySafely(
+                                song, target, journal,
+                            )
+                        }
                     ) {
                         MoveOutcome.MOVED -> moved++
                         MoveOutcome.CATEGORY_ONLY -> categoryOnly++
                         MoveOutcome.FAILED -> failed++
                     }
                 }
-                withContext(Dispatchers.IO) {
+                val recorded = withContext(Dispatchers.IO) {
                     MoveJournalStore(context).record(journal)
+                }
+                if (recorded && snapshotOk) {
+                    completeMoveSnapshot()
+                }
                 }
                 refreshMoveUndo()
                 _bulkMessage.value = buildString {
                     append(
                         context.getString(
                             R.string.bulk_moved_result,
-                            moved + categoryOnly,
-                            target.label,
+                            moved,
+                            sectionName(target),
                         ),
                     )
+                    if (categoryOnly > 0) {
+                        append(
+                            context.getString(
+                                R.string.bulk_category_only_part,
+                                categoryOnly,
+                            ),
+                        )
+                    }
                     if (plan.alreadyThere > 0) {
                         append(
                             context.getString(
@@ -1620,9 +1975,11 @@ class LibraryViewModel(
                         )
                     }
                 }
+                _bulkAnnouncementNonce.value += 1
             } catch (_: Exception) {
                 _bulkMessage.value =
                     context.getString(R.string.bulk_move_stopped)
+                _bulkAnnouncementNonce.value += 1
             } finally {
                 _bulkRunning.value = false
             }
