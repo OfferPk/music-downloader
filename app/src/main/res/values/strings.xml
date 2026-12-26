@@ -1833,7 +1833,7 @@
     <string name="ai_review_row">Looks like %1$s, searched for %2$s</string>
     <string name="ai_review_dismiss">Dismiss</string>
     <string name="ai_arc_title">Mini Radio Arc</string>
-    <string name="ai_arc_desc">Today's AI songs in arc order: warm-up, high-energy, classic, cool-down.</string>
+    <string name="ai_arc_desc">Today’s AI songs in arc order: warm-up, high-energy, classic, cool-down.</string>
     <string name="ai_arc_play">Play arc</string>
     <string name="ai_arc_warm">Warm-up</string>
     <string name="ai_arc_high">High-energy</string>
