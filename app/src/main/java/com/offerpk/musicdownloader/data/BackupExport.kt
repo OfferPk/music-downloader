@@ -653,6 +653,59 @@ object BackupImportPolicy {
         boundedTimestamp(value).takeIf { it > 0L }
 }
 
+/**
+ * Restore privacy merge (v3.80): a backup can only make the
+ * phone MORE restrictive, never less. An old/hand-edited backup
+ * cannot re-enable AI/network switches the user turned off on
+ * this phone, nor drop a Wi-Fi-only guard. On a fresh phone the
+ * defaults are permissive, so the backup's OFF still wins.
+ * Radio favourites union-merge so restore never erases the
+ * phone's own stations (zero deletion).
+ */
+object BackupPrivacyMerge {
+    private val ENABLED_FIELDS = setOf(
+        "aiDailySongsEnabled", "aiPodcastAutoNetworkEnabled",
+        "aiIndexAutoNetworkEnabled",
+    )
+    private val WIFI_ONLY_FIELDS = setOf(
+        "aiDailyWifiOnly", "aiAutoNetworkWifiOnly",
+        "wifiOnlyDownloads", "discoverWifiOnlyRefresh",
+        "scheduleRequireWifi",
+    )
+
+    fun effective(name: String, current: Any?, backup: Any?): Any? {
+        if (backup == null) return null
+        return when {
+            name in ENABLED_FIELDS ->
+                (current as? Boolean ?: true) &&
+                    (backup as? Boolean ?: true)
+            name in WIFI_ONLY_FIELDS ->
+                (current as? Boolean ?: false) ||
+                    (backup as? Boolean ?: false)
+            name == "radioFavourites" -> {
+                val cur = com.offerpk.musicdownloader.playback
+                    .RadioBrowser.decodeStations(
+                        current as? String ?: "",
+                    )
+                val inc = com.offerpk.musicdownloader.playback
+                    .RadioBrowser.decodeStations(
+                        backup as? String ?: "",
+                    )
+                com.offerpk.musicdownloader.playback.RadioBrowser
+                    .encodeStations(
+                        com.offerpk.musicdownloader.playback
+                            .RadioBrowser.mergeStations(cur, inc)
+                            .take(
+                                com.offerpk.musicdownloader.playback
+                                    .RadioBrowser.MAX_FAVOURITES,
+                            ),
+                    )
+            }
+            else -> backup
+        }
+    }
+}
+
 object BackupFormat {
     /** Current format. v1 documents remain readable (see file header). */
     const val VERSION = 2
@@ -2776,7 +2829,14 @@ class BackupManager(
         val currentByName =
             backupSettingsFields(snapshotSettings(store)).toMap()
         var changed = 0
-        backupSettingsFields(backup).forEach { (name, value) ->
+        backupSettingsFields(backup).forEach { (name, raw) ->
+            // v3.80: privacy/network switches merge most-
+            // restrictive; radio favourites union (see
+            // BackupPrivacyMerge). Undo writes exact values
+            // through writeSetting directly, unaffected.
+            val value = BackupPrivacyMerge.effective(
+                name, currentByName[name], raw,
+            )
             if (value != null && value != currentByName[name]) {
                 writeSetting(name, value)
                 changed++

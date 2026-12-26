@@ -3,6 +3,8 @@ package com.offerpk.musicdownloader.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,6 +58,7 @@ import com.offerpk.musicdownloader.playback.TransitionMode
  *    controls are paused; "Use manual EQ" turns it off and the
  *    manual curve — never overwritten — plays again at once.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EqualizerScreen(
     settings: SettingsStore,
@@ -275,9 +278,10 @@ fun EqualizerScreen(
         )
         // Preset chips, two rows. Paused while automatic EQ is on,
         // so what plays is never a surprise mix of both.
-        EqualizerPresets.PRESETS.keys.chunked(4).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { name ->
+        // v3.80 360px: chips wrap, never clip.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            run {
+                EqualizerPresets.PRESETS.keys.forEach { name ->
                     FilterChip(
                         selected = preset == name,
                         enabled = !autoOutput,

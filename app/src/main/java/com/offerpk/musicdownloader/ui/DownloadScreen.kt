@@ -50,6 +50,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
@@ -1293,7 +1295,9 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
                         ),
                     )
                 }
-                message = "Freed " + mb(freed)
+                message = context.getString(
+                    R.string.storage_freed, mb(freed),
+                )
                 refresh++
             }
         }) { Text(stringResource(R.string.storage_clear_cache)) }
@@ -1302,7 +1306,13 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
         }
     }
     message?.let {
-        Text(it, style = MaterialTheme.typography.bodySmall)
+        Text(
+            it,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
     }
     if (confirmCleanup) {
         ResponsiveAlertDialog(
@@ -1367,7 +1377,9 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
                                 )
                             }.getOrDefault(0L)
                         }
-                        message = "Freed " + mb(freed)
+                        message = context.getString(
+                    R.string.storage_freed, mb(freed),
+                )
                         refresh++
                     }
                 }) {

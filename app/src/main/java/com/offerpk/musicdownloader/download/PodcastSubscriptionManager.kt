@@ -299,6 +299,24 @@ object PodcastSubscriptionManager {
             // New episodes join the podcast list (never the
             // library); auto-download queues them under the
             // subscription's Wi-Fi rule plus the global gates.
+            // v3.80 flood guard: at most 3 newest auto-queue
+            // per check, 10 auto active in total; the rest
+            // stay listed, manual tap never capped.
+            val autoActive = PodcastDownloadManager.episodes
+                .value.count {
+                    it.sourceSubscriptionUrl.isNotBlank() &&
+                        it.status in setOf(
+                            PodcastDownloadStatus.QUEUED,
+                            PodcastDownloadStatus.WAITING_WIFI,
+                            PodcastDownloadStatus.WAITING_BUDGET,
+                            PodcastDownloadStatus.WAITING_SCHEDULE,
+                            PodcastDownloadStatus.DOWNLOADING,
+                        )
+                }
+            val autoQueue = PodcastSubscriptionPlanner
+                .autoQueueIds(
+                    newEntries.map { it.id }, autoActive,
+                )
             for (entry in newEntries) {
                 PodcastDownloadManager.upsertResolved(
                     PodcastEpisode(
@@ -312,9 +330,15 @@ object PodcastSubscriptionManager {
                     ),
                 )
                 when (
-                    PodcastSubscriptionPlanner.autoDownloadDecision(
-                        updated, metered = engine.isMetered(),
-                    )
+                    if (entry.id in autoQueue) {
+                        PodcastSubscriptionPlanner
+                            .autoDownloadDecision(
+                                updated,
+                                metered = engine.isMetered(),
+                            )
+                    } else {
+                        PodcastAutoDownload.OFF
+                    }
                 ) {
                     PodcastAutoDownload.OFF -> Unit
                     PodcastAutoDownload.QUEUE ->

@@ -73,8 +73,32 @@ private fun ResolvedThemeColors.toColorScheme(): ColorScheme {
             onBackground = Color(onBackground),
             onSurface = Color(onSurface),
             onSurfaceVariant = Color(onSurfaceVariant),
+            // v3.80 full scheme: containers derived from the
+            // resolved palette, never M3 baseline purple.
+            surfaceTint = primaryColor,
+            surfaceContainerLowest = Color(background),
+            surfaceContainerLow = Color(surface),
+            surfaceContainer = Color(surfaceVariant),
+            surfaceContainerHigh = Color(surfaceVariant),
+            surfaceContainerHighest = Color(surfaceVariant),
+            tertiaryContainer = containerColor,
+            onTertiaryContainer = onContainerColor,
+            errorContainer = if (dark) {
+                Color(0xFF93000A)
+            } else {
+                Color(0xFFF9DEDC)
+            },
+            onErrorContainer = if (dark) {
+                Color(0xFFF9DEDC)
+            } else {
+                Color(0xFF410E0B)
+            },
+            inverseSurface = Color(onSurface),
+            inverseOnSurface = Color(surface),
+            inversePrimary = primaryColor,
+            scrim = Color(0xFF000000),
             outline = Color(outline),
-            outlineVariant = Color(surfaceVariant),
+            outlineVariant = Color(outline),
         )
     } else {
         lightColorScheme(
@@ -93,8 +117,32 @@ private fun ResolvedThemeColors.toColorScheme(): ColorScheme {
             onBackground = Color(onBackground),
             onSurface = Color(onSurface),
             onSurfaceVariant = Color(onSurfaceVariant),
+            // v3.80 full scheme: containers derived from the
+            // resolved palette, never M3 baseline purple.
+            surfaceTint = primaryColor,
+            surfaceContainerLowest = Color(background),
+            surfaceContainerLow = Color(surface),
+            surfaceContainer = Color(surfaceVariant),
+            surfaceContainerHigh = Color(surfaceVariant),
+            surfaceContainerHighest = Color(surfaceVariant),
+            tertiaryContainer = containerColor,
+            onTertiaryContainer = onContainerColor,
+            errorContainer = if (dark) {
+                Color(0xFF93000A)
+            } else {
+                Color(0xFFF9DEDC)
+            },
+            onErrorContainer = if (dark) {
+                Color(0xFFF9DEDC)
+            } else {
+                Color(0xFF410E0B)
+            },
+            inverseSurface = Color(onSurface),
+            inverseOnSurface = Color(surface),
+            inversePrimary = primaryColor,
+            scrim = Color(0xFF000000),
             outline = Color(outline),
-            outlineVariant = Color(surfaceVariant),
+            outlineVariant = Color(outline),
         )
     }
 }

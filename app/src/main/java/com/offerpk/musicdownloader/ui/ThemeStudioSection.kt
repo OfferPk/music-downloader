@@ -133,15 +133,15 @@ fun ThemeStudioSection(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     ContentCategory.entries.forEach { category ->
-        Row(
+        // v3.80 360px: name on its own line, swatches below —
+        // the row squeezed the section name to ~8dp.
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = category.label,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
             )
             AccentSwatchRow(
                 selected = config.accentFor(category),

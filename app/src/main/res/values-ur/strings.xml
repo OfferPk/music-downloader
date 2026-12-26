@@ -332,6 +332,7 @@
     <string name="storage_leftovers">Bachi hui files: %1$d partial (%2$s) · %3$d quarantined (%4$s) · %5$d temp (%6$s). Partial aur quarantined files 7 din baad, temp files 1 din baad khud saaf hoti hain. Songs aur videos kabhi khud delete nahi hote.</string>
     <string name="storage_scanning">Storage check ho raha hai…</string>
     <string name="storage_clear_cache">Cache Saaf Karo</string>
+    <string name="storage_freed">%1$s جگہ خالی ہو گئی</string>
     <string name="storage_cleanup_broken">Tooti Entries Saaf Karo</string>
     <string name="storage_cleanup_body">Woh library entries hat jayengi jin ki audio files app ke bahar delete ho gayin. Download files ko haath nahi lagega.</string>
     <string name="storage_cleanup_confirm">Saaf Karo</string>
@@ -343,7 +344,7 @@
     <!-- Accessibility + Urdu polish (v2.31) -->
     <string name="share_category">Kahan save karoon</string>
     <string name="share_category_hint">Shared title se khud select ho gaya hai — badalne ke liye tap karein.</string>
-    <string name="common_back_arrow">← Wapas</string>
+    <string name="common_back_arrow">واپس</string>
     <string name="content_clear_search">Search saaf karo</string>
     <string name="content_seek">Gaane ki position</string>
     <string name="content_sleep_timer">Sleep timer</string>
@@ -1405,15 +1406,15 @@
     <string name="repair_guide_network">Connection toot gaya ya time khatam ho gaya. Internet ya Wi-Fi check karke dobara try karein — section wahi rahega.</string>
     <string name="repair_cause_unknown">Namaloom masla</string>
     <string name="repair_guide_unknown">Asal wajah wazeh nahi. Ek dafa dobara try karein; phir bhi fail ho to link copy karke taza public link try karein.</string>
-    <string name="theme_studio_title">Theme Studio</string>
+    <string name="theme_studio_title">تھیم اسٹوڈیو</string>
     <string name="theme_studio_desc">App ke rang apni pasand se chunein. Har tabdeeli foran lag jati hai aur sirf is phone par save hoti hai.</string>
-    <string name="theme_mode_system">System</string>
-    <string name="theme_mode_light">Light</string>
-    <string name="theme_mode_dark">Dark</string>
-    <string name="theme_dynamic_title">Dynamic rang</string>
+    <string name="theme_mode_system">نظام</string>
+    <string name="theme_mode_light">روشن</string>
+    <string name="theme_mode_dark">تاریک</string>
+    <string name="theme_dynamic_title">متحرک رنگ</string>
     <string name="theme_dynamic_desc">Wallpaper se rang lein (Android 12+). Neeche walay section rang phir bhi lagenge.</string>
     <string name="theme_dynamic_unsupported">Is ke liye Android 12 ya naya chahiye, is phone par ye band hai.</string>
-    <string name="theme_high_contrast_title">High contrast</string>
+    <string name="theme_high_contrast_title">تیز تضاد</string>
     <string name="theme_high_contrast_desc">Sab se tez kaalay-safaid rang, dhoop mein ya kam nazar ke liye asaan parhai. Ye accent aur dynamic rang par bhaari hai.</string>
     <string name="theme_accent_title">Accent rang</string>
     <string name="theme_accent_green">Sabz</string>
@@ -1662,6 +1663,8 @@
     <string name="tools_ambient_title">ماحول کی آوازیں</string>
     <string name="tools_ambient_sub">Baarish, garaj, hawa, aag — offline</string>
     <string name="remix_pick_song">Gaana chunein</string>
+    <string name="remix_search_hint">اپنی لائبریری میں تلاش کریں</string>
+    <string name="remix_all">سب</string>
     <string name="remix_preset_slowed">Slowed + Reverb</string>
     <string name="remix_preset_8d">8D Surround</string>
     <string name="remix_preset_bass">Car Extreme Bass</string>

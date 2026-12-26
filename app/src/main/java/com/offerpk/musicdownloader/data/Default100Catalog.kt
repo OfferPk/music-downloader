@@ -57,6 +57,8 @@ data class Default100Candidate(
     val videoId: String,
     val title: String,
     val artist: String,
+    /** Seconds; 0/negative = unknown (v3.80 duration gate). */
+    val durationSec: Long = 0L,
 )
 
 object Default100Catalog {
@@ -562,9 +564,13 @@ object Default100Policy {
                 val titleOk = wantedTitle.all { it in songTitle }
                 val artistHits =
                     wantedArtist.count { it in songAll }
+                // v3.80: a known teaser/compilation length
+                // never claims the entry; exact id still does.
+                val durationOk = song.durationSec <= 0L ||
+                    song.durationSec in 60L..600L
                 when {
                     exactId -> song to 1000
-                    titleOk && artistHits > 0 ->
+                    titleOk && artistHits > 0 && durationOk ->
                         song to artistHits
                     else -> null
                 }
@@ -619,7 +625,19 @@ object Default100Policy {
                 val artistHits =
                     wantedArtist.count { it in candAll }
                 if (artistHits == 0) return@mapNotNull null
+                // v3.80 duration gate: known teaser (<60s) or
+                // jukebox (>600s) is never the song itself.
+                // Unknown length stays eligible but ranks
+                // below a known song-length result.
+                if (candidate.durationSec > 0L &&
+                    candidate.durationSec !in 60L..600L
+                ) {
+                    return@mapNotNull null
+                }
                 var score = artistHits * 10
+                if (candidate.durationSec in 60L..600L) {
+                    score += 6
+                }
                 if ("official" in candTitle) score += 5
                 if ("audio" in candTitle) score += 3
                 if ("video" in candTitle) score += 2

@@ -1741,7 +1741,7 @@ fun AiDownloadsSection(
                     indexAutoBlocked = false
                     scope.launch {
                         indexEntries =
-                            AiIndexStore(context).fetchOrCache()
+                            AiIndexStore(context).fetchOrCache(manual = true)
                     }
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
