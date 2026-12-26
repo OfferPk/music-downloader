@@ -22,10 +22,12 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      # What's-new pipeline gate: the notes source must sanitise to
-      # at most 500 shown characters, and the generator's own unit
-      # tests must pass, before a version can merge. A missing or
-      # comments-only release-notes.txt is allowed (no notes section).
+      # What's-new pipeline gate: release-notes.txt is required
+      # every release (v3.70) — its '# version:' marker must match
+      # versionName in app/build.gradle.kts, the notes must be
+      # non-empty and sanitise to at most 500 shown characters,
+      # and the generator's own unit tests must pass, before a
+      # version can merge. A bump without fresh notes fails here.
       - name: Validate release notes
         run: |
           python3 -m unittest discover -s .github/scripts -p 'test_*.py'
@@ -162,7 +164,11 @@ jobs:
   # version.json itself gets the same notes in the last step below).
   # Runs only on pushes to main, and is the only job with write access.
   publish:
-    needs: build
+    # v3.70: publishing waits for the update-save proof too —
+    # an APK that has not proven it installs over the published
+    # build (library/playlists/bookmarks intact, real download)
+    # must never reach the rolling release.
+    needs: [build, update-proof]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -275,10 +281,10 @@ jobs:
 
       # Generate the what's-new text from release-notes.txt as it was
       # in the commit being published, sanitised and capped by the
-      # script (its '# version:' marker must match this release, or
-      # the notes are stale and dropped). Notes travel only through files (never shell text),
-      # and a missing/empty source just means no notes section — it
-      # must never block publishing the APK. The files live in
+      # script (its required '# version:' marker must match this
+      # release, or the notes are stale and dropped — the PR check
+      # already failed such a bump before merge). Notes travel
+      # only through files (never shell text). The files live in
       # RUNNER_TEMP so the version.json step's checkout of current
       # main cannot swap in another version's notes.
       - name: Prepare release notes

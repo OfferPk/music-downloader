@@ -85,18 +85,22 @@ data class AiReviewItem(
         fun fromJson(obj: JSONObject): AiReviewItem? {
             val id = obj.optString("videoId").trim()
             if (id.isBlank()) return null
+            // Strict (v3.70 Boundary): an unknown category
+            // drops the row instead of reading as Songs.
+            val wanted = ContentCategory.parseStrict(
+                obj.optString("wantedCategory"),
+            ) ?: return null
+            val detected = ContentCategory.parseStrict(
+                obj.optString("detectedCategory"),
+            ) ?: return null
             return AiReviewItem(
                 videoId = id,
                 title = obj.optString("title"),
                 artist = obj.optString("artist"),
                 durationSec = obj.optLong("durationSec")
                     .coerceAtLeast(0L),
-                wantedCategory = ContentCategory.fromName(
-                    obj.optString("wantedCategory"),
-                ),
-                detectedCategory = ContentCategory.fromName(
-                    obj.optString("detectedCategory"),
-                ),
+                wantedCategory = wanted,
+                detectedCategory = detected,
                 sourceQuery = obj.optString("sourceQuery"),
                 atMs = obj.optLong("atMs"),
             )
@@ -454,6 +458,91 @@ object AiGeminiIdeasPolicy {
                 )
             }
             .sortedByDescending { it.score }
+            .let { scored ->
+                // Orphan mutes stay reachable (v3.70): a
+                // muted source whose AI entries aged out of
+                // the record still shows, so it can always
+                // be unmuted. Counts read 0 — nothing is
+                // invented for a source with no rows left.
+                val seen = scored.map {
+                    it.sourceKey to it.category
+                }.toSet()
+                val orphans = muted
+                    .filter { it.active }
+                    .distinctBy { it.sourceKey to it.category }
+                    .filter {
+                        (it.sourceKey to it.category) !in seen &&
+                            // A legacy mute already shown under
+                            // a scoped row is not shown twice.
+                            scored.none { row ->
+                                row.sourceKey == it.sourceKey &&
+                                    it.category == null
+                            }
+                    }
+                    .map { entry ->
+                        SourceScore(
+                            sourceKey = entry.sourceKey,
+                            category = entry.category,
+                            brought = 0,
+                            liked = 0,
+                            deleted = entry.deletes,
+                            score = 0,
+                            muted = true,
+                        )
+                    }
+                scored + orphans
+            }
+
+    /**
+     * Scores the UI must show (v3.70 Boundary): every muted
+     * source stays reachable for unmute, however low its
+     * score, plus the best of the rest up to [limit]. The
+     * old plain top-5 could bury a muted source below the
+     * fold with no way to unmute it.
+     */
+    fun visibleSourceScores(
+        scores: List<SourceScore>,
+        limit: Int = 5,
+    ): List<SourceScore> {
+        val muted = scores.filter { it.muted }
+        val rest = scores.filter { !it.muted }
+            .take((limit - muted.size).coerceAtLeast(0))
+        return muted + rest
+    }
+
+    /** Scoped vs legacy tombstones for one category. */
+    data class TombstoneCounts(
+        /** Tombstones scoped to exactly this category. */
+        val scoped: Int,
+        /** Legacy unscoped: guard every category. */
+        val legacy: Int,
+    ) {
+        /** All tombstones blocking this category. */
+        val blocking: Int get() = scoped + legacy
+    }
+
+    fun tombstoneCounts(
+        tombstones: List<AiTombstone>,
+        category: ContentCategory,
+    ): TombstoneCounts = TombstoneCounts(
+        scoped = tombstones.count { it.category == category },
+        legacy = tombstones.count { it.category == null },
+    )
+
+    /**
+     * Clear ONLY this category's scoped tombstones (v3.70
+     * Boundary). Legacy unscoped tombstones guard every
+     * category, so clearing them from one section would
+     * silently unblock deleted songs in the other
+     * sections too; they stay until explicitly restored
+     * or learning is reset. Muted sources are untouched:
+     * tombstone and mute block independently.
+     */
+    fun clearScopedTombstones(
+        tombstones: List<AiTombstone>,
+        category: ContentCategory,
+    ): List<AiTombstone> =
+        tombstones.filter { it.category != category }
 
     /**
      * Sources that crossed the mute line (3 deletes past
@@ -542,28 +631,35 @@ object AiGeminiIdeasPolicy {
     }
 
     /**
-     * Mini Radio Arc (v3.69 Pure Flow): at most [ARC_MAX]
-     * songs, one category only, deduped by id and videoId,
-     * file must exist before display, ordered warm-up ->
-     * high-energy -> classic -> cool-down. A slot label is
+     * Mini Radio Arc (v3.69 Pure Flow, v3.70 Boundary): at
+     * most [ARC_MAX] songs, ONE named category only — the
+     * category is required, never null, so an arc can never
+     * be built across sections by a caller forgetting it.
+     * Playable-first dedupe: category, trash and the file
+     * check run BEFORE an id/videoId is claimed, so a
+     * missing-file first copy can no longer shadow the
+     * playable duplicate behind it. Ordered warm-up ->
+     * high-energy -> classic -> cool-down; a slot label is
      * only used when the energy really earns it: unknown
      * energy sits in Classic, never false HIGH. Input order
-     * (newest AI first) decides which five make the arc.
+     * (newest AI first) decides which five make the arc,
+     * and the caller feeds the whole section pool, not
+     * only the newest display page.
      */
     fun arcOrder(
         songs: List<Song>,
-        category: ContentCategory? = null,
+        category: ContentCategory,
         fileExists: (Song) -> Boolean = { true },
     ): List<Pair<Song, ArcSlot>> {
         val seenIds = mutableSetOf<Long>()
         val seenVideoIds = mutableSetOf<String>()
         val pool = songs.filter { song ->
-            (category == null || song.category == category.name) &&
+            song.category == category.name &&
                 song.trashedAt == null &&
+                fileExists(song) &&
                 seenIds.add(song.id) &&
                 (song.videoId.isBlank() ||
-                    seenVideoIds.add(song.videoId)) &&
-                fileExists(song)
+                    seenVideoIds.add(song.videoId))
         }.take(ARC_MAX)
         if (pool.size <= 1) {
             return pool.map { it to ArcSlot.CLASSIC }
@@ -610,6 +706,42 @@ object AiGeminiIdeasPolicy {
             coolDown?.let { add(it to ArcSlot.COOL_DOWN) }
         }
     }
+
+    /**
+     * Tap-to-play inside the arc (v3.70 Boundary): the arc
+     * rotated to start at [start], validated first — every
+     * song must still be in [category], untrashed, playable
+     * and deduped by id and videoId, so a stale arc (song
+     * moved section, file deleted, duplicate crept in)
+     * never queues a wrong-section or dead track. When
+     * [start] is not in the validated arc, the queue is
+     * just [start] itself when it is valid in [category],
+     * else empty: nothing plays rather than something
+     * wrong.
+     */
+    fun rotatedArc(
+        arcSongs: List<Song>,
+        start: Song,
+        category: ContentCategory,
+        fileExists: (Song) -> Boolean = { true },
+    ): List<Song> {
+        fun valid(song: Song): Boolean =
+            song.category == category.name &&
+                song.trashedAt == null && fileExists(song)
+        val seenIds = mutableSetOf<Long>()
+        val seenVideoIds = mutableSetOf<String>()
+        val clean = arcSongs.filter { song ->
+            valid(song) && seenIds.add(song.id) &&
+                (song.videoId.isBlank() ||
+                    seenVideoIds.add(song.videoId))
+        }
+        val index = clean.indexOfFirst { it.id == start.id }
+        return when {
+            index >= 0 -> clean.drop(index) + clean.take(index)
+            valid(start) -> listOf(start)
+            else -> emptyList()
+        }
+    }
 }
 
 /**
@@ -633,9 +765,8 @@ class AiGeminiIdeasStore(context: Context) {
     )
 
     fun load(): State {
-        val text = AiVault.read(file) { candidate ->
-            runCatching { JSONObject(candidate) }.isSuccess
-        } ?: return State()
+        val text = AiVault.read(file, ::isValidSchema)
+            ?: return State()
         return runCatching {
             val root = JSONObject(text)
             fun <T> list(
@@ -668,7 +799,7 @@ class AiGeminiIdeasStore(context: Context) {
         }.getOrDefault(State())
     }
 
-    fun save(state: State) {
+    fun save(state: State): AiVault.WriteResult {
         val root = JSONObject()
             .put(
                 "review",
@@ -700,7 +831,9 @@ class AiGeminiIdeasStore(context: Context) {
                         .forEach { put(it) }
                 },
             )
-        AiVault.write(file, root.toString())
+        return AiVault.writeResult(
+            file, root.toString(), ::isValidSchema,
+        )
     }
 
     fun addReview(items: List<AiReviewItem>) {
@@ -827,14 +960,33 @@ class AiGeminiIdeasStore(context: Context) {
     ) {
         AiVault.locked {
             val state = load()
+            // Section-scoped unmute (v3.70 Boundary):
+            // unmuting in one section never unmutes the
+            // others. A legacy unscoped mute is re-scoped
+            // to the OTHER categories (still active there)
+            // instead of being deleted outright.
+            val legacy = state.muted.firstOrNull {
+                it.sourceKey == sourceKey && it.category == null
+            }
             val kept = state.muted.filterNot {
                 it.sourceKey == sourceKey &&
                     (it.category == null || category == null ||
                         it.category == category)
             }
+            val rescoped = if (legacy != null &&
+                legacy.active && category != null
+            ) {
+                ContentCategory.entries
+                    .filter { it != category }
+                    .map { other ->
+                        legacy.copy(category = other)
+                    }
+            } else {
+                emptyList()
+            }
             save(
                 state.copy(
-                    muted = kept + AiMutedSource(
+                    muted = kept + rescoped + AiMutedSource(
                         sourceKey = sourceKey,
                         deletes = currentDeletes,
                         category = category,
@@ -850,8 +1002,29 @@ class AiGeminiIdeasStore(context: Context) {
         AiVault.delete(file)
     }
 
-    private companion object {
-        const val MAX_TOMBSTONES = 1000
+    companion object {
+        /**
+         * Schema check (v3.70): a JSON object whose known
+         * lists, when present, really are arrays, with at
+         * least one known list present. Parseable-but-wrong
+         * shapes are quarantined by the vault instead of
+         * silently loading as empty taste/tombstones.
+         */
+        internal fun isValidSchema(text: String): Boolean {
+            val root = runCatching { JSONObject(text) }
+                .getOrNull() ?: return false
+            val keys = listOf(
+                "review", "tombstones", "muted",
+                "dismissedReview",
+            )
+            if (keys.none { root.has(it) }) return false
+            return keys.all { key ->
+                !root.has(key) ||
+                    root.optJSONArray(key) != null
+            }
+        }
+
+        private const val MAX_TOMBSTONES = 1000
         const val MAX_MUTED = 200
         const val MAX_DISMISSED = 500
     }

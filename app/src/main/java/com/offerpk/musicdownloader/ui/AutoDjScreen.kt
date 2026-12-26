@@ -39,15 +39,27 @@ import com.offerpk.musicdownloader.playback.AutoDjSource
 import com.offerpk.musicdownloader.playback.AutoDjTrack
 import kotlin.math.roundToInt
 
-/** Song row as the Auto-DJ planner sees it. */
-fun Song.toAutoDjTrack(): AutoDjTrack = AutoDjTrack(
-    id = id,
-    category = ContentCategory.fromName(category),
-    bpm = djBpm,
-    energy = djEnergy,
-    confidence = djConfidence,
-    isFavourite = isFavourite,
-)
+/**
+ * Song row as the Auto-DJ planner sees it (v3.70
+ * Boundary): strict category parse — an unknown-category
+ * track drops out (null) instead of reading as Songs —
+ * and measurements sanitized, so NaN/Infinity BPM or
+ * energy reads as unknown, never as known.
+ */
+fun Song.toAutoDjTrack(): AutoDjTrack? {
+    val parsed = ContentCategory.parseStrict(category)
+        ?: return null
+    return AutoDjPolicy.sanitizeTrack(
+        AutoDjTrack(
+            id = id,
+            category = parsed,
+            bpm = djBpm,
+            energy = djEnergy,
+            confidence = djConfidence,
+            isFavourite = isFavourite,
+        ),
+    )
+}
 
 /**
  * Pro Auto-DJ screen (v3.60), inside Tools & Studio. Category
@@ -92,14 +104,23 @@ fun AutoDjSection(
     val pool: List<Song> = when (source) {
         AutoDjSource.SONGS, AutoDjSource.NAAT, AutoDjSource.QAWWALI ->
             songs.filter {
-                ContentCategory.fromName(it.category) == source.category
+                ContentCategory.parseStrict(it.category) ==
+                    source.category
             }
-        AutoDjSource.FAVOURITES -> songs.filter { it.isFavourite }
-        AutoDjSource.PLAYLIST -> playlistSongs
+        AutoDjSource.FAVOURITES -> songs.filter {
+            it.isFavourite &&
+                ContentCategory.parseStrict(it.category) != null
+        }
+        AutoDjSource.PLAYLIST -> playlistSongs.filter {
+            ContentCategory.parseStrict(it.category) != null
+        }
+    }
+    val poolTracks = remember(pool) {
+        pool.mapNotNull { it.toAutoDjTrack() }
     }
     val plan = remember(pool, source, mode, currentSong?.id) {
         AutoDjPolicy.plan(
-            pool = pool.map { it.toAutoDjTrack() },
+            pool = poolTracks,
             source = source,
             mode = mode,
             seedId = currentSong?.id,
@@ -107,7 +128,9 @@ fun AutoDjSection(
     }
     val byId = remember(pool) { pool.associateBy { it.id } }
     val mixSongs = plan.tracks.mapNotNull { byId[it.id] }
-    val knownCount = pool.count { it.djBpm != null }
+    // Honest known count (v3.70): NaN / out-of-range BPM
+    // is unknown, not known.
+    val knownCount = AutoDjPolicy.knownCount(poolTracks)
 
     Text(
         text = stringResource(R.string.autodj_title),
@@ -333,7 +356,10 @@ fun AutoDjSection(
     if (mixSongs.isNotEmpty()) {
         Button(
             onClick = {
-                playerViewModel.playAutoDj(mixSongs, crossfade)
+                playerViewModel.playAutoDj(
+                    mixSongs, crossfade,
+                    category = plan.category,
+                )
             },
             modifier = Modifier.fillMaxWidth(),
         ) {

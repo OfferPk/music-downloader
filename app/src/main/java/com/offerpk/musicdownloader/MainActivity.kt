@@ -8,9 +8,12 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -22,6 +25,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +93,8 @@ import com.offerpk.musicdownloader.ui.BatteryGuidePolicy
 import com.offerpk.musicdownloader.ui.Tab
 import com.offerpk.musicdownloader.ui.isIgnoringBatteryOptimizations
 import com.offerpk.musicdownloader.ui.openBatterySettings
+import com.offerpk.musicdownloader.ui.AiNavRouting
+import com.offerpk.musicdownloader.ui.LibraryLandingRequest
 import com.offerpk.musicdownloader.ui.ToolsDestination
 import com.offerpk.musicdownloader.ui.ToolsStudioScreen
 import com.offerpk.musicdownloader.ui.VoiceFeedback
@@ -608,6 +614,57 @@ private fun MainScreen(
     // existing tools/settings; nothing moves or is removed.
     var showToolsHub by rememberSaveable { mutableStateOf(false) }
     var showAiHome by rememberSaveable { mutableStateOf(false) }
+    // Exact-landing requests (v3.70 NAV): each deep link
+    // carries a growing nonce; the target screen lands
+    // exactly (scroll anchor / filter+section / language)
+    // once and consumes it. Navigation only — landing
+    // never starts playback or a download.
+    var geminiSettingsRequest by rememberSaveable {
+        mutableIntStateOf(0)
+    }
+    var libraryLandingRequest by remember {
+        mutableStateOf<LibraryLandingRequest?>(null)
+    }
+    var libraryLandingNonce by rememberSaveable {
+        mutableIntStateOf(0)
+    }
+    var podcastUrduRequest by rememberSaveable {
+        mutableIntStateOf(0)
+    }
+    fun openGeminiSettings() {
+        showAiHome = false
+        showToolsHub = false
+        tab = Tab.DOWNLOAD
+        geminiSettingsRequest++
+    }
+    fun openAiDownloads() {
+        showAiHome = false
+        showToolsHub = false
+        libraryLandingNonce++
+        libraryLandingRequest = LibraryLandingRequest(
+            AiNavRouting.aiDownloadsLanding(),
+            libraryLandingNonce,
+        )
+        tab = Tab.LIBRARY
+    }
+    fun openDefault100() {
+        showAiHome = false
+        showToolsHub = false
+        libraryLandingNonce++
+        libraryLandingRequest = LibraryLandingRequest(
+            AiNavRouting.default100Landing(),
+            libraryLandingNonce,
+        )
+        tab = Tab.LIBRARY
+    }
+    fun openPodcastUrdu() {
+        showAiHome = false
+        showToolsHub = false
+        // Language is set by the Podcast screen's landing
+        // (and persisted there); nothing auto-plays.
+        podcastUrduRequest++
+        tab = Tab.PODCAST
+    }
     var toolsNewTab by rememberSaveable { mutableStateOf<String?>(null) }
     // Where Back from a Tools-new screen lands: the hub when it
     // was opened from there, the tab underneath when the World
@@ -698,6 +755,7 @@ private fun MainScreen(
         showStorageAnalyzer = false
         showEqualizer = false
         showToolsHub = false
+        showAiHome = false
         openLibraryId = null
         onShortcutConsumed()
     }
@@ -715,6 +773,7 @@ private fun MainScreen(
         showStorageAnalyzer = false
         showEqualizer = false
         showToolsHub = false
+        showAiHome = false
         openLibraryId = null
         onCarModeRequestConsumed()
     }
@@ -1023,6 +1082,7 @@ private fun MainScreen(
     }
 
     if (showCarMode) {
+        BackHandler { showCarMode = false }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1071,6 +1131,11 @@ private fun MainScreen(
     }
 
     if (preview != null) {
+        BackHandler {
+            default100PreviewVideoId = null
+            playerViewModel.stopPreview()
+            searchViewModel.clearPreviewSession()
+        }
         val track = preview!!
         // Previous/Next preview: step through the current search
         // results. A preview opened from Discover (or after a new
@@ -1127,6 +1192,13 @@ private fun MainScreen(
     }
 
     if (showNowPlaying) {
+        BackHandler {
+            if (showLyrics) {
+                showLyrics = false
+            } else {
+                showNowPlaying = false
+            }
+        }
         // Queue history rows follow the library as it is now
         // (deleted tracks counted/skipped on each row).
         LaunchedEffect(songs) {
@@ -1254,6 +1326,7 @@ private fun MainScreen(
     val detailLibraryId = openLibraryId
     val libraryForDetail = detailLibrary
     if (detailLibraryId != null && libraryForDetail != null) {
+        BackHandler { openLibraryId = null }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1300,6 +1373,7 @@ private fun MainScreen(
     }
 
     trimSong?.let { song ->
+        BackHandler { trimSong = null }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1315,6 +1389,7 @@ private fun MainScreen(
         return
     }
     if (showEqualizer) {
+        BackHandler { showEqualizer = false }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1346,6 +1421,7 @@ private fun MainScreen(
         return
     }
     if (showDownloads) {
+        BackHandler { showDownloads = false }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1474,6 +1550,7 @@ private fun MainScreen(
 
 
     if (showDiagnostics) {
+        BackHandler { showDiagnostics = false }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1503,6 +1580,7 @@ private fun MainScreen(
     }
 
     if (showLibraryHealth) {
+        BackHandler { showLibraryHealth = false }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1598,6 +1676,7 @@ private fun MainScreen(
     }
 
     if (showStorageAnalyzer) {
+        BackHandler { showStorageAnalyzer = false }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1628,6 +1707,10 @@ private fun MainScreen(
     }
 
     toolsNewTab?.let { tabName ->
+        BackHandler {
+            toolsNewTab = null
+            showToolsHub = toolsNewReturnToHub
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1655,6 +1738,12 @@ private fun MainScreen(
     }
 
     if (showAiHome) {
+        // Back (button or system) returns to the Tools hub
+        // it was opened from, never out of the app (v3.70).
+        BackHandler {
+            showAiHome = false
+            showToolsHub = true
+        }
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1662,10 +1751,14 @@ private fun MainScreen(
         ) {
             Column(
                 modifier = Modifier.fillMaxSize()
+                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
             ) {
                 androidx.compose.material3.TextButton(
-                    onClick = { showAiHome = false },
+                    onClick = {
+                        showAiHome = false
+                        showToolsHub = true
+                    },
                 ) {
                     androidx.compose.material3.Text(
                         stringResource(R.string.common_back_arrow),
@@ -1673,22 +1766,10 @@ private fun MainScreen(
                 }
                 com.offerpk.musicdownloader.ui.AiHomeSection(
                     settings = app.settings,
-                    onOpenSettings = {
-                        showAiHome = false
-                        tab = Tab.DOWNLOAD
-                    },
-                    onOpenDownloads = {
-                        showAiHome = false
-                        tab = Tab.LIBRARY
-                    },
-                    onOpenDefault100 = {
-                        showAiHome = false
-                        tab = Tab.LIBRARY
-                    },
-                    onOpenPodcastUrdu = {
-                        showAiHome = false
-                        tab = Tab.PODCAST
-                    },
+                    onOpenSettings = { openGeminiSettings() },
+                    onOpenDownloads = { openAiDownloads() },
+                    onOpenDefault100 = { openDefault100() },
+                    onOpenPodcastUrdu = { openPodcastUrdu() },
                 )
             }
         }
@@ -1696,6 +1777,40 @@ private fun MainScreen(
     }
 
     if (showToolsHub) {
+        BackHandler { showToolsHub = false }
+        // Live AI status for the hub's AI row, read fresh
+        // each time the hub opens (v3.70).
+        val aiTodayCount = remember(showToolsHub) {
+            com.offerpk.musicdownloader.ai.AiSongsPolicy
+                .dailyCountToday(
+                    com.offerpk.musicdownloader.ai
+                        .AiSongsStore(app).load().entries,
+                    com.offerpk.musicdownloader.ai
+                        .PodcastAiPolicy.today(),
+                )
+        }
+        val aiHasKey = remember(showToolsHub) {
+            com.offerpk.musicdownloader.ai
+                .GeminiKeyStore(app).hasKey()
+        }
+        val aiStatusText = stringResource(
+            R.string.ai_home_status,
+            stringResource(
+                if (app.settings.aiDailySongsEnabled) {
+                    R.string.ai_home_on
+                } else {
+                    R.string.ai_home_off
+                },
+            ),
+            aiTodayCount,
+            stringResource(
+                if (aiHasKey) {
+                    R.string.ai_home_key_saved
+                } else {
+                    R.string.ai_home_key_none
+                },
+            ),
+        )
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
@@ -1706,6 +1821,7 @@ private fun MainScreen(
                     onClick = { showToolsHub = false },
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 ToolsStudioScreen(
+                    aiStatusText = aiStatusText,
                     onOpen = { destination ->
                         // Navigation only: playback is never
                         // started, stopped or switched, so
@@ -1740,7 +1856,9 @@ private fun MainScreen(
                             ToolsDestination.AI_HOME ->
                                 showAiHome = true
                             ToolsDestination.PODCAST_TAB ->
-                                tab = Tab.PODCAST
+                                openPodcastUrdu()
+                            ToolsDestination.DEFAULT100 ->
+                                openDefault100()
                             ToolsDestination.NOW_PLAYING_OR_LIBRARY ->
                                 if (currentSong != null) {
                                     showNowPlaying = true
@@ -1830,6 +1948,10 @@ private fun MainScreen(
                 onPasteAutoDownload = { intake ->
                     routeIntake(intake, openDownloads = false)
                 },
+                geminiSettingsRequest = geminiSettingsRequest,
+                onGeminiSettingsRequestConsumed = {
+                    geminiSettingsRequest = 0
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -1858,6 +1980,10 @@ private fun MainScreen(
             Tab.PODCAST -> PodcastScreen(
                 viewModel = podcastViewModel,
                 playerViewModel = playerViewModel,
+                urduLandingRequest = podcastUrduRequest,
+                onUrduLandingRequestConsumed = {
+                    podcastUrduRequest = 0
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -1989,6 +2115,10 @@ private fun MainScreen(
                 requestedFavourites = libraryFavouritesRequest,
                 onRequestedFavouritesConsumed = {
                     libraryFavouritesRequest = false
+                },
+                landingRequest = libraryLandingRequest,
+                onLandingRequestConsumed = {
+                    libraryLandingRequest = null
                 },
                 onVoiceResult = { handleVoiceResult(it) },
                 onVoiceListeningStart = onVoiceListeningStart,

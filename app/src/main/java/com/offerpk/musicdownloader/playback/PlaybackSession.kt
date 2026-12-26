@@ -29,6 +29,14 @@ data class SavedPlaybackSession(
     val shuffleEnabled: Boolean,
     val category: String,
     val savedAtMs: Long,
+    /**
+     * Strict queue tag (v3.70 Session v2): "autodj:3/5/8"
+     * or "aiarc:3", saved only when every queue item
+     * carried that exact tag, so a restored Auto-DJ/Arc
+     * queue keeps its crossfade and exact-order promise.
+     * Null = plain queue, encoded as v1 exactly as before.
+     */
+    val queueTag: String? = null,
 )
 
 /** One queued track as the service sees it when saving a session. */
@@ -73,6 +81,8 @@ data class PlaybackRestorePlan(
     /** Saved tracks dropped as deleted / moved / wrong section. */
     val skippedCount: Int = 0,
     val autoPlay: Boolean = false,
+    /** Strict tag to stamp on the restored queue, or null. */
+    val queueTag: String? = null,
 )
 
 /**
@@ -103,6 +113,7 @@ object PlaybackSessionPolicy {
     const val MAX_QUEUE_SIZE = 5000
 
     private const val FORMAT_VERSION = "1"
+    private const val FORMAT_VERSION_V2 = "2"
 
     fun sanitizeRepeatMode(mode: Int): Int =
         if (mode == MODE_OFF || mode == MODE_ONE || mode == MODE_ALL) {
@@ -126,6 +137,7 @@ object PlaybackSessionPolicy {
         repeatMode: Int,
         shuffleEnabled: Boolean,
         savedAtMs: Long,
+        queueTag: String? = null,
     ): SavedPlaybackSession? {
         if (entries.isEmpty() || currentIndex !in entries.indices) {
             return null
@@ -156,26 +168,46 @@ object PlaybackSessionPolicy {
             shuffleEnabled = shuffleEnabled,
             category = category,
             savedAtMs = savedAtMs,
+            // Only a strict tag is ever saved; anything
+            // else reads as a plain queue.
+            queueTag = queueTag?.takeIf {
+                TaggedCrossfadePolicy.taggedSeconds(it) != null
+            },
         )
     }
 
-    /** One-line encoding for the settings store (no JSON needed). */
-    fun encode(session: SavedPlaybackSession): String = listOf(
-        FORMAT_VERSION,
-        session.savedAtMs.toString(),
-        session.category,
-        session.currentIndex.toString(),
-        session.positionMs.toString(),
-        sanitizeRepeatMode(session.repeatMode).toString(),
-        if (session.shuffleEnabled) "1" else "0",
-        session.queueIds.joinToString(","),
-    ).joinToString("|")
+    /**
+     * One-line encoding for the settings store (no JSON
+     * needed). A plain queue encodes as v1 byte-for-byte
+     * as before (restore can never break for it); only a
+     * strict-tagged queue uses v2 with one extra field.
+     */
+    fun encode(session: SavedPlaybackSession): String {
+        val tag = session.queueTag?.takeIf {
+            TaggedCrossfadePolicy.taggedSeconds(it) != null
+        }
+        val base = listOf(
+            if (tag == null) FORMAT_VERSION else FORMAT_VERSION_V2,
+            session.savedAtMs.toString(),
+            session.category,
+            session.currentIndex.toString(),
+            session.positionMs.toString(),
+            sanitizeRepeatMode(session.repeatMode).toString(),
+            if (session.shuffleEnabled) "1" else "0",
+            session.queueIds.joinToString(","),
+        )
+        return (if (tag == null) base else base + tag)
+            .joinToString("|")
+    }
 
     /** Parse [encode] output; null on anything malformed. */
     fun decode(raw: String?): SavedPlaybackSession? {
         if (raw.isNullOrBlank()) return null
         val parts = raw.trim().split("|")
-        if (parts.size != 8 || parts[0] != FORMAT_VERSION) return null
+        val isV1 = parts.size == 8 && parts[0] == FORMAT_VERSION
+        val isV2 = parts.size == 9 &&
+            parts[0] == FORMAT_VERSION_V2
+        if (!isV1 && !isV2) return null
         val savedAtMs = parts[1].toLongOrNull() ?: return null
         if (savedAtMs <= 0L) return null
         val category = parts[2]
@@ -208,6 +240,16 @@ object PlaybackSessionPolicy {
             shuffleEnabled = shuffleEnabled,
             category = category,
             savedAtMs = savedAtMs,
+            // An invalid v2 tag never blocks the restore:
+            // the queue comes back plain instead.
+            queueTag = if (isV2) {
+                parts[8].takeIf {
+                    TaggedCrossfadePolicy
+                        .taggedSeconds(it) != null
+                }
+            } else {
+                null
+            },
         )
     }
 
@@ -301,6 +343,7 @@ object PlaybackSessionPolicy {
                 shuffleEnabled = session.shuffleEnabled,
                 category = session.category,
                 skippedCount = skipped,
+                queueTag = session.queueTag,
             )
         }
         val currentSong = queue[currentSurvivingIndex]
@@ -316,6 +359,7 @@ object PlaybackSessionPolicy {
                 shuffleEnabled = session.shuffleEnabled,
                 category = session.category,
                 skippedCount = skipped,
+                queueTag = session.queueTag,
             )
         }
         // The saved track had already finished when the session was
@@ -344,6 +388,7 @@ object PlaybackSessionPolicy {
             shuffleEnabled = session.shuffleEnabled,
             category = session.category,
             skippedCount = skipped,
+            queueTag = session.queueTag,
         )
     }
 }

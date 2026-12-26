@@ -67,7 +67,8 @@ data class AutoDjTrack(
     val isFavourite: Boolean = false,
 ) {
     val known: Boolean
-        get() = bpm != null && bpm in AutoDjPolicy.MIN_BPM..AutoDjPolicy.MAX_BPM
+        get() = bpm != null && bpm.isFinite() &&
+            bpm in AutoDjPolicy.MIN_BPM..AutoDjPolicy.MAX_BPM
 }
 
 /** A planned mix: exact play order plus honest leftovers. */
@@ -79,6 +80,8 @@ data class AutoDjPlan(
     val excludedOtherCategory: Int,
     /** Tracks in the mix whose tempo is still unknown. */
     val unknownTempo: Int,
+    /** Tracks in the mix with a real measured tempo. */
+    val knownTempo: Int = 0,
 )
 
 object AutoDjPolicy {
@@ -120,6 +123,30 @@ object AutoDjPolicy {
     }
 
     /**
+     * One track with only honest measurements (v3.70
+     * Boundary): NaN / Infinity BPM or energy, an
+     * out-of-range BPM and a non-finite confidence all read
+     * as unknown (null), finite energy/confidence clamp to
+     * 0..1. A poisoned measurement row can no longer make
+     * the planner's scores NaN (which silently scrambles
+     * every comparison) or count as "known" in the UI.
+     */
+    fun sanitizeTrack(track: AutoDjTrack): AutoDjTrack =
+        track.copy(
+            bpm = track.bpm?.takeIf {
+                it.isFinite() && it in MIN_BPM..MAX_BPM
+            },
+            energy = track.energy?.takeIf { it.isFinite() }
+                ?.coerceIn(0f, 1f),
+            confidence = track.confidence
+                ?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
+        )
+
+    /** Tracks with a real measured tempo, honestly counted. */
+    fun knownCount(pool: List<AutoDjTrack>): Int =
+        pool.count { sanitizeTrack(it).known }
+
+    /**
      * Build the mix. [pool] is whatever the chosen source holds;
      * [seedId] is the currently playing track for MATCH_CURRENT
      * (and the preferred opener when it is in the pool).
@@ -131,7 +158,8 @@ object AutoDjPolicy {
         seedId: Long? = null,
         limit: Int = MAX_MIX_TRACKS,
     ): AutoDjPlan {
-        val distinct = pool.distinctBy { it.id }
+        val distinct = pool.map { sanitizeTrack(it) }
+            .distinctBy { it.id }
         if (distinct.isEmpty()) {
             return AutoDjPlan(emptyList(), source.category, 0, 0)
         }
@@ -153,6 +181,7 @@ object AutoDjPolicy {
             category = category,
             excludedOtherCategory = excluded,
             unknownTempo = tracks.count { !it.known },
+            knownTempo = tracks.count { it.known },
         )
     }
 

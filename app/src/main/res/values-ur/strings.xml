@@ -248,6 +248,8 @@
     <string name="preview_streaming">جھلک — انٹرنیٹ استعمال ہوتا ہے</string>
     <string name="preview_update_engine_retry">انجن تازہ کر کے دوبارہ کوشش کریں</string>
     <string name="preview_download_button">یہ گانا ڈاؤن لوڈ کریں</string>
+    <string name="preview_try_again">دوبارہ کوشش کریں</string>
+    <string name="preview_stream_reconnecting">اسٹریم لنک ختم ہو گیا — دوبارہ جڑ رہا ہے…</string>
     <string name="preview_already_downloaded">یہ پہلے ہی آپ کی لائبریری میں ہے — آف لائن چلانے کے لیے وہاں کسی گانے کو دبائیں۔</string>
 
     <string name="discover_title">دریافت</string>
@@ -1540,6 +1542,7 @@
     <string name="tools_search_clear">Search saaf karein</string>
     <string name="tools_search_count">%1$d nateeja</string>
     <string name="tools_search_none">Kuch nahi mila. Doosra lafz aazmayein, masalan wifi, backup ya bass.</string>
+    <string name="tools_search_try">In mein se koi aazmayein:</string>
     <string name="tools_open">Kholein</string>
     <string name="tools_group_studio">Studio</string>
     <string name="tools_group_tools">Tools</string>
@@ -1934,4 +1937,10 @@
     <string name="tools_default100_sub">100 چنے ہوئے Songs، چھو کر سنیں یا ڈاؤن لوڈ کریں</string>
     <string name="tools_podcast_urdu_title">پوڈکاسٹ اردو</string>
     <string name="tools_podcast_urdu_sub">انگریزی پوڈکاسٹ اردو میں سنیں</string>
+    <string name="ai_home_setup_needed">AI بند ہے یا ابھی Gemini چابی محفوظ نہیں — پہلے یہ سیٹ کر لیں، پھر روزانہ گانے یہیں آئیں گے۔</string>
+    <string name="ai_home_wifi_status">روزانہ گانوں کے لیے صرف وائی فائی: %1$s</string>
+    <string name="ai_home_last_reason">آخری انتخاب — وجہ: %1$s</string>
+    <string name="library_show_more">مزید دکھائیں (%1$d از %2$d دکھائے جا رہے ہیں)</string>
+    <string name="ai_tombstone_legacy_count">پرانا (تمام زمرے): %1$d</string>
+    <string name="ai_vault_recovered">AI ڈیٹا آخری اچھی کاپی سے محفوظ واپس آ گیا۔ کچھ حذف نہیں ہوا۔</string>
 </resources>

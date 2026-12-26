@@ -123,4 +123,115 @@ class AccessibilityStringsTest {
             )
         }
     }
+
+    private fun parsePlurals(
+        file: File,
+    ): Map<String, Map<String, String>> {
+        val block = Regex(
+            "<plurals name=\"([^\"]+)\">(.*?)</plurals>",
+            RegexOption.DOT_MATCHES_ALL,
+        )
+        val item = Regex(
+            "<item quantity=\"([^\"]+)\">(.*?)</item>",
+            RegexOption.DOT_MATCHES_ALL,
+        )
+        return block.findAll(file.readText()).associate { match ->
+            match.groupValues[1] to item
+                .findAll(match.groupValues[2])
+                .associate {
+                    it.groupValues[1] to it.groupValues[2]
+                }
+        }
+    }
+
+    @Test
+    fun englishAndUrduPluralsMatch() {
+        // Plurals parity (v3.70): same names, same quantities,
+        // same format args, non-empty in both languages, so a
+        // quantity can never fall back or crash when formatted.
+        val en = parsePlurals(
+            stringsFile("src/main/res/values/strings.xml"),
+        )
+        val ur = parsePlurals(
+            stringsFile("src/main/res/values-ur/strings.xml"),
+        )
+        assertTrue("english plurals parsed", en.isNotEmpty())
+        assertEquals(
+            "plurals missing in values-ur",
+            emptySet<String>(), en.keys - ur.keys,
+        )
+        assertEquals(
+            "plurals extra in values-ur",
+            emptySet<String>(), ur.keys - en.keys,
+        )
+        for ((name, quantities) in en) {
+            val translated = ur[name] ?: continue
+            assertEquals(
+                "quantities differ for plurals $name",
+                quantities.keys, translated.keys,
+            )
+            for ((quantity, value) in quantities) {
+                assertTrue(
+                    "empty english plurals $name/$quantity",
+                    value.isNotBlank(),
+                )
+                val urValue = translated[quantity].orEmpty()
+                assertTrue(
+                    "empty urdu plurals $name/$quantity",
+                    urValue.isNotBlank(),
+                )
+                assertEquals(
+                    "format args differ for plurals " +
+                        "$name/$quantity",
+                    formatArgs(value),
+                    formatArgs(urValue),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun noHardcodedTextLiterals() {
+        // Shown text must come from strings.xml (EN/UR), never
+        // a literal in Text(...): scan the main sources for
+        // Text("...") / Text(text = "...") carrying real words.
+        // Allowed: format labels that read the same in both
+        // languages (128k, MP3 320k, 720p, ...), interpolations
+        // of already-localised/dynamic values, and pure
+        // symbols/emoji with no letters.
+        val allowed = setOf(
+            "128k", "320k", "M4A", "MP3 128k", "MP3 320k",
+            "720p", "480p",
+        )
+        val strings = stringsFile("src/main/res/values/strings.xml")
+        val mainDir = File(
+            strings.parentFile.parentFile.parentFile,
+            "java",
+        )
+        assertTrue("main java dir found", mainDir.isDirectory)
+        val literalText = Regex(
+            "Text\\(\\s*(?:text\\s*=\\s*)?\"([^\"]*)\"",
+        )
+        val word = Regex("[A-Za-z]{2,}")
+        val offenders = mutableListOf<String>()
+        mainDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                literalText.findAll(file.readText())
+                    .forEach { match ->
+                        val literal = match.groupValues[1]
+                        if (literal in allowed) return@forEach
+                        if ("$" in literal) return@forEach
+                        if (!word.containsMatchIn(literal)) {
+                            return@forEach
+                        }
+                        offenders += "${file.name}: \"$literal\""
+                    }
+            }
+        assertEquals(
+            "hardcoded Text literal (use R.string EN/UR)",
+            emptyList<String>(),
+            offenders,
+        )
+    }
 }

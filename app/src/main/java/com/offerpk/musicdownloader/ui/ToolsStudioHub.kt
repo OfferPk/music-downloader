@@ -2,6 +2,8 @@ package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,7 +15,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +76,9 @@ enum class ToolsDestination {
     AUTO_DJ,
     AI_HOME,
     PODCAST_TAB,
+    // v3.70: Default 100 exact landing (Songs + segment),
+    // not just the Library tab.
+    DEFAULT100,
 }
 
 enum class ToolsGroup { STUDIO, TOOLS, SETTINGS }
@@ -257,12 +264,12 @@ object ToolsCatalog {
         ToolsEntry(
             "ai", ToolsGroup.TOOLS,
             ToolsDestination.AI_HOME,
-            "ai gemini daily songs review arc source audit tombstone rozana گانے جیمنی",
+            "ai gemini daily songs daily5 daily 5 key chabi chaabi settings setting review arc source audit tombstone rozana گانے جیمنی چابی سیٹنگز",
         ),
         ToolsEntry(
             "default100", ToolsGroup.TOOLS,
-            ToolsDestination.LIBRARY_TAB,
-            "default 100 sidhu moose wala gurinder gill urdu indian list fehrist فہرست",
+            ToolsDestination.DEFAULT100,
+            "default 100 default100 sidhu moose wala gurinder gill urdu indian list fehrist فہرست",
         ),
         ToolsEntry(
             "podcast_urdu", ToolsGroup.TOOLS,
@@ -279,12 +286,27 @@ object ToolsCatalog {
      * mirroring library search. Matching only; nothing is
      * stored or changed.
      */
-    fun search(query: String): List<ToolsEntry> {
+    fun search(query: String): List<ToolsEntry> =
+        search(query, emptyMap())
+
+    /**
+     * As [search], plus each entry's shown title/subtitle
+     * text (resolved by the UI from strings.xml, EN or UR as
+     * the phone is set) so searching the exact words on a
+     * row finds that row. [titleSubtitleById] is display
+     * text only; matching never stores or changes anything.
+     */
+    fun search(
+        query: String,
+        titleSubtitleById: Map<String, String>,
+    ): List<ToolsEntry> {
         val tokens = LibrarySearchText.tokens(query)
         if (tokens.isEmpty()) return entries
         return entries.filter { entry ->
             val haystack = LibrarySearchText.normalize(
-                entry.id.replace('_', ' ') + " " + entry.keywords,
+                entry.id.replace('_', ' ') + " " +
+                    entry.keywords + " " +
+                    titleSubtitleById[entry.id].orEmpty(),
             )
             tokens.all { it in haystack } ||
                 tokens.joinToString("") in haystack.replace(" ", "")
@@ -292,8 +314,14 @@ object ToolsCatalog {
     }
 
     /** Matched entries grouped for display, empty groups dropped. */
-    fun grouped(query: String): List<Pair<ToolsGroup, List<ToolsEntry>>> {
-        val matched = search(query)
+    fun grouped(query: String): List<Pair<ToolsGroup, List<ToolsEntry>>> =
+        grouped(query, emptyMap())
+
+    fun grouped(
+        query: String,
+        titleSubtitleById: Map<String, String>,
+    ): List<Pair<ToolsGroup, List<ToolsEntry>>> {
+        val matched = search(query, titleSubtitleById)
         return ToolsGroup.entries.mapNotNull { group ->
             matched.filter { it.group == group }
                 .takeIf { it.isNotEmpty() }
@@ -386,13 +414,26 @@ private fun groupTitleRes(group: ToolsGroup): Int = when (group) {
     ToolsGroup.SETTINGS -> R.string.tools_group_settings
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToolsStudioScreen(
     onOpen: (ToolsDestination) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * Live AI status line for the AI row (on/off, today
+     * count, key), computed fresh by the caller each time
+     * the hub opens. Null keeps the plain subtitle.
+     */
+    aiStatusText: String? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val groups = ToolsCatalog.grouped(query)
+    // Shown title/subtitle of every row, in the phone's
+    // language, so search matches the words on the row too.
+    val titleSubtitleById = ToolsCatalog.entries.associate { entry ->
+        entry.id to stringResource(titleRes(entry.id)) + " " +
+            stringResource(subtitleRes(entry.id))
+    }
+    val groups = ToolsCatalog.grouped(query, titleSubtitleById)
     val matchCount = groups.sumOf { it.second.size }
     val clearLabel = stringResource(R.string.tools_search_clear)
 
@@ -455,6 +496,34 @@ fun ToolsStudioScreen(
                 text = stringResource(R.string.tools_search_none),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            // No dead end: clear the search, or tap a known
+            // word and land on that row at once.
+            OutlinedButton(onClick = { query = "" }) {
+                Text(clearLabel)
+            }
+            Text(
+                text = stringResource(R.string.tools_search_try),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    "wifi" to R.string.tools_wifi_title,
+                    "ai" to R.string.tools_ai_title,
+                    "default 100" to R.string.tools_default100_title,
+                    "podcast urdu" to
+                        R.string.tools_podcast_urdu_title,
+                    "backup" to R.string.tools_backup_title,
+                ).forEach { (word, labelRes) ->
+                    AssistChip(
+                        onClick = { query = word },
+                        label = { Text(stringResource(labelRes)) },
+                    )
+                }
+            }
         }
         groups.forEach { (group, groupEntries) ->
             Text(
@@ -488,6 +557,17 @@ fun ToolsStudioScreen(
                                 color = MaterialTheme.colorScheme
                                     .onSurfaceVariant,
                             )
+                            if (entry.id == "ai" &&
+                                aiStatusText != null
+                            ) {
+                                Text(
+                                    text = aiStatusText,
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .primary,
+                                )
+                            }
                         }
                         Text(
                             text = stringResource(R.string.tools_open),

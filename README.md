@@ -31,6 +31,32 @@ signature (the debug keystore committed in this repo — see
 It updates whenever the `main` branch is pushed — the "latest" release
 always holds the newest build.
 
+## What's new in v3.70
+
+- **Exact landing everywhere (NAV)** — AI-home and Tools &
+  Studio doors now land on the exact place, not just the tab:
+  Gemini settings scrolls the AI settings card into view on
+  the Download tab; AI Downloads opens the Library All filter
+  in your current section (Songs / Naat / Qawwali never mix)
+  with the AI section scrolled into view; Default 100 opens
+  Songs + the Default 100 segment from both AI home and
+  Tools; Podcast Urdu sets the Urdu language and scrolls to
+  the language card without auto-playing anything. AI home
+  Back returns to the Tools hub, every overlay screen honours
+  system Back, and the AI-home card scrolls with a fuller
+  status (Wi-Fi-only and the last pick's reason). When daily
+  AI is off or no Gemini key is saved, the main AI button
+  leads to setup instead of a dead end. Tools search now
+  matches each row's title/subtitle plus key / chabi / چابی /
+  daily5 / settings, the AI row shows live status, and a
+  no-match search offers clear + suggestion chips. Release
+  safety: the what's-new notes marker is required and must
+  match the version, and publishing now waits for the
+  update-save proof. Same signing identity (installs over
+  the old app), same database and library — nothing is
+  deleted, and download/updater/library internals are
+  untouched.
+
 ## What's new in v3.35
 
 - **Smaller update, same app** — the bundled aria2c downloader

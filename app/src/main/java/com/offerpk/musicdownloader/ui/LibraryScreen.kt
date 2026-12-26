@@ -1,6 +1,10 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -93,6 +97,7 @@ private enum class LibraryFilter {
     DEFAULT100,
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     songs: List<Song>,
@@ -166,6 +171,14 @@ fun LibraryScreen(
     /** Voice control asked for this section's favourites list. */
     requestedFavourites: Boolean = false,
     onRequestedFavouritesConsumed: () -> Unit = {},
+    /**
+     * Exact landing (v3.70): AI Downloads (All filter,
+     * section unchanged, AI section scrolled into view) or
+     * Default 100 (Songs + Default 100 segment). Applied
+     * once, then consumed. Navigation only: nothing plays.
+     */
+    landingRequest: LibraryLandingRequest? = null,
+    onLandingRequestConsumed: () -> Unit = {},
     /** Voice control (v2.86): result, ducking start and end. */
     onVoiceResult: (com.offerpk.musicdownloader.playback
         .VoiceParseResult) -> VoiceFeedback = {
@@ -221,6 +234,27 @@ fun LibraryScreen(
         }
         onRequestedSectionConsumed()
         onRequestedFavouritesConsumed()
+    }
+    val aiDownloadsAnchor = remember { BringIntoViewRequester() }
+    val default100Anchor = remember { BringIntoViewRequester() }
+    LaunchedEffect(landingRequest) {
+        val request = landingRequest ?: return@LaunchedEffect
+        val landing = request.landing
+        landing.section?.let { section = it }
+        filter = LibraryFilter.valueOf(landing.filterName)
+        browseGroupKey = null
+        // Let the landed segment compose, then scroll its
+        // section into view exactly.
+        delay(60)
+        runCatching {
+            when (landing.kind) {
+                LibraryLandingKind.AI_DOWNLOADS ->
+                    aiDownloadsAnchor.bringIntoView()
+                LibraryLandingKind.DEFAULT100 ->
+                    default100Anchor.bringIntoView()
+            }
+        }
+        onLandingRequestConsumed()
     }
     var showRepeatPicker by remember { mutableStateOf(false) }
     var songToAdd by remember { mutableStateOf<Song?>(null) }
@@ -463,6 +497,11 @@ fun LibraryScreen(
         // AI Downloads belongs to My Library, not to the
         // Default 100 list segment.
         if (filter != LibraryFilter.DEFAULT100) {
+            Box(
+                modifier = Modifier.bringIntoViewRequester(
+                    aiDownloadsAnchor,
+                ),
+            ) {
             AiDownloadsSection(
                 songs = songs,
                 section = section,
@@ -470,6 +509,7 @@ fun LibraryScreen(
                 onToggleFavourite = onToggleFavourite,
                 onDelete = { songToDelete = it },
             )
+            }
         }
         if (section != com.offerpk.musicdownloader.data.ContentCategory.SONGS) {
             Row(
@@ -868,7 +908,8 @@ fun LibraryScreen(
                             true,
                         )
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize()
+                        .bringIntoViewRequester(default100Anchor),
                 )
             }
             LibraryFilter.ALL, LibraryFilter.FAVOURITES -> {
@@ -1065,9 +1106,11 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
-                                        "Show more " +
-                                            "(${visibleSongs.size} of " +
-                                            "${shown.size} shown)",
+                                        stringResource(
+                                            R.string.library_show_more,
+                                            visibleSongs.size,
+                                            shown.size,
+                                        ),
                                     )
                                 }
                             }

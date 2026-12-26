@@ -266,7 +266,7 @@ fun PreviewScreen(
             // with no explanation.
             if (isRecovering) {
                 Text(
-                    text = "Stream link expired — reconnecting…",
+                    text = stringResource(R.string.preview_stream_reconnecting),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -288,7 +288,7 @@ fun PreviewScreen(
                 if (onRetry != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(onClick = onRetry) {
-                        Text("Try again")
+                        Text(stringResource(R.string.preview_try_again))
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))

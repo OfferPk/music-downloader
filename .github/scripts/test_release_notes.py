@@ -63,9 +63,11 @@ class VersionMarkerTest(unittest.TestCase):
         path = self.write_notes("# version: 2.39\n- Old news")
         self.assertEqual("", rn.load_notes(path, "2.40"))
 
-    def test_no_marker_still_publishes(self):
+    def test_no_marker_drops_notes_at_publish(self):
+        # v3.70: the marker is required; unpinned notes are
+        # treated as stale rather than shipped.
         path = self.write_notes("- Unpinned")
-        self.assertEqual("- Unpinned", rn.load_notes(path, "2.40"))
+        self.assertEqual("", rn.load_notes(path, "2.40"))
 
 
 class ReleaseBodyTest(unittest.TestCase):
@@ -249,19 +251,51 @@ class AbiVariantTest(unittest.TestCase):
 
 
 class CheckTest(unittest.TestCase):
-    def test_check_passes_and_fails_over_cap(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "release-notes.txt")
+    def run_check(self, d, notes_text, version_name="2.40"):
+        path = os.path.join(d, "release-notes.txt")
+        gradle = os.path.join(d, "build.gradle.kts")
+        if notes_text is not None:
             with open(path, "w", encoding="utf-8") as f:
-                f.write("# comment\n- Short note\n")
-            self.assertEqual(0, rn.main(["--check", "--source", path]))
-            with open(path, "w", encoding="utf-8") as f:
-                f.write("x" * (rn.MAX_NOTES_CHARS + 1))
-            self.assertEqual(1, rn.main(["--check", "--source", path]))
+                f.write(notes_text)
+        with open(gradle, "w", encoding="utf-8") as f:
+            f.write(f'versionName = "{version_name}"\n')
+        return rn.main(
+            ["--check", "--source", path, "--gradle", gradle])
 
-    def test_check_missing_file_is_allowed(self):
-        self.assertEqual(
-            0, rn.main(["--check", "--source", "/nonexistent/notes.txt"]))
+    def test_check_passes_with_matching_marker(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                0, self.run_check(d, "# version: 2.40\n- Short note\n"))
+
+    def test_check_fails_over_cap(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                1,
+                self.run_check(
+                    d,
+                    "# version: 2.40\n"
+                    + "x" * (rn.MAX_NOTES_CHARS + 1)))
+
+    def test_check_missing_file_fails(self):
+        # v3.70: notes + marker are required every release.
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(1, self.run_check(d, None))
+
+    def test_check_missing_marker_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                1, self.run_check(d, "- Short note\n"))
+
+    def test_check_stale_marker_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                1,
+                self.run_check(d, "# version: 2.39\n- Old news\n"))
+
+    def test_check_empty_notes_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                1, self.run_check(d, "# version: 2.40\n"))
 
 
 if __name__ == "__main__":

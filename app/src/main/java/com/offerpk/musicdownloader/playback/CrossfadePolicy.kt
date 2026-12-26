@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.playback
 
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.Song
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -146,30 +147,50 @@ object TaggedCrossfadePolicy {
 
     fun arcTag(): String = ARC_TAG_PREFIX + ARC_CROSSFADE_SECONDS
 
-    /** Seconds from an autodj:/aiarc: tag, or null = untagged. */
-    fun taggedSeconds(tag: String?): Int? {
-        if (tag == null) return null
-        val raw = when {
-            tag.startsWith("autodj:") ->
-                tag.removePrefix("autodj:")
-            tag.startsWith(ARC_TAG_PREFIX) ->
-                tag.removePrefix(ARC_TAG_PREFIX)
-            else -> return null
-        }
-        val seconds = raw.toIntOrNull() ?: return null
-        return seconds.takeIf {
-            it in CrossfadePolicy.MIN_CROSSFADE_SECONDS..
-                CrossfadePolicy.MAX_CROSSFADE_SECONDS
-        }
+    /**
+     * Seconds from a STRICT tag, or null = untagged (v3.70
+     * Boundary): Auto-DJ only ever stamps 3 / 5 / 8 and the
+     * Mini Arc only 3, so "autodj:12", "aiarc:8", "autodj:05"
+     * or "autodj:5 " are not tags at all — a forged or stale
+     * tag can never widen a fade or claim the arc's overlap.
+     */
+    fun taggedSeconds(tag: String?): Int? = when (tag) {
+        "autodj:3" -> 3
+        "autodj:5" -> 5
+        "autodj:8" -> 8
+        ARC_TAG_PREFIX + ARC_CROSSFADE_SECONDS ->
+            ARC_CROSSFADE_SECONDS
+        else -> null
     }
+
+    /** True only for a strict Auto-DJ tag (3 / 5 / 8). */
+    fun isAutoDjTag(tag: String?): Boolean =
+        tag != null && tag.startsWith("autodj:") &&
+            taggedSeconds(tag) != null
+
+    /** True only for the strict Mini Arc tag (aiarc:3). */
+    fun isArcTag(tag: String?): Boolean =
+        tag == ARC_TAG_PREFIX + ARC_CROSSFADE_SECONDS
 
     fun effective(
         tag: String?,
         globalMode: TransitionMode,
         globalSeconds: Int,
         globalAllowNaatQawwali: Boolean,
+        /**
+         * The NEXT item's tag (v3.70 Boundary): a tagged fade
+         * only runs into an item carrying the exact same tag.
+         * An untagged Play-Next insert, or another queue's
+         * tag, falls back to the user's global setting — the
+         * tagged queue never claims a hand-over it did not
+         * plan. Defaults to [tag] for single-item callers
+         * (the monitor's wake-up check); the planner in the
+         * service always passes the real next tag.
+         */
+        nextTag: String? = tag,
     ): EffectiveTransition {
         val seconds = taggedSeconds(tag)
+            ?.takeIf { nextTag == tag }
             ?: return EffectiveTransition(
                 mode = globalMode,
                 crossfadeSeconds = globalSeconds,
@@ -203,16 +224,36 @@ object TaggedCrossfadePolicy {
         nextCategory: ContentCategory?,
         globalMode: TransitionMode,
         globalAllowNaatQawwali: Boolean,
+        /**
+         * The CURRENT item's category now (v3.70 Boundary):
+         * the fade was planned from a track of
+         * [fadeCategory]; if the current track changed
+         * section mid-fade the overlap would cross sections.
+         * Defaults to [fadeCategory] for older callers; the
+         * service always passes the real current category.
+         */
+        currentCategory: ContentCategory? = fadeCategory,
+        /** The next item's tag now; must still match exactly. */
+        nextTag: String? = fadeTag,
     ): Boolean {
         if (nextId == null || nextId != fadeToId) return false
+        if (fadeCategory == null) return false
+        if (currentCategory == null ||
+            currentCategory != fadeCategory
+        ) {
+            return false
+        }
         if (nextCategory == null || nextCategory != fadeCategory) {
             return false
         }
-        if (currentTag != fadeTag) return false
+        if (currentTag != fadeTag || nextTag != fadeTag) {
+            return false
+        }
         val effective = effective(
             currentTag, globalMode,
             CrossfadePolicy.DEFAULT_CROSSFADE_SECONDS,
             globalAllowNaatQawwali,
+            nextTag = nextTag,
         )
         if (effective.mode != TransitionMode.CROSSFADE) return false
         if (fadeCategory != ContentCategory.SONGS &&
@@ -392,4 +433,81 @@ object CrossfadePolicy {
     /** Normalisation may only attenuate: anything above 1 is 1. */
     private fun sanitizeAttenuation(gain: Float): Float =
         if (gain.isNaN()) 1f else gain.coerceIn(0f, 1f)
+}
+
+/**
+ * Shuffle inside a tagged queue (v3.70 Boundary). The old
+ * rebuild shuffled the WHOLE queue around the current song
+ * and dropped the queue tag: an Auto-DJ mix silently lost
+ * its crossfade (while the UI still claimed the DJ was
+ * active) and a Mini Arc silently lost its exact order.
+ *
+ * Rules now, pure and testable:
+ *  - Only the UPCOMING tracks (after the current index) are
+ *    reordered; played history and the current track keep
+ *    their exact places.
+ *  - An Auto-DJ tag is preserved exactly, so the mix and
+ *    its active state survive the shuffle truthfully.
+ *  - A Mini Arc is an exact-order promise: shuffling is an
+ *    EXPLICIT exit from the arc (tag cleared before the
+ *    reorder is applied), never a silent order break
+ *    still wearing the arc tag.
+ *  - A reorder that is not an exact permutation of the
+ *    upcoming tracks is refused (original order kept), so
+ *    no track can be lost or duplicated by a shuffle bug.
+ * An intentionally mixed user playlist is untouched by
+ * this policy: it carries no tag and shuffles as before,
+ * only upcoming-only.
+ */
+object TaggedQueueShufflePolicy {
+
+    enum class TagAction {
+        /** No tag: plain queue, shuffle as the user asked. */
+        PLAIN,
+
+        /** Auto-DJ: keep the exact tag and active state. */
+        PRESERVE_AUTO_DJ,
+
+        /** Mini Arc: clear the tag first, then shuffle. */
+        EXIT_ARC,
+    }
+
+    fun tagAction(tag: String?): TagAction = when {
+        TaggedCrossfadePolicy.isAutoDjTag(tag) ->
+            TagAction.PRESERVE_AUTO_DJ
+        TaggedCrossfadePolicy.isArcTag(tag) ->
+            TagAction.EXIT_ARC
+        else -> TagAction.PLAIN
+    }
+
+    /** Tag the rebuilt queue must carry after a shuffle. */
+    fun tagAfterShuffle(tag: String?): String? =
+        if (tagAction(tag) == TagAction.PRESERVE_AUTO_DJ) {
+            tag
+        } else {
+            null
+        }
+
+    /**
+     * [queue] with only its upcoming part replaced by
+     * [reorderedUpcoming]. Returns the original queue when
+     * the index is unusable or the reorder is not an exact
+     * permutation (same ids, same counts) of the upcoming
+     * tracks.
+     */
+    fun shuffledQueue(
+        queue: List<Song>,
+        currentIndex: Int,
+        reorderedUpcoming: List<Song>,
+    ): List<Song> {
+        if (currentIndex !in queue.indices) return queue
+        val upcoming = queue.drop(currentIndex + 1)
+        if (upcoming.isEmpty()) return queue
+        if (reorderedUpcoming.size != upcoming.size) return queue
+        val want = upcoming.groupingBy { it.id }.eachCount()
+        val got = reorderedUpcoming.groupingBy { it.id }
+            .eachCount()
+        if (want != got) return queue
+        return queue.take(currentIndex + 1) + reorderedUpcoming
+    }
 }

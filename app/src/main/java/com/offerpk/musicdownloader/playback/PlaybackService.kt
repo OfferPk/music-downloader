@@ -279,16 +279,21 @@ class PlaybackService : MediaLibraryService() {
                 ).toInt().coerceIn(0, 100)
             else -> -1
         }
+        // (videoId, category) hisaab (v3.70): the outcome
+        // lands in the section the song really played in.
+        val category = ContentCategory.parseStrict(song.category)
         serviceScope.launch(Dispatchers.IO) {
             runCatching {
                 val store = AiRecordStore(app)
                 if (full) {
-                    store.recordFullPlay(videoId)
+                    store.recordFullPlay(videoId, category)
                 } else {
-                    store.recordSkip(videoId)
+                    store.recordSkip(videoId, category)
                 }
                 if (percent >= 0) {
-                    store.recordPlayPercent(videoId, percent)
+                    store.recordPlayPercent(
+                        videoId, percent, category,
+                    )
                 }
             }
         }
@@ -976,11 +981,16 @@ class PlaybackService : MediaLibraryService() {
         val nextItem = player.getMediaItemAt(nextIndex)
         val queueTag = currentItem.mediaMetadata.extras
             ?.getString(EXTRA_QUEUE_SOURCE)
+        // Next-tag match (v3.70): a tagged fade only runs
+        // into an item with the exact same strict tag.
+        val nextTag = nextItem.mediaMetadata.extras
+            ?.getString(EXTRA_QUEUE_SOURCE)
         val effective = TaggedCrossfadePolicy.effective(
             queueTag,
             app.settings.transitionMode,
             app.settings.crossfadeSeconds,
             app.settings.crossfadeAllowNaatQawwali,
+            nextTag = nextTag,
         )
         val plan = CrossfadePolicy.plan(
             TransitionInput(
@@ -1135,6 +1145,15 @@ class PlaybackService : MediaLibraryService() {
                         globalMode = app.settings.transitionMode,
                         globalAllowNaatQawwali =
                         app.settings.crossfadeAllowNaatQawwali,
+                        // Current category + next tag too
+                        // (v3.70): a mid-fade section or tag
+                        // change cancels the overlap.
+                        currentCategory = categoryOfItem(
+                            player.currentMediaItem,
+                        ),
+                        nextTag = nextItemNow?.mediaMetadata
+                            ?.extras
+                            ?.getString(EXTRA_QUEUE_SOURCE),
                     ) &&
                     player.repeatMode != Player.REPEAT_MODE_ONE &&
                     !repeatCounter.isActive &&
@@ -1978,6 +1997,18 @@ class PlaybackService : MediaLibraryService() {
         val entries = ids.map { id ->
             SessionQueueEntry(id!!, byId[id]?.category)
         }
+        // Session v2 tag (v3.70): saved only when EVERY
+        // item carries the same strict tag, so restore
+        // never stamps the tag onto an inserted plain
+        // track it did not belong to.
+        val itemTags = (0 until player.mediaItemCount).map {
+            player.getMediaItemAt(it).mediaMetadata.extras
+                ?.getString(EXTRA_QUEUE_SOURCE)
+        }
+        val queueTag = itemTags.distinct().singleOrNull()
+            ?.takeIf {
+                TaggedCrossfadePolicy.taggedSeconds(it) != null
+            }
         val session = PlaybackSessionPolicy.build(
             entries = entries,
             currentIndex = player.currentMediaItemIndex,
@@ -1985,6 +2016,7 @@ class PlaybackService : MediaLibraryService() {
             repeatMode = effectiveRepeatMode(),
             shuffleEnabled = app.settings.shuffleEnabled,
             savedAtMs = System.currentTimeMillis(),
+            queueTag = queueTag,
         )
         if (session == null) {
             // Mixed / unknown-section queue: never restorable.

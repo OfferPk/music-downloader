@@ -2,7 +2,11 @@ package com.offerpk.musicdownloader.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,6 +75,7 @@ import kotlinx.coroutines.launch
 import com.offerpk.musicdownloader.update.UpdateState
 import com.offerpk.musicdownloader.update.UpdateViewModel
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DownloadScreen(
     viewModel: DownloadViewModel,
@@ -92,6 +97,14 @@ fun DownloadScreen(
     backupManager: com.offerpk.musicdownloader.data.BackupManager? = null,
     themeConfig: ThemeStudioConfig = ThemeStudioConfig.DEFAULT,
     onThemeConfigChange: (ThemeStudioConfig) -> Unit = {},
+    /**
+     * Exact landing (v3.70): a growing nonce asking this
+     * screen to scroll the Gemini/AI settings card into
+     * view once, then consume the request. 0 = no request.
+     * Navigation only; no setting changes by landing.
+     */
+    geminiSettingsRequest: Int = 0,
+    onGeminiSettingsRequestConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
@@ -114,6 +127,15 @@ fun DownloadScreen(
     }
     val quality by viewModel.quality.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
+    val geminiSettingsAnchor = remember { BringIntoViewRequester() }
+    LaunchedEffect(geminiSettingsRequest) {
+        if (geminiSettingsRequest > 0) {
+            // Let the card lay out, then land exactly on it.
+            delay(60)
+            runCatching { geminiSettingsAnchor.bringIntoView() }
+            onGeminiSettingsRequestConsumed()
+        }
+    }
 
     var url by rememberSaveable { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
@@ -752,7 +774,16 @@ fun DownloadScreen(
             style = MaterialTheme.typography.titleMedium,
         )
         // AI (v3.63): user's own Gemini key + daily AI songs.
-        GeminiSettingsSection(settings = settings)
+        // The anchor box is the exact landing for AI-home /
+        // Tools deep links (v3.70); the card itself is the
+        // same card in the same place as always.
+        Box(
+            modifier = Modifier.bringIntoViewRequester(
+                geminiSettingsAnchor,
+            ),
+        ) {
+            GeminiSettingsSection(settings = settings)
+        }
         // Theme Studio (v2.81): colours, mode, section accents.
         ThemeStudioSection(
             config = themeConfig,

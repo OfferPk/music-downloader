@@ -61,14 +61,17 @@ object AiIndexPolicy {
                 val source = obj.optString("source").trim()
                     .ifBlank { "$name $artist".trim() }
                 if (name.isBlank() || source.isBlank()) continue
+                // Strict (v3.70 Boundary): unknown category
+                // drops the index row, never reads as Songs.
+                val category = ContentCategory.parseStrict(
+                    obj.optString("category"),
+                ) ?: continue
                 add(
                     AiIndexEntry(
                         name = name.take(160),
                         artist = artist.take(120),
                         source = source.take(160),
-                        category = ContentCategory.fromName(
-                            obj.optString("category"),
-                        ),
+                        category = category,
                         score = obj.optInt("score").coerceIn(0, 100),
                         date = obj.optString("date").trim().take(20),
                     ),
@@ -81,6 +84,42 @@ object AiIndexPolicy {
             )
     }
 
+    /** Cache schema (v3.70): entries must be an array. */
+    internal fun isValidCacheSchema(text: String): Boolean {
+        val root = runCatching { JSONObject(text) }
+            .getOrNull() ?: return false
+        return root.optJSONArray("entries") != null
+    }
+
+    /** Deleted-keys schema (v3.70): keys array of strings. */
+    internal fun isValidDeletedSchema(text: String): Boolean {
+        val root = runCatching { JSONObject(text) }
+            .getOrNull() ?: return false
+        val array = root.optJSONArray("keys") ?: return false
+        for (i in 0 until array.length()) {
+            if (array.opt(i) !is String) return false
+        }
+        return true
+    }
+
+    fun parseDeletedKeys(text: String): Set<String> =
+        runCatching {
+            val array = JSONObject(text).optJSONArray("keys")
+                ?: JSONArray()
+            buildSet {
+                for (i in 0 until array.length()) {
+                    array.optString(i).takeIf { it.isNotBlank() }
+                        ?.let { add(it) }
+                }
+            }
+        }.getOrDefault(emptySet())
+
+    fun deletedKeysJson(keys: Set<String>): String =
+        JSONObject().put(
+            "keys",
+            JSONArray().apply { keys.forEach { put(it) } },
+        ).toString()
+
     /** One category only, tombstones never return. */
     fun visible(
         entries: List<AiIndexEntry>,
@@ -91,50 +130,207 @@ object AiIndexPolicy {
     }
 }
 
+/**
+ * Deleted-keys migration (v3.70): tombstones are taste, so
+ * they belong in noBackupFilesDir like every other AI
+ * store — the old filesDir copy was eligible for Android
+ * cloud backup. Copy-verify first: the merged keys are
+ * written to the new home through the vault and read back;
+ * only after that verify are the old backup-eligible copies
+ * (main, bak, temps, quarantines, recovery note) removed.
+ * A corrupt legacy file is preserved as a quarantine in the
+ * new phone-only home before its old copies are removed.
+ * If anything fails, the legacy copy stays and the caller
+ * keeps reading it — tombstones are never lost to migrate.
+ */
+internal object AiIndexDeletedMigration {
+
+    /** True when no legacy copy remains (or none existed). */
+    fun migrate(legacy: File, target: File): Boolean {
+        val legacyDir = legacy.parentFile ?: return false
+        val related = legacyDir.listFiles { _, name ->
+            name == legacy.name ||
+                name.startsWith(legacy.name + ".")
+        }?.toList().orEmpty()
+        if (related.isEmpty()) return true
+        val targetDir = target.parentFile ?: return false
+        targetDir.mkdirs()
+
+        val legacyText = runCatching {
+            if (legacy.isFile) legacy.readText() else null
+        }.getOrNull()
+        val legacyKeys = legacyText
+            ?.takeIf { AiIndexPolicy.isValidDeletedSchema(it) }
+            ?.let { AiIndexPolicy.parseDeletedKeys(it) }
+        if (legacyKeys != null) {
+            val targetText = AiVault.read(
+                target, AiIndexPolicy::isValidDeletedSchema,
+            )
+            val merged = legacyKeys +
+                (targetText?.let {
+                    AiIndexPolicy.parseDeletedKeys(it)
+                } ?: emptySet())
+            val written = AiVault.writeResult(
+                target,
+                AiIndexPolicy.deletedKeysJson(merged),
+                AiIndexPolicy::isValidDeletedSchema,
+            )
+            if (!written.ok) return false
+            val readBack = AiVault.read(
+                target, AiIndexPolicy::isValidDeletedSchema,
+            )?.let { AiIndexPolicy.parseDeletedKeys(it) }
+            if (readBack == null || !readBack.containsAll(merged)) {
+                return false
+            }
+            // Older quarantines may hold keys the merged set
+            // no longer has: preserve them phone-only too.
+            if (!preserveRelated(legacy, related, targetDir)) {
+                return false
+            }
+        } else {
+            // Corrupt/unreadable legacy bytes: preserve them
+            // in the phone-only home before removing the
+            // backup-eligible copies. Also preserve a valid
+            // legacy bak's keys if one exists.
+            val bak = File(legacyDir, legacy.name + ".bak")
+            val bakText = runCatching {
+                if (bak.isFile) bak.readText() else null
+            }.getOrNull()
+            val bakKeys = bakText
+                ?.takeIf { AiIndexPolicy.isValidDeletedSchema(it) }
+                ?.let { AiIndexPolicy.parseDeletedKeys(it) }
+            if (bakKeys != null) {
+                val targetText = AiVault.read(
+                    target, AiIndexPolicy::isValidDeletedSchema,
+                )
+                val merged = bakKeys +
+                    (targetText?.let {
+                        AiIndexPolicy.parseDeletedKeys(it)
+                    } ?: emptySet())
+                val written = AiVault.writeResult(
+                    target,
+                    AiIndexPolicy.deletedKeysJson(merged),
+                    AiIndexPolicy::isValidDeletedSchema,
+                )
+                if (!written.ok) return false
+            }
+            if (!preserveRelated(
+                    legacy, related, targetDir,
+                    includeMainAndBak = true,
+                )
+            ) {
+                return false
+            }
+        }
+        // Verified in the phone-only home: now, and only
+        // now, remove the backup-eligible duplicates.
+        related.forEach { runCatching { it.delete() } }
+        return related.none { it.exists() }
+    }
+
+    /**
+     * Copy legacy side files (quarantines; optionally the
+     * main/bak too) into the phone-only home, verified by
+     * size. Temps and the recovery note carry no keys and
+     * are not preserved.
+     */
+    private fun preserveRelated(
+        legacy: File,
+        related: List<File>,
+        targetDir: File,
+        includeMainAndBak: Boolean = false,
+    ): Boolean {
+        for (old in related) {
+            if (!old.isFile) continue
+            val isMainOrBak = old.name == legacy.name ||
+                old.name == legacy.name + ".bak"
+            if (isMainOrBak && !includeMainAndBak) continue
+            if (old.name.contains(".tmp") ||
+                old.name == legacy.name + ".recovery"
+            ) {
+                continue
+            }
+            val aside = File(
+                targetDir,
+                old.name + ".legacy-" +
+                    java.util.UUID.randomUUID().toString(),
+            )
+            val copied = runCatching {
+                AiVault.writeAtomicBytes(aside, old.readBytes())
+            }.getOrNull()
+            if (copied == null || !copied.ok ||
+                aside.length() != old.length()
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+}
+
 class AiIndexStore(context: Context) {
 
-    private val dir = File(context.filesDir, "ai")
-    private val cacheFile: File get() = File(dir, "ai-index-cache.json")
+    // Public index cache: filesDir is fine, it is public
+    // metadata and re-fetchable.
+    private val cacheDir = File(context.filesDir, "ai")
+    private val cacheFile: File
+        get() = File(cacheDir, "ai-index-cache.json")
+
+    // Deleted keys are taste: noBackupFilesDir (v3.70),
+    // migrated copy-verify from the old filesDir home.
+    private val deletedDir = File(context.noBackupFilesDir, "ai")
     private val deletedFile: File
-        get() = File(dir, "ai-index-deleted.json")
+        get() = File(deletedDir, "ai-index-deleted.json")
+    private val legacyDeletedFile: File
+        get() = File(cacheDir, "ai-index-deleted.json")
 
     /** Cached list for offline use; empty before first fetch. */
     fun cached(): List<AiIndexEntry> {
-        val text = AiVault.read(cacheFile) { candidate ->
-            runCatching { JSONObject(candidate) }.isSuccess
-        } ?: return emptyList()
+        val text = AiVault.read(
+            cacheFile, AiIndexPolicy::isValidCacheSchema,
+        ) ?: return emptyList()
         return AiIndexPolicy.parse(text)
     }
 
-    fun deletedKeys(): Set<String> {
-        val text = AiVault.read(deletedFile) { candidate ->
-            runCatching { JSONObject(candidate) }.isSuccess
-        } ?: return emptySet()
-        return runCatching {
-            val array = JSONObject(text).optJSONArray("keys")
-                ?: JSONArray()
-            buildSet {
-                for (i in 0 until array.length()) {
-                    array.optString(i).takeIf { it.isNotBlank() }
-                        ?.let { add(it) }
+    fun deletedKeys(): Set<String> = AiVault.locked {
+        val migrated = AiIndexDeletedMigration.migrate(
+            legacyDeletedFile, deletedFile,
+        )
+        val text = AiVault.read(
+            deletedFile, AiIndexPolicy::isValidDeletedSchema,
+        )
+        val keys = text?.let {
+            AiIndexPolicy.parseDeletedKeys(it)
+        } ?: emptySet()
+        if (migrated) {
+            keys
+        } else {
+            // Migration could not verify yet: keep honouring
+            // the legacy tombstones so nothing returns.
+            val legacyText = runCatching {
+                if (legacyDeletedFile.isFile) {
+                    legacyDeletedFile.readText()
+                } else {
+                    null
                 }
-            }
-        }.getOrDefault(emptySet())
+            }.getOrNull()
+            keys + (legacyText
+                ?.takeIf { AiIndexPolicy.isValidDeletedSchema(it) }
+                ?.let { AiIndexPolicy.parseDeletedKeys(it) }
+                ?: emptySet())
+        }
     }
 
     /** Delete from the index on this phone; never returns. */
-    fun delete(entry: AiIndexEntry) {
+    fun delete(entry: AiIndexEntry): AiVault.WriteResult =
         AiVault.locked {
             val keys = deletedKeys() + entry.key
-            AiVault.write(
+            AiVault.writeResult(
                 deletedFile,
-                JSONObject().put(
-                    "keys",
-                    JSONArray().apply { keys.forEach { put(it) } },
-                ).toString(),
+                AiIndexPolicy.deletedKeysJson(keys),
+                AiIndexPolicy::isValidDeletedSchema,
             )
         }
-    }
 
     /**
      * Fetch the public index and cache it. On any failure
@@ -158,7 +354,10 @@ class AiIndexStore(context: Context) {
                     .take(512 * 1024)
                 val parsed = AiIndexPolicy.parse(text)
                 if (parsed.isEmpty()) return@withContext cached()
-                AiVault.write(cacheFile, text)
+                AiVault.writeResult(
+                    cacheFile, text,
+                    AiIndexPolicy::isValidCacheSchema,
+                )
                 parsed
             } catch (_: Exception) {
                 cached()
