@@ -226,8 +226,9 @@ class PodcastViewModel(
         id: String,
         positionMs: Long,
         durationMs: Long,
+        force: Boolean = false,
     ) = PodcastDownloadManager.updateEpisodePosition(
-        id, positionMs, durationMs,
+        id, positionMs, durationMs, force,
     )
 
     /**

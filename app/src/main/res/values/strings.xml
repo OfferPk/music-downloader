@@ -321,6 +321,10 @@
     <string name="queue_moved_position">%1$s moved to %2$d of %3$d in Up Next</string>
     <string name="queue_remaining">%1$s left in queue</string>
     <string name="queue_remaining_approx">~%1$s left in queue</string>
+    <string name="queue_search_hint">Search Up Next — title, artist, album or genre</string>
+    <string name="queue_search_results">Showing %1$d of %2$d in Up Next</string>
+    <string name="queue_search_no_results">No track in Up Next matches \"%1$s\". The queue is unchanged — clear the search to see all %2$d.</string>
+    <string name="queue_search_drag_off">Tap to play · search is on, so drag is off — arrows move tracks in the real queue order</string>
     <string name="duplicate_title">Already in your Library</string>
     <string name="duplicate_body">"%1$s" is already downloaded. Play it now, or download it again?</string>
     <string name="duplicate_play">Play Now</string>
@@ -622,6 +626,9 @@
     <string name="err_stream_part_preview">That part of the preview could not be played. Press Play to try again.</string>
     <string name="err_stream_stopped_podcast">The podcast stopped and could not be restarted. Press Play to try again.</string>
     <string name="err_stream_stopped_preview">The preview stopped and could not be restarted. Press Play to try again.</string>
+    <string name="err_radio_no_internet">Radio stopped — no internet connection. Check your connection and press Play to try again.</string>
+    <string name="err_radio_timed_out">Radio stopped — the connection timed out. Press Play to try again.</string>
+    <string name="err_radio_stopped">The radio station stopped and could not be restarted. Press Play to try again.</string>
     <string name="err_stream_link_expired">The stream link expired. Press Play to try again.</string>
     <string name="err_timed_out_try_again">The connection timed out. Check your connection and try again.</string>
     <string name="err_no_internet_try_again">No internet connection. Check your connection and try again.</string>

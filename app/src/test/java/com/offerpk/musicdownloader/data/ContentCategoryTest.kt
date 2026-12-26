@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ContentCategoryTest {
@@ -29,6 +30,48 @@ class ContentCategoryTest {
             ContentCategoryClassifier.classify("Tum Hi Ho - Arijit Singh"))
         assertEquals(ContentCategory.SONGS,
             ContentCategoryClassifier.classify("Party Anthem Remix 2024"))
+    }
+    @Test fun weakNaatWordsInOrdinarySongsStaySongs() {
+        // v3.78: salam / madina / mustafa inside an ordinary
+        // song (explicit Songs evidence present) must not file
+        // it under Naat or Qawwali.
+        assertEquals(ContentCategory.SONGS,
+            ContentCategoryClassifier.classify(
+                "Salam-e-Ishq - Bollywood Song"))
+        assertEquals(ContentCategory.SONGS,
+            ContentCategoryClassifier.classify(
+                "Mustafa Mustafa - Hindi Song"))
+        assertEquals(ContentCategory.SONGS,
+            ContentCategoryClassifier.classify(
+                "Madina Town - Punjabi Song"))
+        assertEquals(ContentCategory.SONGS,
+            ContentCategoryClassifier.classifyForAi(
+                "Salam Namaste - Party Song"))
+    }
+    @Test fun weakNaatWordAsArtistNameIsNotNaat() {
+        // v3.78: Mustafa is also a singer's name; in the
+        // artist field it is not Naat evidence at all.
+        assertEquals(ContentCategory.SONGS,
+            ContentCategoryClassifier.classify(
+                "Tera Mera Rishta", artist = "Mustafa Zahid"))
+        assertNull(ContentCategoryClassifier.classifyForAi(
+            "Tera Mera Rishta", artist = "Mustafa Zahid"))
+    }
+    @Test fun weakNaatWordsAloneInTitleStillNaat() {
+        // The fix must not push real Naat into Songs: with no
+        // Songs evidence, the weak title word still counts.
+        assertEquals(ContentCategory.NAAT,
+            ContentCategoryClassifier.classify("Madina Madina"))
+        assertEquals(ContentCategory.NAAT,
+            ContentCategoryClassifier.classify(
+                "Mustafa Jane Rehmat"))
+        assertEquals(ContentCategory.NAAT,
+            ContentCategoryClassifier.classifyForAi(
+                "Madina Madina"))
+        // Strong evidence still beats Songs words.
+        assertEquals(ContentCategory.NAAT,
+            ContentCategoryClassifier.classify(
+                "Punjabi Naat Sharif Song"))
     }
     private fun song(id: Long, title: String, category: String) = Song(
         id = id,

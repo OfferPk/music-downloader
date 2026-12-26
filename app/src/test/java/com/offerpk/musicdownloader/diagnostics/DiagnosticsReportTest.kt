@@ -92,6 +92,83 @@ class DiagnosticsReportTest {
     }
 
     @Test
+    fun sanitizeRemovesBareDomainYouTubeLinks() {
+        // v3.78: no scheme, so the https?:// rule missed these,
+        // but the path still carried the video id.
+        val cleaned = DiagnosticsReport.sanitize(
+            "failed youtube.com/watch?v=dQw4w9WgXcQ and " +
+                "youtu.be/dQw4w9WgXcQ?si=abc123 and " +
+                "music.youtube.com/watch?v=dQw4w9WgXcQ",
+        )
+        assertFalse(cleaned.contains("dQw4w9WgXcQ"))
+        assertFalse(cleaned.contains("youtube.com"))
+        assertFalse(cleaned.contains("youtu.be"))
+        assertTrue(cleaned.contains("[link removed]"))
+        // A plain mention of the site, no path/id, is ordinary
+        // words and survives.
+        assertEquals(
+            "youtube.com is down right now",
+            DiagnosticsReport.sanitize(
+                "youtube.com is down right now",
+            ),
+        )
+    }
+
+    @Test
+    fun sanitizeRemovesExtractorLineVideoId() {
+        // v3.78: yt-dlp "[youtube] <id>: ..." names the exact
+        // video; the tag stays, the 11-char id goes.
+        assertEquals(
+            "[youtube] [id removed]: Downloading webpage",
+            DiagnosticsReport.sanitize(
+                "[youtube] dQw4w9WgXcQ: Downloading webpage",
+            ),
+        )
+        // Ordinary words after the tag are not an id.
+        assertEquals(
+            "[youtube] Extracting webpage",
+            DiagnosticsReport.sanitize(
+                "[youtube] Extracting webpage",
+            ),
+        )
+    }
+
+    @Test
+    fun sanitizeRemovesIpv4ButKeepsOrdinaryNumbers() {
+        // v3.78: LAN/public address (with port) names the
+        // user's network and goes.
+        val cleaned = DiagnosticsReport.sanitize(
+            "connect to 192.168.1.10:8080 failed, " +
+                "host 10.0.0.5 unreachable",
+        )
+        assertFalse(cleaned.contains("192.168"))
+        assertFalse(cleaned.contains("10.0.0.5"))
+        assertTrue(cleaned.contains("[address removed]"))
+        // Not addresses: dotted version, out-of-range octet,
+        // decimal size and error code all survive.
+        val kept = DiagnosticsReport.sanitize(
+            "yt-dlp 2025.01.01 build 999.1.2.3 " +
+                "size 3.5 MB HTTP Error 403",
+        )
+        assertTrue(kept.contains("2025.01.01"))
+        assertTrue(kept.contains("999.1.2.3"))
+        assertTrue(kept.contains("3.5 MB"))
+        assertTrue(kept.contains("403"))
+    }
+
+    @Test
+    fun sanitizeKeepsOrdinaryErrorTextUnchanged() {
+        assertEquals(
+            "Download failed after 3 retries in " +
+                "12.5 seconds, error 403",
+            DiagnosticsReport.sanitize(
+                "Download failed after 3 retries in " +
+                    "12.5 seconds, error 403",
+            ),
+        )
+    }
+
+    @Test
     fun sanitizeTruncatesAndCollapsesWhitespace() {
         val cleaned = DiagnosticsReport.sanitize(
             "line one\n\n   line   two " + "word ".repeat(100),

@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QueueReorderTest {
@@ -160,5 +162,120 @@ class QueueReorderTest {
         assertEquals(2, index)
         assertEquals(-50f, offset)
         assertEquals(listOf(4 to 3, 3 to 2), moves)
+    }
+
+    // Stale-identity guard (v3.78): shown queue ids 10..14,
+    // live player current index 1 unless a test moves it.
+    private val shownIds = listOf(10L, 11L, 12L, 13L, 14L)
+
+    private fun canMove(
+        liveCount: Int = shownIds.size,
+        liveIds: List<Long?> = shownIds,
+        liveCurrent: Int = 1,
+        from: Int = 3,
+        to: Int = 2,
+    ) = QueueEditGuardPolicy.canMove(
+        liveMediaItemCount = liveCount,
+        liveIds = liveIds,
+        shownQueueIds = shownIds,
+        liveCurrentIndex = liveCurrent,
+        from = from,
+        to = to,
+    )
+
+    private fun canRemove(
+        liveCount: Int = shownIds.size,
+        liveIds: List<Long?> = shownIds,
+        liveCurrent: Int = 1,
+        index: Int = 3,
+    ) = QueueEditGuardPolicy.canRemove(
+        liveMediaItemCount = liveCount,
+        liveIds = liveIds,
+        shownQueueIds = shownIds,
+        liveCurrentIndex = liveCurrent,
+        index = index,
+    )
+
+    @Test fun guardAllowsMoveAndRemoveOnExactIdentity() {
+        assertTrue(canMove(from = 2, to = 4))
+        assertTrue(canMove(from = 4, to = 2))
+        assertTrue(canRemove(index = 2))
+        assertTrue(canRemove(index = 4))
+    }
+
+    @Test fun guardRefusesWhenLiveCountDiffers() {
+        // External controller added/removed a track: count
+        // alone refuses, even if the ids read so far match.
+        assertFalse(canMove(liveCount = 6))
+        assertFalse(canMove(liveCount = 4))
+        assertFalse(canRemove(liveCount = 6))
+        assertFalse(canRemove(liveCount = 0, liveIds = emptyList()))
+    }
+
+    @Test fun guardRefusesWhenLiveIdsDiffer() {
+        // Reordered, replaced, or a stream item (null id)
+        // where a library track is shown: all stale.
+        assertFalse(
+            canMove(liveIds = listOf(10L, 11L, 13L, 12L, 14L)),
+        )
+        assertFalse(
+            canMove(liveIds = listOf(10L, 11L, 12L, 13L, 99L)),
+        )
+        assertFalse(
+            canRemove(liveIds = listOf(10L, 11L, 12L, null, 14L)),
+        )
+        assertFalse(canRemove(liveIds = listOf(10L, 11L, 12L)))
+    }
+
+    @Test fun guardRefusesMoveTouchingLiveCurrentOrHistory() {
+        // Playback advanced to index 3 while the screen
+        // still showed 1: rows 2 and 3 are no longer
+        // upcoming in the player, whatever the screen says.
+        assertFalse(canMove(liveCurrent = 3, from = 3, to = 4))
+        assertFalse(canMove(liveCurrent = 3, from = 4, to = 3))
+        assertFalse(canMove(liveCurrent = 3, from = 2, to = 4))
+        assertFalse(canMove(from = 1, to = 2))
+        assertFalse(canMove(from = 0, to = 2))
+        assertFalse(canMove(liveCurrent = 3, from = 4, to = 4))
+        assertTrue(canMove(liveCurrent = 2, from = 4, to = 3))
+    }
+
+    @Test fun guardRefusesRemoveOfLiveCurrentOrHistory() {
+        assertFalse(canRemove(liveCurrent = 3, index = 3))
+        assertFalse(canRemove(liveCurrent = 3, index = 2))
+        assertFalse(canRemove(index = 1))
+        assertFalse(canRemove(index = 0))
+        assertTrue(canRemove(liveCurrent = 3, index = 4))
+    }
+
+    @Test fun guardRefusesOutOfBoundsAndNoMove() {
+        assertFalse(canMove(from = 5, to = 2))
+        assertFalse(canMove(from = 2, to = 5))
+        assertFalse(canMove(from = -1, to = 2))
+        assertFalse(canMove(from = 3, to = 3))
+        assertFalse(canRemove(index = 5))
+        assertFalse(canRemove(index = -1))
+    }
+
+    @Test fun currentIndexAfterEditUsesLiveOrKeepsPrevious() {
+        assertEquals(
+            2,
+            QueueEditGuardPolicy.currentIndexAfterEdit(2, 1),
+        )
+        assertEquals(
+            0,
+            QueueEditGuardPolicy.currentIndexAfterEdit(0, 3),
+        )
+        // Player reports no current item: shown index stays
+        // where it was instead of jumping to a guessed 0
+        // or going negative.
+        assertEquals(
+            3,
+            QueueEditGuardPolicy.currentIndexAfterEdit(-1, 3),
+        )
+        assertEquals(
+            0,
+            QueueEditGuardPolicy.currentIndexAfterEdit(-1, -1),
+        )
     }
 }

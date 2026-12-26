@@ -6,7 +6,7 @@ import com.offerpk.musicdownloader.R
 import kotlin.math.abs
 
 /** Which streamed (never downloaded) playback a recovery is for. */
-enum class StreamKind { PREVIEW, PODCAST }
+enum class StreamKind { PREVIEW, PODCAST, RADIO }
 
 /**
  * Shared robustness rules for streamed playback — previews and
@@ -44,28 +44,81 @@ object StreamRecoveryPolicy {
             when (errorCode) {
                 PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
                 PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-                -> if (kind == StreamKind.PODCAST) {
-                    R.string.err_stream_expired_podcast
-                } else {
-                    R.string.err_stream_expired_preview
+                -> when (kind) {
+                    StreamKind.PODCAST ->
+                        R.string.err_stream_expired_podcast
+                    StreamKind.RADIO -> R.string.err_radio_stopped
+                    StreamKind.PREVIEW ->
+                        R.string.err_stream_expired_preview
                 }
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
-                    R.string.err_no_internet_press_play
-                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                    R.string.err_timed_out_press_play
-                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ->
-                    if (kind == StreamKind.PODCAST) {
-                        R.string.err_stream_part_podcast
+                    if (kind == StreamKind.RADIO) {
+                        R.string.err_radio_no_internet
                     } else {
-                        R.string.err_stream_part_preview
+                        R.string.err_no_internet_press_play
                     }
-                else -> if (kind == StreamKind.PODCAST) {
-                    R.string.err_stream_stopped_podcast
-                } else {
-                    R.string.err_stream_stopped_preview
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                    if (kind == StreamKind.RADIO) {
+                        R.string.err_radio_timed_out
+                    } else {
+                        R.string.err_timed_out_press_play
+                    }
+                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ->
+                    when (kind) {
+                        StreamKind.PODCAST ->
+                            R.string.err_stream_part_podcast
+                        StreamKind.RADIO -> R.string.err_radio_stopped
+                        StreamKind.PREVIEW ->
+                            R.string.err_stream_part_preview
+                    }
+                else -> when (kind) {
+                    StreamKind.PODCAST ->
+                        R.string.err_stream_stopped_podcast
+                    StreamKind.RADIO -> R.string.err_radio_stopped
+                    StreamKind.PREVIEW ->
+                        R.string.err_stream_stopped_preview
                 }
             },
         )
+
+    /** True when the network itself failed (down or timed out). */
+    fun isNetworkError(errorCode: Int): Boolean = when (errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        -> true
+        else -> false
+    }
+
+    /** True for a live-radio media id ("radio:<uuid>"). */
+    fun isRadioMediaId(mediaId: String?): Boolean =
+        mediaId != null && mediaId.startsWith(RADIO_PREFIX)
+
+    /**
+     * Live radio fell behind the live window (v3.78): the player
+     * paused/buffered so long that the position it holds no
+     * longer exists in the stream. The fix is a seek to the live
+     * edge, never the library skip logic and never silence.
+     * Bounded: at most one live-edge recovery per
+     * [LIVE_EDGE_MIN_INTERVAL_MS], so a station whose window is
+     * broken cannot spin a seek/prepare/error loop burning data;
+     * a repeat inside the window stops paused with the plain
+     * radio message instead. Only radio recovers this way — a
+     * library song or podcast reporting the code is not a live
+     * stream and keeps its existing handling.
+     */
+    fun shouldRecoverLiveEdge(
+        errorCode: Int,
+        mediaId: String?,
+        nowMs: Long,
+        lastRecoveryAtMs: Long,
+    ): Boolean =
+        errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+            isRadioMediaId(mediaId) &&
+            (lastRecoveryAtMs <= 0L ||
+                nowMs - lastRecoveryAtMs >= LIVE_EDGE_MIN_INTERVAL_MS)
+
+    /** Minimum gap between two live-edge recoveries. */
+    const val LIVE_EDGE_MIN_INTERVAL_MS = 15_000L
 
     /**
      * Clamp a seek/resume target into the stream. A negative or
@@ -107,6 +160,7 @@ object StreamRecoveryPolicy {
 
     const val PREVIEW_PREFIX = "preview:"
     const val PODCAST_PREFIX = "podcast:"
+    const val RADIO_PREFIX = "radio:"
 }
 
 /**
