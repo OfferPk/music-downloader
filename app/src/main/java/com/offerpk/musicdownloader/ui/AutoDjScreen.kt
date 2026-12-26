@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -102,7 +103,8 @@ fun AutoDjSection(
     var crossfade by remember {
         mutableStateOf(settings.autoDjCrossfadeSeconds)
     }
-    var playlistId by remember { mutableStateOf<Long?>(null) }
+    // Rotation keeps the chosen playlist (v3.75).
+    var playlistId by rememberSaveable { mutableStateOf<Long?>(null) }
     var playlistSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var savedName by remember { mutableStateOf<String?>(null) }
     val scan by analysis.state.collectAsStateWithLifecycle()
@@ -134,8 +136,21 @@ fun AutoDjSection(
             ContentCategory.parseStrict(it.category) != null
         }
     }
-    val poolTracks = remember(pool) {
-        pool.mapNotNull { it.toAutoDjTrack() }
+    // Playable-only pool (v3.75): preview must equal what
+    // Play will queue — missing-file tracks are excluded
+    // up front and counted, never silently dropped later.
+    val playablePool = remember(pool) {
+        pool.filter { song ->
+            com.offerpk.musicdownloader.data.LibraryImportPlanner
+                .isReferencePath(song.filePath) ||
+                java.io.File(song.filePath).let {
+                    it.isFile && it.length() > 0L
+                }
+        }
+    }
+    val missingExcluded = pool.size - playablePool.size
+    val poolTracks = remember(playablePool) {
+        playablePool.mapNotNull { it.toAutoDjTrack() }
     }
     // Planning on Default (v3.73): a whole-library pool
     // must never jank the UI thread. The preview clears
@@ -144,7 +159,7 @@ fun AutoDjSection(
     var plan by remember {
         mutableStateOf(AutoDjPlan(emptyList(), null, 0, 0))
     }
-    LaunchedEffect(pool, source, mode, currentSong?.id) {
+    LaunchedEffect(playablePool, source, mode, currentSong?.id) {
         plan = AutoDjPlan(emptyList(), source.category, 0, 0)
         plan = withContext(Dispatchers.Default) {
             AutoDjPolicy.plan(
@@ -156,7 +171,9 @@ fun AutoDjSection(
             )
         }
     }
-    val byId = remember(pool) { pool.associateBy { it.id } }
+    val byId = remember(playablePool) {
+        playablePool.associateBy { it.id }
+    }
     val mixSongs = plan.tracks.mapNotNull { byId[it.id] }
     // Honest known count (v3.70): NaN / out-of-range BPM
     // is unknown, not known.
@@ -360,6 +377,15 @@ fun AutoDjSection(
             style = MaterialTheme.typography.bodyMedium,
         )
     }
+    if (missingExcluded > 0) {
+        Text(
+            text = stringResource(
+                R.string.autodj_missing_excluded, missingExcluded,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     if (plan.excludedOtherCategory > 0) {
         Text(
             text = stringResource(
@@ -385,8 +411,11 @@ fun AutoDjSection(
                     ) + " • " + stringResource(
                         when (AutoDjPolicy.energyBucket(track.energy)) {
                             0 -> R.string.autodj_energy_calm
+                            1 -> R.string.autodj_energy_medium
                             2 -> R.string.autodj_energy_high
-                            else -> R.string.autodj_energy_medium
+                            // Unknown energy is its own label
+                            // (v3.75), never dressed as medium.
+                            else -> R.string.autodj_energy_unknown
                         },
                     )
                 } else {

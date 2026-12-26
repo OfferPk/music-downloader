@@ -46,6 +46,37 @@ object SkipRangePolicy {
     fun effectiveEnd(range: SkipRange, durationMs: Long): Long =
         sanitize(range.startMs, range.endMs, durationMs).endMs
             ?: durationMs.coerceAtLeast(0L)
+
+    /**
+     * Usable length of the next track inside its skip range
+     * (v3.75): effective end minus intro start. The crossfade
+     * planner caps the fade by this, not by the raw end, so a
+     * long intro-skip cannot promise a longer fade than the
+     * part that will actually play.
+     */
+    fun usableDurationMs(range: SkipRange, durationMs: Long): Long {
+        val clean = sanitize(range.startMs, range.endMs, durationMs)
+        val end = clean.endMs ?: durationMs.coerceAtLeast(0L)
+        return (end - (clean.startMs ?: 0L)).coerceAtLeast(0L)
+    }
+
+    /**
+     * Overlap-player elapsed guard (v3.75): the overlap starts
+     * at the next track's intro-skip start, so safety is
+     * measured from that start, not from zero. A position
+     * before the start (not yet seeked) is safe; elapsed past
+     * the fade plus slack means the overlap ran away.
+     */
+    fun overlapElapsedSafe(
+        positionMs: Long,
+        nextStartMs: Long,
+        fadeDurationMs: Long,
+        slackMs: Long = 2_000L,
+    ): Boolean {
+        val elapsed = positionMs - nextStartMs.coerceAtLeast(0L)
+        return elapsed <= fadeDurationMs.coerceAtLeast(0L) +
+            slackMs.coerceAtLeast(0L)
+    }
 }
 
 object SilenceTrimPolicy {

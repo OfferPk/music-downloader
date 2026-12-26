@@ -447,6 +447,31 @@ class PlayerViewModel(
     }
 
     /**
+     * Car Mode exact order (v3.75): the shown list plays
+     * exactly as shown, tapped track first. The shuffle
+     * setting itself is untouched — it simply does not
+     * reorder a queue the driver is looking at. Tapping
+     * the current track toggles play/pause instead of
+     * restarting it.
+     */
+    fun playExactOrder(song: Song, songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (currentSong.value?.id == song.id &&
+            queue.value.isNotEmpty()
+        ) {
+            togglePlayPause()
+            return
+        }
+        val ordered = buildIntentionalListQueue(
+            songs, startSong = song, shuffle = false,
+        )
+        if (controller.playQueue(ordered)) {
+            shuffleBaseline = null
+        }
+        applyModes()
+    }
+
+    /**
      * Tap a song in a section (library All tab, library search,
      * Search/Discover downloaded track, download finished): it
      * plays first, then the rest of its own section's lazy queue.
@@ -641,18 +666,16 @@ class PlayerViewModel(
         if (songs.isEmpty()) return
         val index = currentIndex.value
             .coerceIn(0, songs.lastIndex)
-        val wasPlaying = isPlaying.value
-        // Rebuilt without the tag: the derived active state
-        // turns off exactly when the plain queue loads, and
-        // stays on truthfully if the rebuild is refused.
-        controller.playQueue(
+        // Rebuilt without the tag, play intent preserved
+        // exactly (v3.75): buffering keeps wanting to play,
+        // paused stays paused with no blip, live position.
+        val started = controller.rebuildQueuePreservingIntent(
             songs,
             startIndex = index,
-            startPositionMs = positionMs.value,
         )
+        if (!started) return
         captureShuffleBaseline(songs)
         applyModes()
-        if (!wasPlaying) controller.pause()
     }
 
     /** Stream one song as a preview (listen before download). */
@@ -926,9 +949,11 @@ class PlayerViewModel(
     /** False when refused: another section than the playing queue. */
     fun playNext(song: Song): Boolean = controller.playNext(song)
     fun addToQueue(song: Song): Boolean = controller.addToQueue(song)
-    fun moveQueueItem(from: Int, to: Int) = controller.moveQueueItem(from, to)
-    fun removeQueueItem(index: Int) = controller.removeQueueItem(index)
-    fun clearUpcoming() = controller.clearUpcoming()
+    fun moveQueueItem(from: Int, to: Int): Boolean =
+        controller.moveQueueItem(from, to)
+    fun removeQueueItem(index: Int): Boolean =
+        controller.removeQueueItem(index)
+    fun clearUpcoming(): Boolean = controller.clearUpcoming()
     fun jumpToQueueIndex(index: Int) = controller.jumpToQueueIndex(index)
 
     /**
@@ -1199,11 +1224,11 @@ class PlayerViewModel(
         // never a silent break still wearing the arc tag.
         val tag = controller.queueTag.value
         val tagAfter = policy.tagAfterShuffle(tag)
-        val wasPlaying = controller.isPlaying.value
-        val started = controller.playQueue(
+        // Play intent preserved exactly (v3.75), no
+        // pause-after blip and no stale polled position.
+        val started = controller.rebuildQueuePreservingIntent(
             rebuilt,
             startIndex = currentIndex,
-            startPositionMs = controller.positionMs.value,
             queueSource = tagAfter,
         )
         if (!started) {
@@ -1223,8 +1248,6 @@ class PlayerViewModel(
         _shuffleEnabled.value = newEnabled
         settings.shuffleEnabled = newEnabled
         applyModes()
-        // Rebuilding the queue starts playback — stay paused if we were.
-        if (!wasPlaying) controller.pause()
     }
 
     /**

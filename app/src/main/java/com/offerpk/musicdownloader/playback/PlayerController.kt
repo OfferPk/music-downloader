@@ -320,6 +320,33 @@ class PlayerController(
     )
 
     /**
+     * Rebuild the live queue in a new order/tag while
+     * preserving play intent exactly (v3.75): live position
+     * (never the polled copy, which goes stale while
+     * paused), playWhenReady (buffering/focus-paused keeps
+     * wanting to play), and an ended queue stays ended.
+     * No pause-after blip: autoPlay is decided before the
+     * items are set.
+     */
+    fun rebuildQueuePreservingIntent(
+        songs: List<Song>,
+        startIndex: Int,
+        queueSource: String? = null,
+    ): Boolean {
+        val c = controller ?: return false
+        return setQueue(
+            songs,
+            startIndex = startIndex,
+            startPositionMs = c.currentPosition.coerceAtLeast(0L),
+            autoPlay = QueueRebuildPolicy.autoPlay(
+                c.playWhenReady,
+                c.playbackState == Player.STATE_ENDED,
+            ),
+            queueSource = queueSource,
+        )
+    }
+
+    /**
      * Load a restored session queue (v2.57). With [autoPlay] false
      * the queue comes back paused at the saved track and position —
      * restoring must never start the music by itself; playWhenReady
@@ -614,6 +641,10 @@ class PlayerController(
      */
     fun playNext(song: Song): Boolean {
         val c = controller ?: return false
+        // Missing-file tracks never enter the queue (v3.75):
+        // setQueue already filters them, insert must too, or
+        // playback error-skips at that row with no reason.
+        if (!repository.audioFileExists(song)) return false
         if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
             return playQueue(listOf(song))
         }
@@ -640,6 +671,7 @@ class PlayerController(
     /** Append [song] to the end of the queue. Same guard as [playNext]. */
     fun addToQueue(song: Song): Boolean {
         val c = controller ?: return false
+        if (!repository.audioFileExists(song)) return false
         if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
             return playQueue(listOf(song))
         }
@@ -671,22 +703,27 @@ class PlayerController(
      * explicitly exits it first (its planned order is the
      * promise being changed); a refused exit moves nothing.
      */
-    fun moveQueueItem(from: Int, to: Int) {
-        val c = controller ?: return
+    fun moveQueueItem(from: Int, to: Int): Boolean {
+        val c = controller ?: return false
         val queue = _queue.value
-        if (from !in queue.indices || to !in queue.indices || from == to) return
-        if (from <= _currentIndex.value || to <= _currentIndex.value) return
+        if (from !in queue.indices || to !in queue.indices || from == to) {
+            return false
+        }
+        if (from <= _currentIndex.value || to <= _currentIndex.value) {
+            return false
+        }
         if (QueueEditPolicy.decide(
                 _queueTag.value, QueueEditKind.MOVE,
             ) == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
             !exitTaggedQueueForEdit(c)
         ) {
-            return
+            return false
         }
         c.moveMediaItem(from, to)
         _queue.value = _queue.value.toMutableList()
             .apply { add(to, removeAt(from)) }
         _currentIndex.value = c.currentMediaItemIndex
+        return true
     }
 
     /**
@@ -694,19 +731,24 @@ class PlayerController(
      * Removing from an Auto-DJ/Arc queue explicitly exits it
      * first; a refused exit removes nothing.
      */
-    fun removeQueueItem(index: Int) {
-        val c = controller ?: return
-        if (index !in _queue.value.indices || index == _currentIndex.value) return
+    fun removeQueueItem(index: Int): Boolean {
+        val c = controller ?: return false
+        if (index !in _queue.value.indices ||
+            index == _currentIndex.value
+        ) {
+            return false
+        }
         if (QueueEditPolicy.decide(
                 _queueTag.value, QueueEditKind.REMOVE,
             ) == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
             !exitTaggedQueueForEdit(c)
         ) {
-            return
+            return false
         }
         c.removeMediaItem(index)
         _queue.value = _queue.value.toMutableList().apply { removeAt(index) }
         _currentIndex.value = c.currentMediaItemIndex
+        return true
     }
 
     /**
@@ -714,19 +756,20 @@ class PlayerController(
      * upcoming Auto-DJ/Arc tracks explicitly exits it first;
      * a refused exit clears nothing.
      */
-    fun clearUpcoming() {
-        val c = controller ?: return
+    fun clearUpcoming(): Boolean {
+        val c = controller ?: return false
         val keep = _currentIndex.value + 1
-        if (_queue.value.size <= keep) return
+        if (_queue.value.size <= keep) return false
         if (QueueEditPolicy.decide(
                 _queueTag.value, QueueEditKind.CLEAR_UPCOMING,
             ) == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
             !exitTaggedQueueForEdit(c)
         ) {
-            return
+            return false
         }
         c.removeMediaItems(keep, c.mediaItemCount)
         _queue.value = _queue.value.take(keep)
+        return true
     }
 
     /**
@@ -1227,6 +1270,23 @@ class PlayerController(
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            // Paused seek from car/lock-screen (v3.75): the
+            // poll only runs while playing, so without this
+            // the shown position stayed stale and a queue
+            // rebuild jumped backwards.
+            val c = controller ?: return
+            _positionMs.value =
+                newPosition.positionMs.coerceAtLeast(0L)
+            _durationMs.value = c.duration.coerceAtLeast(0L)
+            _currentIndex.value =
+                c.currentMediaItemIndex.coerceAtLeast(0)
         }
 
         override fun onPlaybackParametersChanged(

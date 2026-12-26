@@ -44,7 +44,9 @@ import com.offerpk.musicdownloader.data.AutoBackupFrequency
 import com.offerpk.musicdownloader.data.AutoBackupPlan
 import com.offerpk.musicdownloader.data.AutoBackupScheduler
 import com.offerpk.musicdownloader.data.AutoBackupStatus
+import com.offerpk.musicdownloader.data.BackupImportPolicy
 import com.offerpk.musicdownloader.data.BackupManager
+import com.offerpk.musicdownloader.data.BoundedTextReader
 import com.offerpk.musicdownloader.data.BackupPreview
 import com.offerpk.musicdownloader.data.EncryptedBackupCrypto
 import com.offerpk.musicdownloader.data.RestoreUndoJournal
@@ -345,9 +347,17 @@ fun NetworkBackupSection(
             val manager = backupManager
             scope.launch {
                 try {
+                    // Bounded read (v3.75): a huge picked file
+                    // stops at the cap instead of filling
+                    // memory before the size check.
                     val text = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)
-                            ?.bufferedReader()?.readText() ?: ""
+                            ?.use { stream ->
+                                BoundedTextReader.read(
+                                    stream,
+                                    BackupImportPolicy.MAX_FILE_BYTES,
+                                )
+                            } ?: ""
                     }
                     // File size for the preview (v3.08): the
                     // provider's SIZE when it offers one, else the
@@ -367,7 +377,7 @@ fun NetworkBackupSection(
                             }
                         } ?: -1L
                     }.getOrDefault(-1L).takeIf { it > 0L }
-                        ?: text.toByteArray(Charsets.UTF_8).size.toLong()
+                        ?: BoundedTextReader.utf8Length(text)
                     if (EncryptedBackupFormat.isEncrypted(text)) {
                         // Check the envelope is intact and supported
                         // before asking for a password, so a damaged
@@ -385,6 +395,10 @@ fun NetworkBackupSection(
                         pendingRestore =
                             manager.previewJson(text, fileSize) to text
                     }
+                } catch (e: BoundedTextReader.TooLargeException) {
+                    summary = context.getString(
+                        R.string.backup_too_large,
+                    )
                 } catch (e: Exception) {
                     summary = context.getString(
                         R.string.backup_import_failed,
@@ -1547,6 +1561,16 @@ fun NetworkBackupSection(
                             preview.podcastSubscriptionsToAdd,
                         ),
                     )
+                    if (preview.podcastSubscriptionsToAdd > 0) {
+                        // Undo disclosure (v3.75): subscriptions
+                        // are never removed by undo.
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_podcast_undo_note,
+                            ),
+                        )
+                    }
                     if (preview.podcastAutoDownloadToAdd > 0) {
                         Text(
                             stringResource(

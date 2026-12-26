@@ -303,6 +303,7 @@
     <string name="share_file_failed">Ye file share karne ke liye khul nahi saki.</string>
     <string name="queue_remove">Nikalo</string>
     <string name="queue_clear">Queue saaf karo</string>
+    <string name="queue_edit_refused">Ye queue tabdeeli qabool nahi hui — queue waisi ki waisi hai.</string>
     <string name="now_playing_skip_back_10">10 سیکنڈ پیچھے</string>
     <string name="now_playing_skip_forward_10">10 سیکنڈ آگے</string>
     <string name="queue_save_playlist">پلے لسٹ میں محفوظ کریں</string>
@@ -482,6 +483,7 @@
     <string name="backup_summary_missing">Abhi is phone par nahi: %1$d</string>
     <string name="backup_summary_missing_lyrics">" (%1$d ke lyrics intezaar mein hain — download ke baad dobara import karein)"</string>
     <string name="backup_import_failed">Import nahi ho saka: %1$s</string>
+    <string name="backup_too_large">Ye file backup se bohat bari hai. Kuch tabdeel nahi hua.</string>
     <string name="backup_preview_title">Ye backup restore karein?</string>
     <string name="backup_preview_note">Abhi kuch nahi badla. File dekh lein, phir tasdeeq karein — ya cancel kar dein, kuch nahi hoga. Restore mehfooz tareeqay se merge hota hai aur baad mein undo bhi ho sakta hai.</string>
     <string name="backup_preview_size">File ka size: %1$s</string>
@@ -494,6 +496,7 @@
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes judenge: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">Podcast subscriptions judengi: %1$d</string>
     <string name="backup_preview_podcast_auto_download">Un mein se %1$d restore ke baad nayi episodes khud download karengi.</string>
+    <string name="backup_preview_podcast_undo_note">Restore se aayi podcast subscriptions Undo se wapas nahi hongi — na chahiyein to khud unsubscribe karein.</string>
     <string name="default100_card_action">%1$s: %2$s, %3$s</string>
     <string name="backup_preview_playlists">Backup mein playlists: %1$d (nayi: %2$d, gaane judenge: %3$d)</string>
     <string name="backup_preview_settings">Backup mein settings: %1$d (badlengi: %2$d)</string>
@@ -1684,6 +1687,7 @@
     <string name="radio_retry">Dobara koshish karein</string>
     <string name="radio_another_station">Doosra station</string>
     <string name="radio_offline_cache">Internet jawab nahi de raha, is liye ye aap ki aakhri save shuda fehrist hai. Station mil jaye to pasandeeda bhi chalenge.</string>
+    <string name="radio_offline_cache_age">Offline fehrist %1$d din purani hai — net aaye to dobara koshish karein.</string>
     <string name="radio_https_note">Sirf mehfooz (HTTPS) station dikhai dete hain, is liye kuch station nazar nahi aa sakte. Radio live stream hai — Library mein kuch save nahi hota.</string>
     <string name="radio_station_count">%1$d station — chalane ke liye ek par tap karein</string>
     <string name="radio_playing_badge">Chal raha hai</string>
@@ -1774,11 +1778,13 @@
     <string name="autodj_preview">Mix ki jhalak</string>
     <string name="autodj_empty">Is qisam mein koi gaana nahi hai.</string>
     <string name="autodj_excluded">%1$d gaane doosri qisam ke thay, mix mein nahi aaye.</string>
+    <string name="autodj_missing_excluded">%1$d gaano ki file nahi mili, is liye woh is mix mein nahi hain.</string>
     <string name="autodj_unknown_tempo">raftaar abhi nahi naapi</string>
     <string name="autodj_bpm">%1$d BPM</string>
     <string name="autodj_energy_calm">halki taaqat</string>
     <string name="autodj_energy_medium">darmiyani taaqat</string>
     <string name="autodj_energy_high">tez taaqat</string>
+    <string name="autodj_energy_unknown">taaqat abhi nahi naapi</string>
     <string name="autodj_play">Mix chalain</string>
     <string name="autodj_stop">Auto-DJ band karein</string>
     <string name="autodj_save_playlist">Mix playlist bana kar save karein</string>

@@ -373,6 +373,7 @@ private fun LiveRadioSection(
     var failed by remember { mutableStateOf(false) }
     var loadMoreFailed by remember { mutableStateOf(false) }
     var offlineCache by remember { mutableStateOf(false) }
+    var cacheSavedAtMs by remember { mutableStateOf(0L) }
     var hasMore by remember { mutableStateOf(false) }
     var nextOffset by remember { mutableIntStateOf(0) }
     var favourites by remember {
@@ -415,13 +416,17 @@ private fun LiveRadioSection(
         if (inFlightKey == flightKey) return
         inFlightKey = flightKey
         val myGeneration = ++generation
-        val cached = if (reset) {
-            RadioBrowser.cachedStations(
+        val cachedEntry = if (reset) {
+            RadioBrowser.cachedEntry(
                 RadioBrowser.decodeCache(settings.radioCacheRaw),
                 browse,
             )
         } else {
-            emptyList()
+            null
+        }
+        val cached = cachedEntry?.stations ?: emptyList()
+        if (reset) {
+            cacheSavedAtMs = cachedEntry?.savedAtMs ?: 0L
         }
         if (reset) {
             // Instant reopen: the last list for this exact browse
@@ -701,7 +706,19 @@ private fun LiveRadioSection(
         Text(stringResource(R.string.radio_loading))
     }
     if (offlineCache) {
-        Text(stringResource(R.string.radio_offline_cache))
+        // Cache age label (v3.75): old lists say so.
+        val ageDays = RadioBrowser.cacheAgeDays(
+            cacheSavedAtMs, System.currentTimeMillis(),
+        )
+        Text(
+            if (ageDays != null && ageDays >= 1L) {
+                stringResource(
+                    R.string.radio_offline_cache_age, ageDays,
+                )
+            } else {
+                stringResource(R.string.radio_offline_cache)
+            },
+        )
         OutlinedButton(
             onClick = { browse(countryCode, category, appliedSearch) },
             modifier = Modifier.heightIn(min = 48.dp),
@@ -723,10 +740,13 @@ private fun LiveRadioSection(
     val shownStations = RadioListLogic.visibleStations(
         stations, shownFavourites,
     )
-    if (shownStations.isNotEmpty()) {
+    // Count truth (v3.75): favourites shown above count too.
+    val visibleStationCount =
+        shownStations.size + shownFavourites.size
+    if (visibleStationCount > 0) {
         Text(
             text = stringResource(
-                R.string.radio_station_count, shownStations.size,
+                R.string.radio_station_count, visibleStationCount,
             ),
             style = MaterialTheme.typography.bodySmall,
         )

@@ -610,6 +610,26 @@ object RadioBrowser {
             .take(maxEntries.coerceAtLeast(0))
     }
 
+    /** Directory response cap (v3.75). */
+    const val MAX_RESPONSE_BYTES = 1024L * 1024L
+
+    /**
+     * Cache age in whole days (v3.75), or null when the
+     * timestamp is missing/from the future — the UI labels
+     * old offline lists instead of presenting them fresh.
+     */
+    fun cacheAgeDays(savedAtMs: Long, nowMs: Long): Long? {
+        if (savedAtMs <= 0L || savedAtMs > nowMs) return null
+        return (nowMs - savedAtMs) / (24L * 60 * 60 * 1000)
+    }
+
+    /** Cached entry for [query], with its saved time. */
+    fun cachedEntry(
+        entries: List<RadioCacheEntry>,
+        query: RadioBrowseQuery,
+    ): RadioCacheEntry? =
+        entries.firstOrNull { it.key == query.cacheKey }
+
     /** The cached stations for [query]'s first page, if any. */
     fun cachedStations(
         entries: List<RadioCacheEntry>,
@@ -777,8 +797,12 @@ object RadioBrowser {
             if (code != HttpURLConnection.HTTP_OK) {
                 throw IOException("Radio-Browser HTTP $code")
             }
-            return connection.inputStream.bufferedReader()
-                .use { it.readText() }
+            // Bounded directory response (v3.75): a broken
+            // mirror cannot fill memory with a mega-reply.
+            return connection.inputStream.use { stream ->
+                com.offerpk.musicdownloader.data.BoundedTextReader
+                    .read(stream, MAX_RESPONSE_BYTES)
+            }
         } finally {
             connection.disconnect()
         }

@@ -68,9 +68,10 @@ class CoreRegressionP3Test {
     }
 
     @Test fun summaryRemainingNeverGoesNegative() {
-        // One estimable job plus one active job already holding
-        // more bytes than the estimate: remaining clamps at 0,
-        // and the unestimable job counts as unknown size.
+        // One estimable job plus one unknown-size job holding
+        // many bytes: remaining counts only estimable jobs
+        // (v3.75 truth — unknown bytes never eat the known
+        // remainder), never negative, unknown counted.
         val summary = DownloadQueueUx.summarize(
             listOf(
                 DownloadQueueUx.Job(
@@ -87,7 +88,7 @@ class CoreRegressionP3Test {
         )
         assertEquals(200L, summary.estimatedTotalBytes)
         assertEquals(10_100L, summary.downloadedBytes)
-        assertEquals(0L, summary.estimatedRemainingBytes)
+        assertEquals(100L, summary.estimatedRemainingBytes)
         assertEquals(1, summary.unknownSizeCount)
     }
 

@@ -1029,12 +1029,29 @@ object AiSongsPolicy {
      * _<CATEGORY>. "added" is claimed only for songs the
      * queue actually accepted.
      */
+    /** Search-failure backoff window (v3.75): 3 hours. */
+    const val SEARCH_BACKOFF_MS = 3L * 60 * 60 * 1000
+
+    /**
+     * After a search failure the daily run rests (v3.75)
+     * instead of re-spending Gemini/search on every app
+     * open. Manual Try More is never gated by this.
+     */
+    fun searchBackoffActive(
+        lastStatus: String,
+        lastAttemptAtMs: Long,
+        nowMs: Long,
+    ): Boolean = lastStatus.startsWith("search_failed") &&
+        lastAttemptAtMs > 0L &&
+        nowMs - lastAttemptAtMs in 0 until SEARCH_BACKOFF_MS
+
     fun batchStatus(
         queued: Int,
         waiting: Int,
         checking: Int,
         already: Int,
         forcedCategory: ContentCategory?,
+        searchFailed: Boolean = false,
     ): String {
         val suffix = forcedCategory?.let { "_${it.name}" }
             .orEmpty()
@@ -1043,6 +1060,10 @@ object AiSongsPolicy {
         return when {
             kinds == 0 && already > 0 ->
                 "already_queued$suffix"
+            // Search failure is its own truth (v3.75),
+            // never dressed as an empty result.
+            kinds == 0 && searchFailed ->
+                "search_failed$suffix"
             kinds == 0 -> "no_candidates$suffix"
             kinds > 1 ->
                 "mixed_q${queued}_w${waiting}_c$checking$suffix"
@@ -1484,6 +1505,17 @@ object AiDailySongsManager {
                 finish("engine_not_ready")
                 return@withLock "engine_not_ready"
             }
+            if (forcedCategory == null &&
+                AiSongsPolicy.searchBackoffActive(
+                    state.lastStatus,
+                    state.lastAttemptAtMs,
+                    System.currentTimeMillis(),
+                )
+            ) {
+                // Resting after search failure; attempt time
+                // is NOT refreshed, so the window really ends.
+                return@withLock "search_backoff"
+            }
             val songs = app.repository.getAllSongsOnce()
             val libraryIds = songs.map { it.videoId }.toSet()
             val libraryKeys = songs.map {
@@ -1665,6 +1697,7 @@ object AiDailySongsManager {
             // Queue truth counts (v3.71): added is claimed
             // only for queue-accepted songs; waiting and
             // checking are reported as themselves.
+            var searchFailed = false
             var queuedCount = 0
             var waitingCount = 0
             var checkingCount = 0
@@ -1693,8 +1726,10 @@ object AiDailySongsManager {
                             it.durationSec,
                         )
                     }
-                var candidates = app.searchEngine
+                val firstSearch = app.searchEngine
                     .search(query, maxResults = 30)
+                if (firstSearch.isFailure) searchFailed = true
+                var candidates = firstSearch
                     .getOrDefault(emptyList())
                 var ranked = AiSongsPolicy.rankCandidates(
                     candidates, profile, excluded,
@@ -1705,8 +1740,12 @@ object AiDailySongsManager {
                 // mood query too, same gate, before giving up.
                 val localQuery = AiSongsPolicy.localQuery(profile)
                 if (ranked.size < count && localQuery != query) {
-                    candidates = candidates + app.searchEngine
+                    val localSearch = app.searchEngine
                         .search(localQuery, maxResults = 30)
+                    if (localSearch.isFailure) {
+                        searchFailed = true
+                    }
+                    candidates = candidates + localSearch
                         .getOrDefault(emptyList())
                     ranked = AiSongsPolicy.rankCandidates(
                         candidates, profile, excluded,
@@ -1808,8 +1847,14 @@ object AiDailySongsManager {
                 checking = checkingCount,
                 already = alreadyCount,
                 forcedCategory = forcedCategory,
+                searchFailed = searchFailed,
             )
-            finish(status, markDay = true)
+            // A pure search failure does not mark the day
+            // done (v3.75): after backoff it may retry today.
+            finish(
+                status,
+                markDay = !status.startsWith("search_failed"),
+            )
             status
         }
     }

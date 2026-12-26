@@ -449,6 +449,17 @@ fun PodcastAiCard(
                 recommendation = state.today
                 return
             }
+            // Skip-cap gate (v3.75): refresh cannot mint a
+            // fresh pick past the daily cap.
+            if (!PodcastAiPolicy.generationAllowed(
+                    state.skipsDay, state.skipsToday, today,
+                    hasTodayPick = false,
+                )
+            ) {
+                failed = true
+                recommendation = null
+                return
+            }
             val history = episodes.map {
                 PodcastHistoryItem(
                     id = it.id,
@@ -464,8 +475,12 @@ fun PodcastAiCard(
                 subscriptions.map { it.title },
                 state.feedback,
             )
-            val excluded = history.map { it.id }.toSet() +
-                state.feedback.map { it.id }.toSet()
+            // Seen/feedback excluded (v3.75); history itself
+            // is the offline candidate pool, never excluded
+            // wholesale — that made fallback unreachable.
+            val excluded = PodcastAiPolicy.seenIds(
+                state.feedback, state.seenIds,
+            )
             val urdu = Locale.getDefault().language == "ur"
             val recordSummary = AiRecordPolicy.summaryForGemini(
                 AiRecordPolicy.totals(
@@ -505,12 +520,15 @@ fun PodcastAiCard(
                     day = today,
                 )
             } else {
-                // Offline fallback: an unplayed episode already
-                // on the phone, never an invented pick.
-                episodes.firstOrNull {
-                    !it.played && it.id !in excluded &&
-                        it.positionMs == 0L
-                }?.let { episode ->
+                // Offline fallback policy (v3.75): ranked
+                // unplayed episode already on the phone,
+                // never an invented pick.
+                PodcastAiPolicy.offlineFallback(
+                    history, profile, excluded,
+                )?.let { item ->
+                    val episode = episodes.firstOrNull {
+                        it.id == item.id
+                    } ?: return@let null
                     PodcastRecommendation(
                         videoId = episode.id,
                         title = episode.title,
@@ -527,7 +545,11 @@ fun PodcastAiCard(
                 failed = true
                 recommendation = null
             } else {
-                state = state.copy(today = pick)
+                state = state.copy(
+                    today = pick,
+                    seenIds = (state.seenIds + pick.videoId)
+                        .distinct().takeLast(500),
+                )
                 store.save(state)
                 recommendation = pick
             }
@@ -680,11 +702,13 @@ fun PodcastAiCard(
                             onClick = {
                                 val today = PodcastAiPolicy.today()
                                 var state = store.load()
-                                val skips = if (state.skipsDay == today) {
-                                    state.skipsToday + 1
-                                } else {
-                                    1
-                                }
+                                val decision =
+                                    PodcastAiPolicy.skipDecision(
+                                        state.skipsDay,
+                                        state.skipsToday,
+                                        today,
+                                    )
+                                val skips = decision.skipsToday
                                 state = state.copy(
                                     feedback = state.feedback +
                                         PodcastFeedback(
@@ -702,9 +726,7 @@ fun PodcastAiCard(
                                 )
                                 store.save(state)
                                 recommendation = null
-                                if (skips <=
-                                    PodcastAiPolicy.MAX_SKIPS_PER_DAY
-                                ) {
+                                if (decision.mayReplace) {
                                     scope.launch { generate() }
                                 } else {
                                     failed = true

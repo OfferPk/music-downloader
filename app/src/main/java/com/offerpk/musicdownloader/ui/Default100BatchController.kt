@@ -2,8 +2,16 @@ package com.offerpk.musicdownloader.ui
 
 import com.offerpk.musicdownloader.data.Default100Entry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Default 100 bulk download progress (v3.72).
@@ -212,4 +220,74 @@ object Default100ProgressAnnounce {
         if (done >= total) return total
         return (done / BUCKET) * BUCKET
     }
+}
+
+/**
+ * Bulk run holder outside composition (v3.75): the job and
+ * its progress live here, not in remember/rememberCoroutineScope,
+ * so rotating the phone or switching tabs no longer cancels
+ * the run and loses the summary. Only Stop cancels; a new
+ * collector (recreated screen) sees the same progress.
+ * Downloads already queued keep their normal queue life.
+ */
+class Default100BulkHolder(
+    private val scope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate,
+    ),
+) {
+    private val _progress =
+        MutableStateFlow<Default100BulkProgress?>(null)
+    val progress: StateFlow<Default100BulkProgress?> =
+        _progress.asStateFlow()
+
+    private val _stopping = MutableStateFlow(false)
+    val stopping: StateFlow<Boolean> = _stopping.asStateFlow()
+
+    private var job: Job? = null
+
+    val running: Boolean
+        get() = job?.isActive == true ||
+            _progress.value?.let { !it.finished } == true
+
+    /** Start a run; false when one is already running/stopping. */
+    fun start(
+        entries: List<Default100Entry>,
+        action: suspend (Default100Entry) -> Default100ActionResult,
+    ): Boolean {
+        if (running || _stopping.value || entries.isEmpty()) {
+            return false
+        }
+        _progress.value = Default100BulkProgress(total = entries.size)
+        job = scope.launch {
+            try {
+                val final = Default100BatchController.run(
+                    entries = entries,
+                    action = action,
+                    onProgress = { _progress.value = it },
+                )
+                _progress.value = final
+            } finally {
+                _stopping.value = false
+            }
+        }
+        return true
+    }
+
+    /** Stop starting new entries; queued downloads stay. */
+    fun stop() {
+        if (job?.isActive == true) {
+            _stopping.value = true
+            job?.cancel()
+        }
+    }
+
+    /** Clear a finished summary (new single action / new run). */
+    fun clearFinished() {
+        if (!running) _progress.value = null
+    }
+}
+
+/** Process-wide bulk session: one run, whichever screen shows it. */
+object Default100BulkSession {
+    val holder = Default100BulkHolder()
 }

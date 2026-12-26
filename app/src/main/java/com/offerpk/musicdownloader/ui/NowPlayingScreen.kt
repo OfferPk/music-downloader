@@ -188,9 +188,9 @@ fun NowPlayingScreen(
     onSetSleepTimer: (Int?) -> Unit = {},
     onQueueTap: (Int) -> Unit = {},
     onShowLyrics: () -> Unit = {},
-    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
-    onRemoveQueueItem: (Int) -> Unit = {},
-    onClearUpcoming: () -> Unit = {},
+    onMoveQueueItem: (Int, Int) -> Boolean = { _, _ -> false },
+    onRemoveQueueItem: (Int) -> Boolean = { false },
+    onClearUpcoming: () -> Boolean = { false },
     onAutoDj: () -> Unit = {},
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
@@ -369,6 +369,8 @@ fun NowPlayingScreen(
         var showSleepTimer by remember { mutableStateOf(false) }
         var showSkipBoost by remember { mutableStateOf(false) }
         var showSaveQueue by remember { mutableStateOf(false) }
+        // Queue edit refused (v3.75): shown, never silent.
+        var queueEditRefused by remember { mutableStateOf(false) }
         var newPlaylistName by remember { mutableStateOf("") }
 
         // Seek bar. Drag state is keyed by song (v3.51) so a
@@ -845,9 +847,21 @@ fun NowPlayingScreen(
                 androidx.compose.material3.TextButton(onClick = onAutoDj) {
                     Text(stringResource(R.string.autodj_one_tap))
                 }
-                androidx.compose.material3.TextButton(onClick = onClearUpcoming) {
+                androidx.compose.material3.TextButton(
+                    onClick = { queueEditRefused = !onClearUpcoming() },
+                ) {
                     Text(stringResource(R.string.queue_clear))
                 }
+            }
+            if (queueEditRefused) {
+                Text(
+                    text = stringResource(
+                        R.string.queue_edit_refused,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
             }
             playlistMessage?.let { message ->
                 Text(
@@ -1090,18 +1104,31 @@ fun NowPlayingScreen(
                         lastMovableIndex =
                             latestCurrentIndex + latestUpcomingSize,
                     )
-                    step.moves.forEach { (from, to) ->
-                        latestOnMoveQueueItem(from, to)
+                    // Honest drag (v3.75): index and tick
+                    // advance only for moves that really
+                    // happened; a refused edit leaves the
+                    // row where the queue still has it.
+                    var applied = 0
+                    for ((from, to) in step.moves) {
+                        if (!latestOnMoveQueueItem(from, to)) break
+                        applied++
                     }
-                    if (step.moves.isNotEmpty()) {
+                    if (applied > 0) {
                         haptics.performHapticFeedback(
                             HapticFeedbackType.TextHandleMove,
                         )
                         lastQueueTickAtMs =
                             android.os.SystemClock.elapsedRealtime()
+                        draggingQueueIndex =
+                            step.moves[applied - 1].second
                     }
-                    draggingQueueIndex = step.newIndex
-                    dragOffsetY = step.remainingOffsetPx
+                    if (applied < step.moves.size) {
+                        queueEditRefused = true
+                        dragOffsetY = 0f
+                    } else {
+                        draggingQueueIndex = step.newIndex
+                        dragOffsetY = step.remainingOffsetPx
+                    }
                 }
             }
             val edgeFadeColor = MaterialTheme.colorScheme.primary
@@ -1207,7 +1234,11 @@ fun NowPlayingScreen(
                             ) {
                                 IconButton(
                                     onClick = {
-                                        onMoveQueueItem(queueIndex, queueIndex - 1)
+                                        queueEditRefused =
+                                            !onMoveQueueItem(
+                                                queueIndex,
+                                                queueIndex - 1,
+                                            )
                                     },
                                     enabled = index > 0,
                                     modifier = Modifier.size(48.dp),
@@ -1225,7 +1256,11 @@ fun NowPlayingScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        onMoveQueueItem(queueIndex, queueIndex + 1)
+                                        queueEditRefused =
+                                            !onMoveQueueItem(
+                                                queueIndex,
+                                                queueIndex + 1,
+                                            )
                                     },
                                     enabled = index < upcoming.lastIndex,
                                     modifier = Modifier.size(48.dp),
@@ -1242,7 +1277,10 @@ fun NowPlayingScreen(
                                     )
                                 }
                                 androidx.compose.material3.TextButton(
-                                    onClick = { onRemoveQueueItem(queueIndex) },
+                                    onClick = {
+                                        queueEditRefused =
+                                            !onRemoveQueueItem(queueIndex)
+                                    },
                                 ) { Text(stringResource(R.string.queue_remove)) }
                             }
                         }
@@ -1258,7 +1296,6 @@ fun NowPlayingScreen(
                                                 onMoveQueueItem(
                                                     queueIndex, queueIndex - 1,
                                                 )
-                                                true
                                             } else {
                                                 false
                                             }
@@ -1268,7 +1305,6 @@ fun NowPlayingScreen(
                                                 onMoveQueueItem(
                                                     queueIndex, queueIndex + 1,
                                                 )
-                                                true
                                             } else {
                                                 false
                                             }
@@ -1341,19 +1377,36 @@ fun NowPlayingScreen(
                                                     latestCurrentIndex +
                                                         latestUpcomingSize,
                                             )
-                                            step.moves.forEach { (from, to) ->
-                                                latestOnMoveQueueItem(from, to)
+                                            var applied = 0
+                                            for ((from, to) in step.moves) {
+                                                if (!latestOnMoveQueueItem(
+                                                        from, to,
+                                                    )
+                                                ) {
+                                                    break
+                                                }
+                                                applied++
                                             }
-                                            if (step.moves.isNotEmpty()) {
+                                            if (applied > 0) {
                                                 haptics.performHapticFeedback(
                                                     HapticFeedbackType.TextHandleMove,
                                                 )
                                                 lastQueueTickAtMs =
                                                     android.os.SystemClock
                                                         .elapsedRealtime()
+                                                draggingQueueIndex =
+                                                    step.moves[applied - 1]
+                                                        .second
                                             }
-                                            draggingQueueIndex = step.newIndex
-                                            dragOffsetY = step.remainingOffsetPx
+                                            if (applied < step.moves.size) {
+                                                queueEditRefused = true
+                                                dragOffsetY = 0f
+                                            } else {
+                                                draggingQueueIndex =
+                                                    step.newIndex
+                                                dragOffsetY =
+                                                    step.remainingOffsetPx
+                                            }
                                         },
                                     )
                                 },

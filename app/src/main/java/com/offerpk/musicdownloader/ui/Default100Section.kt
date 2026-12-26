@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.Default100Catalog
 import com.offerpk.musicdownloader.data.Default100Entry
@@ -65,7 +66,6 @@ import com.offerpk.musicdownloader.data.Default100Group
 import com.offerpk.musicdownloader.data.Default100Policy
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What one Preview/Download tap on a Default 100 card did. */
@@ -127,15 +127,14 @@ fun Default100Section(
     // Bulk download (v3.72): progress of the running/last run,
     // its job for the Stop button, and the confirm gate — a
     // whole group is up to 100 downloads, never one stray tap.
-    var bulkProgress by remember {
-        mutableStateOf<Default100BulkProgress?>(null)
-    }
-    var bulkJob by remember { mutableStateOf<Job?>(null) }
+    // Bulk holder outside composition (v3.75): rotation or
+    // tab change no longer cancels the run or loses counts.
+    val bulkHolder = Default100BulkSession.holder
+    val bulkProgress by bulkHolder.progress
+        .collectAsStateWithLifecycle()
+    val bulkStopping by bulkHolder.stopping
+        .collectAsStateWithLifecycle()
     var bulkConfirm by remember { mutableStateOf(false) }
-    // Stopping (v3.74): Stop tapped, current entry still
-    // resolving — the button says so and cannot be re-tapped
-    // while the run winds down. Queued downloads stay.
-    var bulkStopping by remember { mutableStateOf(false) }
     // Finished summary (v3.74) in rememberSaveable: rotation
     // or process recreation used to wipe the exact counts.
     // Counts only; the words are formatted at composition,
@@ -153,8 +152,16 @@ fun Default100Section(
     // first progress emission is still queued, so running
     // must include the live job or a fast second tap could
     // start a second run over the same entries (v3.74).
-    val bulkRunning = bulkJob?.isActive == true ||
+    val bulkRunning = bulkHolder.running ||
         bulkProgress?.let { !it.finished } == true
+    // Finished holder progress becomes the saveable summary,
+    // so process recreation still shows exact counts.
+    LaunchedEffect(bulkProgress) {
+        val progress = bulkProgress
+        if (progress != null && progress.finished) {
+            bulkSummary = progress
+        }
+    }
     val scope = rememberCoroutineScope()
 
     fun persistHidden(updated: Set<String>) {
@@ -170,6 +177,7 @@ fun Default100Section(
         busyEntryId = entry.id
         message = null
         bulkSummary = null
+        bulkHolder.clearFinished()
         scope.launch {
             val result = runCatching {
                 if (isPreview) onPreview(entry) else onDownload(entry)
@@ -215,38 +223,15 @@ fun Default100Section(
     }
 
     fun startBulk() {
-        // Double-start guard (v3.74): the live job and the
-        // stopping wind-down both refuse a second run, even
-        // before the first progress emission lands.
-        if (bulkRunning || bulkStopping ||
-            busyEntryId != null
-        ) {
-            return
-        }
+        // Double-start guard lives in the holder (v3.75);
+        // busy single entry also refuses.
+        if (busyEntryId != null) return
         val entries = bulkEligible
         if (entries.isEmpty()) return
         message = null
         bulkSummary = null
         lastHidden = null
-        // Synchronous first progress: the running UI (and
-        // its Stop button) is truthful from this tap, with
-        // no window where Start still looks available.
-        bulkProgress = Default100BulkProgress(
-            total = entries.size,
-        )
-        bulkJob = scope.launch {
-            try {
-                val final = Default100BatchController.run(
-                    entries = entries,
-                    action = { entry -> onDownload(entry) },
-                    onProgress = { bulkProgress = it },
-                )
-                bulkProgress = final
-                bulkSummary = final
-            } finally {
-                bulkStopping = false
-            }
-        }
+        bulkHolder.start(entries) { entry -> onDownload(entry) }
     }
 
     if (bulkConfirm) {
@@ -455,7 +440,9 @@ fun Default100Section(
             }
         }
         if (!bulkRunning) {
-            bulkSummary?.let { summary ->
+            (bulkSummary ?: bulkProgress?.takeIf {
+                it.finished
+            })?.let { summary ->
                 Text(
                     text = if (summary.cancelled) {
                         stringResource(
@@ -547,8 +534,7 @@ fun Default100Section(
                             // stopping state until the current
                             // entry winds down; nothing queued
                             // is cancelled or deleted.
-                            bulkStopping = true
-                            bulkJob?.cancel()
+                            bulkHolder.stop()
                         },
                         enabled = !bulkStopping,
                         modifier = Modifier
