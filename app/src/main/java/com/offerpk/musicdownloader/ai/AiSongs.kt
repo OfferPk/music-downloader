@@ -85,13 +85,16 @@ data class AiSongEntry(
         fun fromJson(obj: JSONObject): AiSongEntry? {
             val id = obj.optString("videoId").trim()
             if (id.isBlank()) return null
+            // Strict (v3.70 Boundary): unknown category
+            // drops the entry instead of filing it as Songs.
+            val category = ContentCategory.parseStrict(
+                obj.optString("category"),
+            ) ?: return null
             return AiSongEntry(
                 videoId = id,
                 title = obj.optString("title"),
                 artist = obj.optString("artist"),
-                category = ContentCategory.fromName(
-                    obj.optString("category"),
-                ),
+                category = category,
                 day = obj.optString("day"),
                 status = runCatching {
                     AiSongStatus.valueOf(obj.optString("status"))
@@ -260,8 +263,18 @@ object AiSongsPolicy {
             val titleWords = mutableMapOf<String, Double>()
             val dislikedArtists = mutableSetOf<String>()
             val dislikedMoods = mutableSetOf<String>()
-            val recordById = records.associateBy { it.videoId }
-            val entryById = entries.associateBy { it.videoId }
+            // (videoId, category) truth (v3.70 Boundary):
+            // taste signals never cross sections; a legacy
+            // unscoped record still speaks for its song.
+            val recordByKey = records
+                .filter { it.category != null }
+                .associateBy { it.videoId to it.category }
+            val legacyRecordById = records
+                .filter { it.category == null }
+                .associateBy { it.videoId }
+            val entryByKey = entries.associateBy {
+                it.videoId to it.category
+            }
             // Quick adaptation (v3.66): the newest AI batch's
             // verdict counts double, so liking or deleting
             // today's five steers the very next batch.
@@ -282,8 +295,9 @@ object AiSongsPolicy {
                 }
             }
             inCategory.forEach { song ->
-                val record = recordById[song.videoId]
-                val entry = entryById[song.videoId]
+                val record = recordByKey[song.videoId to category]
+                    ?: legacyRecordById[song.videoId]
+                val entry = entryByKey[song.videoId to category]
                 var weight = songWeight(song) +
                     AiRecordPolicy.signalWeight(record)
                 // Playlist membership is the user's own curation:
@@ -361,11 +375,13 @@ object AiSongsPolicy {
             }
             // Removed/deleted AI songs teach dislike, fast:
             // that artist and that mood do not come back.
-            val libraryIds = songs.map { it.videoId }.toSet()
+            val libraryKeys = songs.map {
+                it.videoId to it.category
+            }.toSet()
             entries.filter { it.category == category }.forEach { entry ->
                 val deleted = entry.status ==
                     AiSongStatus.DOWNLOADED &&
-                    entry.videoId !in libraryIds
+                    (entry.videoId to category.name) !in libraryKeys
                 if (entry.status != AiSongStatus.REMOVED &&
                     !deleted
                 ) {
@@ -464,8 +480,23 @@ object AiSongsPolicy {
         profile: AiCategoryProfile,
     ): String {
         val local = localQuery(profile)
-        val candidate = query?.trim().orEmpty()
+        val candidate = query?.trim()
+            ?.replace(Regex("\\s+"), " ").orEmpty()
         if (candidate.isBlank()) return local
+        // Query validation (v3.70 Boundary): bounded,
+        // no links, and the query itself must belong to
+        // this category — a Gemini "naat sharif" query can
+        // never drive a Songs Try More (or the reverse).
+        // Anything doubtful falls back to the local query.
+        if (candidate.length !in 3..120 ||
+            candidate.split(" ").size > 12 ||
+            candidate.contains("http", ignoreCase = true) ||
+            candidate.contains("www.", ignoreCase = true) ||
+            ContentCategoryClassifier.classify(candidate) !=
+            profile.category
+        ) {
+            return local
+        }
         val lower = candidate.lowercase()
         val mood = profile.moods.firstOrNull()?.first
         val artist = profile.artists.firstOrNull()?.first
@@ -647,14 +678,49 @@ object AiSongsPolicy {
      * Try-More extras, failed and removed entries do not.
      */
     fun remainingToday(entries: List<AiSongEntry>, day: String): Int {
-        val today = entries.count {
+        // Distinct (videoId, category): a duplicated entry
+        // never eats two of today's five.
+        val today = entries.filter {
             it.day == day &&
                 it.origin == AiSongEntry.ORIGIN_DAILY &&
                 (it.status == AiSongStatus.QUEUED ||
                     it.status == AiSongStatus.DOWNLOADED)
-        }
+        }.distinctBy { it.videoId to it.category }.size
         return (DAILY_LIMIT - today).coerceAtLeast(0)
     }
+
+    /**
+     * Queued picks a run may retry (v3.70 Boundary):
+     * bounded attempts, a real PAST day only (never today,
+     * never a "today+more" extra on the same day, never a
+     * future-dated row), and a forced Try More run retries
+     * only its own category's own Try-More extras — it
+     * never re-downloads another section's or the daily
+     * batch's queued picks as a side effect. The daily
+     * run keeps retrying every origin, as before.
+     */
+    fun retryable(
+        entries: List<AiSongEntry>,
+        today: String,
+        forcedCategory: ContentCategory?,
+    ): List<AiSongEntry> = entries.filter { entry ->
+        entry.status == AiSongStatus.QUEUED &&
+            entry.attempts < MAX_ATTEMPTS &&
+            entry.day.length == 10 && entry.day < today &&
+            (forcedCategory == null ||
+                (entry.category == forcedCategory &&
+                    entry.origin == AiSongEntry.ORIGIN_MORE))
+    }
+
+    /**
+     * Bounded fill (v3.70 Boundary): a batch that wants
+     * [count] songs may try at most this many ranked
+     * candidates, so failed starts backfill from the
+     * ranked list instead of silently delivering fewer —
+     * but never an unbounded download loop.
+     */
+    fun maxFillAttempts(count: Int): Int =
+        (count.coerceAtLeast(0) * 2).coerceAtMost(count + 5)
 
     /** Daily count shown in Settings: same truth as above. */
     fun dailyCountToday(entries: List<AiSongEntry>, day: String): Int =
@@ -674,9 +740,8 @@ class AiSongsStore(private val context: Context) {
     )
 
     fun load(): State {
-        val text = AiVault.read(file) { candidate ->
-            runCatching { JSONObject(candidate) }.isSuccess
-        } ?: return State()
+        val text = AiVault.read(file, ::isValidSchema)
+            ?: return State()
         return runCatching {
             val root = JSONObject(text)
             val array = root.optJSONArray("entries") ?: JSONArray()
@@ -694,7 +759,7 @@ class AiSongsStore(private val context: Context) {
         }.getOrDefault(State())
     }
 
-    fun save(state: State) {
+    fun save(state: State): AiVault.WriteResult {
         val root = JSONObject()
                 .put(
                     "entries",
@@ -706,7 +771,9 @@ class AiSongsStore(private val context: Context) {
                 )
                 .put("lastRunDay", state.lastRunDay)
                 .put("lastStatus", state.lastStatus)
-        AiVault.write(file, root.toString())
+        return AiVault.writeResult(
+            file, root.toString(), ::isValidSchema,
+        )
     }
 
     /**
@@ -721,8 +788,12 @@ class AiSongsStore(private val context: Context) {
             val state = load()
             save(
                 state.copy(
+                    // (videoId, category) key (v3.70): a
+                    // manual pick in Naat never replaces the
+                    // same videoId's Songs entry.
                     entries = state.entries.filter {
-                        it.videoId != entry.videoId
+                        !(it.videoId == entry.videoId &&
+                            it.category == entry.category)
                     } + entry,
                 ),
             )
@@ -730,13 +801,20 @@ class AiSongsStore(private val context: Context) {
     }
 
     /** Mark one entry's status (outcome-aware picks). */
-    fun setStatus(videoId: String, status: AiSongStatus) {
+    fun setStatus(
+        videoId: String,
+        status: AiSongStatus,
+        category: ContentCategory? = null,
+    ) {
         AiVault.locked {
             val state = load()
             save(
                 state.copy(
                     entries = state.entries.map {
-                        if (it.videoId == videoId) {
+                        if (it.videoId == videoId &&
+                            (category == null ||
+                                it.category == category)
+                        ) {
                             it.copy(status = status)
                         } else {
                             it
@@ -752,10 +830,16 @@ class AiSongsStore(private val context: Context) {
      * The song also gets a hard tombstone (v3.68) so it can
      * never auto-download again, even as a re-upload.
      */
-    fun remove(videoId: String) {
+    fun remove(
+        videoId: String,
+        category: ContentCategory? = null,
+    ) {
         AiVault.locked {
             val state = load()
-            state.entries.firstOrNull { it.videoId == videoId }
+            state.entries.firstOrNull {
+                it.videoId == videoId &&
+                    (category == null || it.category == category)
+            }
                 ?.let { entry ->
                     AiGeminiIdeasStore(context).addTombstone(
                         AiGeminiIdeasPolicy.tombstoneFor(
@@ -767,7 +851,10 @@ class AiSongsStore(private val context: Context) {
             save(
                 state.copy(
                     entries = state.entries.map {
-                        if (it.videoId == videoId) {
+                        if (it.videoId == videoId &&
+                            (category == null ||
+                                it.category == category)
+                        ) {
                             it.copy(
                                 status = AiSongStatus.REMOVED,
                                 removedReason =
@@ -787,13 +874,19 @@ class AiSongsStore(private val context: Context) {
      * tombstone, no source-delete, no taste penalty. The
      * library file is untouched, exactly as before.
      */
-    fun removeCleanup(videoId: String) {
+    fun removeCleanup(
+        videoId: String,
+        category: ContentCategory? = null,
+    ) {
         AiVault.locked {
             val state = load()
             save(
                 state.copy(
                     entries = state.entries.map {
-                        if (it.videoId == videoId) {
+                        if (it.videoId == videoId &&
+                            (category == null ||
+                                it.category == category)
+                        ) {
                             it.copy(
                                 status = AiSongStatus.REMOVED,
                                 removedReason =
@@ -813,8 +906,21 @@ class AiSongsStore(private val context: Context) {
         AiVault.delete(file)
     }
 
-    private companion object {
-        const val MAX_ENTRIES = 500
+    companion object {
+        /** Schema check (v3.70): entries array, string meta. */
+        internal fun isValidSchema(text: String): Boolean {
+            val root = runCatching { JSONObject(text) }
+                .getOrNull() ?: return false
+            if (root.optJSONArray("entries") == null) {
+                return false
+            }
+            return listOf("lastRunDay", "lastStatus").all {
+                !root.has(it) || root.isNull(it) ||
+                    root.opt(it) is String
+            }
+        }
+
+        private const val MAX_ENTRIES = 500
     }
 }
 
@@ -853,8 +959,22 @@ object AiDailySongsManager {
             val store = AiSongsStore(app)
             var state = store.load()
             val today = PodcastAiPolicy.today()
-            fun finish(status: String) {
-                state = state.copy(lastRunDay = today, lastStatus = status)
+            // Side-effect boundary (v3.70): only a daily
+            // run that actually ran marks lastRunDay. A
+            // forced Try More, or a gate failure (off /
+            // Wi-Fi / storage / engine), never makes the
+            // daily batch look done for today.
+            fun finish(status: String, markDay: Boolean = false) {
+                state = state.copy(
+                    lastRunDay = if (markDay &&
+                        forcedCategory == null
+                    ) {
+                        today
+                    } else {
+                        state.lastRunDay
+                    },
+                    lastStatus = status,
+                )
                 store.save(state)
             }
             if (!settings.aiDailySongsEnabled) {
@@ -878,68 +998,107 @@ object AiDailySongsManager {
             }
             val songs = app.repository.getAllSongsOnce()
             val libraryIds = songs.map { it.videoId }.toSet()
-            // Mark landed downloads; retry bounded queued picks.
+            val libraryKeys = songs.map {
+                it.videoId to it.category
+            }.toSet()
+            // Mark landed downloads (videoId+category, so a
+            // same-videoId song in another section never
+            // marks this entry landed); exhausted queued
+            // picks from a past day fail honestly.
             state = state.copy(
                 entries = state.entries.map { entry ->
                     when {
                         entry.status == AiSongStatus.QUEUED &&
-                            entry.videoId in libraryIds ->
+                            (entry.videoId to
+                                entry.category.name) in libraryKeys ->
                             entry.copy(status = AiSongStatus.DOWNLOADED)
                         entry.status == AiSongStatus.QUEUED &&
-                            entry.day != today &&
+                            entry.day.length == 10 &&
+                            entry.day < today &&
                             entry.attempts >= AiSongsPolicy.MAX_ATTEMPTS ->
                             entry.copy(status = AiSongStatus.FAILED)
                         else -> entry
                     }
                 },
             )
-            state.entries
-                .filter {
-                    it.status == AiSongStatus.QUEUED &&
-                        it.day != today &&
-                        // Try More retries only its own
-                        // category (v3.69), never another
-                        // section's queued picks.
-                        (forcedCategory == null ||
-                            it.category == forcedCategory)
-                }
-                .forEach { entry ->
-                    val outcome = app.downloadEngine.download(
+            // Source Audit before retry (v3.70): the retry
+            // gate must see today's mutes/tombstones. A
+            // forced Try More only mutes sources in its
+            // own category — no cross-section side effect.
+            val records = AiRecordStore(app).load()
+            val ideasStore = AiGeminiIdeasStore(app)
+            var ideas = ideasStore.load()
+            val newlyMuted = AiGeminiIdeasPolicy.newlyMuted(
+                AiRecordPolicy.rows(state.entries, songs, records),
+                ideas.muted,
+            ).filter {
+                forcedCategory == null ||
+                    it.category == forcedCategory
+            }
+            if (newlyMuted.isNotEmpty()) {
+                ideasStore.addMuted(newlyMuted)
+                ideas = ideasStore.load()
+            }
+            val mutedKeys =
+                AiGeminiIdeasPolicy.activeMutedKeys(ideas.muted)
+            // Bounded, gated retry (v3.70): past-day only,
+            // Try More only its own extras, and every retry
+            // passes the common gate — a tombstoned or
+            // muted queued pick fails instead of returning.
+            AiSongsPolicy.retryable(
+                state.entries, today, forcedCategory,
+            ).forEach { entry ->
+                val block = AiGeminiIdeasPolicy.gateBlock(
+                    entry.title, entry.artist,
+                    entry.durationSec, entry.category,
+                    ideas.tombstones, mutedKeys,
+                    userChoseCategory =
+                    entry.origin == AiSongEntry.ORIGIN_REVIEW ||
+                        entry.origin == AiSongEntry.ORIGIN_INDEX,
+                )
+                val outcome = if (block == null) {
+                    app.downloadEngine.download(
                         "https://www.youtube.com/watch?v=${entry.videoId}",
                         category = entry.category,
                     )
-                    state = state.copy(
-                        entries = state.entries.map {
-                            if (it.videoId == entry.videoId) {
-                                it.copy(
-                                    attempts = it.attempts + 1,
-                                    status = if (
-                                        outcome ==
-                                        ShareDownloadOutcome.NOT_STARTED &&
-                                        it.attempts + 1 >=
-                                        AiSongsPolicy.MAX_ATTEMPTS
-                                    ) {
-                                        AiSongStatus.FAILED
-                                    } else {
-                                        AiSongStatus.QUEUED
-                                    },
-                                )
-                            } else {
-                                it
-                            }
-                        },
-                    )
+                } else {
+                    null
                 }
+                state = state.copy(
+                    entries = state.entries.map {
+                        if (it.videoId == entry.videoId &&
+                            it.category == entry.category
+                        ) {
+                            it.copy(
+                                attempts = it.attempts + 1,
+                                status = when {
+                                    block != null ->
+                                        AiSongStatus.FAILED
+                                    outcome ==
+                                        ShareDownloadOutcome
+                                            .NOT_STARTED &&
+                                        it.attempts + 1 >=
+                                        AiSongsPolicy
+                                            .MAX_ATTEMPTS ->
+                                        AiSongStatus.FAILED
+                                    else -> AiSongStatus.QUEUED
+                                },
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                )
+            }
             val remaining = if (extra > 0) {
                 extra
             } else {
                 AiSongsPolicy.remainingToday(state.entries, today)
             }
             if (remaining == 0) {
-                finish("done_today")
+                finish("done_today", markDay = true)
                 return@withLock "done_today"
             }
-            val records = AiRecordStore(app).load()
             // Playlist mood (v3.66): the user's own playlists
             // are the strongest style evidence. Names and
             // membership stay on the phone; only aggregate
@@ -964,22 +1123,27 @@ object AiDailySongsManager {
                 songs, state.entries, records,
                 playlistNamesBySongId,
             )
-            val totals = AiRecordPolicy.totals(
-                AiRecordPolicy.rows(state.entries, songs, records),
-            )
-            // Source Audit (v3.68): three deletes mute a
-            // source for good until the user unmutes it.
-            val ideasStore = AiGeminiIdeasStore(app)
-            var ideas = ideasStore.load()
-            val newlyMuted = AiGeminiIdeasPolicy.newlyMuted(
-                AiRecordPolicy.rows(state.entries, songs, records),
-                ideas.muted,
-            )
-            if (newlyMuted.isNotEmpty()) {
-                ideasStore.addMuted(newlyMuted)
-                ideas = ideasStore.load()
+            // Gemini scope (v3.70): a forced Try More sends
+            // only its own category's aggregate profile and
+            // totals — other sections' taste never rides
+            // along. Key and titles never leave the phone.
+            val geminiProfiles = if (forcedCategory != null) {
+                profiles.filter { it.category == forcedCategory }
+            } else {
+                profiles
             }
-            val mutedKeys = AiGeminiIdeasPolicy.activeMutedKeys(ideas.muted)
+            val totals = AiRecordPolicy.totals(
+                AiRecordPolicy.rows(
+                    if (forcedCategory != null) {
+                        state.entries.filter {
+                            it.category == forcedCategory
+                        }
+                    } else {
+                        state.entries
+                    },
+                    songs, records,
+                ),
+            )
             val allocation = if (forcedCategory != null) {
                 mapOf(forcedCategory to remaining)
             } else {
@@ -987,10 +1151,13 @@ object AiDailySongsManager {
             }
             // Gemini writes queries only; local style is the fallback.
             val geminiQueries = GeminiKeyStore(app).read()?.let { key ->
-                GeminiPodcastClient.songQueries(key, profiles, totals)
+                GeminiPodcastClient.songQueries(
+                    key, geminiProfiles, totals,
+                )
             }.orEmpty()
-            val excluded = libraryIds +
-                state.entries.map { it.videoId }.toSet()
+            val excluded = (libraryIds +
+                state.entries.map { it.videoId }.toSet())
+                .toMutableSet()
             var added = 0
             for ((category, count) in allocation) {
                 val profile = profiles.first { it.category == category }
@@ -1026,7 +1193,20 @@ object AiDailySongsManager {
                         ideas.dismissedReviewIds.toSet(),
                     ).map { it.copy(sourceQuery = query) },
                 )
-                ranked.take(count).forEach { result ->
+                // Bounded fill (v3.70): backfill past a
+                // failed start from the ranked list, at
+                // most maxFillAttempts tries for [count].
+                var filled = 0
+                var fillAttempts = 0
+                for (result in ranked) {
+                    if (filled >= count ||
+                        fillAttempts >=
+                        AiSongsPolicy.maxFillAttempts(count)
+                    ) {
+                        break
+                    }
+                    fillAttempts++
+                    excluded += result.videoId
                     val entry = AiSongEntry(
                         videoId = result.videoId,
                         title = result.title,
@@ -1060,7 +1240,9 @@ object AiDailySongsManager {
                     if (outcome == ShareDownloadOutcome.NOT_STARTED) {
                         state = state.copy(
                             entries = state.entries.map {
-                                if (it.videoId == entry.videoId) {
+                                if (it.videoId == entry.videoId &&
+                                    it.category == entry.category
+                                ) {
                                     it.copy(
                                         status = AiSongStatus.FAILED,
                                     )
@@ -1071,6 +1253,7 @@ object AiDailySongsManager {
                         )
                     } else {
                         added++
+                        filled++
                     }
                 }
             }
@@ -1080,7 +1263,7 @@ object AiDailySongsManager {
                 added > 0 -> "added_$added"
                 else -> "no_candidates"
             }
-            finish(status)
+            finish(status, markDay = true)
             status
         }
     }

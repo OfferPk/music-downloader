@@ -2,7 +2,11 @@ package com.offerpk.musicdownloader.ui
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -104,12 +108,22 @@ import kotlin.math.abs
  * Qawwali library; deleting a downloaded episode always asks for
  * explicit confirmation first.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PodcastScreen(
     viewModel: PodcastViewModel,
     playerViewModel: PlayerViewModel,
     modifier: Modifier = Modifier,
+    /**
+     * Exact landing (v3.70): a growing nonce asking for
+     * Urdu language set + the language card scrolled into
+     * view, once, then consumed. It never starts a podcast:
+     * playback begins only from the user's own Play tap
+     * (an already-playing podcast follows the language
+     * choice exactly as tapping the Urdu chip does).
+     */
+    urduLandingRequest: Int = 0,
+    onUrduLandingRequestConsumed: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
     val episodes by viewModel.episodes.collectAsState()
@@ -182,6 +196,16 @@ fun PodcastScreen(
     val urduState by urduController.state.collectAsState()
     DisposableEffect(urduController) {
         onDispose { urduController.shutdown() }
+    }
+    val urduLanguageAnchor = remember { BringIntoViewRequester() }
+    LaunchedEffect(urduLandingRequest) {
+        if (urduLandingRequest > 0) {
+            podcastLanguage = PodcastLanguage.URDU
+            app?.settings?.podcastLanguage = PodcastLanguage.URDU
+            kotlinx.coroutines.delay(60)
+            runCatching { urduLanguageAnchor.bringIntoView() }
+            onUrduLandingRequestConsumed()
+        }
     }
 
     var url by rememberSaveable { mutableStateOf(savedPodcast?.url ?: "") }
@@ -367,7 +391,13 @@ fun PodcastScreen(
 
         // Language select: original voice / Urdu. Urdu is machine
         // translation of the captions read aloud — said plainly,
-        // never sold as dubbing.
+        // never sold as dubbing. The anchor box is the exact
+        // landing for AI-home / Tools deep links (v3.70).
+        Box(
+            modifier = Modifier.bringIntoViewRequester(
+                urduLanguageAnchor,
+            ),
+        ) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -470,6 +500,7 @@ fun PodcastScreen(
                     )
                 }
             }
+        }
         }
 
         // Episode manager actions for the pasted link.

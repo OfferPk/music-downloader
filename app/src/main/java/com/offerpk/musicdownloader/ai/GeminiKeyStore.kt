@@ -64,52 +64,121 @@ object GeminiKeyCrypto {
     }.getOrNull()
 }
 
+/**
+ * Crash-safe key file writer (v3.70), split out pure so it
+ * is unit-testable with a software key: unique temp, fsync,
+ * decrypt-verify of the temp bytes BEFORE the rename, then
+ * rename-over (never truncating the live file) and a
+ * read-back verify. Any failure deletes only the temp and
+ * leaves the previously saved key fully intact. Stray temps
+ * from a crashed save are swept by the caller under the
+ * shared vault lock.
+ */
+internal object GeminiKeyFile {
+
+    fun writeVerified(
+        dir: File,
+        file: File,
+        stored: String,
+        verify: (String) -> Boolean,
+    ): Boolean {
+        dir.mkdirs()
+        val tmp = File(
+            dir,
+            file.name + ".tmp-" +
+                java.util.UUID.randomUUID().toString(),
+        )
+        return try {
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(stored.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            tmp.setReadable(true, true)
+            tmp.setWritable(true, true)
+            // The exact bytes about to land must decrypt back
+            // to the key the user typed; otherwise keep the
+            // old key and report failure.
+            val tmpText = tmp.readText().trim()
+            if (tmpText != stored || !verify(tmpText)) {
+                tmp.delete()
+                return false
+            }
+            if (!AiVault.renameOnto(tmp, file)) {
+                tmp.delete()
+                return false
+            }
+            AiVault.fsyncDir(dir)
+            file.setReadable(true, true)
+            file.setWritable(true, true)
+            // Read-back: what is on disk now must verify too.
+            verify(file.readText().trim())
+        } catch (_: Exception) {
+            tmp.delete()
+            false
+        }
+    }
+
+    /** Sweep stray save temps (incl. the old fixed name). */
+    fun sweepTmp(dir: File, fileName: String) {
+        runCatching {
+            dir.listFiles { _, name ->
+                name.startsWith(fileName + ".tmp")
+            }?.forEach { it.delete() }
+        }
+    }
+}
+
 class GeminiKeyStore(context: Context) {
 
     private val dir = File(context.noBackupFilesDir, "ai")
     private val file: File get() = File(dir, "gemini-key.enc")
 
-    fun hasKey(): Boolean = file.isFile && file.length() > 0
+    fun hasKey(): Boolean = AiVault.locked {
+        file.isFile && file.length() > 0
+    }
 
-    /** Save (or replace) the key. False leaves any old key intact. */
+    /**
+     * Save (or replace) the key under the shared vault lock:
+     * unique fsynced temp, decrypt-verify before and after
+     * the rename. False leaves any old key intact.
+     */
     fun save(apiKey: String): Boolean {
         val key = apiKey.trim()
         if (key.isBlank()) return false
-        return runCatching {
-            val stored = GeminiKeyCrypto.encrypt(keystoreKey(), key)
-            dir.mkdirs()
-            val tmp = File(dir, "gemini-key.enc.tmp")
-            tmp.writeText(stored)
-            tmp.setReadable(true, true)
-            tmp.setWritable(true, true)
-            if (!tmp.renameTo(file)) {
-                tmp.delete()
-                return false
-            }
-            file.setReadable(true, true)
-            file.setWritable(true, true)
-            true
-        }.getOrDefault(false)
+        return AiVault.locked {
+            runCatching {
+                val secret = keystoreKey()
+                val stored = GeminiKeyCrypto.encrypt(secret, key)
+                GeminiKeyFile.sweepTmp(dir, file.name)
+                GeminiKeyFile.writeVerified(dir, file, stored) {
+                    candidate ->
+                    GeminiKeyCrypto.decrypt(secret, candidate) == key
+                }
+            }.getOrDefault(false)
+        }
     }
 
     /** The key for one API call, or null. Never logged by callers. */
-    fun read(): String? {
-        if (!hasKey()) return null
-        return runCatching {
+    fun read(): String? = AiVault.locked {
+        if (!file.isFile || file.length() == 0L) {
+            return@locked null
+        }
+        runCatching {
             GeminiKeyCrypto.decrypt(keystoreKey(), file.readText().trim())
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     /** Delete ciphertext and the Keystore key itself. */
-    fun delete(): Boolean {
+    fun delete(): Boolean = AiVault.locked {
         val fileGone = !file.exists() || file.delete()
-        File(dir, "gemini-key.enc.tmp").delete()
+        GeminiKeyFile.sweepTmp(dir, file.name)
         runCatching {
             val keyStore = KeyStore.getInstance("AndroidKeyStore")
             keyStore.load(null)
             if (keyStore.containsAlias(ALIAS)) keyStore.deleteEntry(ALIAS)
         }
-        return fileGone && !file.exists()
+        fileGone && !file.exists()
     }
 
     private fun keystoreKey(): SecretKey {
@@ -159,9 +228,8 @@ class PodcastAiStore(context: Context) {
     )
 
     fun load(): State {
-        val text = AiVault.read(file) { candidate ->
-            runCatching { JSONObject(candidate) }.isSuccess
-        } ?: return State()
+        val text = AiVault.read(file, ::isValidSchema)
+            ?: return State()
         return runCatching {
             val root = JSONObject(text)
             val feedbackArray = root.optJSONArray("feedback") ?: JSONArray()
@@ -195,7 +263,7 @@ class PodcastAiStore(context: Context) {
         }.getOrDefault(State())
     }
 
-    fun save(state: State) {
+    fun save(state: State): AiVault.WriteResult {
         val root = JSONObject()
                 .put(
                     "feedback",
@@ -217,7 +285,9 @@ class PodcastAiStore(context: Context) {
                 .put("today", state.today?.toJson() ?: JSONObject.NULL)
                 .put("skipsDay", state.skipsDay)
                 .put("skipsToday", state.skipsToday)
-        AiVault.write(file, root.toString())
+        return AiVault.writeResult(
+            file, root.toString(), ::isValidSchema,
+        )
     }
 
     /** User's own reset: forget feedback and today's pick. */
@@ -225,7 +295,32 @@ class PodcastAiStore(context: Context) {
         AiVault.delete(file)
     }
 
-    private companion object {
-        const val MAX_FEEDBACK = 200
+    companion object {
+        /**
+         * Schema check (v3.70): feedback array present,
+         * skip counters correctly typed when present.
+         */
+        internal fun isValidSchema(text: String): Boolean {
+            val root = runCatching { JSONObject(text) }
+                .getOrNull() ?: return false
+            if (root.optJSONArray("feedback") == null) {
+                return false
+            }
+            if (root.has("skipsDay") && !root.isNull("skipsDay") &&
+                root.opt("skipsDay") !is String
+            ) {
+                return false
+            }
+            if (root.has("skipsToday") &&
+                !root.isNull("skipsToday") &&
+                root.opt("skipsToday") !is Number
+            ) {
+                return false
+            }
+            return !root.has("today") || root.isNull("today") ||
+                root.optJSONObject("today") != null
+        }
+
+        private const val MAX_FEEDBACK = 200
     }
 }

@@ -1,7 +1,7 @@
-- Mini Arc: sirf 5 gaane, ek category, sahi tartib, 3s crossfade.
-- Delete kiya AI gaana Library se bhi hamesha band; restore par wapas.
-- Review/Index download par bhi wohi hifazat, fail ho to wahin rahe.
-- Source unmute asal mein kaam karega; 14 din safai par saza nahi.
-- Tools mein AI/Gemini/Default 100/Podcast Urdu asaani se milein ge.
-- Backup mein sirf AI switches; key aur pasand phone par hi.
+# version: 3.70
+- AI data ab last-good copy se mehfooz; kharab file par sachha notice.
+- Mini Arc/AutoDJ category kabhi mix nahi, shuffle tartib/tag mehfooz.
+- Try More sirf apni category, hisaab aur muted source saaf.
+- AI home ke button seedha asal jagah, Back theek, Tools search behtar.
+- Key aur pasand phone par hi; backup mein sirf AI switches.
 - Songs, Naat, Qawwali alag. Update oopar, uninstall na karein.

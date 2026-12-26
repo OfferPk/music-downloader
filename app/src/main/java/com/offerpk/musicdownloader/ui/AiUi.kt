@@ -53,6 +53,7 @@ import com.offerpk.musicdownloader.ai.AiRecordStore
 import com.offerpk.musicdownloader.ai.AiSongStatus
 import com.offerpk.musicdownloader.ai.AiSongsPolicy
 import com.offerpk.musicdownloader.ai.AiSongsStore
+import com.offerpk.musicdownloader.ai.AiVault
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.ai.GeminiKeyStatus
 import com.offerpk.musicdownloader.ai.GeminiKeyStore
@@ -697,12 +698,32 @@ fun AiDownloadsSection(
         )
     }
     val totals = remember(recordRows) { AiRecordPolicy.totals(recordRows) }
-    val rowById = remember(recordRows) {
-        recordRows.associateBy { it.entry.videoId }
+    // (videoId, category) lookup (v3.70 Boundary): the
+    // same videoId in another section is a different song
+    // and must never stand in for this section's row.
+    val rowByKey = remember(recordRows) {
+        recordRows.associateBy {
+            it.entry.videoId to it.entry.category
+        }
     }
-    val songById = remember(songs) { songs.associateBy { it.videoId } }
-    val playable = entries.mapNotNull { songById[it.videoId] }
-        .filter { it.category == section.name }
+    val songByKey = remember(songs) {
+        songs.associateBy { it.videoId to it.category }
+    }
+    // Arc pool is the WHOLE section (v3.70), newest first,
+    // not only the newest-20 display page: when the newest
+    // twenty are queued/missing, older playable AI songs
+    // still make the arc.
+    val playable = remember(allEntries, songByKey, section) {
+        allEntries
+            .filter {
+                it.status != AiSongStatus.REMOVED &&
+                    it.status != AiSongStatus.FAILED
+            }
+            .sortedByDescending { it.addedAtMs }
+            .mapNotNull {
+                songByKey[it.videoId to section.name]
+            }
+    }
     // Gemini ideas (v3.68): review rows, arc order, source
     // audit, stale cleanup — all phone-only state.
     val ideasState = remember(songs, section, refresh) {
@@ -717,10 +738,14 @@ fun AiDownloadsSection(
         ) { song -> java.io.File(song.filePath).isFile }
     }
     val arcSongs = arc.map { it.first }
+    // Every muted source stays reachable for unmute
+    // (v3.70), plus the best of the rest.
     val sourceScores = remember(recordRows, ideasState) {
-        AiGeminiIdeasPolicy.sourceScores(
-            recordRows, ideasState.muted,
-        ).take(5)
+        AiGeminiIdeasPolicy.visibleSourceScores(
+            AiGeminiIdeasPolicy.sourceScores(
+                recordRows, ideasState.muted,
+            ),
+        )
     }
     val staleRows = remember(recordRows) {
         AiGeminiIdeasPolicy.staleAiSongs(recordRows)
@@ -887,6 +912,7 @@ fun AiDownloadsSection(
                                                 store.setStatus(
                                                     item.videoId,
                                                     AiSongStatus.FAILED,
+                                                    cat,
                                                 )
                                                 gateStatusRes =
                                                     R.string
@@ -1028,20 +1054,38 @@ fun AiDownloadsSection(
                         }
                     }
                 }
-                val scopedTombstones = ideasState.tombstones
-                    .count {
-                        it.category == null || it.category == section
-                    }
+            }
+            // Tombstones (v3.70 Boundary): always reachable,
+            // even with no source scores, and scoped vs
+            // legacy counted apart. Clearing here clears
+            // ONLY this category's scoped tombstones;
+            // legacy ones guard every category and are
+            // never silently unblocked from one section.
+            // Muted sources are untouched either way.
+            val tombstoneCounts = AiGeminiIdeasPolicy
+                .tombstoneCounts(ideasState.tombstones, section)
+            if (tombstoneCounts.blocking > 0) {
                 Text(
-                    text = stringResource(
+                    text = section.label + ": " + stringResource(
                         R.string.ai_tombstone_count,
-                        scopedTombstones,
+                        tombstoneCounts.scoped,
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme
                         .onSurfaceVariant,
                 )
-                if (scopedTombstones > 0) {
+                if (tombstoneCounts.legacy > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string.ai_tombstone_legacy_count,
+                            tombstoneCounts.legacy,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                if (tombstoneCounts.scoped > 0) {
                     OutlinedButton(
                         onClick = { tombstoneClearConfirm = true },
                     ) {
@@ -1070,7 +1114,7 @@ fun AiDownloadsSection(
                                 stringResource(
                                     R.string
                                         .ai_tombstone_clear_desc,
-                                    scopedTombstones,
+                                    tombstoneCounts.scoped,
                                 ),
                             )
                         },
@@ -1082,14 +1126,12 @@ fun AiDownloadsSection(
                                     val state = store.load()
                                     store.save(
                                         state.copy(
-                                            tombstones = state
-                                                .tombstones
-                                                .filter {
-                                                    it.category !=
-                                                        null &&
-                                                        it.category !=
-                                                        section
-                                                },
+                                            tombstones =
+                                            AiGeminiIdeasPolicy
+                                                .clearScopedTombstones(
+                                                    state.tombstones,
+                                                    section,
+                                                ),
                                         ),
                                     )
                                     tombstoneClearConfirm = false
@@ -1159,6 +1201,7 @@ fun AiDownloadsSection(
                                 staleRows.forEach { row ->
                                     store.removeCleanup(
                                         row.entry.videoId,
+                                        row.entry.category,
                                     )
                                 }
                                 cleanupConfirm = false
@@ -1264,7 +1307,7 @@ fun AiDownloadsSection(
                 )
             } else {
                 entries.forEach { entry ->
-                    val song = songById[entry.videoId]
+                    val song = songByKey[entry.videoId to section.name]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1319,7 +1362,7 @@ fun AiDownloadsSection(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
-                            val row = rowById[entry.videoId]
+                            val row = rowByKey[entry.videoId to section]
                             Text(
                                 text = listOf(
                                     song?.uploader ?: entry.artist,
@@ -1390,17 +1433,23 @@ fun AiDownloadsSection(
                             if (song != null) {
                                 Button(
                                     onClick = {
-                                        val idx = arcSongs
-                                            .indexOfFirst {
-                                                it.id == song.id
-                                            }
-                                        val queue = if (idx >= 0) {
-                                            arcSongs.drop(idx) +
-                                                arcSongs.take(idx)
-                                        } else {
-                                            listOf(song)
+                                        // Rotated arc, validated
+                                        // (v3.70): stale/wrong-
+                                        // section/dead tracks
+                                        // never queue.
+                                        val queue =
+                                            AiGeminiIdeasPolicy
+                                                .rotatedArc(
+                                                    arcSongs, song,
+                                                    section,
+                                                ) {
+                                                    java.io.File(
+                                                        it.filePath,
+                                                    ).isFile
+                                                }
+                                        if (queue.isNotEmpty()) {
+                                            onPlayQueue(queue)
                                         }
-                                        onPlayQueue(queue)
                                     },
                                 ) {
                                     Text(stringResource(R.string.pc_play))
@@ -1423,10 +1472,14 @@ fun AiDownloadsSection(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        val kept = rowById[entry.videoId]
-                                            ?.kept == true
+                                        val kept =
+                                            rowByKey[entry.videoId to section]
+                                                ?.kept == true
                                         AiRecordStore(context)
-                                            .setKept(entry.videoId, !kept)
+                                            .setKept(
+                                                entry.videoId, !kept,
+                                                section,
+                                            )
                                         refresh++
                                     },
                                 ) {
@@ -1436,7 +1489,7 @@ fun AiDownloadsSection(
                             OutlinedButton(
                                 onClick = {
                                     AiSongsStore(context)
-                                        .remove(entry.videoId)
+                                        .remove(entry.videoId, section)
                                     refresh++
                                 },
                             ) {
@@ -1583,6 +1636,7 @@ fun AiDownloadsSection(
                                             store.setStatus(
                                                 best.videoId,
                                                 AiSongStatus.FAILED,
+                                                section,
                                             )
                                             gateStatusRes = R.string
                                                 .ai_download_failed_stay
@@ -1657,11 +1711,18 @@ fun AiDownloadsSection(
 }
 
 /**
- * AI home (v3.69 discoverability): one compact card from
- * Tools & Studio gathering the existing AI doors — settings
- * + Gemini key, AI Downloads, Default 100, Podcast Urdu —
- * with a truthful status line. It owns no state and routes
- * only; every screen still lives where it always did.
+ * AI home (v3.69 discoverability, v3.70 exact landing): one
+ * compact card from Tools & Studio gathering the existing AI
+ * doors — settings + Gemini key, AI Downloads, Default 100,
+ * Podcast Urdu — with a truthful status line (on/off, today
+ * count, key, Wi-Fi-only, last pick's reason when one is
+ * stored). It owns no state and routes only; every screen
+ * still lives where it always did. The primary button goes
+ * to AI Downloads only when daily AI is on and a key is
+ * saved; otherwise it leads to setup, never a dead end.
+ * NOTE (v3.70 NAV slice): this AiHomeSection is the only
+ * AiUi edit in that slice — flag on merge if another slice
+ * also touched AiUi.
  */
 @Composable
 fun AiHomeSection(
@@ -1672,13 +1733,28 @@ fun AiHomeSection(
     onOpenPodcastUrdu: () -> Unit,
 ) {
     val context = LocalContext.current
-    val todayCount = remember {
+    val entries = remember {
+        AiSongsStore(context).load().entries
+    }
+    val todayCount = remember(entries) {
         AiSongsPolicy.dailyCountToday(
-            AiSongsStore(context).load().entries,
+            entries,
             PodcastAiPolicy.today(),
         )
     }
+    // Last stored "kyun chuna" reason, if any pick has one.
+    val lastReason = remember(entries) {
+        entries
+            .filter { it.reason.isNotBlank() }
+            .maxByOrNull { it.addedAtMs }
+            ?.reason
+            ?.trim()
+    }
     val hasKey = remember { GeminiKeyStore(context).hasKey() }
+    val primary = AiNavRouting.primaryCta(
+        aiDailyEnabled = settings.aiDailySongsEnabled,
+        hasGeminiKey = hasKey,
+    )
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1715,17 +1791,85 @@ fun AiHomeSection(
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Button(
-                onClick = onOpenDownloads,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.ai_home_downloads))
+            Text(
+                text = stringResource(
+                    R.string.ai_home_wifi_status,
+                    stringResource(
+                        if (settings.aiDailyWifiOnly) {
+                            R.string.ai_home_on
+                        } else {
+                            R.string.ai_home_off
+                        },
+                    ),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (AiVault.lastRecovery != null) {
+                Text(
+                    text = stringResource(R.string.ai_vault_recovered),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            OutlinedButton(
-                onClick = onOpenSettings,
+            if (lastReason != null) {
+                Text(
+                    text = stringResource(
+                        R.string.ai_home_last_reason, lastReason,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            if (primary == AiHomePrimaryCta.GEMINI_SETTINGS) {
+                Text(
+                    text = stringResource(
+                        R.string.ai_home_setup_needed,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = {
+                    if (primary ==
+                        AiHomePrimaryCta.GEMINI_SETTINGS
+                    ) {
+                        onOpenSettings()
+                    } else {
+                        onOpenDownloads()
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(R.string.ai_home_settings))
+                Text(
+                    stringResource(
+                        if (primary ==
+                            AiHomePrimaryCta.GEMINI_SETTINGS
+                        ) {
+                            R.string.ai_home_settings
+                        } else {
+                            R.string.ai_home_downloads
+                        },
+                    ),
+                )
+            }
+            if (primary == AiHomePrimaryCta.AI_DOWNLOADS) {
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.ai_home_settings))
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onOpenDownloads,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.ai_home_downloads))
+                }
             }
             OutlinedButton(
                 onClick = onOpenDefault100,

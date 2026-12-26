@@ -9,6 +9,16 @@ enum class ContentCategory(val folder: String, val label: String) {
     companion object {
         fun fromName(name: String?): ContentCategory =
             entries.firstOrNull { it.name == name } ?: SONGS
+
+        /**
+         * Strict parse (v3.70 Boundary): unknown / blank reads
+         * as null, never as Songs. Boundary paths (Auto-DJ,
+         * AI queue, AI record) drop an unknown-category track
+         * instead of silently filing it under Songs, where it
+         * could mix into the wrong section.
+         */
+        fun parseStrict(name: String?): ContentCategory? =
+            entries.firstOrNull { it.name == name }
     }
 }
 

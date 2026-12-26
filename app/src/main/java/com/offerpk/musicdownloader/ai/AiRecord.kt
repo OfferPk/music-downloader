@@ -31,6 +31,13 @@ data class AiRecordEvent(
     val likedPlays: Int = 0,
     val lastPlayPercent: Int = -1,
     val updatedAtMs: Long = 0L,
+    /**
+     * Category this event belongs to (v3.70 Boundary).
+     * Null = legacy event from before scoping; it is
+     * claimed by the first matching entry only, never
+     * counted in two sections at once.
+     */
+    val category: ContentCategory? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("videoId", videoId)
@@ -41,6 +48,7 @@ data class AiRecordEvent(
         .put("likedPlays", likedPlays)
         .put("lastPlayPercent", lastPlayPercent)
         .put("updatedAtMs", updatedAtMs)
+        .put("category", category?.name ?: "")
 
     companion object {
         fun fromJson(obj: JSONObject): AiRecordEvent? {
@@ -59,6 +67,9 @@ data class AiRecordEvent(
                     "lastPlayPercent", -1,
                 ).coerceIn(-1, 100),
                 updatedAtMs = obj.optLong("updatedAtMs"),
+                category = ContentCategory.parseStrict(
+                    obj.optString("category"),
+                ),
             )
         }
     }
@@ -101,11 +112,35 @@ object AiRecordPolicy {
         songs: List<Song>,
         events: List<AiRecordEvent>,
     ): List<AiRecordRow> {
-        val songById = songs.associateBy { it.videoId }
-        val eventById = events.associateBy { it.videoId }
-        return entries.map { entry ->
-            val song = songById[entry.videoId]
-            val event = eventById[entry.videoId]
+        // (videoId, category) truth (v3.70 Boundary): the
+        // same videoId can live in Songs and in Naat as two
+        // different library rows; matching by videoId alone
+        // credited one section's song, plays and favourite
+        // to the other section's hisaab.
+        val songByKey = songs.associateBy {
+            it.videoId to it.category
+        }
+        val eventByKey = events
+            .filter { it.category != null }
+            .associateBy { it.videoId to it.category }
+        // Legacy unscoped events are claimed once, by the
+        // first entry that matches, so their counts can
+        // never land in two sections' totals.
+        val legacyById = events
+            .filter { it.category == null }
+            .associateBy { it.videoId }
+            .toMutableMap()
+        // One row per (videoId, category): a duplicated
+        // entry keeps its latest state, never double counts.
+        val deduped = entries
+            .groupBy { it.videoId to it.category }
+            .values.map { group ->
+                group.maxByOrNull { it.addedAtMs } ?: group.first()
+            }
+        return deduped.map { entry ->
+            val song = songByKey[entry.videoId to entry.category.name]
+            val event = eventByKey[entry.videoId to entry.category]
+                ?: legacyById.remove(entry.videoId)
             AiRecordRow(
                 entry = entry,
                 song = song,
@@ -169,9 +204,8 @@ class AiRecordStore(context: Context) {
     private val file: File get() = File(dir, "ai-record.json")
 
     fun load(): List<AiRecordEvent> {
-        val text = AiVault.read(file) { candidate ->
-            runCatching { JSONObject(candidate) }.isSuccess
-        } ?: return emptyList()
+        val text = AiVault.read(file, ::isValidSchema)
+            ?: return emptyList()
         return runCatching {
             val array = JSONObject(text).optJSONArray("events")
                 ?: JSONArray()
@@ -185,7 +219,9 @@ class AiRecordStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private fun save(events: List<AiRecordEvent>) {
+    private fun save(
+        events: List<AiRecordEvent>,
+    ): AiVault.WriteResult {
         val root = JSONObject().put(
             "events",
             JSONArray().apply {
@@ -194,47 +230,74 @@ class AiRecordStore(context: Context) {
                 }
             },
         )
-        AiVault.write(file, root.toString())
+        return AiVault.writeResult(
+            file, root.toString(), ::isValidSchema,
+        )
     }
 
     private fun update(
         videoId: String,
+        category: ContentCategory?,
         change: (AiRecordEvent) -> AiRecordEvent,
     ) {
         if (videoId.isBlank()) return
-        AiVault.locked { updateLocked(videoId, change) }
+        AiVault.locked { updateLocked(videoId, category, change) }
     }
 
     private fun updateLocked(
         videoId: String,
+        category: ContentCategory?,
         change: (AiRecordEvent) -> AiRecordEvent,
     ) {
         val events = load().toMutableList()
-        val index = events.indexOfFirst { it.videoId == videoId }
+        // Exact (videoId, category) first; a legacy
+        // unscoped event is adopted and re-scoped by the
+        // first categorised update, so from then on the
+        // two sections keep separate hisaab.
+        var index = events.indexOfFirst {
+            it.videoId == videoId && it.category == category
+        }
+        if (index < 0 && category != null) {
+            index = events.indexOfFirst {
+                it.videoId == videoId && it.category == null
+            }
+        }
         val current = if (index >= 0) {
             events[index]
         } else {
-            AiRecordEvent(videoId = videoId)
+            AiRecordEvent(videoId = videoId, category = category)
         }
         val updated = change(current).copy(
             updatedAtMs = System.currentTimeMillis(),
+            category = category ?: current.category,
         )
         if (index >= 0) events[index] = updated else events += updated
         save(events)
     }
 
-    fun recordFullPlay(videoId: String) =
-        update(videoId) { it.copy(fullPlays = it.fullPlays + 1) }
+    fun recordFullPlay(
+        videoId: String,
+        category: ContentCategory? = null,
+    ) = update(videoId, category) {
+        it.copy(fullPlays = it.fullPlays + 1)
+    }
 
-    fun recordSkip(videoId: String) =
-        update(videoId) { it.copy(skips = it.skips + 1) }
+    fun recordSkip(
+        videoId: String,
+        category: ContentCategory? = null,
+    ) = update(videoId, category) {
+        it.copy(skips = it.skips + 1)
+    }
 
     /**
      * Play-percent outcome (v3.68): before 20% is a clear
      * dislike, 80%+ a clear like, between is mild.
      */
-    fun recordPlayPercent(videoId: String, percent: Int) =
-        update(videoId) { event ->
+    fun recordPlayPercent(
+        videoId: String,
+        percent: Int,
+        category: ContentCategory? = null,
+    ) = update(videoId, category) { event ->
             val verdict =
                 AiGeminiIdeasPolicy.playPercentVerdict(percent)
             event.copy(
@@ -246,14 +309,24 @@ class AiRecordStore(context: Context) {
             )
         }
 
-    fun setKept(videoId: String, kept: Boolean) =
-        update(videoId) { it.copy(kept = kept) }
+    fun setKept(
+        videoId: String,
+        kept: Boolean,
+        category: ContentCategory? = null,
+    ) = update(videoId, category) { it.copy(kept = kept) }
 
     fun reset() {
         AiVault.delete(file)
     }
 
-    private companion object {
-        const val MAX_EVENTS = 1000
+    companion object {
+        /** Schema check (v3.70): events must be an array. */
+        internal fun isValidSchema(text: String): Boolean {
+            val root = runCatching { JSONObject(text) }
+                .getOrNull() ?: return false
+            return root.optJSONArray("events") != null
+        }
+
+        private const val MAX_EVENTS = 1000
     }
 }

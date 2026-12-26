@@ -139,6 +139,16 @@ class PlayerController(
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
 
+    /**
+     * Tag on the live queue (v3.70 Boundary): "autodj:5" /
+     * "aiarc:3" / null. Set only when a queue actually
+     * loads, cleared by previews/podcasts/radio, so the
+     * shuffle and Auto-DJ active state always describe the
+     * queue that is really playing.
+     */
+    private val _queueTag = MutableStateFlow<String?>(null)
+    val queueTag: StateFlow<String?> = _queueTag.asStateFlow()
+
     private val _currentIndex = MutableStateFlow(0)
     val currentIndex: StateFlow<Int> = _currentIndex.asStateFlow()
 
@@ -290,17 +300,21 @@ class PlayerController(
         _isConnected.value = false
     }
 
+    /**
+     * Load and play [songs]. Returns false when not
+     * connected or nothing is playable — callers must not
+     * claim an Auto-DJ/Arc queue is active on a failure
+     * (v3.70 Boundary).
+     */
     fun playQueue(
         songs: List<Song>,
         startIndex: Int = 0,
         startPositionMs: Long = 0L,
         queueSource: String? = null,
-    ) {
-        setQueue(
-            songs, startIndex, startPositionMs,
-            autoPlay = true, queueSource = queueSource,
-        )
-    }
+    ): Boolean = setQueue(
+        songs, startIndex, startPositionMs,
+        autoPlay = true, queueSource = queueSource,
+    )
 
     /**
      * Load a restored session queue (v2.57). With [autoPlay] false
@@ -316,7 +330,11 @@ class PlayerController(
         startIndex: Int,
         startPositionMs: Long,
         autoPlay: Boolean,
-    ): Boolean = setQueue(songs, startIndex, startPositionMs, autoPlay)
+        queueSource: String? = null,
+    ): Boolean = setQueue(
+        songs, startIndex, startPositionMs, autoPlay,
+        queueSource = queueSource,
+    )
 
     private fun setQueue(
         songs: List<Song>,
@@ -359,6 +377,7 @@ class PlayerController(
         _podcast.value = null
         _radio.value = null
         _playerError.value = null
+        _queueTag.value = queueSource
         _queue.value = playable
         _currentIndex.value = newStartIndex
         _currentSong.value = playable.getOrNull(newStartIndex)
@@ -399,6 +418,7 @@ class PlayerController(
         _radio.value = null
         _playerError.value = null
         _currentSong.value = null
+        _queueTag.value = null
         _queue.value = emptyList()
         _currentIndex.value = 0
         setPlaybackSpeed(1f)
@@ -444,6 +464,7 @@ class PlayerController(
         _radio.value = null
         _playerError.value = null
         _currentSong.value = null
+        _queueTag.value = null
         _queue.value = emptyList()
         _currentIndex.value = 0
         // Keep the current speed: a resumed podcast (or one whose
@@ -489,6 +510,7 @@ class PlayerController(
         _podcast.value = null
         _playerError.value = null
         _currentSong.value = null
+        _queueTag.value = null
         _queue.value = emptyList()
         _currentIndex.value = 0
         setPlaybackSpeed(1f)
@@ -518,7 +540,7 @@ class PlayerController(
     fun playNext(song: Song): Boolean {
         val c = controller ?: return false
         if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
-            playQueue(listOf(song)); return true
+            return playQueue(listOf(song))
         }
         if (!canInsertIntoQueue(_queue.value, song)) return false
         val at = (_currentIndex.value + 1).coerceAtMost(_queue.value.size)
@@ -531,7 +553,7 @@ class PlayerController(
     fun addToQueue(song: Song): Boolean {
         val c = controller ?: return false
         if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
-            playQueue(listOf(song)); return true
+            return playQueue(listOf(song))
         }
         if (!canInsertIntoQueue(_queue.value, song)) return false
         c.addMediaItem(song.toMediaItem())

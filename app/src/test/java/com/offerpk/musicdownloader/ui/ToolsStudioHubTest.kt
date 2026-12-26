@@ -107,8 +107,9 @@ class ToolsStudioHubTest {
         // Zero deletion guard: hub rows may only point at the
         // screens that already exist; a new destination must
         // be added deliberately with its screen.
-        // v3.69 deliberately adds AI_HOME + PODCAST_TAB.
-        assertEquals(15, ToolsDestination.entries.size)
+        // v3.69 deliberately adds AI_HOME + PODCAST_TAB;
+        // v3.70 adds DEFAULT100 (exact Songs landing).
+        assertEquals(16, ToolsDestination.entries.size)
         val used = ToolsCatalog.entries.map { it.destination }.toSet()
         assertTrue(used.size > 1)
         assertTrue(ToolsDestination.EQUALIZER in used)
@@ -119,5 +120,6 @@ class ToolsStudioHubTest {
         assertTrue(ToolsDestination.AMBIENT_MIXER in used)
         assertTrue(ToolsDestination.AI_HOME in used)
         assertTrue(ToolsDestination.PODCAST_TAB in used)
+        assertTrue(ToolsDestination.DEFAULT100 in used)
     }
 }

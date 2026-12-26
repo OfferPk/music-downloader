@@ -23,10 +23,13 @@ Safety rules, so notes can never break a publish or the app:
   fails above the cap so the author shortens the text instead of the
   publish job silently truncating it; generation still caps
   defensively in case a change lands without the check.
-* A missing or comments-only file means "no notes section": the
-  ``notes`` key is removed from version.json rather than left stale
-  from the previous version, and publishing proceeds. Notes problems
-  must never block shipping the APK itself.
+* The ``# version: X.Y`` marker is REQUIRED (v3.70): ``--check``
+  fails when the file is missing, has no marker, has no notes
+  text, or the marker does not match ``app/build.gradle.kts`` —
+  so a version bump can never ship stale or missing what's-new
+  text by forgetting this file. At publish time a missing or
+  mismatched marker drops the notes (never stale text) instead
+  of blocking the APK itself.
 * The publish job also passes the built APK's exact size and SHA-256
   (computed from the same bytes it uploads). They are written into
   ``version.json`` (``apkSize`` / ``apkSha256``) and the release body
@@ -36,12 +39,11 @@ Safety rules, so notes can never break a publish or the app:
   a hard error here — publishing unverifiable metadata must fail the
   publish, never silently ship. When no checksum is supplied (old
   invocation), stale checksum keys are removed, never carried over.
-* A ``# version: X.Y`` marker pins the notes to one release: if it
-  names a different version than the one being published, the notes
-  are stale (the file was not updated for this bump) and are dropped
-  with a warning. ``--check`` compares the marker against
-  ``app/build.gradle.kts`` so the mismatch fails the pull request,
-  where it is cheap to fix, instead of silently shipping no notes.
+* The marker pins the notes to one release: if it names a
+  different version than the one being published, the notes are
+  stale (the file was not updated for this bump) and are dropped
+  with a warning at publish; ``--check`` fails the pull request
+  first, where it is cheap to fix.
 """
 
 import argparse
@@ -115,6 +117,11 @@ def load_notes(path, expected_version=None):
               "publishing without a what's-new section.")
         return ""
     marker = version_marker(raw)
+    if expected_version and not marker:
+        print(f"::warning::{path} has no '# version:' marker; "
+              "the marker is required, so publishing without a "
+              "what's-new section.")
+        return ""
     if marker and expected_version and marker != expected_version:
         print(f"::warning::{path} is marked for version {marker}, not "
               f"{expected_version}; treating its notes as stale and "
@@ -277,6 +284,10 @@ def main(argv=None):
                         help="notes source file (default: %(default)s)")
     parser.add_argument("--check", action="store_true",
                         help="validate the source file and exit")
+    parser.add_argument("--gradle", default="app/build.gradle.kts",
+                        help="build file whose versionName the "
+                             "'# version:' marker must match "
+                             "(default: %(default)s)")
     parser.add_argument("--write-notes", metavar="OUT",
                         help="write sanitised notes to OUT")
     parser.add_argument("--write-release-body", metavar="OUT",
@@ -299,38 +310,54 @@ def main(argv=None):
             with open(args.source, encoding="utf-8") as f:
                 raw = f.read()
         except FileNotFoundError:
-            print(f"{args.source} not found: this release will have "
-                  "no what's-new section (allowed).")
-            return 0
+            print(f"::error::{args.source} not found: the "
+                  "what's-new notes and their '# version:' "
+                  "marker are required for every release.")
+            return 1
         except (OSError, UnicodeDecodeError) as e:
             print(f"::error::{args.source} is not readable UTF-8: {e}")
             return 1
         notes = sanitize(raw, cap=False)
+        if not notes:
+            print(f"::error::{args.source} has no what's-new "
+                  "text. Write the notes for this release "
+                  "(comment lines starting with # do not count).")
+            return 1
         marker = version_marker(raw)
-        if marker:
-            try:
-                with open("app/build.gradle.kts", encoding="utf-8") as f:
-                    gradle = f.read()
-                names = re.findall(
-                    r"""(?m)^\s*versionName\s*=\s*["']([^"']+)["']\s*$""",
-                    gradle,
-                )
-            except OSError:
-                names = []
-            if len(names) == 1 and names[0] != marker:
-                print(f"::error::{args.source} is marked for version "
-                      f"{marker} but app/build.gradle.kts is "
-                      f"{names[0]}. Update the notes and the "
-                      "'# version:' marker for this release, or "
-                      "remove the marker and notes for no section.")
-                return 1
+        if not marker:
+            print(f"::error::{args.source} has no '# version: X.Y' "
+                  "marker. The marker is required and must match "
+                  "versionName in app/build.gradle.kts, so stale "
+                  "notes can never ship with a new version.")
+            return 1
+        try:
+            with open(args.gradle, encoding="utf-8") as f:
+                gradle = f.read()
+            names = re.findall(
+                r"""(?m)^\s*versionName\s*=\s*["']([^"']+)["']\s*$""",
+                gradle,
+            )
+        except OSError:
+            names = []
+        if len(names) != 1:
+            print("::error::could not read exactly one versionName "
+                  f"from {args.gradle} to check the "
+                  "release-notes marker against.")
+            return 1
+        if names[0] != marker:
+            print(f"::error::{args.source} is marked for version "
+                  f"{marker} but app/build.gradle.kts is "
+                  f"{names[0]}. Update the notes and the "
+                  "'# version:' marker for this release.")
+            return 1
         if len(notes) > MAX_NOTES_CHARS:
             print(f"::error::{args.source} shows {len(notes)} characters; "
                   f"the update prompt cap is {MAX_NOTES_CHARS}. "
                   "Shorten it (comment lines starting with # do not count).")
             return 1
-        print(f"{args.source}: {len(notes)} characters of what's-new "
-              f"text (cap {MAX_NOTES_CHARS}).")
+        print(f"{args.source}: version {marker}, {len(notes)} "
+              f"characters of what's-new text "
+              f"(cap {MAX_NOTES_CHARS}).")
         return 0
 
     if args.write_notes or args.write_release_body:

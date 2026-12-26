@@ -248,6 +248,8 @@
     <string name="preview_streaming">Preview — uses internet</string>
     <string name="preview_update_engine_retry">Update Engine &amp; Retry</string>
     <string name="preview_download_button">Download this song</string>
+    <string name="preview_try_again">Try again</string>
+    <string name="preview_stream_reconnecting">Stream link expired — reconnecting…</string>
     <string name="preview_already_downloaded">Already in your Library — tap a song there to play it offline.</string>
 
     <string name="discover_title">Discover</string>
@@ -1540,6 +1542,7 @@
     <string name="tools_search_clear">Clear search</string>
     <string name="tools_search_count">%1$d result(s)</string>
     <string name="tools_search_none">Nothing matches. Try another word, for example wifi, backup or bass.</string>
+    <string name="tools_search_try">Try one of these:</string>
     <string name="tools_open">Open</string>
     <string name="tools_group_studio">Studio</string>
     <string name="tools_group_tools">Tools</string>
@@ -1934,4 +1937,10 @@
     <string name="tools_default100_sub">100 picked Songs, preview or download by tap</string>
     <string name="tools_podcast_urdu_title">Podcast Urdu</string>
     <string name="tools_podcast_urdu_sub">Hear an English podcast in Urdu</string>
+    <string name="ai_home_setup_needed">AI is off or no Gemini key is saved yet — set it up first, then your daily songs will come here.</string>
+    <string name="ai_home_wifi_status">Wi-Fi only for daily songs: %1$s</string>
+    <string name="ai_home_last_reason">Last pick — why: %1$s</string>
+    <string name="library_show_more">Show more (%1$d of %2$d shown)</string>
+    <string name="ai_tombstone_legacy_count">Legacy (all categories): %1$d</string>
+    <string name="ai_vault_recovered">AI data recovered safely from the last good copy. Nothing was deleted.</string>
 </resources>

@@ -78,7 +78,11 @@ object QueueHistoryPolicy {
     fun isSameQueue(
         a: QueueHistoryEntry,
         b: QueueHistoryEntry,
-    ): Boolean = a.category == b.category && a.queueIds == b.queueIds
+    ): Boolean = a.category == b.category &&
+        a.queueIds == b.queueIds &&
+        // Same songs plain vs Auto-DJ/Arc are different
+        // queues (v3.70): the tag is part of the promise.
+        a.queueTag == b.queueTag
 
     /**
      * A snapshot may enter history only if it is a valid
@@ -134,6 +138,7 @@ object QueueHistoryPolicy {
             head.currentIndex == entry.currentIndex &&
             head.repeatMode == entry.repeatMode &&
             head.shuffleEnabled == entry.shuffleEnabled &&
+            head.queueTag == entry.queueTag &&
             abs(head.positionMs - entry.positionMs) <
             POSITION_UPDATE_MS
         ) {

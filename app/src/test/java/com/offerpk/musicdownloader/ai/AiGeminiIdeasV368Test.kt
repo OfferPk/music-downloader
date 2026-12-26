@@ -171,7 +171,9 @@ class AiGeminiIdeasV368Test {
             song(4, "Gentle Night", energy = 0.2f),
             song(5, "Old Classic", energy = 0.45f),
         )
-        val arc = AiGeminiIdeasPolicy.arcOrder(songs)
+        val arc = AiGeminiIdeasPolicy.arcOrder(
+            songs, ContentCategory.SONGS,
+        )
         assertEquals(5, arc.size)
         assertEquals(
             AiGeminiIdeasPolicy.ArcSlot.WARM_UP, arc.first().second,
