@@ -1780,7 +1780,15 @@
     <string name="ai_remove">ہٹائیں</string>
     <string name="ai_queued">ڈاؤن لوڈ ہو رہا ہے…</string>
     <string name="ai_empty">اس قسم میں ابھی کوئی AI گانا نہیں۔</string>
-    <string name="ai_record_totals">AI ریکارڈ: لائے %1$d • پسند %2$d • رکھے %3$d • چلے %4$d • پورے %5$d • چھوڑے %6$d • ہٹائے %7$d • حذف %8$d</string>
+    <string name="ai_record_totals">AI حساب: ڈاؤن لوڈ %1$d • لائبریری میں %2$d • پسند %3$d • رکھے %4$d • چلے %5$d • پورے %6$d • چھوڑے %7$d • ہٹائے %8$d • حذف %9$d</string>
+    <string name="ai_like_these">کیا آپ کو یہ گانے پسند ہیں؟</string>
+    <string name="ai_try_more">مزید ڈاؤن لوڈ آزمائیں</string>
+    <string name="ai_more_busy">آپ کے انداز کے 5 مزید ڈھونڈ رہے ہیں…</string>
+    <string name="ai_more_added">آپ کی پلے لسٹ کے انداز کے 5 مزید ڈاؤن لوڈ ہو رہے ہیں۔ لائبریری میں AI ٹیگ نظر آئے گا۔</string>
+    <string name="ai_more_wifi">Wi-Fi کا انتظار ہے (Settings میں Wi-Fi only آن ہے)۔</string>
+    <string name="ai_more_off">Settings میں AI روزانہ گانے بند ہیں۔</string>
+    <string name="ai_more_storage">فون کی جگہ کم ہے، اس لیے کچھ ڈاؤن لوڈ نہیں ہوا۔</string>
+    <string name="ai_more_none">اس بار کوئی گانا آپ کے انداز سے نہیں ملا — اندازے پر کچھ ڈاؤن لوڈ نہیں ہوا۔</string>
     <string name="ai_record_row">ذریعہ: AI روزانہ، تلاش "%1$s" • چلے %2$d • پورے %3$d • چھوڑے %4$d</string>
     <string name="ai_like">پسند</string>
     <string name="ai_liked">پسند ہے</string>
