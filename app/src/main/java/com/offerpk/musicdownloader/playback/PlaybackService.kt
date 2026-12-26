@@ -21,11 +21,13 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SimpleBitmapLoader
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
@@ -38,6 +40,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ListeningGoals
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
+import com.offerpk.musicdownloader.download.PodcastDownloadManager
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetPolicy
@@ -167,6 +170,14 @@ class PlaybackService : MediaLibraryService() {
      * one, so a bad queue cannot spend the next queue's skips.
      */
     private var consecutiveErrors = 0
+
+    /**
+     * Last live-edge recovery for radio (v3.78, see
+     * [StreamRecoveryPolicy.shouldRecoverLiveEdge]): bounds how
+     * often a behind-live-window station may seek/prepare again
+     * before it stops paused with the plain radio message.
+     */
+    private var lastLiveEdgeRecoveryAtMs = 0L
 
     /**
      * N-times / infinite repeat counter, owned here in the service so
@@ -627,7 +638,22 @@ class PlaybackService : MediaLibraryService() {
                 addListener(PlayerListener())
             }
         mediaLibrarySession =
-            MediaLibrarySession.Builder(this, player, LibrarySessionCallback()).build()
+            MediaLibrarySession.Builder(this, player, LibrarySessionCallback())
+                // Notification / lock-screen / car artwork
+                // (v3.78): explicit CacheBitmapLoader over the
+                // simple loader (Media3 1.5.1 API, verified
+                // against the session AAR). The cache is bounded
+                // by design — it holds only the last bitmap
+                // request — so republishing the session does not
+                // re-decode the same cover or re-fetch a remote
+                // radio/podcast favicon, and memory cannot grow
+                // with the queue. SimpleBitmapLoader covers our
+                // artwork shapes: file:// covers and https
+                // favicons/thumbnails.
+                .setBitmapLoader(
+                    CacheBitmapLoader(SimpleBitmapLoader()),
+                )
+                .build()
         // Home-screen widget (v2.65): it controls this session
         // directly while it lives, and shows its empty face
         // otherwise. Registering here (not via a MediaController)
@@ -1695,8 +1721,14 @@ class PlaybackService : MediaLibraryService() {
             val song = app.repository.getSongById(songId) ?: return@launch
             // Playback may have moved on while the lookup ran.
             if (currentSongId() != songId) return@launch
-            val category = ContentCategory.fromName(song.category)
-            val speed = app.settings.speedForCategory(category)
+            // Strict (v3.78): an unknown stored category is not
+            // Songs — neutral 1x and no category EQ override,
+            // exactly like a stream, never the Songs settings.
+            val category =
+                CategoryPlaybackPolicy.categoryOrNull(song.category)
+            val speed = CategoryPlaybackPolicy.speedFor(
+                song.category,
+            ) { app.settings.speedForCategory(it) }
             if (player.playbackParameters.speed != speed) {
                 player.setPlaybackSpeed(speed)
             }
@@ -1862,7 +1894,11 @@ class PlaybackService : MediaLibraryService() {
      * headroom so a boosted quiet track still cannot clip.
      */
     private fun loudnessGainForSong(song: Song): Float {
-        val category = ContentCategory.fromName(song.category)
+        // Strict (v3.78): unknown category reads as null, and
+        // LoudnessPolicy never normalises a null category — the
+        // gain stays neutral instead of borrowing Songs'.
+        val category =
+            CategoryPlaybackPolicy.categoryOrNull(song.category)
         val enabled = LoudnessPolicy.isEnabled(
             globalEnabled = app.settings.loudnessNormalizationEnabled,
             category = category,
@@ -2188,6 +2224,9 @@ class PlaybackService : MediaLibraryService() {
         }
         runCatching { unregisterReceiver(noisyReceiver) }
         saveResumePoint()
+        // Exact podcast position before the player is released
+        // (v3.78): committed synchronously, like the session.
+        forceSavePodcastPosition()
         savePlaybackSessionSync()
         // v3.73: the whole service scope ends with the
         // service (after the synchronous saves above), so
@@ -2504,6 +2543,32 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /**
+     * Exact per-episode podcast position, saved by the service
+     * itself (v3.78). The podcast screen's throttled save only
+     * runs while that screen is open, so pausing from the
+     * notification with the screen off, a player error, or the
+     * service going away used to leave the resume point up to
+     * the throttle stale — or unsaved. Force bypasses the
+     * throttle and commits to disk (see
+     * [PodcastDownloadManager.updateEpisodePosition]). Only a
+     * "podcast:" item saves, and only when its id is a known
+     * episode; library songs, previews and radio are untouched.
+     */
+    private fun forceSavePodcastPosition() {
+        if (!::player.isInitialized) return
+        val mediaId = player.currentMediaItem?.mediaId ?: return
+        if (!mediaId.startsWith(PODCAST_PREFIX)) return
+        val episodeId = mediaId.removePrefix(PODCAST_PREFIX)
+        if (episodeId.isBlank()) return
+        PodcastDownloadManager.updateEpisodePosition(
+            id = episodeId,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
+            force = true,
+        )
+    }
+
     // ---- playback session snapshot (v2.57) ----
 
     /** The user's repeat mode, ignoring the counter's repeat-one. */
@@ -2710,6 +2775,11 @@ class PlaybackService : MediaLibraryService() {
             // the process may be killed next.
             if (!isPlaying) {
                 saveResumePoint()
+                // Exact podcast resume point on every pause —
+                // screen off, background and notification pause
+                // included (v3.78); no podcast screen need be
+                // open for this to land.
+                forceSavePodcastPosition()
                 savePlaybackSession(commit = true)
             }
             // A track that is actually sounding counts as played.
@@ -3037,6 +3107,33 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             cancelCrossfade()
+            // Exact podcast position before anything moves the
+            // player (v3.78): an error must not lose the second
+            // listening stopped at.
+            forceSavePodcastPosition()
+            // Live radio behind the live window (v3.78): seek to
+            // the live edge and prepare again instead of dying
+            // silently. Bounded by the policy interval; a repeat
+            // inside it falls through to the stop below and the
+            // plain radio message. playWhenReady is left as the
+            // user left it — a paused radio stays paused, now at
+            // the live edge. This never touches the library skip
+            // logic and does not spend its error budget.
+            val errorMediaId = player.currentMediaItem?.mediaId
+            if (StreamRecoveryPolicy.shouldRecoverLiveEdge(
+                    errorCode = error.errorCode,
+                    mediaId = errorMediaId,
+                    nowMs = SystemClock.elapsedRealtime(),
+                    lastRecoveryAtMs = lastLiveEdgeRecoveryAtMs,
+                )
+            ) {
+                lastLiveEdgeRecoveryAtMs =
+                    SystemClock.elapsedRealtime()
+                player.seekToDefaultPosition()
+                player.prepare()
+                publishWidgetState()
+                return
+            }
             // A queued file is corrupt or unreadable: skip it
             // instead of stopping the music mid-drive — but a
             // queue that was paused (a restored session loads
@@ -3106,6 +3203,17 @@ class PlaybackService : MediaLibraryService() {
                     aiPlayedSegments.clear()
                     player.pause()
                 }
+            }
+            // Radio network loss (v3.78): the single radio item
+            // lands in STOP above, paused — republish the
+            // session/widget face at once so the notification
+            // shows the stopped state instead of a stale
+            // "playing" face. The plain EN/UR reason reaches the
+            // user through MainActivity's error routing; nothing
+            // here retries on a dead network by itself.
+            if (StreamRecoveryPolicy.isRadioMediaId(errorMediaId)) {
+                refreshCustomLayout()
+                publishWidgetState()
             }
         }
     }
@@ -3666,6 +3774,9 @@ class PlaybackService : MediaLibraryService() {
             }
             if (customCommand.customAction == COMMAND_STOP_PODCAST) {
                 cancelCrossfade()
+                // Exact resume point first (v3.78): once the item
+                // is dropped there is no position left to save.
+                forceSavePodcastPosition()
                 // Stop from the notification (or the car): halt the
                 // podcast and drop the item, so the UI's podcast state
                 // clears too and the Stop button disappears.
@@ -4034,4 +4145,30 @@ class PlaybackService : MediaLibraryService() {
             it.name == nodeId.removePrefix(prefix)
         }
     }
+}
+
+/**
+ * Category for playback settings (v3.78): strict parse only.
+ * A stored category that is not exactly SONGS / NAAT / QAWWALI
+ * is unknown — never Songs by default — so an unknown track
+ * gets neutral playback (1x speed, no category EQ override, no
+ * loudness normalisation) instead of silently inheriting the
+ * Songs section's speed/EQ/gain and mixing into that section's
+ * behaviour. Known categories behave exactly as before.
+ */
+internal object CategoryPlaybackPolicy {
+
+    /** The track's real category, or null when unknown. */
+    fun categoryOrNull(categoryName: String?): ContentCategory? =
+        ContentCategory.parseStrict(categoryName)
+
+    /**
+     * Saved speed for a known category; exactly 1x (neutral)
+     * for an unknown one.
+     */
+    fun speedFor(
+        categoryName: String?,
+        speedForCategory: (ContentCategory) -> Float,
+    ): Float = categoryOrNull(categoryName)
+        ?.let(speedForCategory) ?: 1f
 }

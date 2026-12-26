@@ -1,5 +1,5 @@
-# version: 3.77
-- Installing par rukne wala masla theek: purani atki install session saaf karke naya update chalega.
-- Bari update ko Installing par 2-3 minute lag sakte hain, Cancel na dabayein.
-- Crossfade EQ, Queue, Podcast Urdu aur Tools wali behtriyan bhi shamil hain.
+# version: 3.78
+- Podcast wahi jagah se chalega jahan roka tha, screen band ho tab bhi.
+- Radio net jaye to saaf paighaam, queue mein gaana dhoondhna asaan.
+- Queue tartib aur category hifazat mazboot, Songs Naat Qawwali alag.
 - Update oopar, uninstall na karein, gaane mehfooz rahenge.

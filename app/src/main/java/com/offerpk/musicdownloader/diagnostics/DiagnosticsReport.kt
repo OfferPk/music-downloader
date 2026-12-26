@@ -318,6 +318,38 @@ object DiagnosticsReport {
         out = Regex("""(?i)\b(?:https?|ftp)://\S+""")
             .replace(out, "[link removed]")
         out = Regex("""(?i)\bwww\.\S+""").replace(out, "[link removed]")
+        // Bare-domain YouTube links (v3.78): no scheme, so the
+        // rules above miss them, but the path still carries the
+        // video id. A path is required, so a plain mention of
+        // the site name in ordinary words survives.
+        out = Regex(
+            """(?i)\b(?:m\.|music\.|www\.)?""" +
+                """(?:youtube\.com|youtube-nocookie\.com)/\S+""" +
+                """|\byoutu\.be/\S+""",
+        ).replace(out, "[link removed]")
+        // yt-dlp extractor line (v3.78): "[youtube] <11-char
+        // id>: ..." names the exact video. Keep the extractor
+        // tag (useful, not private), drop only the id. The
+        // 11-char + colon shape keeps ordinary words after the
+        // tag ("[youtube] Extracting URL: ...") intact.
+        out = Regex(
+            """(?i)(\[youtube(?::[a-z]+)?\])\s*""" +
+                """[A-Za-z0-9_\-]{11}\s*:""",
+        ).replace(out) { "${it.groupValues[1]} [id removed]:" }
+        // IPv4 address, optional port (v3.78): a LAN/public
+        // address in an error names the user's network. Each
+        // octet is range-checked, so a dotted version or other
+        // ordinary dotted number that is not a real address
+        // (999.1.2.3, 2025.01.01) is left alone.
+        out = Regex(
+            """(?<![0-9.])((?:\d{1,3}\.){3}\d{1,3})""" +
+                """(?::\d{1,5})?(?![0-9]|\.[0-9])""",
+        ).replace(out) { match ->
+            val isAddress = match.groupValues[1]
+                .split('.')
+                .all { (it.toIntOrNull() ?: 256) <= 255 }
+            if (isAddress) "[address removed]" else match.value
+        }
         out = Regex("""[\w.+-]+@[\w-]+\.[\w.-]+""")
             .replace(out, "[email removed]")
         out = Regex(

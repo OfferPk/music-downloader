@@ -32,11 +32,25 @@ object ContentCategoryClassifier {
 
     private val NAAT_KEYWORDS = listOf(
         "naat", "naat sharif", "naat-e-rasool", "hamd", "manqabat",
-        "nasheed", "tilawat", "qirat", "durood", "darood", "salam",
-        "ya nabi", "madina", "mustafa", "owais raza qadri",
+        "nasheed", "tilawat", "qirat", "durood", "darood",
+        "ya nabi", "owais raza qadri",
         "hafiz tahir qadri", "junaid jamshed", "fasihuddin soharwardi",
         "qari waheed zafar",
         "نعت", "حمد", "منقبت", "درود", "تلاوت", "نعت شریف",
+    )
+
+    /**
+     * Weak Naat words (v3.78): salam / madina / mustafa also
+     * appear in ordinary songs ("Salam-e-Ishq" film song,
+     * "Mustafa Mustafa" Hindi song) and as a singer's name
+     * (Mustafa Zahid), so alone they are not proof of Naat.
+     * They count only in the title, and only when no explicit
+     * Songs evidence is present — "Madina Madina" and
+     * "Mustafa Jane Rehmat" still read as Naat, an ordinary
+     * song carrying one of these words stays Songs.
+     */
+    private val WEAK_NAAT_KEYWORDS = listOf(
+        "salam", "madina", "mustafa",
     )
 
     private val QAWWALI_KEYWORDS = listOf(
@@ -84,6 +98,13 @@ object ContentCategoryClassifier {
         }
         if (SONGS_KEYWORDS.any { matches(haystack, it) }) {
             return ContentCategory.SONGS
+        }
+        // Weak Naat words last, title only (v3.78): a name or
+        // place in the artist/tags is not evidence, and explicit
+        // Songs evidence above already won over them.
+        val titleOnly = " $title ".lowercase()
+        if (WEAK_NAAT_KEYWORDS.any { matches(titleOnly, it) }) {
+            return ContentCategory.NAAT
         }
         return null
     }

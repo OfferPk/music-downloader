@@ -319,6 +319,10 @@
     <string name="queue_moved_position">%1$s ab Up Next mein %3$d mein se %2$d number par hai</string>
     <string name="queue_remaining">%1$s queue baaki hai</string>
     <string name="queue_remaining_approx">~%1$s queue baaki hai</string>
+    <string name="queue_search_hint">Up Next mein talaash karein — title, artist, album ya genre</string>
+    <string name="queue_search_results">Up Next ke %2$d mein se %1$d dikh rahe hain</string>
+    <string name="queue_search_no_results">Up Next mein \"%1$s\" se milta koi track nahi. Queue waisi ki waisi hai — saaray %2$d dekhne ke liye search saaf kar dein.</string>
+    <string name="queue_search_drag_off">Chalane ke liye tap karein · search on hai, is liye drag band hai — teer asal queue order mein move karte hain</string>
     <string name="duplicate_title">Pehle se Library mein hai</string>
     <string name="duplicate_body">"%1$s" pehle se download hai. Abhi chalaoon ya dobara download karoon?</string>
     <string name="duplicate_play">Abhi Chalao</string>
@@ -380,13 +384,13 @@
     <string name="library_autosort">Auto-Sort Purani Library</string>
     <string name="library_autosort_running">Purani library auto-sort ho rahi hai…</string>
     <string name="library_autosort_title">Purani Library Auto-Sort Karoon?</string>
-    <string name="library_autosort_preview">Preview only — abhi kuch move nahi hoga. Har track title/artist se dobara check hoga ke woh Songs, Naat ya Qawwali mein hai.</string>
+    <string name="library_autosort_preview">صرف جھلک ہے — ابھی کچھ منتقل نہیں ہوگا۔ ہر ٹریک عنوان اور گلوکار سے دوبارہ جانچا جائے گا کہ وہ Songs، Naat یا Qawwali میں ہے۔</string>
     <string name="library_autosort_total">Kul tracks: %1$d</string>
     <string name="library_autosort_correct">Pehle se sahi: %1$d</string>
     <string name="library_autosort_move_to">%1$s mein jayenge: %2$d</string>
     <string name="library_autosort_total_move">Kul move honge: %1$d</string>
-    <string name="library_autosort_all_correct">Sab tracks pehle se sahi category mein hain.</string>
-    <string name="library_autosort_confirm_note">Confirm karne par sirf in tracks ki category badlegi aur file usi category folder mein move hogi. Koi file delete ya overwrite nahi hogi; naam takraye to naya naam milega.</string>
+    <string name="library_autosort_all_correct">تمام ٹریک پہلے سے درست قسم میں ہیں۔</string>
+    <string name="library_autosort_confirm_note">تصدیق کرنے پر صرف ان ٹریکوں کی قسم بدلے گی اور فائل اسی قسم کے فولڈر میں منتقل ہوگی۔ کوئی فائل حذف یا اوور رائٹ نہیں ہوگی؛ نام ٹکرائے تو نیا نام ملے گا۔</string>
     <string name="library_autosort_confirm">Auto-Sort Confirm Karo (%1$d)</string>
     <string name="sleep_label">Sleep</string>
     <string name="sleep_minutes">%1$d min</string>
@@ -622,6 +626,9 @@
     <string name="err_stream_part_preview">Preview ka woh hissa play nahi ho saka. Dobara Play dabayein.</string>
     <string name="err_stream_stopped_podcast">Podcast ruk gaya aur dobara start nahi ho saka. Dobara Play dabayein.</string>
     <string name="err_stream_stopped_preview">Preview ruk gaya aur dobara start nahi ho saka. Dobara Play dabayein.</string>
+    <string name="err_radio_no_internet">Radio ruk gaya — internet connection nahi hai. Apna connection check karke dobara Play dabayein.</string>
+    <string name="err_radio_timed_out">Radio ruk gaya — connection ka waqt khatam ho gaya. Dobara Play dabayein.</string>
+    <string name="err_radio_stopped">Radio station ruk gaya aur dobara start nahi ho saka. Dobara Play dabayein.</string>
     <string name="err_stream_link_expired">Stream link expire ho gaya. Dobara Play dabayein.</string>
     <string name="err_timed_out_try_again">Connection ka waqt khatam ho gaya. Apna connection check karke dobara try karein.</string>
     <string name="err_no_internet_try_again">Internet connection nahi hai. Apna connection check karke dobara try karein.</string>
@@ -1766,7 +1773,7 @@
     <string name="tools_autodj_title">Pro Auto-DJ — خودکار مکس</string>
     <string name="tools_autodj_sub">رفتار دیکھ کر مکس، کراس فیڈ کے ساتھ</string>
     <string name="autodj_title">Pro Auto-DJ</string>
-    <string name="autodj_note">Raftaar aur taaqat phone par hi naapi jati hai. Ek mix mein sirf ek qisam rehti hai — Songs, Naat aur Qawwali kabhi mix nahi hote.</string>
+    <string name="autodj_note">رفتار اور طاقت فون پر ہی ناپی جاتی ہے۔ ایک مکس میں صرف ایک قسم رہتی ہے — Songs، Naat اور Qawwali کبھی آپس میں نہیں ملتے۔</string>
     <string name="autodj_source">Kya chale</string>
     <string name="autodj_source_songs">Songs</string>
     <string name="autodj_source_naat">Naat</string>
@@ -1776,13 +1783,13 @@
     <string name="autodj_pick_playlist">Playlist chunein</string>
     <string name="autodj_mode">Tareeqa</string>
     <string name="autodj_mode_long_drive">Long Drive Flow</string>
-    <string name="autodj_mode_long_drive_sub">Aahista tez hota jaye</string>
+    <string name="autodj_mode_long_drive_sub">آہستہ آہستہ تیز ہوتا جائے</string>
     <string name="autodj_mode_party">High-Energy Party</string>
-    <string name="autodj_mode_party_sub">Tez gaane jodta jaye</string>
+    <string name="autodj_mode_party_sub">تیز گانے جوڑتا جائے</string>
     <string name="autodj_mode_chill">Late-Night Chill</string>
-    <string name="autodj_mode_chill_sub">Halke, sukoon walay gaane</string>
+    <string name="autodj_mode_chill_sub">ہلکے، سکون والے گانے</string>
     <string name="autodj_mode_match">Match Current Song</string>
-    <string name="autodj_mode_match_sub">Mojooda gaane jaisi raftaar</string>
+    <string name="autodj_mode_match_sub">موجودہ گانے جیسی رفتار</string>
     <string name="autodj_crossfade">Crossfade</string>
     <string name="autodj_crossfade_seconds">%1$d sec</string>
     <string name="autodj_analyze">Raftaar naapein</string>
@@ -1792,8 +1799,8 @@
     <string name="autodj_stale_count">%1$d naap purani ho gayi hain, dobara naapi jayengi. Kuch delete nahi hota.</string>
     <string name="diagnostics_cache_health">Cache ki haalat: %2$s hadd mein se %1$s (%3$d%%). Sirf jaanch hai — yahan kuch delete nahi hota.</string>
     <string name="autodj_preview">Mix ki jhalak</string>
-    <string name="autodj_empty">Is qisam mein koi gaana nahi hai.</string>
-    <string name="autodj_excluded">%1$d gaane doosri qisam ke thay, mix mein nahi aaye.</string>
+    <string name="autodj_empty">اس قسم میں کوئی گانا نہیں ہے۔</string>
+    <string name="autodj_excluded">%1$d گانے دوسری قسم کے تھے، مکس میں شامل نہیں ہوئے۔</string>
     <string name="autodj_missing_excluded">%1$d gaano ki file nahi mili, is liye woh is mix mein nahi hain.</string>
     <string name="autodj_unknown_tempo">raftaar abhi nahi naapi</string>
     <string name="autodj_bpm">%1$d BPM</string>
@@ -1803,8 +1810,8 @@
     <string name="autodj_energy_unknown">taaqat abhi nahi naapi</string>
     <string name="autodj_play">Mix chalain</string>
     <string name="autodj_stop">Auto-DJ band karein</string>
-    <string name="autodj_save_playlist">Mix playlist bana kar save karein</string>
-    <string name="autodj_saved">Playlist save ho gayi: %1$s</string>
+    <string name="autodj_save_playlist">مکس پلے لسٹ بنا کر محفوظ کریں</string>
+    <string name="autodj_saved">پلے لسٹ محفوظ ہو گئی: %1$s</string>
     <string name="autodj_one_tap">Auto-DJ</string>
 
     <string name="ai_settings_title">AI — Gemini اور روزانہ گانے</string>

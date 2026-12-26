@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Favorite
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -54,6 +57,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,6 +94,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -107,6 +112,7 @@ import com.offerpk.musicdownloader.playback.QueuePlaylistPlanner
 import com.offerpk.musicdownloader.playback.SeekSkipPolicy
 import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.QueueDropTickPolicy
+import com.offerpk.musicdownloader.playback.QueueSearchPolicy
 import com.offerpk.musicdownloader.playback.QueueSyncPolicy
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
@@ -407,6 +413,14 @@ fun NowPlayingScreen(
         // instead); QueueSyncPolicy decides.
         var queueMovedAnnouncement by remember(song.id) {
             mutableStateOf<QueueMovedAnnouncement?>(null)
+        }
+        // Up Next search (v3.78): display filter only, keyed
+        // by song so a new track's queue never opens hidden
+        // behind the previous track's search. The queue
+        // itself, its order and its section are untouched —
+        // filtering only reads this queue's upcoming rows.
+        var queueSearchQuery by remember(song.id) {
+            mutableStateOf("")
         }
         fun announceQueueMove(
             title: String,
@@ -885,6 +899,102 @@ fun NowPlayingScreen(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            // Up Next search (v3.78), under the header:
+            // display filter only. Each shown row keeps its
+            // real queue index (QueueSearchPolicy), so tap,
+            // arrows and remove act on the true position;
+            // the queue, remaining time, save and clear all
+            // still use the full upcoming list, and nothing
+            // outside this queue is ever pulled in, so
+            // sections never mix through search.
+            val queueSearchActive =
+                QueueSearchPolicy.isActive(queueSearchQuery)
+            val displayRows = QueueSearchPolicy.displayRows(
+                upcoming = upcoming,
+                currentIndex = currentIndex,
+                query = queueSearchQuery,
+            ) { track ->
+                listOf(
+                    track.title,
+                    track.uploader,
+                    track.album,
+                    track.genre,
+                )
+            }
+            if (upcoming.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = queueSearchQuery,
+                    onValueChange = { queueSearchQuery = it },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.queue_search_hint,
+                            ),
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                        )
+                    },
+                    trailingIcon = if (
+                        queueSearchQuery.isNotEmpty()
+                    ) {
+                        {
+                            IconButton(
+                                onClick = {
+                                    queueSearchQuery = ""
+                                },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector =
+                                        Icons.Filled.Close,
+                                    contentDescription =
+                                        stringResource(
+                                            R.string
+                                                .content_clear_search,
+                                        ),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Search,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (queueSearchActive &&
+                    displayRows.isNotEmpty()
+                ) {
+                    // Filtered count against the full
+                    // upcoming total, announced politely —
+                    // the total never shrinks to the
+                    // filtered count.
+                    Text(
+                        text = stringResource(
+                            R.string.queue_search_results,
+                            displayRows.size,
+                            upcoming.size,
+                        ),
+                        style =
+                            MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .semantics {
+                                liveRegion =
+                                    LiveRegionMode.Polite
+                            },
+                    )
+                }
+            }
             // Time left in the queue at the current speed
             // (v3.76): current track's remainder plus the
             // upcoming durations, "~" when any duration is
@@ -934,7 +1044,13 @@ fun NowPlayingScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.queue_hint),
+                    text = stringResource(
+                        if (queueSearchActive) {
+                            R.string.queue_search_drag_off
+                        } else {
+                            R.string.queue_hint
+                        },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -1142,6 +1258,12 @@ fun NowPlayingScreen(
             // a row; each swap goes through onMoveQueueItem, the same
             // path as the arrows, which stay for accessibility (and
             // the handle itself offers Move up/down custom actions).
+            // While Up Next search is active the drag gesture is
+            // off (v3.78, QueueSearchPolicy.dragEnabled): hidden
+            // neighbours would be swapped past unseen. Arrows and
+            // the handle's custom actions keep moving by real
+            // queue index, and the move announcement still counts
+            // the full upcoming total, never the filtered count.
             // Only Up Next rows move — queueDragStep clamps the drag
             // to after the playing track, so the current song, the
             // played history and the Songs/Naat/Qawwali section of
@@ -1174,6 +1296,24 @@ fun NowPlayingScreen(
             val latestCurrentIndex by rememberUpdatedState(currentIndex)
             val latestUpcomingSize by rememberUpdatedState(upcoming.size)
             val latestOnMoveQueueItem by rememberUpdatedState(onMoveQueueItem)
+            val latestDisplayRows by
+                rememberUpdatedState(displayRows)
+            val latestQueueSearchActive by
+                rememberUpdatedState(queueSearchActive)
+            // A search starting mid-drag (or left over from
+            // before it) ends the drag where it stands: the
+            // swaps already applied stay, nothing new moves
+            // past hidden rows.
+            LaunchedEffect(queueSearchActive) {
+                if (queueSearchActive &&
+                    draggingQueueIndex != null
+                ) {
+                    draggingQueueIndex = null
+                    dragStartQueueIndex = null
+                    lastQueueTickAtMs = null
+                    dragOffsetY = 0f
+                }
+            }
             // Latest queue for the drop announcement's title:
             // the drag gesture outlives recompositions, so the
             // row's own song would be stale by drop time.
@@ -1205,14 +1345,19 @@ fun NowPlayingScreen(
             // Stable row identity across reorders (occurrence number
             // keeps duplicate queue entries unique), so neighbours
             // animate into the vacated slot instead of jumping.
-            val upcomingKeys = remember(upcoming) {
-                val seen = mutableMapOf<Long, Int>()
-                upcoming.map { song ->
-                    val occurrence = seen[song.id] ?: 0
-                    seen[song.id] = occurrence + 1
-                    song.id to occurrence
+            // Keyed by real queue index over the full upcoming
+            // list (v3.78), so a row keeps its identity whether
+            // search shows it among all rows or among matches.
+            val upcomingKeyByQueueIndex =
+                remember(upcoming, currentIndex) {
+                    val seen = mutableMapOf<Long, Int>()
+                    upcoming.mapIndexed { offset, track ->
+                        val occurrence = seen[track.id] ?: 0
+                        seen[track.id] = occurrence + 1
+                        (currentIndex + 1 + offset) to
+                            (track.id to occurrence)
+                    }.toMap()
                 }
-            }
             // Edge auto-scroll (v2.26): while a row is held in the
             // top/bottom edge zone, scroll the list under the
             // finger a little each frame. The amount actually
@@ -1233,7 +1378,8 @@ fun NowPlayingScreen(
                 while (true) {
                     withFrameNanos { }
                     val dragging = draggingQueueIndex ?: break
-                    if (dragging !in (latestCurrentIndex + 1)..
+                    if (latestQueueSearchActive ||
+                        dragging !in (latestCurrentIndex + 1)..
                         (latestCurrentIndex + latestUpcomingSize)
                     ) {
                         // The playing track moved under the drag
@@ -1248,8 +1394,17 @@ fun NowPlayingScreen(
                     }
                     if (queueRowHeightPx <= 0) continue
                     val layout = queueListState.layoutInfo
+                    // Display position of the dragged row,
+                    // found by its real queue index (v3.78)
+                    // rather than assuming display and queue
+                    // positions are the same number.
+                    val displayIndex = latestDisplayRows
+                        .indexOfFirst {
+                            it.queueIndex == dragging
+                        }
+                    if (displayIndex < 0) continue
                     val item = layout.visibleItemsInfo.firstOrNull {
-                        it.index == dragging - latestCurrentIndex - 1
+                        it.index == displayIndex
                     } ?: continue
                     val centreY =
                         item.offset + item.size / 2f + dragOffsetY
@@ -1347,13 +1502,57 @@ fun NowPlayingScreen(
                 // only the edge auto-scroll above moves it.
                 userScrollEnabled = draggingQueueIndex == null,
             ) {
+                if (queueSearchActive && displayRows.isEmpty()) {
+                    // Clear no-results state (v3.78): the
+                    // queue is unchanged and still holds
+                    // every upcoming track — only the
+                    // display filter found nothing.
+                    item(key = "queue-search-no-results") {
+                        Text(
+                            text = stringResource(
+                                R.string
+                                    .queue_search_no_results,
+                                queueSearchQuery.trim(),
+                                upcoming.size,
+                            ),
+                            style = MaterialTheme
+                                .typography.bodyMedium,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp)
+                                .semantics {
+                                    liveRegion =
+                                        LiveRegionMode.Polite
+                                },
+                        )
+                    }
+                }
                 itemsIndexed(
-                    upcoming,
-                    key = { index, _ -> upcomingKeys[index] },
-                ) { index, nextSong ->
-                    val queueIndex = currentIndex + 1 + index
+                    displayRows,
+                    key = { _, row ->
+                        upcomingKeyByQueueIndex[row.queueIndex]
+                            ?: row.queueIndex
+                    },
+                ) { _, row ->
+                    // Real whole-queue index (v3.78): tap,
+                    // arrows, remove and drag all act on
+                    // this, never on the row's position
+                    // among search results.
+                    val queueIndex = row.queueIndex
+                    val nextSong = row.item
+                    val canMoveUp = QueueSearchPolicy
+                        .canMoveUp(queueIndex, currentIndex)
+                    val canMoveDown = QueueSearchPolicy
+                        .canMoveDown(
+                            queueIndex,
+                            currentIndex,
+                            upcoming.size,
+                        )
                     val isDragging = draggingQueueIndex == queueIndex
-                    val latestIndex by rememberUpdatedState(index)
+                    val latestQueueIndex by
+                        rememberUpdatedState(queueIndex)
                     val moveUpLabel =
                         stringResource(R.string.queue_move_up, nextSong.title)
                     val moveDownLabel =
@@ -1418,13 +1617,13 @@ fun NowPlayingScreen(
                                                 upcoming.size,
                                         )
                                     },
-                                    enabled = index > 0,
+                                    enabled = canMoveUp,
                                     modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.KeyboardArrowUp,
                                         contentDescription = moveUpLabel,
-                                        tint = if (index > 0) {
+                                        tint = if (canMoveUp) {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -1451,13 +1650,13 @@ fun NowPlayingScreen(
                                                 upcoming.size,
                                         )
                                     },
-                                    enabled = index < upcoming.lastIndex,
+                                    enabled = canMoveDown,
                                     modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.KeyboardArrowDown,
                                         contentDescription = moveDownLabel,
-                                        tint = if (index < upcoming.lastIndex) {
+                                        tint = if (canMoveDown) {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -1488,7 +1687,7 @@ fun NowPlayingScreen(
                                     contentDescription = dragLabel
                                     customActions = listOf(
                                         CustomAccessibilityAction(moveUpLabel) {
-                                            val moved = if (index > 0) {
+                                            val moved = if (canMoveUp) {
                                                 onMoveQueueItem(
                                                     queueIndex, queueIndex - 1,
                                                 )
@@ -1512,9 +1711,7 @@ fun NowPlayingScreen(
                                         },
                                         CustomAccessibilityAction(moveDownLabel) {
                                             val moved =
-                                                if (index <
-                                                    upcoming.lastIndex
-                                                ) {
+                                                if (canMoveDown) {
                                                     onMoveQueueItem(
                                                         queueIndex,
                                                         queueIndex + 1,
@@ -1539,11 +1736,22 @@ fun NowPlayingScreen(
                                         },
                                     )
                                 }
-                                .pointerInput(Unit) {
+                                // Drag gesture off while
+                                // search hides neighbours
+                                // (v3.78); the custom actions
+                                // above still move by real
+                                // queue index.
+                                .then(
+                                    if (QueueSearchPolicy
+                                            .dragEnabled(
+                                                queueSearchQuery,
+                                            )
+                                    ) {
+                                        Modifier.pointerInput(Unit) {
                                     detectVerticalDragGestures(
                                         onDragStart = {
                                             draggingQueueIndex =
-                                                latestCurrentIndex + 1 + latestIndex
+                                                latestQueueIndex
                                             dragStartQueueIndex =
                                                 draggingQueueIndex
                                             dragOffsetY = 0f
@@ -1639,15 +1847,26 @@ fun NowPlayingScreen(
                                             }
                                         },
                                     )
-                                },
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DragHandle,
                                 contentDescription = null,
-                                tint = if (isDragging) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = when {
+                                    isDragging ->
+                                        MaterialTheme
+                                            .colorScheme.primary
+                                    queueSearchActive ->
+                                        MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                            .copy(alpha = 0.38f)
+                                    else ->
+                                        MaterialTheme.colorScheme
+                                            .onSurfaceVariant
                                 },
                             )
                         }

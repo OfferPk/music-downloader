@@ -768,6 +768,15 @@ internal fun sanitizeDecodedEpisode(
  * number, shared across episodes: switching from episode A at
  * 600s to episode B at 598s saved nothing (within 5s), so B's
  * resume point stayed stale. Now the throttle is per episode.
+ *
+ * v3.78: [force] is the service-side exact save — pause (screen
+ * off, background, notification), player error and service
+ * destroy. It bypasses the movement throttle so the resume
+ * point is the exact pause point, not up to 5s stale. One
+ * guard stays even under force: a player that has not started
+ * (position 0) must never erase a stored resume point — an
+ * error before the seek lands reports 0, and that 0 is not
+ * where the user stopped listening.
  */
 object PodcastPositionSavePolicy {
 
@@ -780,8 +789,11 @@ object PodcastPositionSavePolicy {
         positionMs: Long,
         finished: Boolean,
         storedPositionMs: Long,
+        force: Boolean = false,
     ): Boolean = when {
         finished -> true
+        force && positionMs <= 0L && storedPositionMs > 0L -> false
+        force -> true
         episodeId != lastSavedEpisodeId -> true
         storedPositionMs == 0L -> true
         else -> kotlin.math.abs(

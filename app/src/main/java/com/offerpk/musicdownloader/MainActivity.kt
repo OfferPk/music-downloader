@@ -56,6 +56,8 @@ import com.offerpk.musicdownloader.download.extractTikTokUrl
 import com.offerpk.musicdownloader.download.extractYouTubeUrl
 import com.offerpk.musicdownloader.playback.BluetoothReceiver
 import com.offerpk.musicdownloader.playback.PlayerController
+import com.offerpk.musicdownloader.playback.StreamKind
+import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
 import com.offerpk.musicdownloader.podcast.PodcastLanguage
 import com.offerpk.musicdownloader.podcast.PodcastUrduController
 import com.offerpk.musicdownloader.playback.CarConnectSettings
@@ -965,12 +967,26 @@ private fun MainScreen(
     // neither and is left to the queue's own handling. positionMs is
     // where playback stopped (polled every 500 ms while playing,
     // frozen once the error hit).
+    // Radio (v3.78) used to fall through here in silence: a
+    // network loss stopped the station with no word at all. It
+    // now gets the same plain EN/UR reason (no internet / timed
+    // out / stopped) as a toast; the service has already paused
+    // it and republished the notification face, and pressing
+    // Play again stays the user's choice.
     LaunchedEffect(playerError) {
         val error = playerError ?: return@LaunchedEffect
         if (preview != null) {
             searchViewModel.onPlayerError(error, positionMs)
         } else if (podcast != null) {
             podcastViewModel.onPlayerError(error, positionMs)
+        } else if (radioStation != null) {
+            Toast.makeText(
+                app,
+                StreamRecoveryPolicy.errorMessage(
+                    error.errorCode, StreamKind.RADIO,
+                ).resolve(app),
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 

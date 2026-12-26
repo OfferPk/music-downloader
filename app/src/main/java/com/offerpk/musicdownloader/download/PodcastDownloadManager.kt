@@ -106,11 +106,17 @@ object PodcastDownloadManager {
         EPISODE_PREFS, Context.MODE_PRIVATE,
     )
 
-    private fun saveEpisodes(list: List<PodcastEpisode>) {
+    private fun saveEpisodes(
+        list: List<PodcastEpisode>,
+        commit: Boolean = false,
+    ) {
         _episodes.value = list
-        prefs()?.edit()
+        val editor = prefs()?.edit()
             ?.putString(KEY_EPISODES, PodcastEpisodeStoreCodec.encode(list))
-            ?.apply()
+        // commit() only for the exact pause/error/destroy save
+        // (v3.78): the process may be killed next, so the resume
+        // point must be on disk, not queued behind apply().
+        if (commit) editor?.commit() else editor?.apply()
         publishStatus()
     }
 
@@ -453,8 +459,21 @@ object PodcastDownloadManager {
      * Save the per-episode resume point while listening (throttled:
      * prefs are rewritten at most every few seconds of movement,
      * plus immediately when the episode finishes).
+     *
+     * [force] (v3.78) is the playback service's exact save on
+     * pause / player error / destroy: it bypasses the throttle
+     * and commits to disk at once, so pausing from the
+     * notification with the screen off — where no podcast screen
+     * is open to save — still lands on the exact second. An id
+     * that is not a known episode (an ad-hoc podcast stream)
+     * saves nothing, exactly as before.
      */
-    fun updateEpisodePosition(id: String, positionMs: Long, durationMs: Long) {
+    fun updateEpisodePosition(
+        id: String,
+        positionMs: Long,
+        durationMs: Long,
+        force: Boolean = false,
+    ) {
         val episode = _episodes.value.firstOrNull { it.id == id } ?: return
         val finished = durationMs > 0 &&
             positionMs >= durationMs - PodcastEpisodePlanner.FINISHED_MARGIN_MS
@@ -465,6 +484,7 @@ object PodcastDownloadManager {
                 positionMs = positionMs,
                 finished = finished,
                 storedPositionMs = episode.positionMs,
+                force = force,
             )
         ) {
             return
@@ -475,6 +495,7 @@ object PodcastDownloadManager {
             PodcastEpisodePlanner.updatePosition(
                 _episodes.value, id, positionMs, durationMs,
             ),
+            commit = force,
         )
     }
 

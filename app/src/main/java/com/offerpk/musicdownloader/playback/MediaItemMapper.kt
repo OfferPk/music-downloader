@@ -131,7 +131,7 @@ fun PreviewTrack.toPodcastMediaItem(): MediaItem {
  *  category RADIO so it never mixes with Songs/Naat/Qawwali. */
 fun RadioStation.toRadioMediaItem(): MediaItem {
     return MediaItem.Builder()
-        .setMediaId("radio:$uuid")
+        .setMediaId("${StreamRecoveryPolicy.RADIO_PREFIX}$uuid")
         .setUri(streamUrl)
         .setMediaMetadata(
             MediaMetadata.Builder()

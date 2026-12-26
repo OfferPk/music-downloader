@@ -898,6 +898,16 @@ class PlayerController(
     }
 
     /**
+     * Live song ids in player order (null for a non-library
+     * item), for the stale-identity guard below — the same
+     * reading exitTaggedQueueForEdit takes before a rebuild.
+     */
+    private fun liveQueueIds(c: MediaController): List<Long?> =
+        (0 until c.mediaItemCount).map { index ->
+            c.getMediaItemAt(index).mediaId.toLongOrNull()
+        }
+
+    /**
      * Move a queued track (Up Next reorder: drag handle or arrows).
      * Only tracks after the playing one may move, and only within
      * that range — the current track and the played history never
@@ -905,14 +915,29 @@ class PlayerController(
      * behaviour are untouched. Reordering an Auto-DJ/Arc queue
      * explicitly exits it first (its planned order is the
      * promise being changed); a refused exit moves nothing.
+     *
+     * Stale-identity guard (v3.78): before anything is
+     * touched, the live player must still hold exactly the
+     * shown queue (same count, same ids in order) with both
+     * ends still after the player's own current index. A
+     * queue an external controller edited, or playback that
+     * advanced past the row, refuses the move and schedules
+     * a sync from the timeline instead of moving a
+     * different track than the one on screen.
      */
     fun moveQueueItem(from: Int, to: Int): Boolean {
         val c = controller ?: return false
         val queue = _queue.value
-        if (from !in queue.indices || to !in queue.indices || from == to) {
-            return false
-        }
-        if (from <= _currentIndex.value || to <= _currentIndex.value) {
+        if (!QueueEditGuardPolicy.canMove(
+                liveMediaItemCount = c.mediaItemCount,
+                liveIds = liveQueueIds(c),
+                shownQueueIds = queue.map { it.id },
+                liveCurrentIndex = c.currentMediaItemIndex,
+                from = from,
+                to = to,
+            )
+        ) {
+            scheduleQueueSyncFromTimeline(c)
             return false
         }
         if (QueueEditPolicy.decide(
@@ -925,7 +950,11 @@ class PlayerController(
         c.moveMediaItem(from, to)
         _queue.value = _queue.value.toMutableList()
             .apply { add(to, removeAt(from)) }
-        _currentIndex.value = c.currentMediaItemIndex
+        _currentIndex.value =
+            QueueEditGuardPolicy.currentIndexAfterEdit(
+                liveCurrentIndex = c.currentMediaItemIndex,
+                previousCurrentIndex = _currentIndex.value,
+            )
         return true
     }
 
@@ -933,12 +962,25 @@ class PlayerController(
      * Remove a queued track by position (not the playing one).
      * Removing from an Auto-DJ/Arc queue explicitly exits it
      * first; a refused exit removes nothing.
+     *
+     * Same stale-identity guard as [moveQueueItem] (v3.78):
+     * the live player must still hold exactly the shown
+     * queue with the row still upcoming in the player, or
+     * the removal is refused and a timeline sync is
+     * scheduled — a stale row index never removes a
+     * different track than the one on screen.
      */
     fun removeQueueItem(index: Int): Boolean {
         val c = controller ?: return false
-        if (index !in _queue.value.indices ||
-            index == _currentIndex.value
+        if (!QueueEditGuardPolicy.canRemove(
+                liveMediaItemCount = c.mediaItemCount,
+                liveIds = liveQueueIds(c),
+                shownQueueIds = _queue.value.map { it.id },
+                liveCurrentIndex = c.currentMediaItemIndex,
+                index = index,
+            )
         ) {
+            scheduleQueueSyncFromTimeline(c)
             return false
         }
         if (QueueEditPolicy.decide(
@@ -950,7 +992,11 @@ class PlayerController(
         }
         c.removeMediaItem(index)
         _queue.value = _queue.value.toMutableList().apply { removeAt(index) }
-        _currentIndex.value = c.currentMediaItemIndex
+        _currentIndex.value =
+            QueueEditGuardPolicy.currentIndexAfterEdit(
+                liveCurrentIndex = c.currentMediaItemIndex,
+                previousCurrentIndex = _currentIndex.value,
+            )
         return true
     }
 

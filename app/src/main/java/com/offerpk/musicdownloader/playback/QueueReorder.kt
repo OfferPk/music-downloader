@@ -159,3 +159,191 @@ object QueueRebuildPolicy {
     fun autoPlay(playWhenReady: Boolean, playbackEnded: Boolean): Boolean =
         playWhenReady && !playbackEnded
 }
+
+/**
+ * Stale-identity guard for an Up Next edit (v3.78).
+ *
+ * The shown queue can lag the live player: an external
+ * controller (car, Bluetooth, another surface) may have
+ * added, removed, reordered or replaced tracks, or playback
+ * may have advanced past the row the user is about to move
+ * or remove, before the timeline sync rebuilds what is
+ * shown. Applying the edit by shown index then would move
+ * or remove a different track than the one on screen.
+ *
+ * An edit is therefore allowed only when the live player
+ * still holds exactly the shown queue — same item count
+ * and the same song ids in the same order, the identity
+ * check exitTaggedQueueForEdit already used — and every
+ * edited index is still strictly after the player's own
+ * current index (never the possibly stale shown one).
+ * The caller refuses the edit and schedules a queue sync
+ * from the timeline when this says no, so the screen is
+ * rebuilt from the player instead of edited blind.
+ */
+object QueueEditGuardPolicy {
+
+    /** True when the live player holds exactly the shown queue. */
+    fun identityMatches(
+        liveMediaItemCount: Int,
+        liveIds: List<Long?>,
+        shownQueueIds: List<Long>,
+    ): Boolean =
+        liveMediaItemCount == shownQueueIds.size &&
+            liveIds.size == shownQueueIds.size &&
+            liveIds.zip(shownQueueIds).all { (live, shown) ->
+                live == shown
+            }
+
+    /**
+     * True when moving [from] to [to] (whole-queue indices)
+     * still edits the queue the user sees: identity matches
+     * and both ends are upcoming in the live player.
+     */
+    fun canMove(
+        liveMediaItemCount: Int,
+        liveIds: List<Long?>,
+        shownQueueIds: List<Long>,
+        liveCurrentIndex: Int,
+        from: Int,
+        to: Int,
+    ): Boolean =
+        identityMatches(
+            liveMediaItemCount, liveIds, shownQueueIds,
+        ) &&
+            from in shownQueueIds.indices &&
+            to in shownQueueIds.indices &&
+            from != to &&
+            from > liveCurrentIndex &&
+            to > liveCurrentIndex
+
+    /**
+     * True when removing [index] (a whole-queue index) still
+     * edits the queue the user sees: identity matches and
+     * the row is still upcoming in the live player — the
+     * playing track and played history are never removed
+     * from Up Next.
+     */
+    fun canRemove(
+        liveMediaItemCount: Int,
+        liveIds: List<Long?>,
+        shownQueueIds: List<Long>,
+        liveCurrentIndex: Int,
+        index: Int,
+    ): Boolean =
+        identityMatches(
+            liveMediaItemCount, liveIds, shownQueueIds,
+        ) &&
+            index in shownQueueIds.indices &&
+            index > liveCurrentIndex
+
+    /**
+     * Shown current index after a successful upcoming edit:
+     * the player's own index when it reports one, otherwise
+     * the previous shown index unchanged (never a negative
+     * index, and never a guessed jump to 0 that would
+     * re-label the playing track).
+     */
+    fun currentIndexAfterEdit(
+        liveCurrentIndex: Int,
+        previousCurrentIndex: Int,
+    ): Int =
+        if (liveCurrentIndex >= 0) {
+            liveCurrentIndex
+        } else {
+            previousCurrentIndex.coerceAtLeast(0)
+        }
+}
+
+/**
+ * One Up Next row as displayed (v3.78): the track plus its
+ * real whole-queue index, so a filtered row still taps,
+ * moves and removes by its true position in the queue,
+ * never by its position among the search results.
+ */
+data class QueueDisplayRow<T>(
+    val queueIndex: Int,
+    val item: T,
+)
+
+/**
+ * Up Next search/filter policy (v3.78).
+ *
+ * Display only: filtering reads the upcoming tracks of
+ * the queue already playing and returns the matching rows
+ * in queue order, each carrying its real queue index. It
+ * never touches the queue itself, never looks outside
+ * this queue (no library tracks are pulled in, so Songs,
+ * Naat and Qawwali queues can never mix through search),
+ * and a blank query returns every upcoming row exactly
+ * as before. While a search is active, drag-to-reorder
+ * is off — neighbours are hidden, so a drag would swap
+ * past tracks the user cannot see — while the up/down
+ * arrows keep working by real queue index.
+ */
+object QueueSearchPolicy {
+
+    /** True when [query] really filters (not blank/whitespace). */
+    fun isActive(query: String): Boolean = query.isNotBlank()
+
+    /** Drag reorder only with no search hiding neighbours. */
+    fun dragEnabled(query: String): Boolean = !isActive(query)
+
+    /**
+     * Rows to display for [upcoming] (the tracks after
+     * [currentIndex]) under [query]. [searchableFields]
+     * gives the text a track is found by (title, artist,
+     * album, genre). Every whitespace-separated word of
+     * the query must appear somewhere in those fields,
+     * case-insensitively, so "ali album" finds the track
+     * whose artist and album together carry both words.
+     */
+    fun <T> displayRows(
+        upcoming: List<T>,
+        currentIndex: Int,
+        query: String,
+        searchableFields: (T) -> List<String?>,
+    ): List<QueueDisplayRow<T>> {
+        val rows = upcoming.mapIndexed { offset, item ->
+            QueueDisplayRow(
+                queueIndex = currentIndex + 1 + offset,
+                item = item,
+            )
+        }
+        if (!isActive(query)) return rows
+        val words = query.trim().lowercase()
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
+        if (words.isEmpty()) return rows
+        return rows.filter { row ->
+            val haystack = searchableFields(row.item)
+                .filterNotNull()
+                .joinToString(separator = " ")
+                .lowercase()
+            words.all { word -> word in haystack }
+        }
+    }
+
+    /**
+     * True when the row at real [queueIndex] can move one
+     * step up in the real queue: it is not already the
+     * first upcoming track, whatever the filter shows.
+     */
+    fun canMoveUp(queueIndex: Int, currentIndex: Int): Boolean =
+        queueIndex > currentIndex + 1
+
+    /**
+     * True when the row at real [queueIndex] can move one
+     * step down in the real queue: it is upcoming and not
+     * already the last of the full [upcomingSize] tracks,
+     * whatever the filter shows.
+     */
+    fun canMoveDown(
+        queueIndex: Int,
+        currentIndex: Int,
+        upcomingSize: Int,
+    ): Boolean =
+        upcomingSize > 0 &&
+            queueIndex > currentIndex &&
+            queueIndex < currentIndex + upcomingSize
+}
