@@ -2082,5 +2082,9 @@
     <string name="podcast_cap_held">Waiting for a free auto-download slot</string>
     <string name="podcast_auto_queued">Auto-queued by subscription</string>
     <string name="move_undo_breakdown">%1$d files moved back, %2$d category only, %3$d missing, %4$d changed since, %5$d failed.</string>
-    <string name="move_done_undo_available">Moved to %1$s. Undo last move is available.</string>
+    <string name="move_done_undo_available">Moved from %1$s to %2$s. Undo last move is available.</string>
+    <string name="move_done_category_only">Category changed from %1$s to %2$s. Undo last move is available.</string>
+    <string name="move_failed_stayed">Could not move from %1$s to %2$s. It stayed where it was.</string>
+    <string name="bulk_category_only_part"> %1$d category-only.</string>
+    <string name="backup_interrupted_snapshot_counts">Planned %1$d: %2$d reached the target section, %3$d stayed in the source section, %4$d changed since, %5$d missing. Nothing was rolled back or deleted.</string>
 </resources>

@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,6 +62,7 @@ import com.offerpk.musicdownloader.data.EncryptedBackupError
 import com.offerpk.musicdownloader.data.EncryptedBackupException
 import com.offerpk.musicdownloader.data.EncryptedBackupFormat
 import com.offerpk.musicdownloader.data.ImportResult
+import com.offerpk.musicdownloader.data.JournalSnapshotRecovery
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.download.BudgetAction
 import com.offerpk.musicdownloader.download.BudgetDecision
@@ -90,11 +94,33 @@ fun NetworkBackupSection(
     /** Exact-landing anchors from DownloadScreen (v3.84). */
     anchors: Map<DownloadAnchor, BringIntoViewRequester> =
         emptyMap(),
+    /**
+     * TalkBack focus requesters for the same anchors
+     * (v3.86). Before this only scroll requesters were
+     * passed, so 6 of 11 hub landings scrolled but focus
+     * silently went nowhere.
+     */
+    anchorFocus: Map<DownloadAnchor, FocusRequester> =
+        emptyMap(),
 ) {
-    fun anchorModifier(anchor: DownloadAnchor): Modifier =
+    fun anchorModifier(
+        anchor: DownloadAnchor,
+        focusable: Boolean = true,
+    ): Modifier {
+        var modifier: Modifier = Modifier
         anchors[anchor]?.let {
-            Modifier.bringIntoViewRequester(it)
-        } ?: Modifier
+            modifier = modifier.bringIntoViewRequester(it)
+        }
+        anchorFocus[anchor]?.let {
+            modifier = modifier.focusRequester(it)
+            // Headings need focusable(); the Export button
+            // is already focusable and must not gain a
+            // second stop. Focus only — the encrypted
+            // dialog still opens only on the button tap.
+            if (focusable) modifier = modifier.focusable()
+        }
+        return modifier
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var wifiOnly by remember { mutableStateOf(settings.wifiOnlyDownloads) }
@@ -153,6 +179,9 @@ fun NetworkBackupSection(
     var interruptedRestore by remember {
         mutableStateOf<RestoreJournalStore.InProgress?>(null)
     }
+    var snapshotRecovery by remember {
+        mutableStateOf<JournalSnapshotRecovery?>(null)
+    }
     var showUndoConfirm by remember { mutableStateOf(false) }
     fun refreshJournalUi() {
         val manager = backupManager ?: return
@@ -162,6 +191,11 @@ fun NetworkBackupSection(
             }
             undoAvailable = state?.undoAvailable == true
             interruptedRestore = state?.inProgress
+            snapshotRecovery = if (state?.inProgress != null) {
+                manager.restoreSnapshotRecovery()
+            } else {
+                null
+            }
         }
     }
     LaunchedEffect(backupManager) { refreshJournalUi() }
@@ -1030,6 +1064,7 @@ fun NetworkBackupSection(
                 onClick = { showExportDialog = true },
                 modifier = anchorModifier(
                     DownloadAnchor.ENCRYPTED_BACKUP,
+                    focusable = false,
                 ),
             ) { Text(stringResource(R.string.backup_export)) }
             OutlinedButton(
@@ -1052,9 +1087,28 @@ fun NetworkBackupSection(
                     liveRegion = LiveRegionMode.Polite
                 },
             )
+            snapshotRecovery?.let { recovery ->
+                Text(
+                    stringResource(
+                        R.string
+                            .backup_interrupted_snapshot_counts,
+                        recovery.total,
+                        recovery.alreadyTarget,
+                        recovery.stillSource,
+                        recovery.changed,
+                        recovery.missing,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            }
             TextButton(
                 onClick = {
                     interruptedRestore = null
+                    snapshotRecovery = null
                     backupManager?.let { manager ->
                         scope.launch(Dispatchers.IO) {
                             manager.clearInterruptedRestore()

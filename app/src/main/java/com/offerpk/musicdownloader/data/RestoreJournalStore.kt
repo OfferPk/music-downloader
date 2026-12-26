@@ -58,6 +58,8 @@ class RestoreJournalStore(
     data class State(
         val journal: RestoreUndoJournal?,
         val inProgress: InProgress?,
+        /** Write-ahead restore snapshot (v3.86), if any. */
+        val snapshot: JournalSnapshot? = null,
     ) {
         /** Undo may be offered only for a journal that decodes. */
         val undoAvailable: Boolean get() = journal != null
@@ -69,7 +71,55 @@ class RestoreJournalStore(
     private val markerFile: File
         get() = File(dir, MARKER_FILE_NAME)
 
-    fun state(): State = State(readJournal(), inProgress())
+    fun state(): State = State(
+        readJournal(), inProgress(), restoreSnapshot(),
+    )
+
+    /** Snapshot files share this store's no-backup folder. */
+    val snapshotStore: JournalSnapshotStore by lazy {
+        JournalSnapshotStore(dir)
+    }
+
+    fun restoreSnapshot(): JournalSnapshot? =
+        snapshotStore.read(JournalSnapshotKind.RESTORE)
+
+    /**
+     * Write-ahead snapshot (v3.86): planned category-lift
+     * entries land before restore mutates anything. False
+     * means the record did not land and the caller must
+     * not start mutating.
+     */
+    fun writeRestoreSnapshot(
+        entries: List<JournalSnapshotEntry>,
+        startedAtMs: Long,
+    ): Boolean = snapshotStore.write(
+        JournalSnapshot(
+            operationId = startedAtMs,
+            kind = JournalSnapshotKind.RESTORE,
+            state = JournalSnapshotState.IN_PROGRESS,
+            startedAtMs = startedAtMs,
+            completedAtMs = 0L,
+            entries = entries,
+        ),
+    )
+
+    fun completeRestoreSnapshot(): Boolean =
+        snapshotStore.complete(JournalSnapshotKind.RESTORE)
+
+    fun acknowledgeRestoreSnapshot(): Boolean =
+        snapshotStore.acknowledge(JournalSnapshotKind.RESTORE)
+
+    /** Boot cleanup of old completed snapshot metadata. */
+    fun cleanupOldSnapshots(
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        snapshotStore.cleanupOld(
+            JournalSnapshotKind.RESTORE, nowMs,
+        )
+        snapshotStore.cleanupOld(
+            JournalSnapshotKind.CATEGORY_MOVE, nowMs,
+        )
+    }
 
     /**
      * The persisted undo journal, or null when there is none
@@ -112,16 +162,30 @@ class RestoreJournalStore(
 
     /** Undo done (or nothing to undo): journal file + pref go. */
     fun clearJournal() {
-        AiVault.delete(journalFile)
-        runCatching { legacyClear() }
+        // Persist-on-change (v3.86): absent file / blank
+        // legacy pref needs no delete attempt at all.
+        if (journalFile.isFile) AiVault.delete(journalFile)
+        if (runCatching { legacyRead() }
+                .getOrDefault("").isNotBlank()
+        ) {
+            runCatching { legacyClear() }
+        }
     }
 
     private fun writeJournalFile(
         journal: RestoreUndoJournal,
-    ): Boolean = AiVault.write(
-        journalFile,
-        RestoreUndoJournalCodec.encode(journal),
-    ) { text -> RestoreUndoJournalCodec.decode(text) != null }
+    ): Boolean {
+        val text = RestoreUndoJournalCodec.encode(journal)
+        // Persist-on-change (v3.86): identical journal is
+        // not rewritten.
+        val existing = AiVault.read(journalFile) {
+            RestoreUndoJournalCodec.decode(it) != null
+        }
+        if (existing == text) return true
+        return AiVault.write(journalFile, text) {
+            RestoreUndoJournalCodec.decode(it) != null
+        }
+    }
 
     /**
      * Persist the in-progress marker before a restore mutates
@@ -135,12 +199,19 @@ class RestoreJournalStore(
             .put("startedAtMs", startedAtMs)
             .put("songsTotal", songsTotal)
             .toString()
-        return AiVault.write(markerFile, text) { parseMarker(it) != null }
+        // Persist-on-change (v3.86): same marker, no rewrite.
+        val existing = runCatching {
+            if (markerFile.isFile) markerFile.readText() else null
+        }.getOrNull()
+        if (existing == text) return true
+        return AiVault.write(markerFile, text) {
+            parseMarker(it) != null
+        }
     }
 
     /** Restore finished and journal written: marker goes. */
     fun clearInProgress() {
-        AiVault.delete(markerFile)
+        if (markerFile.isFile) AiVault.delete(markerFile)
     }
 
     /**

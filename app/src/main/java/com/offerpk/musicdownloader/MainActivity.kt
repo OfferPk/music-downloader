@@ -725,10 +725,27 @@ private fun MainScreen(
     var overlayReturnToHub by rememberSaveable {
         mutableStateOf(false)
     }
+    // Back-to-hub card focus (v3.86): remember the card
+    // that opened the overlay; explicit returns focus it
+    // again, fresh hub opens never jump focus.
+    var lastHubEntryId by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    var hubFocusNonce by rememberSaveable {
+        mutableIntStateOf(0)
+    }
+    var hubFocusPending by rememberSaveable {
+        mutableStateOf(false)
+    }
+    fun returnToHub() {
+        hubFocusPending = true
+        hubFocusNonce++
+        showToolsHub = true
+    }
     fun returnToHubIfNeeded() {
         if (overlayReturnToHub) {
             overlayReturnToHub = false
-            showToolsHub = true
+            returnToHub()
         }
     }
     var showAiHome by rememberSaveable { mutableStateOf(false) }
@@ -783,7 +800,7 @@ private fun MainScreen(
             !showToolsHub,
     ) {
         tabReturnToHub = false
-        showToolsHub = true
+        returnToHub()
     }
     fun openGeminiSettings() {
         clearHubLanding()
@@ -1978,7 +1995,11 @@ private fun MainScreen(
     toolsNewTab?.let { tabName ->
         BackHandler {
             toolsNewTab = null
-            showToolsHub = toolsNewReturnToHub
+            if (toolsNewReturnToHub) {
+                returnToHub()
+            } else {
+                showToolsHub = false
+            }
         }
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -1995,7 +2016,11 @@ private fun MainScreen(
                 playerViewModel = playerViewModel,
                 onBack = {
                     toolsNewTab = null
-                    showToolsHub = toolsNewReturnToHub
+                    if (toolsNewReturnToHub) {
+                        returnToHub()
+                    } else {
+                        showToolsHub = false
+                    }
                 },
                 libraries = libraries,
                 libraryRepository = app.libraryRepository,
@@ -2013,7 +2038,7 @@ private fun MainScreen(
         // it was opened from, never out of the app (v3.70).
         BackHandler {
             showAiHome = false
-            showToolsHub = true
+            returnToHub()
         }
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -2030,7 +2055,7 @@ private fun MainScreen(
                 androidx.compose.material3.TextButton(
                     onClick = {
                         showAiHome = false
-                        showToolsHub = true
+                        returnToHub()
                     },
                 ) {
                     androidx.compose.material3.Text(
@@ -2099,9 +2124,20 @@ private fun MainScreen(
                 ToolsStudioScreen(
                     hoistedQuery = toolsQueryState,
                     hoistedListState = toolsListState,
+                    focusEntryId = if (hubFocusPending) {
+                        lastHubEntryId
+                    } else {
+                        null
+                    },
+                    focusNonce = hubFocusNonce,
+                    onFocusConsumed = {
+                        hubFocusPending = false
+                    },
                     aiStatusText = aiStatusText,
                     hasCurrentSong = currentSong != null,
                     onOpen = { entry ->
+                        lastHubEntryId = entry.id
+                        hubFocusPending = false
                         val destination = entry.destination
                         // Navigation only: playback is never
                         // started, stopped or switched, so
@@ -2340,7 +2376,7 @@ private fun MainScreen(
                 showBackToHub = tabReturnToHub,
                 onBackToHub = {
                     tabReturnToHub = false
-                    showToolsHub = true
+                    returnToHub()
                 },
                 modifier = Modifier
                     .fillMaxSize()
@@ -2464,6 +2500,15 @@ private fun MainScreen(
                 moveUndoMessage = moveUndoMessage,
                 moveUndoFocusNonce = libraryViewModel
                     .moveUndoFocusNonce
+                    .collectAsStateWithLifecycle().value,
+                moveAnnouncementNonce = libraryViewModel
+                    .moveAnnouncementNonce
+                    .collectAsStateWithLifecycle().value,
+                bulkAnnouncementNonce = libraryViewModel
+                    .bulkAnnouncementNonce
+                    .collectAsStateWithLifecycle().value,
+                autoSortAnnouncementNonce = libraryViewModel
+                    .autoSortAnnouncementNonce
                     .collectAsStateWithLifecycle().value,
                 onUndoMove = { libraryViewModel.undoLastMove() },
                 onRefreshMoveUndo = {

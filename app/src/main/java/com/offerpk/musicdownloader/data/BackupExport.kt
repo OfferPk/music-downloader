@@ -2353,15 +2353,54 @@ class BackupManager(
 
     suspend fun importJson(json: String): ImportResult {
         val backup = BackupFormat.parse(json)
-        // In-progress marker (v3.85): persisted before anything
-        // is mutated, cleared only after the new undo journal
-        // is safely on disk at the end. If the app dies
-        // mid-restore the marker survives and the Backup
-        // section says so plainly — no automatic rollback, no
-        // delete; the add-only merge that already landed stays.
-        journalStore?.markInProgress(
-            System.currentTimeMillis(), backup.songs.size,
-        )
+        // Write-ahead snapshot (v3.86): resolve every backup
+        // song first (read-only), plan the category lifts,
+        // and persist marker + planned entries before any
+        // mutation. If the snapshot cannot land, restore
+        // stops before touching anything — a restore we
+        // cannot account for after a crash must not start.
+        val backupCategoriesById = backup.songs
+            .groupBy { it.videoId }
+            .mapValues { (_, rows) ->
+                rows.map { it.category }.toSet()
+            }
+        val preResolved = backup.songs.map { backupSong ->
+            backupSong to resolveBackupSong(
+                backupSong, backupCategoriesById,
+            )
+        }
+        val startedAtMs = System.currentTimeMillis()
+        val storeAtStart = journalStore
+        if (storeAtStart != null) {
+            val planned = preResolved.mapNotNull {
+                    (backupSong, existing) ->
+                if (existing == null) return@mapNotNull null
+                if (categoryMerge(
+                        existing.category, backupSong.category,
+                    ) != CategoryMerge.APPLY
+                ) {
+                    return@mapNotNull null
+                }
+                val from = ContentCategory.parseStrict(
+                    existing.category,
+                ) ?: return@mapNotNull null
+                val to = ContentCategory.parseStrict(
+                    backupSong.category,
+                ) ?: return@mapNotNull null
+                JournalSnapshotPolicy.entryFor(existing, from, to)
+            }.distinctBy { it.songId }
+            if (!storeAtStart.writeRestoreSnapshot(
+                    planned, startedAtMs,
+                )
+            ) {
+                throw IllegalStateException(
+                    "restore snapshot could not be saved",
+                )
+            }
+            storeAtStart.markInProgress(
+                startedAtMs, backup.songs.size,
+            )
+        }
         // Undo journal (v3.08): record the before-state of every
         // song this restore touches, plus each added bookmark,
         // playlist, link and the settings snapshot, so the whole
@@ -2379,12 +2418,6 @@ class BackupManager(
             null
         }
 
-        // Resolve every backup song against what's on the phone.
-        val backupCategoriesById = backup.songs
-            .groupBy { it.videoId }
-            .mapValues { (_, rows) ->
-                rows.map { it.category }.toSet()
-            }
         val presentByKey = mutableMapOf<String, Song>()
         val missingByKey = linkedMapOf<String, BackupSong>()
         var favouritesRestored = 0
@@ -2397,10 +2430,12 @@ class BackupManager(
         var metadataRestored = 0
         var bookmarksRestored = 0
         var bookmarksForMissingSongs = 0
-        backup.songs.forEach { backupSong ->
-            val existing = resolveBackupSong(
-                backupSong, backupCategoriesById,
-            )
+        preResolved.forEach { (backupSong, resolved) ->
+            // Re-read the row: an earlier backup row for the
+            // same song may already have merged into it.
+            val existing = resolved?.let {
+                songRepository.getSongById(it.id) ?: it
+            }
             if (existing == null) {
                 missingByKey[backupSongKey(
                     backupSong.category ?: "", backupSong.videoId,
@@ -2795,8 +2830,15 @@ class BackupManager(
         // in between still tells the truth in the UI.
         val store = journalStore
         if (store != null) {
-            store.writeJournal(journal)
-            store.clearInProgress()
+            // Truth gate (v3.86): marker + snapshot clear
+            // only after the undo journal really landed.
+            // On failure both survive, so the Backup section
+            // keeps telling the truth instead of claiming a
+            // clean finish with no undo record.
+            if (store.writeJournal(journal)) {
+                store.clearInProgress()
+                store.completeRestoreSnapshot()
+            }
         } else {
             settings?.restoreUndoJournalRaw = if (journal != null) {
                 RestoreUndoJournalCodec.encode(journal)
@@ -2849,8 +2891,31 @@ class BackupManager(
      * User acknowledged the interrupted-restore banner: only
      * the marker goes. Nothing is rolled back or deleted.
      */
+    /**
+     * Snapshot recovery counts (v3.86): classify the
+     * write-ahead planned entries against the library as
+     * it is now. Classification only — no rollback, no
+     * category change, no delete.
+     */
+    suspend fun restoreSnapshotRecovery():
+        JournalSnapshotRecovery? {
+        val snapshot = journalStore?.restoreSnapshot()
+            ?: return null
+        if (snapshot.state !=
+            JournalSnapshotState.IN_PROGRESS
+        ) {
+            return null
+        }
+        return JournalSnapshotPolicy.classify(
+            snapshot, songRepository.getAllSongsOnce(),
+        )
+    }
+
     fun clearInterruptedRestore() {
         journalStore?.clearInProgress()
+        // Acknowledgement metadata only (v3.86): snapshot
+        // stays for the 7-day cleanup, nothing rolls back.
+        journalStore?.acknowledgeRestoreSnapshot()
     }
 
     /**

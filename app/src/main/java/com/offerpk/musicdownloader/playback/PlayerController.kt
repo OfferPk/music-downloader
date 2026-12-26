@@ -582,6 +582,16 @@ class PlayerController(
         // stuck on one. Their library rows stay (marked in the UI).
         val playable = songs.filter { repository.audioFileExists(it) }
         if (playable.isEmpty()) return false
+        // Final category boundary (v3.86): a strict
+        // Auto-DJ/Arc tagged queue must be one strict
+        // category whole, or it does not load. Untagged
+        // intentional mixed playlists are untouched.
+        if (!CategoryBoundaryValidator.allows(
+                playable, queueSource,
+            )
+        ) {
+            return false
+        }
         val startSong = songs.getOrNull(startIndex)
         // Duplicate entries keep their occurrence: the saved
         // current track may be the second copy of a song in the

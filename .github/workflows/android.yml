@@ -50,6 +50,7 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+
       # v3.23 size audit: ship the R8-minified release build
       # (same debug signing identity, so it installs over the
       # old app) instead of the unshrunk debug build, which

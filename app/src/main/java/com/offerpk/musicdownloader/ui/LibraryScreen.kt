@@ -49,6 +49,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -137,6 +138,9 @@ fun LibraryScreen(
     moveUndoRunning: Boolean = false,
     moveUndoMessage: String? = null,
     moveUndoFocusNonce: Int = 0,
+    moveAnnouncementNonce: Int = 0,
+    bulkAnnouncementNonce: Int = 0,
+    autoSortAnnouncementNonce: Int = 0,
     onUndoMove: () -> Unit = {},
     onRefreshMoveUndo: () -> Unit = {},
     /** Last playlist add outcome (added / duplicate skipped). */
@@ -649,13 +653,23 @@ fun LibraryScreen(
                 runCatching { undoFocus.requestFocus() }
             }
         }
-        if (canUndoMove || moveUndoMessage != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(
-                    start = 16.dp, top = 8.dp, end = 16.dp,
-                ),
+        // Always-composed live region (v3.86): TalkBack
+        // reliably announces only a node that already
+        // exists; key(nonce) recreates it so an identical
+        // repeated message is spoken again.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = if (
+                canUndoMove || moveUndoMessage != null
             ) {
+                Modifier.padding(
+                    start = 16.dp, top = 8.dp, end = 16.dp,
+                )
+            } else {
+                Modifier.height(0.dp)
+            },
+        ) {
+            key(moveAnnouncementNonce) {
                 Text(
                     text = moveUndoMessage.orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
@@ -666,7 +680,8 @@ fun LibraryScreen(
                             liveRegion = LiveRegionMode.Polite
                         },
                 )
-                if (canUndoMove) {
+            }
+            if (canUndoMove) {
                     OutlinedButton(
                         onClick = onUndoMove,
                         enabled = !moveUndoRunning,
@@ -679,17 +694,22 @@ fun LibraryScreen(
                             ),
                         )
                     }
-                }
             }
         }
-        autoSortResult?.let { result ->
+        key(autoSortAnnouncementNonce) {
             Text(
-                text = result,
+                text = autoSortResult.orEmpty(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(start = 16.dp, top = 8.dp, end = 16.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = if (autoSortResult != null) {
+                    Modifier.padding(
+                        start = 16.dp, top = 8.dp, end = 16.dp,
+                    )
+                } else {
+                    Modifier.height(0.dp)
+                }.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
         }
         playlistMessage?.let { message ->
@@ -703,14 +723,20 @@ fun LibraryScreen(
             )
         }
 
-        bulkMessage?.let { message ->
+        key(bulkAnnouncementNonce) {
             Text(
-                text = message,
+                text = bulkMessage.orEmpty(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(start = 16.dp, top = 8.dp, end = 16.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = if (bulkMessage != null) {
+                    Modifier.padding(
+                        start = 16.dp, top = 8.dp, end = 16.dp,
+                    )
+                } else {
+                    Modifier.height(0.dp)
+                }.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
         }
 
