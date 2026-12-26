@@ -2049,7 +2049,9 @@ private fun MainScreen(
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 ToolsStudioScreen(
                     aiStatusText = aiStatusText,
-                    onOpen = { destination ->
+                    hasCurrentSong = currentSong != null,
+                    onOpen = { entry ->
+                        val destination = entry.destination
                         // Navigation only: playback is never
                         // started, stopped or switched, so
                         // Songs / Naat / Qawwali stay isolated.
@@ -2090,7 +2092,13 @@ private fun MainScreen(
                             ToolsDestination.DOWNLOAD_TAB ->
                                 tab = Tab.DOWNLOAD
                             ToolsDestination.LIBRARY_TAB ->
-                                tab = Tab.LIBRARY
+                                if (entry.id == "smart") {
+                                    openLibraryLanding(
+                                        AiNavRouting.smartLanding(),
+                                    )
+                                } else {
+                                    tab = Tab.LIBRARY
+                                }
                             ToolsDestination.REMIX_LAB ->
                                 toolsNewTab = ToolsNewTab.REMIX.name
                             ToolsDestination.LIVE_RADIO ->

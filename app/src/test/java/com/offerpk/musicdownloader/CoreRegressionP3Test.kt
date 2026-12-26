@@ -415,7 +415,12 @@ class CoreRegressionP3Test {
             }
         """.trimIndent()
         val parsed = BackupFormat.parse(json)
-        assertEquals(listOf("a", "b"), parsed.songs.map { it.videoId })
+        // Identity is (videoId, category) since v3.81: the
+        // same id in NAAT and QAWWALI is two songs.
+        assertEquals(
+            listOf("a", "a", "b"),
+            parsed.songs.map { it.videoId },
+        )
         assertEquals("First", parsed.songs[0].title)
         assertEquals("NAAT", parsed.songs[0].category)
         assertEquals(0L, parsed.songs[0].durationSec)

@@ -897,6 +897,35 @@ fun SearchResultRow(
  * message, and an optional button. Before this each screen showed a
  * bare centred line of text, each in its own layout.
  */
+/**
+ * Always-composed live status (v3.81): TalkBack reliably
+ * announces text changes only when the node already exists.
+ * Empty text renders nothing visible.
+ */
+@Composable
+fun LiveStatusText(
+    text: String,
+    modifier: Modifier = Modifier,
+    assertive: Boolean = false,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (assertive) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = modifier.semantics {
+            liveRegion = if (assertive) {
+                LiveRegionMode.Assertive
+            } else {
+                LiveRegionMode.Polite
+            }
+        },
+    )
+}
+
 @Composable
 fun EmptyState(
     icon: ImageVector,
@@ -904,6 +933,8 @@ fun EmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** Announce to TalkBack (error / empty-after-search). */
+    live: Boolean = false,
 ) {
     Column(
         modifier = modifier
@@ -924,6 +955,13 @@ fun EmptyState(
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
+            modifier = if (live) {
+                Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                }
+            } else {
+                Modifier
+            },
         )
         if (actionLabel != null && onAction != null) {
             Spacer(modifier = Modifier.height(16.dp))

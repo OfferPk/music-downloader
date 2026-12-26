@@ -60,6 +60,10 @@ data class PodcastEpisode(
     val autoWifiOnly: Boolean = false,
     /** Subscription that brought this episode (v3.76); blank = manual. */
     val sourceSubscriptionUrl: String = "",
+    /** Persisted Download Now Anyway (v3.81): beats scheduler only. */
+    val scheduleOverride: Boolean = false,
+    /** Queued by subscription auto-download, not a manual tap (v3.81). */
+    val autoQueued: Boolean = false,
 )
 
 object PodcastEpisodePlanner {
@@ -119,6 +123,8 @@ object PodcastEpisodePlanner {
         scheduleBlocked: Boolean = false,
         forceWifiOnly: Boolean = false,
         keepAutoWifiOnly: Boolean = false,
+        scheduleOverride: Boolean = false,
+        autoQueued: Boolean = false,
     ): List<PodcastEpisode> = episodes.map { episode ->
         if (episode.id != id) {
             episode
@@ -131,11 +137,12 @@ object PodcastEpisodePlanner {
                 // rule still upgrades the flag in place; the
                 // status and partial file stay untouched.
                 PodcastDownloadStatus.QUEUED,
-                -> if (forceWifiOnly && !episode.autoWifiOnly) {
-                    episode.copy(autoWifiOnly = true)
-                } else {
-                    episode
-                }
+                -> episode.copy(
+                    autoWifiOnly = episode.autoWifiOnly || forceWifiOnly,
+                    scheduleOverride = episode.scheduleOverride ||
+                        scheduleOverride,
+                    autoQueued = episode.autoQueued || autoQueued,
+                )
                 else -> episode.copy(
                     status = when {
                         scheduleBlocked ->
@@ -157,6 +164,8 @@ object PodcastEpisodePlanner {
                     // still clears it — that choice is explicit.
                     autoWifiOnly = forceWifiOnly ||
                         (keepAutoWifiOnly && episode.autoWifiOnly),
+                    scheduleOverride = scheduleOverride,
+                    autoQueued = autoQueued,
                 )
             }
         }
@@ -183,7 +192,6 @@ object PodcastEpisodePlanner {
         ) {
             return null
         }
-        if (scheduleBlocked) return null
         if (wifiOnly && metered) return null
         if (budgetPaused) return null
         // A manual override names one episode: it must never
@@ -191,6 +199,10 @@ object PodcastEpisodePlanner {
         // its window.
         return episodes.firstOrNull {
             (onlyId == null || it.id == onlyId) &&
+                // Persisted override beats scheduler only (v3.81);
+                // Wi-Fi/budget gates above still hold for everyone.
+                (!scheduleBlocked || it.scheduleOverride ||
+                    it.id == onlyId) &&
                 // A subscription Wi-Fi-only episode never starts
                 // on metered data; later episodes still may.
                 !(it.autoWifiOnly && metered) &&
@@ -213,7 +225,8 @@ object PodcastEpisodePlanner {
     ): List<PodcastEpisode> {
         if (sourceSubscriptionUrl.isBlank()) return episodes
         return episodes.map { episode ->
-            if (episode.sourceSubscriptionUrl ==
+            if (episode.autoQueued &&
+                episode.sourceSubscriptionUrl ==
                 sourceSubscriptionUrl &&
                 episode.status in setOf(
                     PodcastDownloadStatus.QUEUED,
@@ -225,9 +238,43 @@ object PodcastEpisodePlanner {
                 episode.copy(
                     status = PodcastDownloadStatus.NOT_DOWNLOADED,
                     progressPercent = -1,
+                    autoQueued = false,
+                    scheduleOverride = false,
                 )
             } else {
                 episode
+            }
+        }
+    }
+
+    /** Auto-download off (v3.81): only auto-queued work leaves. */
+    fun dequeueAutoQueued(
+        episodes: List<PodcastEpisode>,
+        sourceSubscriptionUrl: String,
+    ): List<PodcastEpisode> = dequeueSubscription(
+        episodes, sourceSubscriptionUrl,
+    )
+
+    /** Wi-Fi rule off (v3.81): clear flag, waiting becomes queued. */
+    fun clearAutoWifiOnly(
+        episodes: List<PodcastEpisode>,
+        sourceSubscriptionUrl: String,
+    ): List<PodcastEpisode> {
+        if (sourceSubscriptionUrl.isBlank()) return episodes
+        return episodes.map { episode ->
+            if (episode.sourceSubscriptionUrl != sourceSubscriptionUrl) {
+                episode
+            } else {
+                episode.copy(
+                    autoWifiOnly = false,
+                    status = if (episode.status ==
+                        PodcastDownloadStatus.WAITING_WIFI
+                    ) {
+                        PodcastDownloadStatus.QUEUED
+                    } else {
+                        episode.status
+                    },
+                )
             }
         }
     }
@@ -260,8 +307,9 @@ object PodcastEpisodePlanner {
                             episode.status
                         },
                     )
-                    PodcastDownloadStatus.WAITING_WIFI ->
-                        episode.copy(autoWifiOnly = true)
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.DOWNLOADING,
+                    -> episode.copy(autoWifiOnly = true)
                     else -> episode
                 }
             }
@@ -311,6 +359,7 @@ object PodcastEpisodePlanner {
             -> it.copy(
                 status = PodcastDownloadStatus.DOWNLOADING,
                 progressPercent = -1,
+                scheduleOverride = false,
             )
             else -> it
         }
@@ -392,6 +441,8 @@ object PodcastEpisodePlanner {
             -> episode.copy(
                 status = PodcastDownloadStatus.NOT_DOWNLOADED,
                 progressPercent = -1,
+                scheduleOverride = false,
+                autoQueued = false,
             )
             else -> episode
         }
@@ -412,6 +463,8 @@ object PodcastEpisodePlanner {
             -> it.copy(
                 status = PodcastDownloadStatus.NOT_DOWNLOADED,
                 progressPercent = -1,
+                scheduleOverride = false,
+                autoQueued = false,
             )
             else -> it
         }
@@ -668,6 +721,8 @@ object PodcastEpisodeStoreCodec {
                 episode.addedAtMs.toString(),
                 episode.autoWifiOnly.toString(),
                 episode.sourceSubscriptionUrl,
+                episode.scheduleOverride.toString(),
+                episode.autoQueued.toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -707,6 +762,11 @@ object PodcastEpisodeStoreCodec {
                     // have no provenance (manual).
                     sourceSubscriptionUrl =
                         fields.getOrNull(12).orEmpty(),
+                    // Fields 14-15 arrived in v3.81.
+                    scheduleOverride =
+                        fields.getOrNull(13)?.toBoolean() ?: false,
+                    autoQueued =
+                        fields.getOrNull(14)?.toBoolean() ?: false,
                 )
             }.getOrNull()
         }

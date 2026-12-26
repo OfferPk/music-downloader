@@ -15,10 +15,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.sp
 
 /**
@@ -175,6 +177,39 @@ private val AppTypography = Typography(
     ),
 )
 
+/**
+ * Urdu script typography (v3.81): letter-spacing breaks
+ * Arabic-script joining and Nastaliq needs taller lines.
+ * English look is unchanged.
+ */
+internal fun urduTypography(base: Typography): Typography {
+    fun fix(style: TextStyle): TextStyle = style.copy(
+        letterSpacing = 0.sp,
+        lineHeight = if (style.lineHeight.type == TextUnitType.Sp) {
+            (style.lineHeight.value * 1.35f).sp
+        } else {
+            style.lineHeight
+        },
+    )
+    return Typography(
+        displayLarge = fix(base.displayLarge),
+        displayMedium = fix(base.displayMedium),
+        displaySmall = fix(base.displaySmall),
+        headlineLarge = fix(base.headlineLarge),
+        headlineMedium = fix(base.headlineMedium),
+        headlineSmall = fix(base.headlineSmall),
+        titleLarge = fix(base.titleLarge),
+        titleMedium = fix(base.titleMedium),
+        titleSmall = fix(base.titleSmall),
+        bodyLarge = fix(base.bodyLarge),
+        bodyMedium = fix(base.bodyMedium),
+        bodySmall = fix(base.bodySmall),
+        labelLarge = fix(base.labelLarge),
+        labelMedium = fix(base.labelMedium),
+        labelSmall = fix(base.labelSmall),
+    )
+}
+
 @Composable
 fun MusicDownloaderTheme(
     config: ThemeStudioConfig = ThemeStudioConfig.DEFAULT,
@@ -204,7 +239,14 @@ fun MusicDownloaderTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             shapes = AppShapes,
-            typography = AppTypography,
+            typography = if (
+                LocalConfiguration.current.locales[0]
+                    .language == "ur"
+            ) {
+                urduTypography(AppTypography)
+            } else {
+                AppTypography
+            },
             content = content,
         )
     }

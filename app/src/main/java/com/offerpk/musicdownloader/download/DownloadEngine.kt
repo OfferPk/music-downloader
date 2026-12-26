@@ -1356,9 +1356,11 @@ class DownloadEngine(
         val manager = context.getSystemService(
             android.net.ConnectivityManager::class.java,
         )
-        manager?.isActiveNetworkMetered == true
+        // Fail closed (v3.81): unknown network state must
+        // never start a Wi-Fi-only download on mobile data.
+        manager?.isActiveNetworkMetered ?: true
     } catch (_: Exception) {
-        false
+        true
     }
 
     fun downloadAnyway(

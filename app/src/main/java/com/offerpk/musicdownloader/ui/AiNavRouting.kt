@@ -81,6 +81,13 @@ object AiNavRouting {
         filterName = "FAVOURITES",
     )
 
+    /** Tools hub Smart landing: Smart segment, section kept. */
+    fun smartLanding(): LibraryLanding = LibraryLanding(
+        kind = LibraryLandingKind.FILTER_ONLY,
+        section = null,
+        filterName = "SMART",
+    )
+
     /** Tools hub Playlists landing: My Libraries segment. */
     fun playlistsLanding(): LibraryLanding = LibraryLanding(
         kind = LibraryLandingKind.FILTER_ONLY,

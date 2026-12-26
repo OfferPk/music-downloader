@@ -8,6 +8,7 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.AntiBlockPolicy
 import com.offerpk.musicdownloader.download.CookieStore
 import com.offerpk.musicdownloader.download.NetworkTimeouts
+import com.offerpk.musicdownloader.download.PodcastFetchPolicy
 import com.offerpk.musicdownloader.download.YoutubeClients
 import com.offerpk.musicdownloader.download.withNetworkTimeouts
 import com.offerpk.musicdownloader.playback.PreviewTrack
@@ -108,7 +109,22 @@ class SearchEngine(private val context: Context) {
                 .addOption("--dump-json")
                 .addOption("--flat-playlist")
                 .addOption("--ignore-errors")
-                .addOption("--playlist-end", maxResults.toString())
+                .apply {
+                    // Curated playlists grow at the end (v3.81):
+                    // last-N, reversed below. Channels are
+                    // newest-first, so first-N is newest there.
+                    if (PodcastFetchPolicy.isPlaylistUrl(url)) {
+                        addOption(
+                            "--playlist-items",
+                            "-$maxResults:",
+                        )
+                    } else {
+                        addOption(
+                            "--playlist-end",
+                            maxResults.toString(),
+                        )
+                    }
+                }
                 .apply {
                     withNetworkTimeouts(
                         NetworkTimeouts.Kind.METADATA,
@@ -123,6 +139,11 @@ class SearchEngine(private val context: Context) {
                 onEndProcess = { response ->
                     if (cont.isActive) {
                         val parsed = parseResults(response.out)
+                            .map { results ->
+                                PodcastFetchPolicy.capAndOrder(
+                                    url, results, maxResults,
+                                )
+                            }
                         val results = parsed.getOrNull() ?: emptyList()
                         if (results.isEmpty() && response.exitCode != 0) {
                             cont.resume(

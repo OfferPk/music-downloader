@@ -479,7 +479,9 @@ private fun groupTitleRes(group: ToolsGroup): Int = when (group) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToolsStudioScreen(
-    onOpen: (ToolsDestination) -> Unit,
+    onOpen: (ToolsEntry) -> Unit,
+    /** False = Now Playing rows explain instead of dumping. */
+    hasCurrentSong: Boolean = true,
     modifier: Modifier = Modifier,
     /**
      * Live AI status line for the AI row (on/off, today
@@ -489,6 +491,12 @@ fun ToolsStudioScreen(
     aiStatusText: String? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var landingMessage by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    val playSongFirst = stringResource(
+        R.string.tools_play_song_first,
+    )
     // Scroll position survives rotation / process death
     // (v3.76), like the search text already did.
     val listState = rememberSaveable(
@@ -607,6 +615,12 @@ fun ToolsStudioScreen(
                     },
                 )
             }
+            item(key = "landing-message") {
+                LiveStatusText(
+                    text = landingMessage.orEmpty(),
+                    assertive = landingMessage != null,
+                )
+            }
             if (groups.isEmpty()) {
                 item(key = "empty") {
                     Column(
@@ -714,7 +728,23 @@ fun ToolsStudioScreen(
                         title, subtitle, aiStatus,
                     ).joinToString(". ")
                     Card(
-                        onClick = { onOpen(entry.destination) },
+                        onClick = {
+                            if (!hasCurrentSong &&
+                                (entry.destination ==
+                                    ToolsDestination
+                                        .NOW_PLAYING_OR_LIBRARY ||
+                                    entry.destination ==
+                                    ToolsDestination
+                                        .NOW_PLAYING_8D)
+                            ) {
+                                // Honest stay (v3.81): never a
+                                // silent dump on Library.
+                                landingMessage = playSongFirst
+                            } else {
+                                landingMessage = null
+                                onOpen(entry)
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)

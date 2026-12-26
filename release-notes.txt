@@ -1,5 +1,5 @@
-# version: 3.80
-- Aap ki pasand aur sunne ki history Google cloud backup mein nahi jayegi.
-- Podcast auto-download ki hadd: ek check mein 3, kul 10.
-- Default 100 mein chhota clip ya lamba jukebox gaana nahi banega.
+# version: 3.81
+- Podcast Download Now Anyway aur auto nishan ab band honay par bhi yaad rehte hain; Wi-Fi rule band karne se ruki qistain chal parti hain.
+- Playlist ki nayi qistain aakhir se milti hain; background check Wi-Fi-only ka khayal rakhta hai.
+- Tools mein Smart seedha khulta hai, gaana na chale to saaf paighaam milta hai; Urdu haroof ka faasla theek.
 - Update oopar, uninstall na karein, gaane mehfooz rahenge.

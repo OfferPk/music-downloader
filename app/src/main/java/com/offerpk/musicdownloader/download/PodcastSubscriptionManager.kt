@@ -133,6 +133,7 @@ object PodcastSubscriptionManager {
         save(_subscriptions.value.map { sub ->
             if (sub.url == url) sub.copy(autoDownload = enabled) else sub
         })
+        if (!enabled) PodcastDownloadManager.dequeueAutoQueued(url)
     }
 
     fun setAutoWifiOnly(url: String, enabled: Boolean) {
@@ -141,7 +142,11 @@ object PodcastSubscriptionManager {
         })
         // Retroactive (v3.76): already-queued episodes of this
         // show take the rule at once, not just future ones.
-        if (enabled) PodcastDownloadManager.applyAutoWifiOnly(url)
+        if (enabled) {
+            PodcastDownloadManager.applyAutoWifiOnly(url)
+        } else {
+            PodcastDownloadManager.clearAutoWifiOnly(url)
+        }
     }
 
     /**
@@ -177,7 +182,23 @@ object PodcastSubscriptionManager {
             scheduleFailedRetry()
             return
         }
-        checkUrls(due.map { it.url })
+        // Background check honours Wi-Fi-only (v3.81): a
+        // metered listing is deferred, never recorded as a
+        // failure, so backoff streak does not grow. Manual
+        // Check now is the user's tap and stays exempt.
+        val eng = downloadEngine
+        val allowed = if (eng != null && eng.isMetered()) {
+            due.filterNot {
+                eng.wifiOnlyEnabled() || it.autoWifiOnly
+            }
+        } else {
+            due
+        }
+        if (allowed.isEmpty()) {
+            scheduleFailedRetry()
+            return
+        }
+        checkUrls(allowed.map { it.url })
     }
 
     /**
@@ -304,7 +325,7 @@ object PodcastSubscriptionManager {
             // stay listed, manual tap never capped.
             val autoActive = PodcastDownloadManager.episodes
                 .value.count {
-                    it.sourceSubscriptionUrl.isNotBlank() &&
+                    it.autoQueued &&
                         it.status in setOf(
                             PodcastDownloadStatus.QUEUED,
                             PodcastDownloadStatus.WAITING_WIFI,
@@ -343,11 +364,12 @@ object PodcastSubscriptionManager {
                     PodcastAutoDownload.OFF -> Unit
                     PodcastAutoDownload.QUEUE ->
                         PodcastDownloadManager.queueEpisodeDownload(
-                            entry.id,
+                            entry.id, autoQueued = true,
                         )
                     PodcastAutoDownload.QUEUE_WIFI_ONLY ->
                         PodcastDownloadManager.queueEpisodeDownload(
                             entry.id, forceWifiOnly = true,
+                            autoQueued = true,
                         )
                 }
             }
