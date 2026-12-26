@@ -145,3 +145,17 @@ fun queueAutoScrollSpeedPxPerFrame(
     }
     return 0f
 }
+
+/**
+ * Play-intent truth for a queue rebuild (v3.75): shuffle
+ * toggle and Stop Auto-DJ rebuild the live queue, and the
+ * rebuild must preserve what the user wants, not what the
+ * player momentarily reports. Buffering or audio-focus
+ * paused means isPlaying=false while playWhenReady=true —
+ * rebuilding from isPlaying paused the music by itself.
+ * An ended queue never restarts from an edit.
+ */
+object QueueRebuildPolicy {
+    fun autoPlay(playWhenReady: Boolean, playbackEnded: Boolean): Boolean =
+        playWhenReady && !playbackEnded
+}

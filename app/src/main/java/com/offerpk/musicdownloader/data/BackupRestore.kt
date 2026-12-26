@@ -269,6 +269,11 @@ fun backupSettingsFields(
     "podcastUrduOriginalVolume" to settings.podcastUrduOriginalVolume,
     "aiDailySongsEnabled" to settings.aiDailySongsEnabled,
     "aiDailyWifiOnly" to settings.aiDailyWifiOnly,
+    "aiPodcastAutoNetworkEnabled" to
+        settings.aiPodcastAutoNetworkEnabled,
+    "aiIndexAutoNetworkEnabled" to
+        settings.aiIndexAutoNetworkEnabled,
+    "aiAutoNetworkWifiOnly" to settings.aiAutoNetworkWifiOnly,
     "autoBackupFrequency" to settings.autoBackupFrequency,
     "autoBackupKeep" to settings.autoBackupKeep,
     "savedSearches" to settings.savedSearches,

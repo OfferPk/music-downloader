@@ -357,6 +357,12 @@ data class BackupSettings(
      */
     val aiDailySongsEnabled: Boolean? = null,
     val aiDailyWifiOnly: Boolean? = null,
+    // Privacy switches (v3.75): auto-network choices travel
+    // with the backup so restore never silently turns them
+    // back on. Absent in older backups = leave as-is.
+    val aiPodcastAutoNetworkEnabled: Boolean? = null,
+    val aiIndexAutoNetworkEnabled: Boolean? = null,
+    val aiAutoNetworkWifiOnly: Boolean? = null,
 )
 
 /** A whole parsed backup document. */
@@ -613,6 +619,10 @@ object BackupImportPolicy {
     const val MAX_NAME_CHARS = 200
     /** 2100-01-01: timestamps past this are hand-edited nonsense. */
     const val MAX_TIMESTAMP_MS = 4_102_444_800_000L
+    const val MAX_LYRICS_CHARS = 200_000
+    const val MAX_BOOKMARK_SCAN = 5_000
+    /** Encrypted envelope cap: base64 of a max plain backup. */
+    const val MAX_FILE_BYTES = 48L * 1024 * 1024
 
     fun strictString(value: Any?, maxChars: Int): String =
         (value as? String)?.trim()
@@ -625,7 +635,15 @@ object BackupImportPolicy {
     fun strictLong(value: Any?, default: Long = 0L): Long =
         (value as? Number)?.let {
             val d = it.toDouble()
-            if (d.isFinite()) it.toLong() else default
+            when {
+                !d.isFinite() -> default
+                // BigDecimal.longValue() wraps on overflow
+                // (1e308 went negative); saturate instead.
+                d >= Long.MAX_VALUE.toDouble() -> Long.MAX_VALUE
+                d <= Long.MIN_VALUE.toDouble() -> Long.MIN_VALUE
+                it is Long || it is Int -> it.toLong()
+                else -> d.toLong()
+            }
         } ?: default
 
     fun boundedTimestamp(value: Any?): Long =
@@ -888,6 +906,15 @@ object BackupFormat {
         settings.aiDailyWifiOnly?.let {
             obj.put("aiDailyWifiOnly", it)
         }
+        settings.aiPodcastAutoNetworkEnabled?.let {
+            obj.put("aiPodcastAutoNetworkEnabled", it)
+        }
+        settings.aiIndexAutoNetworkEnabled?.let {
+            obj.put("aiIndexAutoNetworkEnabled", it)
+        }
+        settings.aiAutoNetworkWifiOnly?.let {
+            obj.put("aiAutoNetworkWifiOnly", it)
+        }
         settings.musicSpeed?.let { obj.put("musicSpeed", it.toDouble()) }
         settings.naatSpeed?.let { obj.put("naatSpeed", it.toDouble()) }
         settings.qawwaliSpeed?.let { obj.put("qawwaliSpeed", it.toDouble()) }
@@ -1110,16 +1137,34 @@ object BackupFormat {
                     obj.optLong(KEY_DURATION_SEC, 0L)
                         .coerceAtLeast(0L) * 1000L,
                 ),
-                skipStartMs = (obj.opt("skipStartMs") as? Number)?.toLong()?.takeIf { it >= 0 },
-                skipEndMs = (obj.opt("skipEndMs") as? Number)?.toLong()?.takeIf { it > 0 },
-                skipUpdatedAt = (obj.opt("skipUpdatedAt") as? Number)?.toLong()?.takeIf { it > 0 },
+                // Strict tails (v3.75): finite, bounded and
+                // clamped to the track like every other field.
+                skipStartMs = BackupImportPolicy.strictLong(
+                    obj.opt("skipStartMs"), -1L,
+                ).takeIf { it >= 0 }?.let { start ->
+                    val dur = BackupImportPolicy.strictLong(
+                        obj.opt(KEY_DURATION_SEC),
+                    ).coerceAtLeast(0L) * 1000L
+                    if (dur > 0L) start.coerceAtMost(dur) else start
+                },
+                skipEndMs = BackupImportPolicy.strictLong(
+                    obj.opt("skipEndMs"), -1L,
+                ).takeIf { it > 0 }?.let { end ->
+                    val dur = BackupImportPolicy.strictLong(
+                        obj.opt(KEY_DURATION_SEC),
+                    ).coerceAtLeast(0L) * 1000L
+                    if (dur > 0L) end.coerceAtMost(dur) else end
+                },
+                skipUpdatedAt = BackupImportPolicy
+                    .boundedPositiveTimestamp(obj.opt("skipUpdatedAt")),
                 boostSpeakerDb = (obj.opt("boostSpeakerDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 6f),
                 boostHeadphoneDb = (obj.opt("boostHeadphoneDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
                 boostCarDb = (obj.opt("boostCarDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
                 djBpm = (obj.opt("djBpm") as? Number)?.toFloat()?.takeIf { it.isFinite() && it in 60f..180f },
                 djEnergy = (obj.opt("djEnergy") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
                 djConfidence = (obj.opt("djConfidence") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
-                djAnalyzedAt = (obj.opt("djAnalyzedAt") as? Number)?.toLong()?.takeIf { it > 0 },
+                djAnalyzedAt = BackupImportPolicy
+                    .boundedPositiveTimestamp(obj.opt("djAnalyzedAt")),
             )
         }
 
@@ -1220,7 +1265,11 @@ object BackupFormat {
     ): List<BackupBookmark> {
         if (array == null) return emptyList()
         val parsed = mutableListOf<BackupBookmark>()
-        for (i in 0 until array.length()) {
+        // Bounded scan (v3.75) like podcast rows.
+        for (i in 0 until minOf(
+            array.length(),
+            BackupImportPolicy.MAX_BOOKMARK_SCAN,
+        )) {
             if (parsed.size >= BookmarkPolicy.MAX_PER_TRACK) break
             val obj = array.optJSONObject(i) ?: continue
             val position = BookmarkPolicy.clampPosition(
@@ -1247,10 +1296,12 @@ object BackupFormat {
                 category = ContentCategory.fromName(
                     obj.optString(KEY_CATEGORY).trim(),
                 ).name,
-                createdAt = obj.optLong(KEY_CREATED_AT, 0L)
-                    .coerceAtLeast(0L),
-                updatedAt = obj.optLong(KEY_UPDATED_AT, 0L)
-                    .coerceAtLeast(0L),
+                createdAt = BackupImportPolicy.boundedTimestamp(
+                    obj.opt(KEY_CREATED_AT),
+                ),
+                updatedAt = BackupImportPolicy.boundedTimestamp(
+                    obj.opt(KEY_UPDATED_AT),
+                ),
             )
             val duplicate = parsed.any { existing ->
                 existing.kind == candidate.kind &&
@@ -1270,8 +1321,17 @@ object BackupFormat {
         if (obj == null) return null
         // Lyrics text is kept verbatim (only blank counts as absent):
         // trimming would eat intentional leading blank lines in LRC.
-        val synced = obj.optString(KEY_SYNCED_LRC).takeIf { it.isNotBlank() }
-        val plain = obj.optString(KEY_PLAIN_LYRICS).takeIf { it.isNotBlank() }
+        // Strict type + cap (v3.75), text itself verbatim:
+        // a number is not lyrics, and a mega-string drops.
+        fun strictLyrics(key: String): String? =
+            (obj.opt(key) as? String)?.takeIf {
+                it.isNotBlank() &&
+                    it.length <=
+                    BackupImportPolicy.MAX_LYRICS_CHARS &&
+                    '\u0000' !in it
+            }
+        val synced = strictLyrics(KEY_SYNCED_LRC)
+        val plain = strictLyrics(KEY_PLAIN_LYRICS)
         return if (synced == null && plain == null) {
             null
         } else {
@@ -1291,8 +1351,7 @@ object BackupFormat {
                 // Alternate (v2.83): absent in older backups. A
                 // hand-edited partial set is dropped by alternate()
                 // rather than trusted without its checksum.
-                alternateLyrics = obj.optString(KEY_ALTERNATE_LYRICS)
-                    .takeIf { it.isNotBlank() },
+                alternateLyrics = strictLyrics(KEY_ALTERNATE_LYRICS),
                 alternateKind = obj.optString(KEY_ALTERNATE_KIND)
                     .takeIf { it.isNotBlank() },
                 alternateLanguage = obj.optString(KEY_ALTERNATE_LANGUAGE)
@@ -1355,6 +1414,11 @@ object BackupFormat {
             surround8dEnabled = bool("surround8dEnabled"),
             aiDailySongsEnabled = bool("aiDailySongsEnabled"),
             aiDailyWifiOnly = bool("aiDailyWifiOnly"),
+            aiPodcastAutoNetworkEnabled =
+                bool("aiPodcastAutoNetworkEnabled"),
+            aiIndexAutoNetworkEnabled =
+                bool("aiIndexAutoNetworkEnabled"),
+            aiAutoNetworkWifiOnly = bool("aiAutoNetworkWifiOnly"),
             musicSpeed = (obj.opt("musicSpeed") as? Number)?.toFloat()
                 ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
             naatSpeed = (obj.opt("naatSpeed") as? Number)?.toFloat()
@@ -1483,7 +1547,10 @@ object BackupFormat {
             boostHeadphoneDb = (obj.opt("boostHeadphoneDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
             boostCarDb = (obj.opt("boostCarDb") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
             carAutoSource = (obj.opt("carAutoSource") as? String)?.takeIf { it in setOf("LAST","FAVOURITES","SONGS","NAAT","QAWWALI","PLAYLIST") },
-            carAutoPlaylistName = (obj.opt("carAutoPlaylistName") as? String),
+            carAutoPlaylistName = BackupImportPolicy.strictString(
+                obj.opt("carAutoPlaylistName"),
+                BackupImportPolicy.MAX_NAME_CHARS,
+            ).takeIf { it.isNotEmpty() },
             carAutoIdleOnly = obj.opt("carAutoIdleOnly") as? Boolean,
             carAutoWindowEnabled = obj.opt("carAutoWindowEnabled") as? Boolean,
             carAutoWindowStartMinute = (obj.opt("carAutoWindowStartMinute") as? Number)?.toInt()?.coerceIn(0,1439),
@@ -1683,6 +1750,11 @@ class BackupManager(
             surround8dEnabled = store.surround8dEnabled,
             aiDailySongsEnabled = store.aiDailySongsEnabled,
             aiDailyWifiOnly = store.aiDailyWifiOnly,
+            aiPodcastAutoNetworkEnabled =
+                store.aiPodcastAutoNetworkEnabled,
+            aiIndexAutoNetworkEnabled =
+                store.aiIndexAutoNetworkEnabled,
+            aiAutoNetworkWifiOnly = store.aiAutoNetworkWifiOnly,
             musicSpeed = store.speedForCategory(ContentCategory.SONGS),
             naatSpeed = store.speedForCategory(ContentCategory.NAAT),
             qawwaliSpeed = store.speedForCategory(ContentCategory.QAWWALI),
@@ -2373,9 +2445,15 @@ class BackupManager(
             settingsBefore = settingsBefore,
             settingsApplied = backup.settings,
         ).takeIf { !it.isEmpty }
-        if (journal != null) {
-            settings?.restoreUndoJournalRaw =
-                RestoreUndoJournalCodec.encode(journal)
+        // Every import replaces the journal (v3.75): an
+        // import that changed nothing undoable (for example
+        // only podcast subscriptions, which are never in
+        // the journal) clears the previous restore's journal
+        // instead of leaving it to undo the wrong restore.
+        settings?.restoreUndoJournalRaw = if (journal != null) {
+            RestoreUndoJournalCodec.encode(journal)
+        } else {
+            ""
         }
 
         return ImportResult(
@@ -2763,6 +2841,12 @@ class BackupManager(
             "aiDailySongsEnabled" ->
                 store.aiDailySongsEnabled = bool()
             "aiDailyWifiOnly" -> store.aiDailyWifiOnly = bool()
+            "aiPodcastAutoNetworkEnabled" ->
+                store.aiPodcastAutoNetworkEnabled = bool()
+            "aiIndexAutoNetworkEnabled" ->
+                store.aiIndexAutoNetworkEnabled = bool()
+            "aiAutoNetworkWifiOnly" ->
+                store.aiAutoNetworkWifiOnly = bool()
             // Old backups carry only musicSpeed: that is the Songs
             // speed, and must not be spread into Naat/Qawwali.
             "musicSpeed" -> store.setSpeedForCategory(

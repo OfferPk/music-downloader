@@ -147,6 +147,11 @@ object PodcastAiPolicy {
     /** Skip replacements allowed per day before resting. */
     const val MAX_SKIPS_PER_DAY = 3
 
+    private val LIVE_MARKERS = listOf(
+        "24/7", "24x7", "live stream", "livestream",
+        "nonstop", "non-stop", "jukebox", "radio live",
+    )
+
     /**
      * Hard podcast gate (v3.71): a pick must be at least
      * this long, carry podcast evidence, and never be a
@@ -155,6 +160,9 @@ object PodcastAiPolicy {
      * length, so it never picks either.
      */
     const val MIN_PODCAST_SEC = 10L * 60L
+
+    /** Upper bound (v3.75): compilations past this never pick. */
+    const val MAX_PODCAST_SEC = 6L * 60L * 60L
 
     /** Downloaded-episode fallback floor (already a podcast). */
     const val MIN_OFFLINE_SEC = 5L * 60L
@@ -385,6 +393,10 @@ object PodcastAiPolicy {
         durationSec: Long,
     ): Boolean {
         if (durationSec < MIN_PODCAST_SEC) return false
+        if (durationSec > MAX_PODCAST_SEC) return false
+        // Live/nonstop streams are not episodes (v3.75).
+        val haystack = " ${title.lowercase()} ${channel.lowercase()} "
+        if (LIVE_MARKERS.any { it in haystack }) return false
         if (!hasPodcastEvidence(title, channel)) return false
         val detected = ContentCategoryClassifier
             .classifyForAi(title, channel)

@@ -247,6 +247,8 @@ class PlaybackService : MediaLibraryService() {
          * [CrossfadePolicy.smoothedProgress] from here.
          */
         var lastProgress: Float = 0f,
+        /** Next track intro-skip start the overlap began at (v3.75). */
+        val nextStartMs: Long = 0L,
     )
 
     /**
@@ -1334,7 +1336,7 @@ class PlaybackService : MediaLibraryService() {
                 sleepTimerArmed = sleepTimerArmed,
                 isPlaying = player.isPlaying,
                 currentDurationMs = duration,
-                nextDurationMs = SkipRangePolicy.effectiveEnd(
+                nextDurationMs = SkipRangePolicy.usableDurationMs(
                     skipRangeForItem(nextItem),
                     nextItem.mediaMetadata.durationMs ?: 0L,
                 ),
@@ -1425,6 +1427,7 @@ class PlaybackService : MediaLibraryService() {
             toId = nextItem.mediaId,
             tag = tag,
             category = category,
+            nextStartMs = skipRangeForItem(nextItem).startMs ?: 0L,
         )
         crossfadeState = state
         crossfadePlayer = secondary
@@ -1497,8 +1500,11 @@ class PlaybackService : MediaLibraryService() {
                     player.currentMediaItemIndex == state.fromIndex &&
                     player.currentMediaItem?.mediaId == state.fromId &&
                     secondary.playbackState != Player.STATE_ENDED &&
-                    secondary.currentPosition <=
-                    state.durationMs + 2_000L
+                    SkipRangePolicy.overlapElapsedSafe(
+                        secondary.currentPosition,
+                        state.nextStartMs,
+                        state.durationMs,
+                    )
                 if (!stillSafe) {
                     cancelCrossfade(blockRetry = true)
                     return@launch

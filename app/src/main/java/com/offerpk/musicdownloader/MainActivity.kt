@@ -1221,7 +1221,10 @@ private fun MainScreen(
                     // carQueueSongs from the shown list); play it
                     // exactly as shown, tapped track first.
                     queue.firstOrNull()?.let { first ->
-                        playerViewModel.playFromIntentionalList(
+                        // Exact shown order (v3.75): shuffle
+                        // never reorders the car list, and
+                        // tapping the current track pauses.
+                        playerViewModel.playExactOrder(
                             first,
                             queue,
                         )

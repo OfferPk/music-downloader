@@ -40,12 +40,25 @@ object DownloadQueueUx {
          */
         val estimatedTotalBytes: Long?,
         val unknownSizeCount: Int,
+        /** Downloaded bytes of estimable jobs only (v3.75). */
+        val estimableDownloadedBytes: Long = 0L,
     ) {
-        /** Estimated bytes still to come for the estimable jobs. */
+        /**
+         * Estimated bytes still to come for the estimable
+         * jobs. Unknown-size jobs' bytes never subtract
+         * here (v3.75) — that understated the remainder.
+         */
         val estimatedRemainingBytes: Long?
             get() = estimatedTotalBytes?.let {
-                (it - downloadedBytes).coerceAtLeast(0L)
+                (it - estimableDownloadedBytes).coerceAtLeast(0L)
             }
+    }
+
+    /** Saturating add: extreme bytes never wrap negative. */
+    fun saturatingAdd(a: Long, b: Long): Long {
+        val x = a.coerceAtLeast(0L)
+        val y = b.coerceAtLeast(0L)
+        return if (Long.MAX_VALUE - x < y) Long.MAX_VALUE else x + y
     }
 
     /**
@@ -69,15 +82,21 @@ object DownloadQueueUx {
         val active = jobs.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
         val queued = jobs.count { it.status == DownloadQueue.JobStatus.QUEUED }
         var downloaded = 0L
+        var estimableDownloaded = 0L
         var estimated: Long? = null
         var unknown = queued
         for (job in active) {
-            downloaded += job.downloadedBytes.coerceAtLeast(0L)
+            downloaded = saturatingAdd(
+                downloaded, job.downloadedBytes,
+            )
             val total = estimateTotalBytes(job.downloadedBytes, job.percent)
             if (total == null) {
                 unknown++
             } else {
-                estimated = (estimated ?: 0L) + total
+                estimableDownloaded = saturatingAdd(
+                    estimableDownloaded, job.downloadedBytes,
+                )
+                estimated = saturatingAdd(estimated ?: 0L, total)
             }
         }
         return Summary(
@@ -89,6 +108,7 @@ object DownloadQueueUx {
             downloadedBytes = downloaded,
             estimatedTotalBytes = estimated,
             unknownSizeCount = unknown,
+            estimableDownloadedBytes = estimableDownloaded,
         )
     }
 

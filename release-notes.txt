@@ -1,7 +1,7 @@
-# version: 3.74
-- Crossfade ke dauran call/notification par dono gaane halke, speed bhi dono par.
-- Car Mode mein bara Repeat button neeche.
-- Default 100 Stop pakka, summary rotation par bhi, TalkBack naam saaf.
-- Podcast background check sirf due feed par, backoff ki pabandi.
-- Backup preview auto-download walay podcast gin kar batata hai.
+# version: 3.75
+- Crossfade skip-intro walay gaanay par bhi chalega, Car Mode tartib wohi jo dikhti hai.
+- Queue tabdeeli refuse ho to saaf pata chalega, jhooti kamyabi nahi.
+- Default 100 bulk rotation par bhi chalta rahega, hisaab mehfooz.
+- Backup bari file par saaf jawab, privacy switches restore par mehfooz.
+- Podcast AI offline pick asal mein milegi, live stream pick nahi banegi.
 - Update oopar, uninstall na karein.

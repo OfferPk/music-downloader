@@ -305,6 +305,7 @@
     <string name="share_file_failed">This file could not be opened for sharing.</string>
     <string name="queue_remove">Remove</string>
     <string name="queue_clear">Clear queue</string>
+    <string name="queue_edit_refused">That queue change was refused — the queue is unchanged.</string>
     <string name="now_playing_skip_back_10">Back 10 seconds</string>
     <string name="now_playing_skip_forward_10">Forward 10 seconds</string>
     <string name="queue_save_playlist">Save as playlist</string>
@@ -482,6 +483,7 @@
     <string name="backup_summary_missing">Not on this phone yet: %1$d</string>
     <string name="backup_summary_missing_lyrics">" (%1$d with lyrics waiting — re-import after downloading)"</string>
     <string name="backup_import_failed">Import failed: %1$s</string>
+    <string name="backup_too_large">That file is too large to be a backup. Nothing was changed.</string>
     <string name="backup_preview_title">Restore this backup?</string>
     <string name="backup_preview_note">Nothing has been changed yet. Check the file, then confirm — or cancel and nothing happens. Restore merges safely and can be undone afterwards.</string>
     <string name="backup_preview_size">File size: %1$s</string>
@@ -494,6 +496,7 @@
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes to add: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">Podcast subscriptions to add: %1$d</string>
     <string name="backup_preview_podcast_auto_download">Of those, %1$d will auto-download new episodes after restore.</string>
+    <string name="backup_preview_podcast_undo_note">Podcast subscriptions added by restore are not removed by Undo — unsubscribe them yourself if you do not want them.</string>
     <string name="default100_card_action">%1$s: %2$s by %3$s</string>
     <string name="backup_preview_playlists">Playlists in backup: %1$d (new: %2$d, songs to link: %3$d)</string>
     <string name="backup_preview_settings">Settings in backup: %1$d (will change: %2$d)</string>
@@ -1684,6 +1687,7 @@
     <string name="radio_retry">Try again</string>
     <string name="radio_another_station">Another station</string>
     <string name="radio_offline_cache">Internet is not answering, so this is your last saved list. Favourites still work when a station is reachable.</string>
+    <string name="radio_offline_cache_age">Offline list from %1$d day(s) ago — tap retry when online.</string>
     <string name="radio_https_note">Only secure (HTTPS) stations are shown, so some stations may not appear. Radio is a live stream — nothing is saved in your Library.</string>
     <string name="radio_station_count">%1$d stations — tap one to play</string>
     <string name="radio_playing_badge">Playing</string>
@@ -1774,11 +1778,13 @@
     <string name="autodj_preview">Mix ki jhalak</string>
     <string name="autodj_empty">Is qisam mein koi gaana nahi hai.</string>
     <string name="autodj_excluded">%1$d gaane doosri qisam ke thay, mix mein nahi aaye.</string>
+    <string name="autodj_missing_excluded">%1$d tracks are missing their file, so they are not in this mix.</string>
     <string name="autodj_unknown_tempo">raftaar abhi nahi naapi</string>
     <string name="autodj_bpm">%1$d BPM</string>
     <string name="autodj_energy_calm">halki taaqat</string>
     <string name="autodj_energy_medium">darmiyani taaqat</string>
     <string name="autodj_energy_high">tez taaqat</string>
+    <string name="autodj_energy_unknown">energy not measured</string>
     <string name="autodj_play">Mix chalain</string>
     <string name="autodj_stop">Auto-DJ band karein</string>
     <string name="autodj_save_playlist">Mix playlist bana kar save karein</string>

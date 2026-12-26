@@ -687,13 +687,39 @@ object AiGeminiIdeasPolicy {
      * words only speak when they really say party/chill.
      * Unknown is never dressed up as high energy.
      */
-    fun arcEnergy(song: Song): Double? {
-        song.djEnergy?.takeIf { it.isFinite() }?.let {
-            return it.toDouble().coerceIn(0.0, 1.0)
+    fun arcEnergy(
+        song: Song,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Double? {
+        // Freshness/range truth (v3.75): a timestamped
+        // measurement reads through AutoDJ freshness —
+        // stale or out-of-range (60..180) is unknown here
+        // too, never a false high/cool label. Legacy rows
+        // with no timestamp keep their old trusted reading
+        // (zero regression for pre-v3.72 libraries).
+        if (song.djAnalyzedAt == null) {
+            song.djEnergy?.takeIf { it.isFinite() }?.let {
+                return it.toDouble().coerceIn(0.0, 1.0)
+            }
+            song.djBpm?.takeIf {
+                it.isFinite() && it in 60f..180f
+            }?.let {
+                return ((it - 60f) / 120f)
+                    .coerceIn(0f, 1f).toDouble()
+            }
         }
-        song.djBpm?.takeIf { it.isFinite() && it > 0f }?.let {
-            return ((it - 60f) / 120f).coerceIn(0f, 1f).toDouble()
-        }
+        com.offerpk.musicdownloader.playback.AutoDjFreshness
+            .effectiveEnergy(
+                song.djBpm, song.djEnergy, song.djAnalyzedAt, nowMs,
+            )?.let {
+                return it.toDouble().coerceIn(0.0, 1.0)
+            }
+        com.offerpk.musicdownloader.playback.AutoDjFreshness
+            .effectiveBpm(song.djBpm, song.djAnalyzedAt, nowMs)
+            ?.let {
+                return ((it - 60f) / 120f)
+                    .coerceIn(0f, 1f).toDouble()
+            }
         val moods = AiSongsPolicy.moodsIn(song.title)
         return when {
             "party" in moods || "workout" in moods -> 0.85
