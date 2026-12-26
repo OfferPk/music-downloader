@@ -200,6 +200,73 @@ object PlaybackSessionPolicy {
             .joinToString("|")
     }
 
+    /**
+     * Checksum of one encoded snapshot (v3.72): FNV-1a 64
+     * over the exact text, hex. Stored beside the snapshot
+     * (never inside it, so the v1/v2 encoding stays
+     * byte-for-byte and an older build still reads a plain
+     * queue). A truncated or bit-flipped snapshot that
+     * still happens to parse is caught by the mismatch
+     * instead of restoring a wrong queue.
+     */
+    fun snapshotChecksum(raw: String): String {
+        var hash = -3750763034362895579L // FNV offset basis
+        for (byte in raw.toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (byte.toLong() and 0xFFL)
+            hash *= 1099511628211L // FNV prime
+        }
+        return java.lang.Long.toHexString(hash)
+    }
+
+    /**
+     * True when [raw] is a snapshot worth trusting: it
+     * decodes and, when a [checksum] was stored with it,
+     * the checksum matches. A missing checksum is a
+     * pre-v3.72 snapshot and decode alone decides, exactly
+     * as before.
+     */
+    fun isIntactSnapshot(raw: String?, checksum: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        if (!checksum.isNullOrBlank() &&
+            checksum != snapshotChecksum(raw)
+        ) {
+            return false
+        }
+        return decode(raw) != null
+    }
+
+    /**
+     * Which saved snapshot a restore should read (v3.72
+     * atomic recovery): the primary when it is intact;
+     * otherwise the last-good backup slot, so a kill or a
+     * disk-full mid-save — or a zero-byte/truncated
+     * primary — falls back to the previous valid queue
+     * instead of losing the session. Both slots are
+     * written/cleared in one settings edit, so a blank
+     * primary beside a valid backup can only be damage,
+     * never an intentional clear (a clear removes both).
+     * When neither is intact the primary is returned as-is
+     * so the caller still sees CORRUPT (or NO_SESSION when
+     * both are blank) and clears exactly as before. An
+     * intact but expired/emptied primary is returned
+     * untouched: the older backup must never resurrect a
+     * session the primary already aged out of.
+     */
+    fun chooseSnapshotRaw(
+        primary: String?,
+        primaryChecksum: String?,
+        backup: String?,
+        backupChecksum: String?,
+    ): String {
+        if (isIntactSnapshot(primary, primaryChecksum)) {
+            return primary!!
+        }
+        if (isIntactSnapshot(backup, backupChecksum)) {
+            return backup!!
+        }
+        return primary ?: ""
+    }
+
     /** Parse [encode] output; null on anything malformed. */
     fun decode(raw: String?): SavedPlaybackSession? {
         if (raw.isNullOrBlank()) return null

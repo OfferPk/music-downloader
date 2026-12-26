@@ -802,9 +802,22 @@ class SettingsStore(context: Context) {
      * the app after process death / force-stop / reboot restores
      * it paused. Empty = no session saved. On-device only, like
      * everything here; it holds song ids, never audio or paths.
+     * Reads through the last-good backup slot when the primary
+     * snapshot is damaged (v3.72, see savePlaybackSession).
      */
     val playbackSessionRaw: String
-        get() = prefs.getString(KEY_PLAYBACK_SESSION, "") ?: ""
+        get() = PlaybackSessionPolicy.chooseSnapshotRaw(
+            primary = prefs.getString(KEY_PLAYBACK_SESSION, ""),
+            primaryChecksum = prefs.getString(
+                KEY_PLAYBACK_SESSION_CHECKSUM, "",
+            ),
+            backup = prefs.getString(
+                KEY_PLAYBACK_SESSION_BACKUP, "",
+            ),
+            backupChecksum = prefs.getString(
+                KEY_PLAYBACK_SESSION_BACKUP_CHECKSUM, "",
+            ),
+        )
 
     /**
      * Save [session] and the legacy last-song point in one edit,
@@ -813,31 +826,74 @@ class SettingsStore(context: Context) {
      * destroy, where the process may die next); the periodic save
      * while playing uses apply() and the previous snapshot simply
      * survives if the process is killed mid-flush.
+     *
+     * Atomic recovery (v3.72): the previous intact snapshot
+     * rotates into a last-good backup slot (with checksums for
+     * both slots) in the SAME edit as the new primary, so the
+     * pair can never be half-written relative to each other. A
+     * kill/disk-full that damages the primary therefore falls
+     * back to the backup on the next read (see
+     * [PlaybackSessionPolicy.chooseSnapshotRaw]) instead of
+     * losing the queue. A damaged primary is never rotated
+     * over a good backup. Returns the commit result when
+     * [synchronous] (false = the disk write failed and the
+     * previous on-disk snapshot is what survives); the async
+     * path returns true once queued, as apply() always did.
      */
     fun savePlaybackSession(
         session: SavedPlaybackSession,
         synchronous: Boolean = false,
-    ) {
+    ): Boolean {
+        val encoded = PlaybackSessionPolicy.encode(session)
+        val previous = prefs.getString(KEY_PLAYBACK_SESSION, "")
+        val previousChecksum = prefs.getString(
+            KEY_PLAYBACK_SESSION_CHECKSUM, "",
+        )
         val editor = prefs.edit()
+            .putString(KEY_PLAYBACK_SESSION, encoded)
             .putString(
-                KEY_PLAYBACK_SESSION,
-                PlaybackSessionPolicy.encode(session),
+                KEY_PLAYBACK_SESSION_CHECKSUM,
+                PlaybackSessionPolicy.snapshotChecksum(encoded),
             )
             .putLong(
                 KEY_LAST_SONG_ID,
                 session.queueIds[session.currentIndex],
             )
             .putLong(KEY_LAST_POSITION_MS, session.positionMs)
-        if (synchronous) editor.commit() else editor.apply()
+        if (previous != encoded &&
+            PlaybackSessionPolicy.isIntactSnapshot(
+                previous, previousChecksum,
+            )
+        ) {
+            editor
+                .putString(KEY_PLAYBACK_SESSION_BACKUP, previous)
+                .putString(
+                    KEY_PLAYBACK_SESSION_BACKUP_CHECKSUM,
+                    PlaybackSessionPolicy
+                        .snapshotChecksum(previous!!),
+                )
+        }
+        return if (synchronous) {
+            editor.commit()
+        } else {
+            editor.apply()
+            true
+        }
     }
 
     /**
      * Drop the saved session (mixed queue started, session expired,
-     * or every saved track gone). The legacy last-song point is
-     * kept: Bluetooth/car default playback still uses it.
+     * or every saved track gone). Both slots and their checksums
+     * go in one edit, so a cleared session can never resurrect
+     * from the backup. The legacy last-song point is kept:
+     * Bluetooth/car default playback still uses it.
      */
     fun clearPlaybackSession(synchronous: Boolean = false) {
-        val editor = prefs.edit().remove(KEY_PLAYBACK_SESSION)
+        val editor = prefs.edit()
+            .remove(KEY_PLAYBACK_SESSION)
+            .remove(KEY_PLAYBACK_SESSION_CHECKSUM)
+            .remove(KEY_PLAYBACK_SESSION_BACKUP)
+            .remove(KEY_PLAYBACK_SESSION_BACKUP_CHECKSUM)
         if (synchronous) editor.commit() else editor.apply()
     }
 
@@ -1376,6 +1432,12 @@ class SettingsStore(context: Context) {
         const val KEY_SMART_SHUFFLE_SEED = "playback_smart_shuffle_seed"
         const val KEY_PLAYBACK_REPEAT_MODE = "playback_repeat_mode"
         const val KEY_PLAYBACK_SESSION = "playback_session"
+        const val KEY_PLAYBACK_SESSION_CHECKSUM =
+            "playback_session_checksum"
+        const val KEY_PLAYBACK_SESSION_BACKUP =
+            "playback_session_backup"
+        const val KEY_PLAYBACK_SESSION_BACKUP_CHECKSUM =
+            "playback_session_backup_checksum"
         const val KEY_QUEUE_HISTORY = "queue_history_v1"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
         const val KEY_YTDLP_UPDATE_FAILURE =

@@ -1,0 +1,123 @@
+package com.offerpk.musicdownloader.ui
+
+import com.offerpk.musicdownloader.data.Default100Entry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/**
+ * Default 100 bulk download progress (v3.72).
+ *
+ * Before this, Default 100 had no bulk action at all: one tap
+ * per entry, one busy entry at a time, so queueing a whole
+ * group meant up to 100 separate taps with no overall progress.
+ * This controller runs the SAME per-entry download the card
+ * button uses (same search certainty rule, same Wi-Fi / budget
+ * / schedule gates, Songs category only) one entry at a time,
+ * in list order, and reports a deterministic done/total after
+ * every entry. It never touches the download engine directly
+ * and never bundles audio: entries are metadata until the
+ * user's own download lands them in the Library.
+ *
+ * Sequential on purpose: the per-entry action resolves a search
+ * match, so parallelising would hammer the network and race
+ * the queue gates. Cancelling stops starting new entries;
+ * downloads already accepted into the queue keep their normal
+ * life there (the UI says exactly that).
+ */
+data class Default100BulkProgress(
+    /** Entries the user asked for (already-in-library excluded). */
+    val total: Int,
+    /** Entries whose action has finished, any outcome. */
+    val done: Int = 0,
+    val started: Int = 0,
+    val waiting: Int = 0,
+    val already: Int = 0,
+    val noMatch: Int = 0,
+    val failed: Int = 0,
+    /** True when the user stopped it before the last entry. */
+    val cancelled: Boolean = false,
+) {
+    /** 0f..1f for the progress bar; an empty run reads complete. */
+    val fraction: Float
+        get() = if (total <= 0) {
+            1f
+        } else {
+            (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        }
+
+    val finished: Boolean
+        get() = cancelled || done >= total
+
+    internal fun record(result: Default100ActionResult):
+        Default100BulkProgress = copy(
+        done = done + 1,
+        started = started +
+            if (result == Default100ActionResult.STARTED) 1 else 0,
+        waiting = waiting +
+            if (result == Default100ActionResult.WAITING) 1 else 0,
+        already = already +
+            if (result == Default100ActionResult.ALREADY) 1 else 0,
+        noMatch = noMatch +
+            if (result == Default100ActionResult.NO_MATCH) 1 else 0,
+        failed = failed +
+            if (result == Default100ActionResult.FAILED) 1 else 0,
+    )
+}
+
+object Default100BatchController {
+
+    /**
+     * Entries a bulk run may act on: shown entries with no
+     * downloaded copy in the Library yet, in list order,
+     * de-duplicated by id. Hidden entries are not shown, so
+     * they are never bulk-downloaded behind the user's back.
+     */
+    fun eligible(
+        visible: List<Default100Entry>,
+        inLibraryIds: Set<String>,
+    ): List<Default100Entry> = visible
+        .filter { it.id !in inLibraryIds }
+        .distinctBy { it.id }
+
+    /**
+     * Run [action] over [entries] in order, emitting progress
+     * before the first entry and after every finished one, so
+     * the bar moves deterministically and dismisses itself when
+     * [Default100BulkProgress.finished]. A throwing action
+     * counts as FAILED for that entry and the run continues;
+     * coroutine cancellation stops the run cleanly and the
+     * returned progress says so instead of throwing into the UI.
+     */
+    suspend fun run(
+        entries: List<Default100Entry>,
+        action: suspend (Default100Entry) -> Default100ActionResult,
+        onProgress: (Default100BulkProgress) -> Unit,
+    ): Default100BulkProgress {
+        var progress = Default100BulkProgress(total = entries.size)
+        onProgress(progress)
+        for (entry in entries) {
+            try {
+                currentCoroutineContext().ensureActive()
+            } catch (cancelled: CancellationException) {
+                progress = progress.copy(cancelled = true)
+                onProgress(progress)
+                return progress
+            }
+            val result = try {
+                action(entry)
+            } catch (cancelled: CancellationException) {
+                // Stopped mid-entry: that entry was not counted,
+                // and nothing new starts after this.
+                progress = progress.copy(cancelled = true)
+                onProgress(progress)
+                return progress
+            } catch (error: Exception) {
+                Default100ActionResult.FAILED
+            }
+            progress = progress.record(result)
+            onProgress(progress)
+        }
+        return progress
+    }
+}

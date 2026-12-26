@@ -2145,6 +2145,16 @@ private fun MainScreen(
                     com.offerpk.musicdownloader.data.CustomArtworkStore
                         .directory(app),
                     app.bookmarkRepository,
+                    podcastSubscriptionsProvider = {
+                        com.offerpk.musicdownloader.download
+                            .PodcastSubscriptionManager
+                            .backupSnapshot()
+                    },
+                    podcastSubscriptionsRestorer = { restored ->
+                        com.offerpk.musicdownloader.download
+                            .PodcastSubscriptionManager
+                            .restoreFromBackup(restored)
+                    },
                 ),
                 onBatchDownload = { intake ->
                     routeIntake(intake, openDownloads = true)

@@ -45,6 +45,7 @@ import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.YtdlpUpdatePolicy
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.playback.CacheHealthPolicy
 import com.offerpk.musicdownloader.update.SignerIdentity
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
@@ -491,6 +492,24 @@ fun DiagnosticsScreen(
                                 .total(StorageSafety.Bucket.CACHE).bytes,
                         ),
                     ),
+                )
+                // Read-only cache health (v3.72): size against
+                // the existing limit. Diagnostic only — this
+                // line deletes nothing and plans no eviction.
+                val cacheHealth = CacheHealthPolicy.health(
+                    currentSummary
+                        .total(StorageSafety.Bucket.CACHE).bytes,
+                    StorageSafety.CACHE_LIMIT_BYTES,
+                )
+                Text(
+                    stringResource(
+                        R.string.diagnostics_cache_health,
+                        mb(cacheHealth.cacheBytes),
+                        mb(cacheHealth.limitBytes),
+                        cacheHealth.percentOfLimit ?: 0,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val partial =
                     currentSummary.total(StorageSafety.Bucket.PARTIAL)

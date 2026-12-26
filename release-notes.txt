@@ -1,7 +1,7 @@
-# version: 3.71
-- AI Try More retry aur download hisaab ab sachha; podcast sirf asal podcast.
-- Naat/Qawwali Songs mein nahi girenge; category badalne par AI tag saath.
-- Arc/AutoDJ tag restore/edit par mehfooz; AI skip hisaab asal sunne se.
-- Podcast Urdu tab badalne par bhi chale; AI card band khul sakta hai.
-- Privacy switch aur sachhi maloomat; Tools Back/search behtar.
+# version: 3.72
+- Shuffle band karne par asal tartib wapas; queue snapshot kharab ho to pichla mehfooz.
+- Crossfade aur awaz kam zyada ab naram, click nahi; AutoDJ ek artist lagataar zyada nahi.
+- Podcast subscriptions backup mein; Default 100 saaray dikhay gaane ek saath progress ke saath.
+- Purani AutoDJ raftaar dobara naapi jayegi, file kabhi delete nahi; Car button baray.
+- Feed fail ho to retry waqfa barhta hai; cache hisaab Diagnostics mein.
 - Update oopar, uninstall na karein.

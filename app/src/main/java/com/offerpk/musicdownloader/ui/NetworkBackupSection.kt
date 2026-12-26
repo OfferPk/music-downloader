@@ -266,6 +266,10 @@ fun NetworkBackupSection(
                 result.bookmarksRestored,
             ),
             context.getString(
+                R.string.backup_summary_podcast_subscriptions,
+                result.podcastSubscriptionsRestored,
+            ),
+            context.getString(
                 R.string.backup_summary_settings,
                 result.settingsRestored,
             ),
@@ -1534,6 +1538,13 @@ fun NetworkBackupSection(
                         stringResource(
                             R.string.backup_preview_bookmarks,
                             preview.bookmarksToAdd,
+                        ),
+                    )
+                    Text(
+                        stringResource(
+                            R.string
+                                .backup_preview_podcast_subscriptions,
+                            preview.podcastSubscriptionsToAdd,
                         ),
                     )
                     Text(

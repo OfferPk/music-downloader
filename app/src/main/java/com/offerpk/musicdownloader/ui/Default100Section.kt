@@ -21,12 +21,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +63,7 @@ import com.offerpk.musicdownloader.data.Default100Group
 import com.offerpk.musicdownloader.data.Default100Policy
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What one Preview/Download tap on a Default 100 card did. */
@@ -119,6 +122,15 @@ fun Default100Section(
     }
     var message by remember { mutableStateOf<String?>(null) }
     var busyEntryId by remember { mutableStateOf<String?>(null) }
+    // Bulk download (v3.72): progress of the running/last run,
+    // its job for the Stop button, and the confirm gate — a
+    // whole group is up to 100 downloads, never one stray tap.
+    var bulkProgress by remember {
+        mutableStateOf<Default100BulkProgress?>(null)
+    }
+    var bulkJob by remember { mutableStateOf<Job?>(null) }
+    var bulkConfirm by remember { mutableStateOf(false) }
+    val bulkRunning = bulkProgress?.let { !it.finished } == true
     val scope = rememberCoroutineScope()
 
     fun persistHidden(updated: Set<String>) {
@@ -130,7 +142,7 @@ fun Default100Section(
         entry: Default100Entry,
         isPreview: Boolean,
     ) {
-        if (busyEntryId != null) return
+        if (busyEntryId != null || bulkRunning) return
         busyEntryId = entry.id
         message = null
         scope.launch {
@@ -168,6 +180,91 @@ fun Default100Section(
         visible.associate { entry ->
             entry.id to Default100Policy.libraryMatch(entry, songs)
         }
+    }
+
+    val bulkEligible = remember(visible, libraryMatches) {
+        Default100BatchController.eligible(
+            visible,
+            libraryMatches.filterValues { it != null }.keys,
+        )
+    }
+
+    fun startBulk() {
+        if (bulkRunning || busyEntryId != null) return
+        val entries = bulkEligible
+        if (entries.isEmpty()) return
+        message = null
+        lastHidden = null
+        bulkJob = scope.launch {
+            val final = Default100BatchController.run(
+                entries = entries,
+                action = { entry -> onDownload(entry) },
+                onProgress = { bulkProgress = it },
+            )
+            bulkProgress = final
+            message = context.getString(
+                if (final.cancelled) {
+                    R.string.default100_bulk_cancelled
+                } else {
+                    R.string.default100_bulk_done
+                },
+                final.done,
+                final.total,
+                final.started,
+                final.waiting,
+                final.already,
+                final.noMatch,
+                final.failed,
+            )
+        }
+    }
+
+    if (bulkConfirm) {
+        AlertDialog(
+            onDismissRequest = { bulkConfirm = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.default100_bulk_confirm_title,
+                        bulkEligible.size,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.default100_bulk_confirm_body,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        bulkConfirm = false
+                        startBulk()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.default100_bulk_start,
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { bulkConfirm = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.default100_bulk_not_now,
+                        ),
+                    )
+                }
+            },
+        )
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -337,6 +434,80 @@ fun Default100Section(
                 start = 16.dp, end = 16.dp, top = 8.dp,
             ),
         )
+        if (bulkRunning) {
+            val progress = bulkProgress
+            if (progress != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp, end = 16.dp, top = 8.dp,
+                        ),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.default100_bulk_progress,
+                            progress.done,
+                            progress.total,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    )
+                    LinearProgressIndicator(
+                        progress = { progress.fraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .semantics {
+                                contentDescription =
+                                    progress.done.toString() +
+                                    "/" + progress.total
+                            },
+                    )
+                    TextButton(
+                        onClick = { bulkJob?.cancel() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.default100_bulk_stop,
+                            ),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        } else if (bulkEligible.size >= 2) {
+            OutlinedButton(
+                onClick = { bulkConfirm = true },
+                enabled = busyEntryId == null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Download,
+                    contentDescription = null,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.default100_bulk_button,
+                        bulkEligible.size,
+                    ),
+                    modifier = Modifier.padding(start = 6.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
         if (visible.isEmpty()) {
             EmptyState(
                 icon = Icons.Filled.Search,
@@ -364,7 +535,7 @@ fun Default100Section(
                         number = Default100Catalog.numberOf(entry),
                         librarySong = libraryMatches[entry.id],
                         busy = busyEntryId == entry.id,
-                        actionsEnabled = busyEntryId == null,
+                        actionsEnabled = busyEntryId == null && !bulkRunning,
                         onPreview = { runAction(entry, true) },
                         onDownload = { runAction(entry, false) },
                         onPlay = { song -> onPlayLibrarySong(song) },

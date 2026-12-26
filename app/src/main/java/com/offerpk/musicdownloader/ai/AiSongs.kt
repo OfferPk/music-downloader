@@ -14,6 +14,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
+import com.offerpk.musicdownloader.playback.AutoDjFreshness
 import com.offerpk.musicdownloader.search.SearchResult
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -182,6 +183,38 @@ object AiSongsPolicy {
             if (song.isFavourite) 5.0 else 0.0
 
     /**
+     * Legacy playlist baseline (v3.72, Gemini item 7): a
+     * track the user curated into a playlist but has no
+     * listening history for yet (imported/legacy playlist,
+     * zero plays, not a favourite) still carries real taste
+     * evidence. Before this, playlist membership spoke in
+     * the artist/mood profile but the category allocation
+     * weight ignored it, so a category whose only evidence
+     * was a legacy playlist could be starved out of the
+     * daily five entirely. Baseline is per distinct
+     * playlist, capped, and only for history-less tracks —
+     * a played/favourited track already speaks through
+     * [songWeight], so nothing is double-counted. Category
+     * stays the track's own: no section ever borrows weight
+     * from another.
+     */
+    const val LEGACY_PLAYLIST_BASELINE: Double = 4.0
+    const val LEGACY_PLAYLIST_CAP: Int = 3
+
+    fun legacyPlaylistBaseline(
+        song: Song,
+        playlistNames: List<String>,
+    ): Double {
+        if (song.playCount > 0 || song.isFavourite) return 0.0
+        val distinct = playlistNames
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct().size
+        return minOf(distinct, LEGACY_PLAYLIST_CAP) *
+            LEGACY_PLAYLIST_BASELINE
+    }
+
+    /**
      * Mood words recognised in titles, genres, albums and
      * playlist names (v3.66). Chief's first AI five did not
      * match his playlist mood, so mood is now learned from
@@ -303,7 +336,7 @@ object AiSongsPolicy {
                 // Playlist membership is the user's own curation:
                 // the strongest mood evidence there is.
                 val playlists = playlistNamesBySongId[song.id]
-                    .orEmpty()
+                    .orEmpty().distinct()
                 weight += playlists.size * 6.0
                 // Recently played = current mood.
                 val lastPlayed = song.lastPlayedAt ?: 0L
@@ -341,8 +374,14 @@ object AiSongsPolicy {
                 playlists.forEach { name -> addMoods(name, 8.0) }
                 // Measured tempo/energy is mood evidence too,
                 // never invented when unmeasured.
-                val energy = song.djEnergy
-                val bpm = song.djBpm
+                // v3.72: stale analysis does not teach taste.
+                val energy = AutoDjFreshness.effectiveEnergy(
+                    song.djBpm, song.djEnergy,
+                    song.djAnalyzedAt, nowMs,
+                )
+                val bpm = AutoDjFreshness.effectiveBpm(
+                    song.djBpm, song.djAnalyzedAt, nowMs,
+                )
                 if ((energy != null && energy >= 0.65f) ||
                     (bpm != null && bpm >= 120f)
                 ) {
@@ -412,7 +451,12 @@ object AiSongsPolicy {
                     .map { it.key to it.value }
             AiCategoryProfile(
                 category = category,
-                weight = inCategory.sumOf { songWeight(it) },
+                weight = inCategory.sumOf { song ->
+                    songWeight(song) + legacyPlaylistBaseline(
+                        song,
+                        playlistNamesBySongId[song.id].orEmpty(),
+                    )
+                },
                 artists = sorted(artists),
                 genres = sorted(genres),
                 moods = sorted(moods),
