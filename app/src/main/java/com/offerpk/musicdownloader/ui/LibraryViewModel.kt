@@ -183,15 +183,16 @@ class LibraryViewModel(
                     ) {
                         null
                     } else {
+                        val songs = repository.getAllSongsOnce()
                         val recovery =
                             JournalSnapshotPolicy.classify(
                                 snapshot,
-                                repository.getAllSongsOnce(),
-                                snapshot.entries.associate {
-                                    it.songId to
-                                        JournalSnapshotPolicy
-                                            .probe(it.fromPath)
-                                },
+                                songs,
+                                // Current row path (v3.89):
+                                // probing fromPath reported
+                                // every landed move changed.
+                                JournalSnapshotPolicy
+                                    .probesFor(snapshot, songs),
                             )
                         context.getString(
                             R.string.move_snapshot_interrupted,

@@ -1027,18 +1027,24 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun playFromSearch(query: String) {
         val now = SystemClock.elapsedRealtime()
-        if (query == lastSearchQuery && now - lastSearchAtMs < 3_000L) {
+        if (!MediaSearchPolicy.shouldRunSearch(
+                lastSearchQuery, lastSearchAtMs, query, now,
+            )
+        ) {
             return
         }
-        lastSearchQuery = query
-        lastSearchAtMs = now
         val queue = MediaSearchPolicy.queueForSearch(
             carPlayableSongs(),
             query,
             smartShuffleEnabled = app.settings.smartShuffleEnabled,
             seed = app.settings.smartShuffleSeedOrNull,
         )
+        // Stamp only a queue that will actually play
+        // (v3.89): an empty/unready attempt must not block
+        // the twin delivery of the same command.
         if (queue.isEmpty() || !::player.isInitialized) return
+        lastSearchQuery = MediaSearchPolicy.dedupeKey(query)
+        lastSearchAtMs = now
         player.setMediaItems(
             queue.map { it.toMediaItem(SEARCH_SOURCE) },
             0,
@@ -3604,17 +3610,30 @@ class PlaybackService : MediaLibraryService() {
             ?.requestMetadata?.searchQuery
             ?.takeIf { it.isNotBlank() }
         if (searchQuery != null && resolved.isEmpty()) {
-            return Triple(
-                MediaSearchPolicy.queueForSearch(
-                    all,
-                    searchQuery,
-                    smartShuffleEnabled =
-                        app.settings.smartShuffleEnabled,
-                    seed = app.settings.smartShuffleSeedOrNull,
-                ),
-                0,
-                SEARCH_SOURCE,
+            // Same dedupe as the intent path (v3.89): the
+            // twin delivery returns an empty queue instead
+            // of restarting what the intent just started.
+            val now = SystemClock.elapsedRealtime()
+            if (!MediaSearchPolicy.shouldRunSearch(
+                    lastSearchQuery, lastSearchAtMs,
+                    searchQuery, now,
+                )
+            ) {
+                return Triple(emptyList(), 0, SEARCH_SOURCE)
+            }
+            val queue = MediaSearchPolicy.queueForSearch(
+                all,
+                searchQuery,
+                smartShuffleEnabled =
+                    app.settings.smartShuffleEnabled,
+                seed = app.settings.smartShuffleSeedOrNull,
             )
+            if (queue.isNotEmpty()) {
+                lastSearchQuery =
+                    MediaSearchPolicy.dedupeKey(searchQuery)
+                lastSearchAtMs = now
+            }
+            return Triple(queue, 0, SEARCH_SOURCE)
         }
         if (resolved.size == 1 && mediaItems.size == 1) {
             val song = resolved.first()

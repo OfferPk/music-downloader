@@ -32,6 +32,7 @@ jobs:
         run: |
           python3 -m unittest discover -s .github/scripts -p 'test_*.py'
           python3 .github/scripts/release_notes.py --check
+          python3 .github/scripts/suppress_guard.py
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -159,16 +160,16 @@ jobs:
 
   # v3.88: lint runs as its own parallel job so the build
   # job no longer waits 3-4 minutes for it; Gradle cache
-  # keeps the lint job itself fast. Still non-gating until
-  # the error count reaches zero (no baseline, no
-  # suppression — root fixes only). Error locations print
-  # to the log so fixes work from exact file:line, not
-  # totals.
+  # keeps the lint job itself fast. v3.89: GATING — the
+  # error count reached zero in v3.88, so a new lint
+  # error fails this job and publish waits for it (no
+  # baseline, no suppression — root fixes only; warnings
+  # never block). Error locations print to the log so
+  # fixes work from exact file:line, not totals.
   lint:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    continue-on-error: true
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -185,11 +186,12 @@ jobs:
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
-      - name: Capture lint report (non-gating)
+      - name: Run lint (gating on errors)
+        run: ./gradlew lintDebug --stacktrace
+
+      - name: Lint report summary
         if: always()
-        continue-on-error: true
         run: |
-          ./gradlew lintDebug --stacktrace || true
           python3 - <<'PY'
           import glob, os, xml.etree.ElementTree as ET
           counts = {}
@@ -206,7 +208,7 @@ jobs:
                       issue.get("id", "?"),
                   )
                   counts[key] = counts.get(key, 0) + 1
-          lines = ["## Lint report (non-gating)", ""]
+          lines = ["## Lint report (gating on errors)", ""]
           if counts:
               for (severity, issue_id), count in sorted(
                   counts.items()
@@ -229,7 +231,9 @@ jobs:
               except Exception:
                   continue
               for issue in root.iter("issue"):
-                  if issue.get("severity") != "Error":
+                  if issue.get("severity") not in (
+                      "Error", "Fatal",
+                  ):
                       continue
                   for loc in issue.iter("location"):
                       print(
@@ -264,7 +268,7 @@ jobs:
     # an APK that has not proven it installs over the published
     # build (library/playlists/bookmarks intact, real download)
     # must never reach the rolling release.
-    needs: [build, update-proof]
+    needs: [build, update-proof, lint]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

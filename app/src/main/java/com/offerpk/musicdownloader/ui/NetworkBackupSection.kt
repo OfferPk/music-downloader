@@ -64,6 +64,7 @@ import com.offerpk.musicdownloader.data.EncryptedBackupFormat
 import com.offerpk.musicdownloader.data.ImportResult
 import com.offerpk.musicdownloader.data.JournalSnapshotRecovery
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
 import com.offerpk.musicdownloader.download.BudgetAction
 import com.offerpk.musicdownloader.download.BudgetDecision
 import com.offerpk.musicdownloader.download.DownloadDataSaver
@@ -182,6 +183,13 @@ fun NetworkBackupSection(
     var snapshotRecovery by remember {
         mutableStateOf<JournalSnapshotRecovery?>(null)
     }
+    // Interrupted export (v3.89): surviving marker means
+    // the last manual export may not have finished.
+    var interruptedExport by remember {
+        mutableStateOf<RestoreJournalStore.ExportInProgress?>(
+            null,
+        )
+    }
     var showUndoConfirm by remember { mutableStateOf(false) }
     fun refreshJournalUi() {
         val manager = backupManager ?: return
@@ -191,6 +199,9 @@ fun NetworkBackupSection(
             }
             undoAvailable = state?.undoAvailable == true
             interruptedRestore = state?.inProgress
+            interruptedExport = withContext(Dispatchers.IO) {
+                manager.exportInProgress()
+            }
             snapshotRecovery = if (state?.inProgress != null) {
                 manager.restoreSnapshotRecovery()
             } else {
@@ -391,6 +402,10 @@ fun NetworkBackupSection(
                             it.write(text.toByteArray(Charsets.UTF_8))
                         }
                     }
+                    withContext(Dispatchers.IO) {
+                        backupManager.clearExportInProgress()
+                    }
+                    interruptedExport = null
                     Toast.makeText(
                         context,
                         if (password == null) {
@@ -401,6 +416,20 @@ fun NetworkBackupSection(
                         Toast.LENGTH_SHORT,
                     ).show()
                 } catch (e: Exception) {
+                    // Marker stays (v3.89): banner offers a
+                    // fresh export; the partial file is the
+                    // user's, never deleted here. Diagnostic
+                    // ring gets a fixed code only — no URI,
+                    // path, password or exception text.
+                    runCatching {
+                        ErrorHistoryStore.record(
+                            context, "backup",
+                            "export_failed", null,
+                        )
+                    }
+                    interruptedExport = withContext(
+                        Dispatchers.IO,
+                    ) { backupManager.exportInProgress() }
                     summary = context.getString(
                         R.string.backup_export_failed,
                         e.message ?: "",
@@ -411,8 +440,16 @@ fun NetworkBackupSection(
                 }
             }
         } else {
+            // Picker cancelled: no export started, marker
+            // goes (v3.89).
             password?.fill('\u0000')
             exportBusy = false
+            interruptedExport = null
+            backupManager?.let { manager ->
+                scope.launch(Dispatchers.IO) {
+                    manager.clearExportInProgress()
+                }
+            }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(
@@ -1089,6 +1126,70 @@ fun NetworkBackupSection(
                 },
             ) { Text(stringResource(R.string.backup_import)) }
         }
+        if (interruptedExport != null && backupManager != null) {
+            // Interrupted export (v3.89): honest "may not
+            // have finished", one-tap fresh export, dismiss
+            // clears only the marker. Encrypted retry asks
+            // the password again — it was never stored.
+            Text(
+                stringResource(
+                    R.string.backup_export_interrupted,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    enabled = !exportBusy,
+                    onClick = {
+                        if (interruptedExport?.kind ==
+                            RestoreJournalStore
+                                .ExportKind.ENCRYPTED
+                        ) {
+                            showExportDialog = true
+                        } else {
+                            exportBusy = true
+                            backupManager?.let { m ->
+                                scope.launch(Dispatchers.IO) {
+                                    m.markExportInProgress(
+                                        encrypted = false,
+                                    )
+                                }
+                            }
+                            exportLauncher.launch(
+                                "music-downloader-backup.json",
+                            )
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.backup_export_retry,
+                        ),
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        interruptedExport = null
+                        backupManager?.let { manager ->
+                            scope.launch(Dispatchers.IO) {
+                                manager.clearExportInProgress()
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .backup_export_interrupted_dismiss,
+                        ),
+                    )
+                }
+            }
+        }
         if (interruptedRestore != null && backupManager != null) {
             // Interrupted restore (v3.85): tell the truth, offer
             // no automatic rollback/delete. Dismissing clears
@@ -1388,6 +1489,18 @@ fun NetworkBackupSection(
                                     confirm = ""
                                     showExportDialog = false
                                     exportBusy = true
+                                    // Marker before picker
+                                    // (v3.89): kind only,
+                                    // password never stored.
+                                    backupManager?.let { m ->
+                                        scope.launch(
+                                            Dispatchers.IO,
+                                        ) {
+                                            m.markExportInProgress(
+                                                encrypted = true,
+                                            )
+                                        }
+                                    }
                                     exportLauncher.launch(
                                         "music-downloader-backup" +
                                             "-encrypted.json",
@@ -1412,6 +1525,13 @@ fun NetworkBackupSection(
                             confirm = ""
                             showExportDialog = false
                             exportBusy = true
+                            backupManager?.let { m ->
+                                scope.launch(Dispatchers.IO) {
+                                    m.markExportInProgress(
+                                        encrypted = false,
+                                    )
+                                }
+                            }
                             exportLauncher.launch(
                                 "music-downloader-backup.json",
                             )

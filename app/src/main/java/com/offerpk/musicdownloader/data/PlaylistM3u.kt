@@ -246,3 +246,47 @@ object PlaylistM3u {
     private fun clean(value: String): String =
         value.replace('\r', ' ').replace('\n', ' ').trim()
 }
+
+/**
+ * Share-cache cleanup (v3.89): a shared playlist M3U in
+ * `cacheDir/playlists/` carries titles + file paths and
+ * was never age-cleaned. Only regular `*.m3u` files
+ * directly inside that one cache folder, older than
+ * 24 hours (the share receiver had its day), are
+ * removed. Symlinks, subfolders, other extensions and
+ * anything outside the folder are never touched; audio
+ * can never match. Returns how many files went.
+ */
+object PlaylistShareCacheCleanup {
+
+    const val MAX_AGE_MS = 24L * 60 * 60 * 1000
+
+    fun clean(cacheDir: java.io.File, nowMs: Long): Int {
+        val dir = java.io.File(cacheDir, "playlists")
+        val files = runCatching { dir.listFiles() }
+            .getOrNull() ?: return 0
+        val canonicalDir = runCatching {
+            dir.canonicalFile
+        }.getOrNull() ?: return 0
+        var removed = 0
+        for (file in files) {
+            val stale = runCatching {
+                !java.nio.file.Files.isSymbolicLink(
+                    file.toPath(),
+                ) &&
+                    file.isFile &&
+                    file.name.endsWith(".m3u", true) &&
+                    file.canonicalFile.parentFile ==
+                    canonicalDir &&
+                    file.lastModified() in 1 until
+                    (nowMs - MAX_AGE_MS)
+            }.getOrDefault(false)
+            if (stale && runCatching { file.delete() }
+                    .getOrDefault(false)
+            ) {
+                removed++
+            }
+        }
+        return removed
+    }
+}

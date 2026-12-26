@@ -160,6 +160,9 @@ object DiagnosticsReport {
 
     private val KNOWN_OWNERS = setOf(
         "youtube", "facebook", "tiktok", "instagram", "web", "podcast",
+        // v3.89: handled backup-export failures record a
+        // fixed code under this owner; never a path/URI.
+        "backup",
     )
 
     private val KNOWN_BUCKETS = setOf(
