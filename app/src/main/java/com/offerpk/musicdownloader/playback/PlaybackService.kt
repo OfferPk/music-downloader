@@ -9,7 +9,9 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.app.SearchManager
 import android.content.Intent
+import android.provider.MediaStore
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +31,7 @@ import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SimpleBitmapLoader
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -81,6 +84,10 @@ import java.util.Calendar
  * No car or emulator is available here, so this is verified by a
  * successful build + code review; the real-car check is the user's.
  */
+// The service is built on Media3 session/library APIs that
+// are still marked unstable; the marker propagates to the
+// few internal callers, which opt in explicitly.
+@UnstableApi
 class PlaybackService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -993,7 +1000,52 @@ class PlaybackService : MediaLibraryService() {
         if (intent?.action == ACTION_AUTOPLAY_BT) {
             serviceScope.launch { autoplayOnBluetooth() }
         }
+        // v3.88 voice "play X" (MEDIA_PLAY_FROM_SEARCH): the
+        // manifest filter lives on this service, so the query
+        // is answered here — top hit, its section only, never
+        // a mixed results queue (see MediaSearchPolicy).
+        if (intent?.action ==
+            MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
+        ) {
+            val query = MediaSearchPolicy.queryFromExtras(
+                intent.getStringExtra(SearchManager.QUERY),
+                intent.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE),
+                intent.getStringExtra(MediaStore.EXTRA_MEDIA_ARTIST),
+            )
+            if (query != null) {
+                serviceScope.launch { playFromSearch(query) }
+            }
+        }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    // Last voice-search query + when it ran: Assistant can
+    // fire both the intent and a session search item for one
+    // command; the same queue must not restart twice.
+    private var lastSearchQuery: String? = null
+    private var lastSearchAtMs: Long = 0L
+
+    private suspend fun playFromSearch(query: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (query == lastSearchQuery && now - lastSearchAtMs < 3_000L) {
+            return
+        }
+        lastSearchQuery = query
+        lastSearchAtMs = now
+        val queue = MediaSearchPolicy.queueForSearch(
+            carPlayableSongs(),
+            query,
+            smartShuffleEnabled = app.settings.smartShuffleEnabled,
+            seed = app.settings.smartShuffleSeedOrNull,
+        )
+        if (queue.isEmpty() || !::player.isInitialized) return
+        player.setMediaItems(
+            queue.map { it.toMediaItem(SEARCH_SOURCE) },
+            0,
+            queue.first().skipStartMs ?: 0L,
+        )
+        player.prepare()
+        player.play()
     }
 
     /**
@@ -2435,7 +2487,13 @@ class PlaybackService : MediaLibraryService() {
 
     /** Apply a restore plan's repeat/shuffle to player + settings. */
     private fun applyRestoredModes(plan: PlaybackRestorePlan) {
-        player.repeatMode = plan.repeatMode
+        // A restored value is untrusted input: only the three
+        // real Player repeat modes may reach the player.
+        player.repeatMode = when (plan.repeatMode) {
+            Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_ONE
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
         // The queue order itself carries the shuffle (see
         // QueueHelper); the player's own shuffle order stays off.
         player.shuffleModeEnabled = false
@@ -3538,6 +3596,26 @@ class PlaybackService : MediaLibraryService() {
         val sources = mediaItems.map { item ->
             item.mediaMetadata.extras?.getString(EXTRA_QUEUE_SOURCE)
         }
+        // v3.88: a voice-search item carries no resolvable
+        // mediaId, only requestMetadata.searchQuery. Answer
+        // it with the top hit's own section queue; the raw
+        // results list is never queued (it may span sections).
+        val searchQuery = mediaItems.singleOrNull()
+            ?.requestMetadata?.searchQuery
+            ?.takeIf { it.isNotBlank() }
+        if (searchQuery != null && resolved.isEmpty()) {
+            return Triple(
+                MediaSearchPolicy.queueForSearch(
+                    all,
+                    searchQuery,
+                    smartShuffleEnabled =
+                        app.settings.smartShuffleEnabled,
+                    seed = app.settings.smartShuffleSeedOrNull,
+                ),
+                0,
+                SEARCH_SOURCE,
+            )
+        }
         if (resolved.size == 1 && mediaItems.size == 1) {
             val song = resolved.first()
             val source = sources.singleOrNull()
@@ -3658,7 +3736,7 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
-    @OptIn(UnstableApi::class)
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     private inner class LibrarySessionCallback : MediaLibrarySession.Callback {
         override fun onCustomCommand(
             session: MediaSession,
@@ -4047,7 +4125,7 @@ class PlaybackService : MediaLibraryService() {
                 val item = itemById(mediaId)
                 future.set(
                     if (item != null) LibraryResult.ofItem(item, null)
-                    else LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE),
+                    else LibraryResult.ofError(SessionError.ERROR_BAD_VALUE),
                 )
             }
             return future

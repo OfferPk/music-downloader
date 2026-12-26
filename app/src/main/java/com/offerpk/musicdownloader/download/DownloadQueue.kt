@@ -159,7 +159,7 @@ object DownloadQueue {
                         ),
                     )
                 }
-            while (history.size > 50) history.removeLast()
+            while (history.size > 50) history.removeAt(history.lastIndex)
         }
         publishStatus()
     }
@@ -485,7 +485,7 @@ object DownloadQueue {
                         task.options,
                     ),
                 )
-                while (history.size > 50) history.removeLast()
+                while (history.size > 50) history.removeAt(history.lastIndex)
             }
             publishStatus()
             if (terminal is DownloadState.Error) {

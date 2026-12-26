@@ -1,5 +1,4 @@
-# version: 3.87
-- Section move ruk jaye to Library mein exact hisaab aur tasdeeq ka button; agli move saboot mitaye baghair nahi.
-- Undo ab file aur public copy dono ki jaanch karke wapas lata hai; kuch delete nahi hota.
-- Car Bluetooth list ke liye ijazat ka saaf button; export par busy nishan, dohra tap band.
+# version: 3.88
+- App ke andar ki jaanch (lint) ki ghaltiyan jad se theek: purane phone par bhi mehfooz, car/media search theek.
+- Widget ke rang aur media search ka rasta durust; Songs, Naat, Qawwali hamesha alag.
 - Update oopar, uninstall na karein.

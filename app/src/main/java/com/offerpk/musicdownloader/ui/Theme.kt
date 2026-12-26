@@ -220,8 +220,12 @@ fun MusicDownloaderTheme(
     // Dynamic colour comes from the wallpaper (Android 12+). It is
     // skipped under high contrast, where readability outranks it;
     // the per-section accents still apply either way.
+    // The SDK check stays at the call site (not only inside
+    // useDynamicColor) so dynamic colour can never be reached
+    // below Android 12 — lint NewApi root fix, same behaviour.
     val colorScheme = if (
-        ThemeStudio.useDynamicColor(config, Build.VERSION.SDK_INT)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ThemeStudio.useDynamicColor(config, Build.VERSION.SDK_INT)
     ) {
         val context = LocalContext.current
         if (dark) {

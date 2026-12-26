@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.playback
 
 import android.net.Uri
+import androidx.media3.common.util.UnstableApi
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -20,6 +21,7 @@ import java.io.File
  * an intentional playlist queue from a section queue when a car
  * controller sends items back. Null for in-app queues.
  */
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 fun Song.toMediaItem(queueSource: String? = null): MediaItem {
     // Custom cover first, original thumbnail fallback. This is
     // the artwork Android Auto, the media notification and the

@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.playback
 
 import android.bluetooth.BluetoothA2dp
+import androidx.media3.common.util.UnstableApi
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
@@ -41,6 +42,7 @@ import com.offerpk.musicdownloader.data.SettingsStore
  * background-start rules.
  */
 class BluetoothReceiver : BroadcastReceiver() {
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED) return
         val state = intent.getIntExtra(

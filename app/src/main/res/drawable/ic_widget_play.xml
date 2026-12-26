@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v3.88: pre-tinted white widget icon. RemoteViews cannot
+     inflate AppCompatImageView, so app:tint is not available
+     in the widget; the white fill is baked in instead of
+     android:tint (UseAppTint root fix, same look). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M8,5v14l11,-7z" />
+</vector>
