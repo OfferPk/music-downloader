@@ -251,6 +251,26 @@ class UpdateViewModel(
                     settings.installAttemptFileName.isNotBlank() &&
                         it.exists()
                 }
+                if (kept != null &&
+                    InstallHotfixPolicy.attemptStillInstalling(
+                        settings.installAttemptAtMs,
+                        System.currentTimeMillis(),
+                    )
+                ) {
+                    // Android may still be installing
+                    // (v3.77): wait honestly, no Retry
+                    // stacking a second installer.
+                    lastRelease = release
+                    keptInstallFile = kept
+                    installerAppeared = true
+                    installLaunchedAtMs =
+                        settings.installAttemptAtMs
+                    _state.value = UpdateState.Installing(
+                        kept, release.versionName,
+                    )
+                    startInstallWatchdog()
+                    return
+                }
                 settings.clearInstallAttempt()
                 if (isTrusted(release)) {
                     lastRelease = release
@@ -1157,6 +1177,7 @@ class UpdateViewModel(
             fileName = file.name,
             atMs = System.currentTimeMillis(),
         )
+        abandonStaleOwnSessions(context)
         installRoute =
             InstallHotfixPolicy.InstallRoute.VIEW_INTENT
         installFallbackUsed = false
@@ -1308,6 +1329,33 @@ class UpdateViewModel(
      * already proven by validateApk; nothing here changes
      * signing, data, library or categories.
      */
+    /**
+     * Abandon our own stale PackageInstaller sessions
+     * before launching (v3.77): a leftover session
+     * from an earlier install queues ahead of the
+     * new one in Android and the update sticks on
+     * "Installing" behind it. Active installs and
+     * other packages are never touched.
+     */
+    private fun abandonStaleOwnSessions(context: Context) {
+        runCatching {
+            val installer =
+                context.packageManager.packageInstaller
+            val own = installer.mySessions.map { info ->
+                InstallHotfixPolicy.OwnSession(
+                    sessionId = info.sessionId,
+                    appPackageName = info.appPackageName,
+                    isActive = info.isActive,
+                )
+            }
+            InstallHotfixPolicy.staleSessionsToAbandon(
+                own, context.packageName,
+            ).forEach { id ->
+                runCatching { installer.abandonSession(id) }
+            }
+        }
+    }
+
     private fun installViaSession(
         context: Context,
         file: File,
@@ -1325,12 +1373,29 @@ class UpdateViewModel(
             fileName = file.name,
             atMs = System.currentTimeMillis(),
         )
+        abandonStaleOwnSessions(context)
+        installWatchdogJob?.cancel()
+        installRoute =
+            InstallHotfixPolicy.InstallRoute.SESSION
+        installerAppeared = false
+        installLaunchedAtMs = System.currentTimeMillis()
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL,
         ).apply {
             setAppPackageName(context.packageName)
             setSize(file.length())
+            // Self-update (v3.77): ask Android not to
+            // park the session behind a confirmation
+            // that may never surface; if the system
+            // still wants one, the receiver launches
+            // it exactly as before.
+            if (Build.VERSION.SDK_INT >= 31) {
+                setRequireUserAction(
+                    PackageInstaller.SessionParams
+                        .USER_ACTION_NOT_REQUIRED,
+                )
+            }
         }
         val sessionId = installer.createSession(params)
         try {
@@ -1363,10 +1428,6 @@ class UpdateViewModel(
                 )
                 session.commit(pending.intentSender)
             }
-            installRoute =
-                InstallHotfixPolicy.InstallRoute.SESSION
-            installerAppeared = false
-            installLaunchedAtMs = System.currentTimeMillis()
             settings.lastInstallResult =
                 "session-committed v$versionName"
             startInstallWatchdog()
