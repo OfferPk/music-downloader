@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.download
 
+import com.offerpk.musicdownloader.data.JournalSnapshotPolicy
+import com.offerpk.musicdownloader.data.QuarantinedCopyRecord
 import java.io.File
 
 /**
@@ -150,8 +152,33 @@ object CategoryCopyGuard {
         quarantineDir: File,
         idToken: String,
         keepPath: String?,
-    ): Int {
-        var moved = 0
+    ): Int = relocatePrivateCopiesRecorded(
+        categoryDirs, correctDir, quarantineDir, idToken,
+        keepPath,
+    ).first.size
+
+    /**
+     * Recorded variant (v3.87): every moved copy returns
+     * its provenance so undo can restore exactly that
+     * copy. When [promoteFirstToCorrect] is true (library
+     * file is private, so no public copy sits in the
+     * correct folder yet) the first proven stale copy
+     * goes to the correct folder instead of quarantine —
+     * the public copy follows the category. Second value
+     * is true when an eligible copy could not be moved
+     * (public-sync failure must surface, never hide).
+     */
+    fun relocatePrivateCopiesRecorded(
+        categoryDirs: List<File>,
+        correctDir: File,
+        quarantineDir: File,
+        idToken: String,
+        keepPath: String?,
+        promoteFirstToCorrect: Boolean = false,
+    ): Pair<List<QuarantinedCopyRecord>, Boolean> {
+        val records = mutableListOf<QuarantinedCopyRecord>()
+        var failed = false
+        var promoted = false
         for (dir in categoryDirs) {
             if (dir.absolutePath == correctDir.absolutePath) continue
             if (dir.absolutePath == quarantineDir.absolutePath) continue
@@ -161,22 +188,93 @@ object CategoryCopyGuard {
                     matchesDownload(file.name, idToken)
             }.orEmpty()
             for (file in stale) {
-                if (movePreserving(file, quarantineDir)) moved++
+                val destDir = if (
+                    promoteFirstToCorrect && !promoted
+                ) {
+                    correctDir
+                } else {
+                    quarantineDir
+                }
+                val size = file.length()
+                val hash = JournalSnapshotPolicy.headerHashOf(file)
+                val destName = movePreservingNamed(file, destDir)
+                if (destName == null) {
+                    failed = true
+                } else {
+                    if (destDir == correctDir) promoted = true
+                    records += QuarantinedCopyRecord(
+                        kind = "PRIVATE",
+                        quarantinedName = destName,
+                        originFolder = dir.absolutePath,
+                        quarantineFolder = destDir.absolutePath,
+                        sizeBytes = size,
+                        headerHash = hash,
+                    )
+                }
             }
         }
-        return moved
+        return records to failed
+    }
+
+    /**
+     * Restore one recorded private copy to its origin
+     * folder (v3.87 undo). Exact copy only: size and
+     * header hash must still match the record. An
+     * identical copy already at the origin means skip
+     * (success, no duplicate, no delete). Never
+     * overwrites; a free name is chosen.
+     */
+    fun restorePrivateCopy(
+        record: QuarantinedCopyRecord,
+    ): Boolean {
+        if (record.kind != "PRIVATE") return false
+        val source = File(
+            record.quarantineFolder, record.quarantinedName,
+        )
+        if (!source.isFile) return false
+        if (record.sizeBytes > 0L &&
+            source.length() != record.sizeBytes
+        ) {
+            return false
+        }
+        if (record.headerHash.isNotBlank() &&
+            JournalSnapshotPolicy.headerHashOf(source) !=
+            record.headerHash
+        ) {
+            return false
+        }
+        val originDir = File(record.originFolder)
+        val identical = originDir.listFiles()?.any { file ->
+            file.isFile &&
+                file.length() == source.length() &&
+                JournalSnapshotPolicy.headerHashOf(file) ==
+                JournalSnapshotPolicy.headerHashOf(source)
+        } == true
+        if (identical) return true
+        return movePreservingNamed(source, originDir) != null
     }
 
     /** Move [file] into [targetDir] without ever overwriting. */
-    private fun movePreserving(file: File, targetDir: File): Boolean {
+    private fun movePreserving(file: File, targetDir: File): Boolean =
+        movePreservingNamed(file, targetDir) != null
+
+    /** As [movePreserving], returning the destination name. */
+    private fun movePreservingNamed(
+        file: File,
+        targetDir: File,
+    ): String? {
         return try {
-            if (!targetDir.exists() && !targetDir.mkdirs()) return false
+            if (!targetDir.exists() && !targetDir.mkdirs()) {
+                return null
+            }
             val destName = DuplicateSafety.uniqueName(
                 file.name,
                 targetDir.list()?.toList() ?: emptyList(),
             )
             val dest = File(targetDir, destName)
-            if (file.renameTo(dest)) return dest.isFile
+            if (file.renameTo(dest)) {
+                return if (dest.isFile) destName else null
+            }
             // Cross-filesystem or rename refused: copy, verify
             // byte-complete, only then remove the source. A
             // short copy is removed and the source kept, so
@@ -188,13 +286,13 @@ object CategoryCopyGuard {
             }
             if (copied == file.length() && dest.length() == file.length()) {
                 file.delete()
-                dest.isFile
+                if (dest.isFile) destName else null
             } else {
                 dest.delete()
-                false
+                null
             }
         } catch (_: Exception) {
-            false
+            null
         }
     }
 }

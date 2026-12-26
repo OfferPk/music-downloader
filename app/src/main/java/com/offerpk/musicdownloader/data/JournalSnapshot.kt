@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.data
 
 import com.offerpk.musicdownloader.ai.AiVault
 import java.io.File
+import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,6 +39,15 @@ data class JournalSnapshotEntry(
     val destFolder: String,
     val sizeBytes: Long,
     val modifiedMs: Long,
+    /** SHA-256 of the first 64 KiB (v3.87); blank on v1. */
+    val headerHash: String = "",
+)
+
+/** Current on-disk facts for one planned entry (v3.87). */
+data class JournalSnapshotFileProbe(
+    val exists: Boolean,
+    val sizeBytes: Long = 0L,
+    val headerHash: String = "",
 )
 
 data class JournalSnapshot(
@@ -64,6 +74,53 @@ data class JournalSnapshotRecovery(
 
 object JournalSnapshotPolicy {
 
+    /** Generous decode cap; a snapshot is one batch (v3.87). */
+    const val MAX_ENTRIES = 10_000
+
+    /** Header bytes hashed for silent-corruption checks. */
+    const val HEADER_HASH_BYTES = 64 * 1024
+
+    /**
+     * SHA-256 of the first [HEADER_HASH_BYTES] of [file],
+     * lowercase hex; blank when unreadable. Never throws,
+     * never reads more than the header.
+     */
+    fun headerHashOf(file: File): String = try {
+        if (!file.isFile) {
+            ""
+        } else {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(8192)
+                var remaining = HEADER_HASH_BYTES
+                while (remaining > 0) {
+                    val read = input.read(
+                        buffer, 0, minOf(buffer.size, remaining),
+                    )
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                    remaining -= read
+                }
+            }
+            digest.digest().joinToString("") {
+                "%02x".format(it)
+            }
+        }
+    } catch (_: Exception) {
+        ""
+    }
+
+    /** Probe current facts for [path]; missing = not exists. */
+    fun probe(path: String): JournalSnapshotFileProbe {
+        val file = File(path)
+        if (!file.isFile) return JournalSnapshotFileProbe(false)
+        return JournalSnapshotFileProbe(
+            exists = true,
+            sizeBytes = file.length(),
+            headerHash = headerHashOf(file),
+        )
+    }
+
     /** Completed/acknowledged metadata cleanup age. */
     const val CLEANUP_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
@@ -86,6 +143,7 @@ object JournalSnapshotPolicy {
             } else {
                 0L
             },
+            headerHash = headerHashOf(file),
         )
     }
 
@@ -97,6 +155,23 @@ object JournalSnapshotPolicy {
     fun classify(
         snapshot: JournalSnapshot,
         current: List<Song>,
+    ): JournalSnapshotRecovery = classify(
+        snapshot, current, emptyMap(),
+    )
+
+    /**
+     * Classify with current file probes (v3.87): a row in
+     * the planned source/target category whose file size
+     * or header hash no longer matches the write-ahead
+     * entry is `changed` — silent corruption/replacement
+     * is reported, never quarantined or deleted. Entries
+     * without a probe or without a recorded hash (v1)
+     * keep the category-only verdict.
+     */
+    fun classify(
+        snapshot: JournalSnapshot,
+        current: List<Song>,
+        probes: Map<Long, JournalSnapshotFileProbe>,
     ): JournalSnapshotRecovery {
         val byId = current.associateBy { it.id }
         var target = 0
@@ -105,9 +180,17 @@ object JournalSnapshotPolicy {
         var missing = 0
         for (entry in snapshot.entries) {
             val song = byId[entry.songId]
+            val probe = probes[entry.songId]
+            val fileChanged = probe != null &&
+                entry.headerHash.isNotBlank() &&
+                (!probe.exists ||
+                    probe.sizeBytes != entry.sizeBytes ||
+                    (probe.headerHash.isNotBlank() &&
+                        probe.headerHash != entry.headerHash))
             when {
                 song == null -> missing++
                 song.videoId != entry.videoId -> changed++
+                fileChanged -> changed++
                 ContentCategory.parseStrict(song.category) ==
                     entry.toCategory -> target++
                 ContentCategory.parseStrict(song.category) ==
@@ -156,19 +239,30 @@ object JournalSnapshotPolicy {
                     .put("fromPath", entry.fromPath)
                     .put("destFolder", entry.destFolder)
                     .put("sizeBytes", entry.sizeBytes)
-                    .put("modifiedMs", entry.modifiedMs),
+                    .put("modifiedMs", entry.modifiedMs)
+                    .put("headerHash", entry.headerHash),
             )
         }
-        return JSONObject()
-            .put("v", 1)
+        val root = JSONObject()
+            .put("v", 2)
             .put("operationId", snapshot.operationId)
             .put("kind", snapshot.kind.name)
             .put("state", snapshot.state.name)
             .put("startedAtMs", snapshot.startedAtMs)
             .put("completedAtMs", snapshot.completedAtMs)
             .put("entries", entries)
-            .toString()
+        // Root checksum (v3.87): a hand-edited but
+        // schema-valid snapshot must not pass as recovery
+        // truth. Checksum covers the entries payload.
+        root.put("checksum", checksumOf(entries.toString()))
+        return root.toString()
     }
+
+    /** SHA-256 hex of [text]; snapshot integrity only. */
+    fun checksumOf(text: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     /**
      * Strict decode: wrong version, unknown kind/state/
@@ -181,7 +275,8 @@ object JournalSnapshotPolicy {
         if (raw.isNullOrBlank()) return null
         return try {
             val root = JSONObject(raw)
-            if (root.optInt("v", 0) != 1) return null
+            val version = root.optInt("v", 0)
+            if (version != 1 && version != 2) return null
             val kind = JournalSnapshotKind.entries
                 .firstOrNull {
                     it.name == root.optString("kind")
@@ -192,6 +287,15 @@ object JournalSnapshotPolicy {
                 } ?: return null
             val array = root.optJSONArray("entries")
                 ?: return null
+            if (array.length() > MAX_ENTRIES) return null
+            if (version == 2) {
+                val checksum = root.optString("checksum")
+                if (checksum.isBlank() ||
+                    checksum != checksumOf(array.toString())
+                ) {
+                    return null
+                }
+            }
             val entries = mutableListOf<JournalSnapshotEntry>()
             val seen = mutableSetOf<Long>()
             for (i in 0 until array.length()) {
@@ -222,6 +326,10 @@ object JournalSnapshotPolicy {
                         .ifBlank { to.folder },
                     sizeBytes = size,
                     modifiedMs = modified,
+                    headerHash = obj.optString("headerHash")
+                        .takeIf {
+                            it.matches(Regex("[0-9a-f]{64}"))
+                        } ?: "",
                 )
             }
             JournalSnapshot(

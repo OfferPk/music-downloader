@@ -50,6 +50,58 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      # Lint debt capture (v3.87): non-gating until the
+      # pre-existing error list is known and root-fixed.
+      # No baseline, no suppression: the XML report is an
+      # artifact and counts land in the step summary so
+      # the next batch works from exact IDs, not totals.
+      - name: Capture lint report (non-gating)
+        if: always()
+        continue-on-error: true
+        run: |
+          ./gradlew lintDebug --stacktrace || true
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          counts = {}
+          for path in glob.glob(
+              "app/build/reports/lint-results-*.xml"
+          ):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for issue in root.iter("issue"):
+                  key = (
+                      issue.get("severity", "?"),
+                      issue.get("id", "?"),
+                  )
+                  counts[key] = counts.get(key, 0) + 1
+          lines = ["## Lint report (non-gating)", ""]
+          if counts:
+              for (severity, issue_id), count in sorted(
+                  counts.items()
+              ):
+                  lines.append(
+                      f"- {severity} {issue_id}: {count}"
+                  )
+          else:
+              lines.append("- no lint XML report produced")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as fh:
+                  fh.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+      - name: Upload lint report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-*
+          if-no-files-found: ignore
+
 
       # v3.23 size audit: ship the R8-minified release build
       # (same debug signing identity, so it installs over the

@@ -129,6 +129,7 @@ fun LibraryScreen(
     onTrim: (Song) -> Unit = {},
     onMoveCategory: (Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit = { _, _ -> },
     onCopyPublic: (Song) -> Unit = {},
+    publicCopyRunning: Set<Long> = emptySet(),
     repeatBadge: String = "Repeat: Off",
     onRepeatTarget: (Int) -> Unit = {},
     onAutoSortExisting: () -> Unit = {},
@@ -143,6 +144,8 @@ fun LibraryScreen(
     autoSortAnnouncementNonce: Int = 0,
     onUndoMove: () -> Unit = {},
     onRefreshMoveUndo: () -> Unit = {},
+    moveSnapshotBanner: String? = null,
+    onAcknowledgeMoveSnapshot: () -> Unit = {},
     /** Last playlist add outcome (added / duplicate skipped). */
     playlistMessage: String? = null,
     onOpenLibraryHealth: () -> Unit = {},
@@ -645,6 +648,33 @@ fun LibraryScreen(
             }
         }
         LaunchedEffect(Unit) { onRefreshMoveUndo() }
+        moveSnapshotBanner?.let { banner ->
+            Column(
+                modifier = Modifier.padding(
+                    start = 16.dp, top = 8.dp, end = 16.dp,
+                ),
+            ) {
+                Text(
+                    text = banner,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+                OutlinedButton(
+                    onClick = onAcknowledgeMoveSnapshot,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string
+                                .move_snapshot_acknowledge,
+                        ),
+                    )
+                }
+            }
+        }
         val undoFocus = androidx.compose.runtime.remember {
             androidx.compose.ui.focus.FocusRequester()
         }
@@ -1151,6 +1181,8 @@ fun LibraryScreen(
                                 onTrim = onTrim,
                                 onMoveCategory = onMoveCategory,
                                 onCopyPublic = onCopyPublic,
+                                copyPublicRunning =
+                                    song.id in publicCopyRunning,
                                 onCustomArtwork = { songForArtwork = it },
                                 onEditMetadata = { songForMetadata = it },
                                 onLongPress = {
@@ -1472,7 +1504,9 @@ fun LibraryScreen(
                                     onAddToQueue = onAddToQueue,
                                     onTrim = onTrim,
                                     onMoveCategory = onMoveCategory,
-                                onCopyPublic = onCopyPublic,
+            onCopyPublic = onCopyPublic,
+            copyPublicRunning =
+                song.id in publicCopyRunning,
                                     onCustomArtwork = {
                                         songForArtwork = it
                                     },
@@ -1519,7 +1553,8 @@ fun LibraryScreen(
                     onAddToQueue = onAddToQueue,
                     onTrim = onTrim,
                     onMoveCategory = onMoveCategory,
-                                onCopyPublic = onCopyPublic,
+                    onCopyPublic = onCopyPublic,
+                    publicCopyRunning = publicCopyRunning,
                     onCustomArtwork = { songForArtwork = it },
                     onEditMetadata = { songForMetadata = it },
                 )
@@ -2191,6 +2226,7 @@ private fun SmartCollectionsSection(
     onTrim: (Song) -> Unit,
     onMoveCategory: (Song, ContentCategory) -> Unit,
     onCopyPublic: (Song) -> Unit = {},
+    publicCopyRunning: Set<Long> = emptySet(),
     onCustomArtwork: (Song) -> Unit = {},
     onEditMetadata: (Song) -> Unit = {},
 ) {
@@ -2326,7 +2362,8 @@ private fun SmartCollectionsSection(
             onAddToQueue = onAddToQueue,
             onTrim = onTrim,
             onMoveCategory = onMoveCategory,
-                                onCopyPublic = onCopyPublic,
+            onCopyPublic = onCopyPublic,
+            publicCopyRunning = publicCopyRunning,
             onCustomArtwork = onCustomArtwork,
             onEditMetadata = onEditMetadata,
         )
@@ -2381,7 +2418,9 @@ private fun SmartCollectionsSection(
                     onAddToQueue = onAddToQueue,
                     onTrim = onTrim,
                     onMoveCategory = onMoveCategory,
-                                onCopyPublic = onCopyPublic,
+            onCopyPublic = onCopyPublic,
+            copyPublicRunning =
+                song.id in publicCopyRunning,
                     onCustomArtwork = onCustomArtwork,
                     onEditMetadata = onEditMetadata,
                     libraryNumber = libraryNumbers[song.id],

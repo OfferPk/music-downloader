@@ -314,18 +314,68 @@ fun CarAutoSettingsSection() {
     androidx.compose.runtime.LaunchedEffect(Unit) {
         playlists = withContext(Dispatchers.IO) { app.libraryRepository.getLibrariesOnce() }
     }
-    val bonded = remember {
-        runCatching {
-            val manager = context.getSystemService(android.content.Context.BLUETOOTH_SERVICE)
-                as? android.bluetooth.BluetoothManager
-            manager?.adapter?.bondedDevices?.map {
-                (runCatching { it.name }.getOrNull() ?: it.address) to it.address
-            }.orEmpty()
-        }.getOrDefault(emptyList())
+    // Bluetooth permission root fix (v3.87): bonded
+    // devices/name/address need BLUETOOTH_CONNECT on
+    // Android 12+. Without it the list used to come back
+    // silently empty. Check first; ask only on the
+    // user's tap here (launch asked-once policy stays).
+    var bluetoothGranted by remember {
+        mutableStateOf(
+            android.os.Build.VERSION.SDK_INT <
+                android.os.Build.VERSION_CODES.S ||
+                androidx.core.content.ContextCompat
+                    .checkSelfPermission(
+                        context,
+                        android.Manifest.permission
+                            .BLUETOOTH_CONNECT,
+                    ) == android.content.pm.PackageManager
+                    .PERMISSION_GRANTED,
+        )
+    }
+    val bluetoothLauncher =
+        androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract
+                .ActivityResultContracts.RequestPermission(),
+        ) { granted -> bluetoothGranted = granted }
+    val bonded = remember(bluetoothGranted) {
+        if (!bluetoothGranted) {
+            emptyList()
+        } else {
+            runCatching {
+                val manager = context.getSystemService(
+                    android.content.Context.BLUETOOTH_SERVICE,
+                ) as? android.bluetooth.BluetoothManager
+                manager?.adapter?.bondedDevices?.map {
+                    (runCatching { it.name }.getOrNull()
+                        ?: it.address) to it.address
+                }.orEmpty()
+            }.getOrDefault(emptyList())
+        }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.v359_car_title), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.v359_car_device), style = MaterialTheme.typography.bodyMedium)
+        if (!bluetoothGranted) {
+            Text(
+                stringResource(R.string.v359_car_permission_hint),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(
+                onClick = {
+                    bluetoothLauncher.launch(
+                        android.Manifest.permission
+                            .BLUETOOTH_CONNECT,
+                    )
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    stringResource(
+                        R.string.v359_car_permission_button,
+                    ),
+                )
+            }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
                 selected = settings.carDeviceAddress.isBlank(),

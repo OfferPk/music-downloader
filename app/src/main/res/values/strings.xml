@@ -2067,6 +2067,13 @@
     <string name="ai_reason_backoff">Search just failed; resting a little. Tap Try again.</string>
     <string name="ai_reason_trying">Trying now…</string>
     <string name="move_undo_button">Undo last move</string>
+    <string name="move_snapshot_interrupted">A section move was interrupted. Planned %1$d: already in the new section %2$d, still in the old section %3$d, changed %4$d, missing %5$d. Nothing was deleted. Acknowledge to allow the next move.</string>
+    <string name="move_snapshot_acknowledge">Acknowledge interrupted move</string>
+    <string name="copy_public_copying">Copying…</string>
+    <string name="v359_car_permission_hint">Bluetooth permission is needed to list your paired car devices. Nothing is shared.</string>
+    <string name="v359_car_permission_button">Allow Bluetooth</string>
+    <string name="backup_exporting">Exporting…</string>
+    <string name="backup_restore_dismiss_desc">Dismiss interrupted restore notice</string>
     <string name="move_undo_none">There is no move to undo.</string>
     <string name="move_undo_done">%1$d moved back, %2$d left as is.</string>
     <string name="move_undo_stopped">Undo stopped. Nothing was deleted.</string>

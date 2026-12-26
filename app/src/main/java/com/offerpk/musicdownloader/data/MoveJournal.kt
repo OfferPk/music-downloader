@@ -23,6 +23,29 @@ import kotlin.concurrent.withLock
  * Pruning touches journal entries only — never audio,
  * never library rows. Nothing leaves the phone.
  */
+/**
+ * One public/private copy quarantined during a move
+ * (v3.87 provenance). Undo may restore ONLY a copy
+ * recorded here — never a guess from the id token,
+ * because an older quarantined copy could match.
+ * Paths stay on the phone; nothing here is backed up.
+ */
+data class QuarantinedCopyRecord(
+    /** MEDIASTORE or PRIVATE. */
+    val kind: String,
+    /** MediaStore row id; 0 for private files. */
+    val mediaId: Long = 0L,
+    /** Name inside the quarantine folder. */
+    val quarantinedName: String,
+    /** Folder it came from (relative path or dir path). */
+    val originFolder: String,
+    /** Quarantine folder (relative path or dir path). */
+    val quarantineFolder: String,
+    val sizeBytes: Long = 0L,
+    val headerHash: String = "",
+    val isVideo: Boolean = false,
+)
+
 data class MoveJournalEntry(
     val songId: Long,
     val videoId: String,
@@ -30,6 +53,11 @@ data class MoveJournalEntry(
     val toCategory: ContentCategory,
     val fromPath: String,
     val toPath: String,
+    /** Copies quarantined by this move (v3.87). */
+    val quarantined: List<QuarantinedCopyRecord> = emptyList(),
+    /** Header hash of the moved file (v3.87 undo verify). */
+    val headerHash: String = "",
+    val sizeBytes: Long = 0L,
 )
 
 data class MoveJournalBatch(
@@ -261,6 +289,36 @@ object MoveJournalPolicy {
         )
     }
 
+    /**
+     * Undo verification (v3.87), pure: a restored entry is
+     * proven only when the row now sits in the from
+     * category and the file probe matches the journal's
+     * recorded size/header hash. Legacy entries without a
+     * hash verify on category alone (no false failure).
+     */
+    fun verifyRestored(
+        entry: MoveJournalEntry,
+        current: Song?,
+        probe: JournalSnapshotFileProbe?,
+    ): Boolean {
+        if (current == null) return false
+        if (current.videoId != entry.videoId) return false
+        if (ContentCategory.parseStrict(current.category) !=
+            entry.fromCategory
+        ) {
+            return false
+        }
+        if (entry.headerHash.isBlank()) return true
+        if (probe == null || !probe.exists) return false
+        if (entry.sizeBytes > 0L &&
+            probe.sizeBytes != entry.sizeBytes
+        ) {
+            return false
+        }
+        return probe.headerHash.isBlank() ||
+            probe.headerHash == entry.headerHash
+    }
+
     fun encode(batches: List<MoveJournalBatch>): String {
         val root = JSONObject().put("v", 1)
         val array = JSONArray()
@@ -277,7 +335,45 @@ object MoveJournalPolicy {
                         .put("from", entry.fromCategory.name)
                         .put("to", entry.toCategory.name)
                         .put("fromPath", entry.fromPath)
-                        .put("toPath", entry.toPath),
+                        .put("toPath", entry.toPath)
+                        .put("headerHash", entry.headerHash)
+                        .put("sizeBytes", entry.sizeBytes)
+                        .put(
+                            "quarantined",
+                            JSONArray().apply {
+                                entry.quarantined.forEach { q ->
+                                    put(
+                                        JSONObject()
+                                            .put("kind", q.kind)
+                                            .put("mediaId", q.mediaId)
+                                            .put(
+                                                "quarantinedName",
+                                                q.quarantinedName,
+                                            )
+                                            .put(
+                                                "originFolder",
+                                                q.originFolder,
+                                            )
+                                            .put(
+                                                "quarantineFolder",
+                                                q.quarantineFolder,
+                                            )
+                                            .put(
+                                                "sizeBytes",
+                                                q.sizeBytes,
+                                            )
+                                            .put(
+                                                "headerHash",
+                                                q.headerHash,
+                                            )
+                                            .put(
+                                                "isVideo",
+                                                q.isVideo,
+                                            ),
+                                    )
+                                }
+                            },
+                        ),
                 )
             }
             obj.put("entries", entries)
@@ -314,6 +410,54 @@ object MoveJournalPolicy {
                     val videoId = e.optString("videoId")
                     if (songId <= 0 || videoId.isBlank()) continue
                     if (from == to) continue
+                    val quarantined =
+                        mutableListOf<QuarantinedCopyRecord>()
+                    val qArray = e.optJSONArray("quarantined")
+                    if (qArray != null) {
+                        for (k in 0 until qArray.length()) {
+                            val q = qArray.optJSONObject(k)
+                                ?: continue
+                            val kind = q.optString("kind")
+                            val name =
+                                q.optString("quarantinedName")
+                            val origin =
+                                q.optString("originFolder")
+                            val quarantine =
+                                q.optString("quarantineFolder")
+                            if (kind !in setOf(
+                                    "MEDIASTORE", "PRIVATE",
+                                ) || name.isBlank() ||
+                                origin.isBlank() ||
+                                quarantine.isBlank()
+                            ) {
+                                continue
+                            }
+                            quarantined += QuarantinedCopyRecord(
+                                kind = kind,
+                                mediaId = q.optLong(
+                                    "mediaId", 0L,
+                                ),
+                                quarantinedName = name,
+                                originFolder = origin,
+                                quarantineFolder = quarantine,
+                                sizeBytes = q.optLong(
+                                    "sizeBytes", 0L,
+                                ).coerceAtLeast(0L),
+                                headerHash =
+                                    q.optString("headerHash")
+                                        .takeIf {
+                                            it.matches(
+                                                Regex(
+                                                    "[0-9a-f]{64}",
+                                                ),
+                                            )
+                                        } ?: "",
+                                isVideo = q.optBoolean(
+                                    "isVideo", false,
+                                ),
+                            )
+                        }
+                    }
                     entries += MoveJournalEntry(
                         songId = songId,
                         videoId = videoId,
@@ -321,6 +465,13 @@ object MoveJournalPolicy {
                         toCategory = to,
                         fromPath = e.optString("fromPath"),
                         toPath = e.optString("toPath"),
+                        quarantined = quarantined,
+                        headerHash = e.optString("headerHash")
+                            .takeIf {
+                                it.matches(Regex("[0-9a-f]{64}"))
+                            } ?: "",
+                        sizeBytes = e.optLong("sizeBytes", 0L)
+                            .coerceAtLeast(0L),
                     )
                 }
                 if (entries.isNotEmpty()) {
