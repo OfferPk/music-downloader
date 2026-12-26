@@ -24,11 +24,12 @@ class InstallSingleFlightV357Test {
     @Test fun appearedInstallerNeverStacksSecond() {
         for (route in InstallRoute.entries) {
             for (fallbackUsed in listOf(false, true)) {
-                // Even foreground, even long past every
-                // bound: wait, never fall back, never
-                // fail under a possibly-live installer.
+                // Foreground for an hour with no result
+                // (v3.77): installer is gone, fail
+                // honestly — still never fall back /
+                // stack a second installer.
                 assertEquals(
-                    WatchdogAction.WAIT,
+                    WatchdogAction.FAIL,
                     InstallHotfixPolicy.watchdogAction(
                         route, 3_600_000L,
                         appForeground = true,

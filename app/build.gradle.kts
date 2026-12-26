@@ -14,12 +14,20 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 179
-        versionName = "3.76"
+        versionCode = 180
+        versionName = "3.77"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.
         resConfigs("en", "ur")
+        // v3.77 installing-stuck: ML Kit ships x86/x86_64
+        // native libs that bloated the universal APK to
+        // ~85 MB (install extract + dexopt stuck on
+        // Chief's phone). yt-dlp only ever shipped ARM;
+        // limit every APK to the two ARM ABIs we publish.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
         // Update-save / real-download proof harness (v3.35):
         // androidTest only, nothing ships in the APK.
         // Custom runner on purpose: AndroidJUnitRunner (1.5.2

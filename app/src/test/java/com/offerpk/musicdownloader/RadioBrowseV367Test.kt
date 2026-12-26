@@ -645,6 +645,9 @@ class RadioBrowseV367Test {
                 "android.permission.WAKE_LOCK",
                 "android.permission.POST_NOTIFICATIONS",
                 "android.permission.REQUEST_INSTALL_PACKAGES",
+                // v3.77 installing-stuck: self-update
+                // without parked confirmation.
+                "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
                 "android.permission.BLUETOOTH_CONNECT",
                 "android.permission.BLUETOOTH",
                 "android.permission.RECORD_AUDIO",

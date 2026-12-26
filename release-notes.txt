@@ -1,6 +1,5 @@
-# version: 3.76
-- Crossfade mein aanay walay gaanay par bhi EQ aur Bass lagega, awaz ka rang nahi badlega.
-- Queue update hotay waqt saaf nishan, gaana hilay to nayi jagah boli jayegi.
-- Podcast Urdu behtar, unsubscribe par tasdeeq, Wi-Fi girne par download ruk kar wahi se chalega.
-- Tools Urdu unwaan saaf, Diagnostics mein AI aur Radio ki gin-ti.
-- Update oopar, uninstall na karein.
+# version: 3.77
+- Installing par rukne wala masla theek: purani atki install session saaf karke naya update chalega.
+- Bari update ko Installing par 2-3 minute lag sakte hain, Cancel na dabayein.
+- Crossfade EQ, Queue, Podcast Urdu aur Tools wali behtriyan bhi shamil hain.
+- Update oopar, uninstall na karein, gaane mehfooz rahenge.

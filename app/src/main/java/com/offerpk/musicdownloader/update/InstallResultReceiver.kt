@@ -73,6 +73,58 @@ internal object InstallHotfixPolicy {
     const val VIEW_WATCHDOG_MS = 12_000L
     const val SESSION_WATCHDOG_MS = 45_000L
 
+    /**
+     * Installer appeared, then our app stayed in the
+     * foreground this long with no result (v3.77,
+     * Chief phone: full install then update stuck on
+     * Installing): the installer is provably not on
+     * top any more, so settle honestly to Failed +
+     * Retry instead of waiting forever. Still never
+     * auto-launch a second installer.
+     */
+    const val APPEARED_FOREGROUND_FAIL_MS = 180_000L
+
+    /** Absolute bound even under the installer (v3.77). */
+    const val APPEARED_ABSOLUTE_FAIL_MS = 600_000L
+
+    /**
+     * Reconcile age (v3.77): a persisted attempt younger
+     * than the absolute bound may still be installing
+     * in Android — show Installing and wait, never
+     * offer Retry that stacks a second installer.
+     */
+    fun attemptStillInstalling(
+        attemptAtMs: Long,
+        nowMs: Long,
+    ): Boolean = attemptAtMs > 0L && nowMs >= attemptAtMs &&
+        nowMs - attemptAtMs < APPEARED_ABSOLUTE_FAIL_MS
+
+    /** One of our own PackageInstaller sessions. */
+    data class OwnSession(
+        val sessionId: Int,
+        val appPackageName: String?,
+        val isActive: Boolean,
+    )
+
+    /**
+     * Stale own sessions to abandon before a new
+     * install launch (v3.77): a leftover session from
+     * an earlier full install / update attempt queues
+     * in Android's PackageInstaller ahead of the new
+     * one, and the new install sits on "Installing"
+     * behind it. Only our own package's inactive
+     * sessions are abandoned; an active install is
+     * never interrupted.
+     */
+    fun staleSessionsToAbandon(
+        sessions: List<OwnSession>,
+        ownPackageName: String,
+    ): List<Int> = sessions
+        .filter {
+            it.appPackageName == ownPackageName && !it.isActive
+        }
+        .map { it.sessionId }
+
     enum class WatchdogAction {
         WAIT, FALLBACK_TO_SESSION, FAIL,
     }
@@ -85,9 +137,22 @@ internal object InstallHotfixPolicy {
         installerAppeared: Boolean,
     ): WatchdogAction {
         // Installer already had the screen: it may
-        // still be live. Never stack a second one,
-        // never declare failure under it.
-        if (installerAppeared) return WatchdogAction.WAIT
+        // still be live. Never stack a second one.
+        // While it is on top (we are background) wait;
+        // if we have been foreground for minutes with
+        // no result it is gone — fail honestly to
+        // Retry, still launching nothing (v3.77).
+        if (installerAppeared) {
+            return if (elapsedMs >=
+                APPEARED_ABSOLUTE_FAIL_MS ||
+                (appForeground &&
+                    elapsedMs >= APPEARED_FOREGROUND_FAIL_MS)
+            ) {
+                WatchdogAction.FAIL
+            } else {
+                WatchdogAction.WAIT
+            }
+        }
         if (!appForeground) return WatchdogAction.WAIT
         val bound = when (route) {
             InstallRoute.VIEW_INTENT -> VIEW_WATCHDOG_MS
