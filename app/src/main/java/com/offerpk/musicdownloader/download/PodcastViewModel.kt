@@ -146,6 +146,11 @@ class PodcastViewModel(
     fun queueEpisodeDownload(id: String) =
         PodcastDownloadManager.queueEpisodeDownload(id)
 
+    /** True while the podcast scheduler window is closed. */
+    fun scheduleBlockedNow(): Boolean =
+        downloadEngine.scheduleStatus(ScheduleKind.PODCAST)
+            .decision == ScheduleDecision.WAIT
+
     /** Manual override: start this episode despite the scheduler. */
     fun downloadEpisodeNowAnyway(id: String) =
         PodcastDownloadManager.queueEpisodeDownload(

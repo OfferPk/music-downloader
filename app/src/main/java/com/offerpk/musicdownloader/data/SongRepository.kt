@@ -32,6 +32,8 @@ class SongRepository(private val dao: SongDao) {
         dao.getAllSongsIncludingTrashedOnce()
     suspend fun getSongById(id: Long): Song? = dao.getSongById(id)
     suspend fun getSongByVideoId(videoId: String): Song? = dao.getSongByVideoId(videoId)
+    suspend fun getSongsByVideoId(videoId: String): List<Song> =
+        dao.getSongsByVideoId(videoId)
 
     /**
      * Saves a downloaded/imported song. A song that already has

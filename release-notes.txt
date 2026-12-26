@@ -1,5 +1,6 @@
-# version: 3.82
-- Radio channel badalna theek: purani awaz pehle band, nayi foran, Connecting/Playing saaf; scroll aur cache bhi theek.
-- AI gano par rozana hard cap khatam: update ke baad 5 lazmi, phir har 2-3 ghantay 5 mazeed, pasand ke mutabiq, AI tag ke saath.
-- AI na aaye to saaf wajah aur Dobara try button; delete kiye gaye gaane wapas nahi aate, categories mix nahi.
-- Update oopar, uninstall na karein, gaane mehfooz rahenge.
+# version: 3.83
+- Backup har section ki copy alag pehchanta hai; restore galat section mein nahi jayega, playlist sahi copy se judegi.
+- AI Review: shak wala gaana saaf dikhayega, double-tap se do sections mein download nahi hoga.
+- Podcast nayi qistain background mein milti rahengi; schedule par ruki qist par Download Now Anyway.
+- Urdu jumla aur podcast button theek; Tools search "podcast auto download" chalega.
+- Update oopar, uninstall na karein.

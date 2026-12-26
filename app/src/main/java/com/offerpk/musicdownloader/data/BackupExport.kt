@@ -179,7 +179,89 @@ data class BackupLibrary(
     val songVideoIds: List<String>,
     /** Managed custom-cover file name only, never bytes or a path. */
     val customArtworkFileName: String? = null,
+    /**
+     * Category-exact membership (v3.83): "CATEGORY:videoId" in
+     * playlist order. Empty in old backups, where [songVideoIds]
+     * alone decides (any live copy, the pre-v3.83 behaviour).
+     */
+    val songKeys: List<String> = emptyList(),
 )
+
+/** Encode one playlist membership key (v3.83). */
+fun backupSongKey(category: String, videoId: String): String =
+    "$category:$videoId"
+
+/**
+ * Decode a playlist membership key; null when the category is
+ * not a real section or the id is blank (hand-edited guard).
+ */
+fun parseBackupSongKey(key: String): Pair<String, String>? {
+    val sep = key.indexOf(':')
+    if (sep <= 0) return null
+    val category = key.substring(0, sep)
+    val videoId = key.substring(sep + 1)
+    if (videoId.isBlank() ||
+        ContentCategory.entries.none { it.name == category }
+    ) {
+        return null
+    }
+    return category to videoId
+}
+
+/** How one backup song resolves against the copies on the phone. */
+enum class BackupSongResolution {
+    /** Exact (videoId, category) copy is on the phone. */
+    EXACT,
+
+    /**
+     * Only the default SONGS copy is here and the backup carries
+     * no SONGS copy of this id: lift it to the backup section
+     * (the category move the user made on the old phone).
+     */
+    LIFT_FROM_SONGS,
+
+    /**
+     * A differently-categorised copy is here and the backup has
+     * no copy in that section: present, category kept.
+     */
+    KEEP_EXISTING,
+
+    /** No copy this backup row may claim: report missing. */
+    MISSING,
+}
+
+/**
+ * Backup identity is (videoId, category) (v3.83). The same
+ * videoId in Songs and Naat is two songs; a backup row may
+ * claim another section's copy only for the one safe move
+ * (SONGS lift / keep-existing) and only when the backup does
+ * not also carry that section's own copy — otherwise the
+ * missing copy is reported missing, never merged into the
+ * wrong section. A null backup category (v1 backup) claims
+ * any live copy, as before.
+ */
+fun backupSongResolution(
+    backupCategory: String?,
+    backupCategoriesForId: Set<String?>,
+    phoneCategories: Set<String>,
+): BackupSongResolution {
+    if (phoneCategories.isEmpty()) return BackupSongResolution.MISSING
+    if (backupCategory == null) return BackupSongResolution.EXACT
+    if (backupCategory in phoneCategories) {
+        return BackupSongResolution.EXACT
+    }
+    val songs = ContentCategory.SONGS.name
+    if (songs in phoneCategories && songs !in backupCategoriesForId) {
+        return BackupSongResolution.LIFT_FROM_SONGS
+    }
+    val claimable = phoneCategories - backupCategoriesForId
+        .filterNotNull().toSet()
+    return if (claimable.isNotEmpty()) {
+        BackupSongResolution.KEEP_EXISTING
+    } else {
+        BackupSongResolution.MISSING
+    }
+}
 
 /**
  * One podcast subscription as stored in a backup (v3.72):
@@ -743,6 +825,7 @@ object BackupFormat {
     private const val KEY_ALTERNATE_CHECKSUM = "alternateOriginalChecksum"
     private const val KEY_NAME = "name"
     private const val KEY_SONG_VIDEO_IDS = "songVideoIds"
+    private const val KEY_SONG_KEYS = "songKeys"
     private const val KEY_CUSTOM_ARTWORK_FILE = "customArtworkFileName"
     private const val KEY_ALBUM = "album"
     private const val KEY_RELEASE_YEAR = "releaseYear"
@@ -881,6 +964,11 @@ object BackupFormat {
             val obj = JSONObject()
                 .put(KEY_NAME, library.name)
                 .put(KEY_SONG_VIDEO_IDS, JSONArray(library.songVideoIds))
+            val keys = library.songKeys
+                .filter { parseBackupSongKey(it) != null }
+            if (keys.isNotEmpty()) {
+                obj.put(KEY_SONG_KEYS, JSONArray(keys))
+            }
             CustomArtwork.sanitizedBackupFileName(
                 library.customArtworkFileName, CustomArtwork.Owner.PLAYLIST,
             )?.let { obj.put(KEY_CUSTOM_ARTWORK_FILE, it) }
@@ -1255,9 +1343,28 @@ object BackupFormat {
                 )
                 if (videoId.isNotEmpty() && seenIds.add(videoId)) ids += videoId
             }
+            val keysArray = obj.optJSONArray(KEY_SONG_KEYS)
+                ?: JSONArray()
+            val keys = mutableListOf<String>()
+            val seenKeys = mutableSetOf<String>()
+            for (j in 0 until minOf(
+                keysArray.length(),
+                BackupImportPolicy.MAX_IDS_PER_LIBRARY,
+            )) {
+                val key = BackupImportPolicy.strictString(
+                    keysArray.opt(j),
+                    BackupImportPolicy.MAX_ID_CHARS + 16,
+                )
+                if (parseBackupSongKey(key) != null &&
+                    seenKeys.add(key)
+                ) {
+                    keys += key
+                }
+            }
             libraries += BackupLibrary(
                 name = name,
                 songVideoIds = ids,
+                songKeys = keys,
                 customArtworkFileName = CustomArtwork.sanitizedBackupFileName(
                     obj.optString(KEY_CUSTOM_ARTWORK_FILE),
                     CustomArtwork.Owner.PLAYLIST,
@@ -1771,6 +1878,9 @@ class BackupManager(
                 songVideoIds = libraryRepository
                     .getLibrarySongsOnce(library.id)
                     .map { it.videoId },
+                songKeys = libraryRepository
+                    .getLibrarySongsOnce(library.id)
+                    .map { backupSongKey(it.category, it.videoId) },
                 customArtworkFileName = CustomArtwork.backupFileName(
                     library.customArtworkPath, CustomArtwork.Owner.PLAYLIST,
                 ),
@@ -1950,12 +2060,63 @@ class BackupManager(
      * before confirming. Uses the same merge policies as the
      * import, so the counts match what confirming will do.
      */
+    /**
+     * Resolve one backup song to the phone copy it may claim
+     * (v3.83 identity, see [backupSongResolution]). Null means
+     * that (videoId, category) copy is missing here.
+     */
+    private suspend fun resolveBackupSong(
+        backupSong: BackupSong,
+        backupCategoriesById: Map<String, Set<String?>>,
+    ): Song? {
+        val copies = songRepository
+            .getSongsByVideoId(backupSong.videoId)
+        val resolution = backupSongResolution(
+            backupSong.category,
+            backupCategoriesById[backupSong.videoId].orEmpty(),
+            copies.map { it.category }.toSet(),
+        )
+        return when (resolution) {
+            BackupSongResolution.MISSING -> null
+            BackupSongResolution.EXACT ->
+                copies.firstOrNull {
+                    it.category == backupSong.category
+                } ?: copies.firstOrNull()
+            BackupSongResolution.LIFT_FROM_SONGS ->
+                copies.firstOrNull {
+                    it.category == ContentCategory.SONGS.name
+                }
+            BackupSongResolution.KEEP_EXISTING -> {
+                val backupCats = backupCategoriesById[
+                    backupSong.videoId,
+                ].orEmpty().filterNotNull().toSet()
+                copies.firstOrNull { it.category !in backupCats }
+                    ?: copies.firstOrNull()
+            }
+        }
+    }
+
+    /** Exact playlist-key lookup; legacy ids claim any copy. */
+    private suspend fun resolvePlaylistKey(
+        key: String,
+    ): Song? {
+        val (category, videoId) = parseBackupSongKey(key)
+            ?: return null
+        return songRepository.getSongsByVideoId(videoId)
+            .firstOrNull { it.category == category }
+    }
+
     suspend fun previewJson(
         json: String,
         fileSizeBytes: Long,
     ): BackupPreview {
         val backup = BackupFormat.parse(json)
-        val presentByVideoId = mutableMapOf<String, Song>()
+        val backupCategoriesById = backup.songs
+            .groupBy { it.videoId }
+            .mapValues { (_, rows) ->
+                rows.map { it.category }.toSet()
+            }
+        val presentByKey = mutableMapOf<String, Song>()
         val missingIds = linkedSetOf<String>()
         var favourites = 0
         var categories = 0
@@ -1964,13 +2125,18 @@ class BackupManager(
         var lyricsKept = 0
         var bookmarks = 0
         backup.songs.forEach { backupSong ->
-            val existing =
-                songRepository.getSongByVideoId(backupSong.videoId)
+            val existing = resolveBackupSong(
+                backupSong, backupCategoriesById,
+            )
             if (existing == null) {
-                missingIds += backupSong.videoId
+                missingIds += backupSongKey(
+                    backupSong.category ?: "", backupSong.videoId,
+                )
                 return@forEach
             }
-            presentByVideoId[backupSong.videoId] = existing
+            presentByKey[backupSongKey(
+                backupSong.category ?: "", backupSong.videoId,
+            )] = existing
             if (backupSong.isFavourite && !existing.isFavourite) {
                 favourites++
             }
@@ -2057,12 +2223,21 @@ class BackupManager(
             val existingLibrary =
                 existingLibraries[backupLibrary.name.lowercase()]
             if (existingLibrary == null) librariesToCreate++
-            backupLibrary.songVideoIds.forEach { videoId ->
-                val song = presentByVideoId[videoId]
-                    ?: songRepository.getSongByVideoId(videoId)
-                        ?.also { presentByVideoId[videoId] = it }
+            val memberKeys = backupLibrary.songKeys
+                .ifEmpty {
+                    backupLibrary.songVideoIds.map { ":$it" }
+                }
+            memberKeys.forEach { key ->
+                val song = if (key.startsWith(":")) {
+                    songRepository.getSongByVideoId(
+                        key.drop(1),
+                    )
+                } else {
+                    presentByKey[key] ?: resolvePlaylistKey(key)
+                        ?.also { presentByKey[key] = it }
+                }
                 if (song == null) {
-                    missingIds += videoId
+                    missingIds += key
                 } else if (
                     existingLibrary == null ||
                     existingLibrary.id !in
@@ -2079,7 +2254,8 @@ class BackupManager(
             fileSizeBytes = fileSizeBytes.coerceAtLeast(0L),
             totalSongs = backup.songs.size,
             presentSongs = backup.songs.count {
-                it.videoId in presentByVideoId
+                backupSongKey(it.category ?: "", it.videoId) in
+                    presentByKey
             },
             missingSongs = missingIds.size,
             favouritesToRestore = favourites,
@@ -2145,8 +2321,13 @@ class BackupManager(
         }
 
         // Resolve every backup song against what's on the phone.
-        val presentByVideoId = mutableMapOf<String, Song>()
-        val missingByVideoId = linkedMapOf<String, BackupSong>()
+        val backupCategoriesById = backup.songs
+            .groupBy { it.videoId }
+            .mapValues { (_, rows) ->
+                rows.map { it.category }.toSet()
+            }
+        val presentByKey = mutableMapOf<String, Song>()
+        val missingByKey = linkedMapOf<String, BackupSong>()
         var favouritesRestored = 0
         var categoriesRestored = 0
         var categoryConflictsKept = 0
@@ -2157,16 +2338,25 @@ class BackupManager(
         var bookmarksRestored = 0
         var bookmarksForMissingSongs = 0
         backup.songs.forEach { backupSong ->
-            val existing = songRepository.getSongByVideoId(backupSong.videoId)
+            val existing = resolveBackupSong(
+                backupSong, backupCategoriesById,
+            )
             if (existing == null) {
-                missingByVideoId[backupSong.videoId] = backupSong
+                missingByKey[backupSongKey(
+                    backupSong.category ?: "", backupSong.videoId,
+                )] = backupSong
                 if (backupSong.lyrics != null) lyricsForMissingSongs++
                 if (backupSong.bookmarks.isNotEmpty()) {
                     bookmarksForMissingSongs++
                 }
                 return@forEach
             }
-            presentByVideoId[backupSong.videoId] = existing
+            presentByKey[backupSongKey(
+                backupSong.category ?: "", backupSong.videoId,
+            )] = existing
+            presentByKey[backupSongKey(
+                existing.category, backupSong.videoId,
+            )] = existing
             if (existing.id !in journalBefore) {
                 journalBefore[existing.id] = SongRestoreState.of(existing)
             }
@@ -2447,16 +2637,29 @@ class BackupManager(
             } else {
                 (libraryRepository.maxSortOrder(libraryId) ?: -1L) + 1L
             }
-            backupLibrary.songVideoIds.forEach { videoId ->
-                val song = presentByVideoId[videoId]
-                    ?: songRepository.getSongByVideoId(videoId)
-                        ?.also { presentByVideoId[videoId] = it }
+            val memberKeys = backupLibrary.songKeys
+                .ifEmpty {
+                    backupLibrary.songVideoIds.map { ":$it" }
+                }
+            memberKeys.forEach { key ->
+                val song = if (key.startsWith(":")) {
+                    songRepository.getSongByVideoId(key.drop(1))
+                } else {
+                    presentByKey[key] ?: resolvePlaylistKey(key)
+                        ?.also { presentByKey[key] = it }
+                }
                 if (song == null) {
                     // Referenced by a library but absent on the phone (and
                     // possibly absent from the songs list too) — report it
                     // as missing rather than silently dropping the link.
-                    missingByVideoId.getOrPut(videoId) {
-                        BackupSong(videoId, title = "", uploader = "", isFavourite = false)
+                    val parsed = parseBackupSongKey(key)
+                    missingByKey.getOrPut(key) {
+                        BackupSong(
+                            parsed?.second ?: key.drop(1),
+                            title = "", uploader = "",
+                            isFavourite = false,
+                            category = parsed?.first,
+                        )
                     }
                 } else if (
                     libraryId !in libraryRepository.getLibraryIdsForSong(song.id)
@@ -2525,7 +2728,7 @@ class BackupManager(
             favouritesRestored = favouritesRestored,
             librariesCreated = librariesCreated,
             songsLinkedToLibraries = songsLinked,
-            missingSongs = missingByVideoId.values.toList(),
+            missingSongs = missingByKey.values.toList(),
             categoriesRestored = categoriesRestored,
             categoryConflictsKept = categoryConflictsKept,
             lyricsRestored = lyricsRestored,

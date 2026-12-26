@@ -112,6 +112,21 @@ object PodcastSubscriptionPlanner {
      * streak recorded counts as one failure, so its retry time
      * is exactly what it was before backoff existed.
      */
+    /**
+     * Background-check Wi-Fi rule (v3.83): a subscription's
+     * autoWifiOnly only defers the check when auto-download
+     * is actually on. With auto-download off the check only
+     * lists new episodes, so the default-true flag must not
+     * silence it on metered data forever.
+     */
+    fun backgroundCheckAllowed(
+        autoDownload: Boolean,
+        autoWifiOnly: Boolean,
+        metered: Boolean,
+        globalWifiOnly: Boolean,
+    ): Boolean = !metered ||
+        !(globalWifiOnly || (autoDownload && autoWifiOnly))
+
     fun failureBackoffHours(consecutiveFailures: Int): Long {
         val streak = consecutiveFailures.coerceIn(1, FAILURE_STREAK_CAP)
         var hours = FAILURE_RETRY_HOURS

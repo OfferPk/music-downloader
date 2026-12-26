@@ -1699,6 +1699,8 @@ private fun MainScreen(
                     // gate, cancel keeps the partial file.
                     podcastJobs = PodcastQueueJobs.fromEpisodes(
                         podcastEpisodes,
+                        scheduleBlocked = podcastViewModel
+                            .scheduleBlockedNow(),
                     ),
                     onPodcastDownloadNowAnyway = { id ->
                         podcastViewModel.downloadEpisodeNowAnyway(id)
