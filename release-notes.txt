@@ -1,5 +1,5 @@
-# version: 3.78
-- Podcast wahi jagah se chalega jahan roka tha, screen band ho tab bhi.
-- Radio net jaye to saaf paighaam, queue mein gaana dhoondhna asaan.
-- Queue tartib aur category hifazat mazboot, Songs Naat Qawwali alag.
+# version: 3.79
+- Podcast ya radio ke peeche gaana jud kar category mix nahi hogi.
+- Queue tartib, Car Mode aur chuni hui car ki pehchan mazboot.
+- Purani tempo reading nayi file par jhooti nahi chalegi.
 - Update oopar, uninstall na karein, gaane mehfooz rahenge.

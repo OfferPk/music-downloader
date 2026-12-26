@@ -238,6 +238,60 @@ object QueueEditGuardPolicy {
             index > liveCurrentIndex
 
     /**
+     * True when inserting after the shown current track
+     * (Play Next / Add to Queue, v3.79) still edits the
+     * queue the user sees: identity matches and the shown
+     * current index is the player's own, so the insert
+     * lands after the track really playing — never after
+     * a stale row an external controller moved past.
+     */
+    fun canInsert(
+        liveMediaItemCount: Int,
+        liveIds: List<Long?>,
+        shownQueueIds: List<Long>,
+        liveCurrentIndex: Int,
+        shownCurrentIndex: Int,
+    ): Boolean =
+        identityMatches(
+            liveMediaItemCount, liveIds, shownQueueIds,
+        ) &&
+            shownCurrentIndex in shownQueueIds.indices &&
+            liveCurrentIndex == shownCurrentIndex
+
+    /**
+     * True when clearing everything after the current
+     * track (v3.79) cannot touch the live current track:
+     * identity matches, shown current is live current,
+     * and something upcoming really exists.
+     */
+    fun canClearUpcoming(
+        liveMediaItemCount: Int,
+        liveIds: List<Long?>,
+        shownQueueIds: List<Long>,
+        liveCurrentIndex: Int,
+        shownCurrentIndex: Int,
+    ): Boolean =
+        canInsert(
+            liveMediaItemCount, liveIds, shownQueueIds,
+            liveCurrentIndex, shownCurrentIndex,
+        ) && shownQueueIds.size > shownCurrentIndex + 1
+
+    /**
+     * True when jumping to [index] (v3.79) seeks to the
+     * track shown at that row: identity matches and the
+     * row exists in the shown (hence live) queue.
+     */
+    fun canJump(
+        liveMediaItemCount: Int,
+        liveIds: List<Long?>,
+        shownQueueIds: List<Long>,
+        index: Int,
+    ): Boolean =
+        identityMatches(
+            liveMediaItemCount, liveIds, shownQueueIds,
+        ) && index in shownQueueIds.indices
+
+    /**
      * Shown current index after a successful upcoming edit:
      * the player's own index when it reports one, otherwise
      * the previous shown index unchanged (never a negative
@@ -252,6 +306,24 @@ object QueueEditGuardPolicy {
             liveCurrentIndex
         } else {
             previousCurrentIndex.coerceAtLeast(0)
+        }
+}
+
+/**
+ * External-add boundary (v3.79): a song may be added
+ * behind the live queue only when that queue is empty
+ * or every live item is a known library song. A stream
+ * (podcast/radio/preview) or unknown item has no
+ * category, so adding a Songs/Naat/Qawwali track behind
+ * it would build exactly the mixed queue Chief forbade.
+ */
+object ExternalAddPolicy {
+    fun mayAddBehind(
+        liveMediaIds: List<String>,
+        knownSongIds: Set<Long>,
+    ): Boolean =
+        liveMediaIds.all { id ->
+            id.toLongOrNull()?.let { it in knownSongIds } == true
         }
 }
 
