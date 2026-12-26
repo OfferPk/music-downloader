@@ -68,6 +68,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiSongsStore
+import com.offerpk.musicdownloader.ai.AiTagPolicy
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.LibraryAutoSortPlanner
@@ -259,6 +261,19 @@ fun LibraryScreen(
     // the next number in its category by itself.
     val libraryNumbers = remember(songs) {
         LibraryListLogic.numbersBySongId(songs)
+    }
+    // AI tag (v3.65): AI-downloaded songs carry a clear AI
+    // pill in this main list too (All / Favourites / Browse /
+    // Smart), matched from the stored AI entries by videoId +
+    // category — so the AI five already on the phone are
+    // tagged with no migration, and a tag never crosses
+    // Songs/Naat/Qawwali. Recomputed when the library changes
+    // (a landed AI download changes [songs]).
+    val aiTagContext = LocalContext.current
+    val aiTaggedKeys = remember(songs) {
+        AiTagPolicy.taggedKeys(
+            AiSongsStore(aiTagContext).load().entries,
+        )
     }
     // Shown list hoisted out of the tab branch so the bulk bar's
     // "select all shown" uses exactly what the list displays:
@@ -956,6 +971,8 @@ fun LibraryScreen(
                                 selectionMode = selectionMode,
                                 isSelected = song.id in selectedIds,
                                 libraryNumber = libraryNumbers[song.id],
+                                isAiDownload = AiTagPolicy
+                                    .isAiDownload(song, aiTaggedKeys),
                             )
                            }
                            // Keep a short last row aligned to the grid.
@@ -1278,6 +1295,10 @@ fun LibraryScreen(
                                     isSelected = song.id in selectedIds,
                                     libraryNumber =
                                         libraryNumbers[song.id],
+                                    isAiDownload = AiTagPolicy
+                                        .isAiDownload(
+                                            song, aiTaggedKeys,
+                                        ),
                                 )
                             }
                         }
@@ -1289,6 +1310,7 @@ fun LibraryScreen(
                 // section chosen above only — Songs, Naat and
                 // Qawwali never mix, in the counts or the queue.
                 SmartCollectionsSection(
+                    aiTaggedKeys = aiTaggedKeys,
                     songs = songs,
                     section = section,
                     currentSongId = currentSongId,
@@ -1958,6 +1980,7 @@ private fun smartCollectionEmpty(kind: SmartCollectionKind): String =
  */
 @Composable
 private fun SmartCollectionsSection(
+    aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
     songs: List<Song>,
     section: ContentCategory,
     currentSongId: Long?,
@@ -2077,6 +2100,7 @@ private fun SmartCollectionsSection(
             ListeningGoalsCard(section = section)
         }
         smartPlaylistItems(
+            aiTaggedKeys = aiTaggedKeys,
             songs = songs,
             section = section,
             playlists = SmartPlaylistRules.inSection(
@@ -2161,6 +2185,9 @@ private fun SmartCollectionsSection(
                     onCustomArtwork = onCustomArtwork,
                     onEditMetadata = onEditMetadata,
                     libraryNumber = libraryNumbers[song.id],
+                    isAiDownload = AiTagPolicy.isAiDownload(
+                        song, aiTaggedKeys,
+                    ),
                 )
             }
         }

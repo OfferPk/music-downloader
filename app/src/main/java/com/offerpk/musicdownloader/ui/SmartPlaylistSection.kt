@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiTagPolicy
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SmartFavouriteRule
 import com.offerpk.musicdownloader.data.SmartPlaylist
@@ -58,6 +59,7 @@ import com.offerpk.musicdownloader.data.Song
  * written here; deleting a smart playlist deletes only its rule.
  */
 internal fun LazyListScope.smartPlaylistItems(
+    aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
     songs: List<Song>,
     section: ContentCategory,
     playlists: List<SmartPlaylist>,
@@ -197,6 +199,9 @@ internal fun LazyListScope.smartPlaylistItems(
                     onMoveCategory = onMoveCategory,
                     onCustomArtwork = onCustomArtwork,
                     onEditMetadata = onEditMetadata,
+                    isAiDownload = AiTagPolicy.isAiDownload(
+                        song, aiTaggedKeys,
+                    ),
                 )
             }
         }
