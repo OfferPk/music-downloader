@@ -235,7 +235,10 @@ class RepeatCounter {
      * The playlist itself changed: a new queue, a preview or a
      * podcast replaced what was playing, or the counted track was
      * removed. A pending target is adopted by the new local track;
-     * an in-progress count is cancelled.
+     * an in-progress count is cancelled — except a same-track
+     * rebuild in place (v3.71 queue-edit exit from Auto-DJ/Arc,
+     * shuffle rebuild, Stop Auto-DJ), which keeps the exact
+     * count on the track still playing.
      */
     fun onPlaylistChanged(newTrackId: Long?): RepeatModeAction {
         if (finished) {
@@ -244,6 +247,9 @@ class RepeatCounter {
         }
         if (!isActive) return RepeatModeAction.NONE
         if (trackId == null) return adopt(newTrackId)
+        if (newTrackId != null && newTrackId == trackId) {
+            return RepeatModeAction.NONE
+        }
         reset()
         // A preview/podcast (non-numeric id) sets repeat-off itself;
         // restoring the fallback would make it repeat. A new local

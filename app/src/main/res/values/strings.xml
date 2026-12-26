@@ -1772,7 +1772,7 @@
     <string name="autodj_one_tap">Auto-DJ</string>
 
     <string name="ai_settings_title">AI — Gemini and daily songs</string>
-    <string name="ai_settings_desc">Add your own Gemini API key. It stays encrypted on this phone only — never in backup, logs or screenshots. Without a key, recommendations use your local listening style.</string>
+    <string name="ai_settings_desc">Add your own Gemini API key. It stays encrypted on this phone only — never in backup, logs or screenshots. Gemini only ever sees an aggregate summary (top artists, moods, topics and counts) — never your library list, song titles, ids or files. Without a key, recommendations use your local listening style.</string>
     <string name="ai_key_label">Gemini API key</string>
     <string name="ai_key_saved">Key saved on this phone</string>
     <string name="ai_key_not_saved">No key saved yet</string>
@@ -1832,7 +1832,7 @@
     <string name="ai_index_empty">Index list is empty here. It fills when internet is available, then works offline.</string>
 
     <string name="ai_review_title">Review — category doubt</string>
-    <string name="ai_review_desc">These matched your taste but look like another category, so AI did not download them. Choose the right category or dismiss.</string>
+    <string name="ai_review_desc">These matched your taste but look like another category, or their category is not clear, so AI did not download them. Choose the right category or dismiss.</string>
     <string name="ai_review_row">Looks like %1$s, searched for %2$s</string>
     <string name="ai_review_dismiss">Dismiss</string>
     <string name="ai_arc_title">Mini Radio Arc</string>
@@ -1904,7 +1904,7 @@
     <string name="pc_urdu_tts_missing">This phone has no Urdu voice installed, so Urdu is shown as text only and the original voice plays. Install Urdu voice data to hear it.</string>
     <string name="pc_urdu_tts_install">Install Urdu voice</string>
     <string name="pc_urdu_sentence_label">Urdu sentence</string>
-    <string name="ai_backup_note">Backup carries only the two AI switches above. Your Gemini key, taste, blocked songs and AI account never leave this phone.</string>
+    <string name="ai_backup_note">App backup carries only the two AI daily switches. Privacy switches, your Gemini key, taste, blocked songs, seen podcasts and AI account stay on this phone only and never enter backup.</string>
     <string name="ai_reset_confirm_title">Reset AI learning?</string>
     <string name="ai_reset_confirm_desc">Taste, blocked songs, muted sources and the AI account on this phone will be forgotten. Removed songs can return. Your library files and Gemini key stay.</string>
     <string name="ai_key_delete_confirm_title">Delete Gemini key?</string>
@@ -1913,6 +1913,20 @@
     <string name="ai_gate_blocked">Blocked: this song was deleted before or its source is muted in this category, so it was not downloaded.</string>
     <string name="ai_download_failed_stay">Download did not start. It stays here — try again.</string>
     <string name="ai_more_added_count">%1$d more are downloading in this category only. AI tag will show in Library.</string>
+    <string name="ai_more_waiting_count">%1$d more are saved and waiting (Wi-Fi, budget or schedule) in this category only. They will start by themselves.</string>
+    <string name="ai_more_checking_count">%1$d more are being checked against your library in this category only. Nothing is downloading yet.</string>
+    <string name="ai_more_mixed_count">Queued %1$d, waiting %2$d, checking %3$d — in this category only.</string>
+    <string name="ai_more_already_queued">Those songs are already in the download queue — nothing new was added.</string>
+    <string name="ai_podcast_auto_network">Podcast AI automatic network</string>
+    <string name="ai_podcast_auto_network_desc">The daily podcast may ask Gemini and search by itself when you open the Podcast tab. Off: only your tap uses the network; the offline pick still works.</string>
+    <string name="ai_index_auto_network">AI index automatic refresh</string>
+    <string name="ai_index_auto_network_desc">The public GitHub index list may refresh by itself when AI Downloads opens. Nothing is ever uploaded. Off: the cached list is used until you refresh.</string>
+    <string name="ai_auto_network_wifi">Podcast and index on Wi-Fi only</string>
+    <string name="ai_auto_network_wifi_desc">Recommended: automatic podcast and index traffic never uses mobile data. Your own tap is always allowed.</string>
+    <string name="ai_daily_last_status">Last AI run: %1$s</string>
+    <string name="ai_review_unknown">Category not clear, searched for %1$s</string>
+    <string name="pc_ai_cap_reached">Skip limit reached for today — a fresh podcast will come tomorrow.</string>
+    <string name="pc_ai_offline_pick">Offline pick from this phone</string>
     <string name="ai_empty_cta">Nothing here yet. Tap Try download more, or turn on AI daily songs in Settings — songs come in this category only.</string>
     <string name="ai_cleanup_desc2">%1$d AI songs never played in 14 days. Remove them from AI Downloads only? Files stay in Library, the songs are not blocked forever, and their source is not punished.</string>
     <string name="ai_tombstone_clear">Allow blocked songs again</string>
@@ -1943,4 +1957,34 @@
     <string name="library_show_more">Show more (%1$d of %2$d shown)</string>
     <string name="ai_tombstone_legacy_count">Legacy (all categories): %1$d</string>
     <string name="ai_vault_recovered">AI data recovered safely from the last good copy. Nothing was deleted.</string>
+    <!-- v3.71 UI: privacy truth, auto-network switches, collapsed AI Downloads, Tools rows -->
+    <string name="ai_privacy_title">Privacy — what leaves this phone</string>
+    <string name="ai_privacy_truth">Your Gemini key, taste, blocked songs and listening history stay on this phone. When AI asks Gemini, it sends only a short aggregate summary (counts and top topics/channels) — never song titles you played, file names, or your key. The GitHub AI index only downloads a public list of names; nothing about you is sent. Podcast Urdu captions are fetched for the episode you play, and translation happens on this phone.</string>
+    <string name="ai_podcast_auto_title">Podcast AI pick by itself</string>
+    <string name="ai_podcast_auto_desc">When the Podcast tab opens, fetch today\'s AI podcast pick automatically. Off: nothing is fetched until you tap Try again.</string>
+    <string name="ai_index_auto_title">AI index refresh by itself</string>
+    <string name="ai_index_auto_desc">When Library opens, refresh the GitHub AI index automatically. Off: the saved list is shown until you tap Refresh index.</string>
+    <string name="ai_auto_wifi_title">Auto AI network on Wi-Fi only</string>
+    <string name="ai_auto_wifi_desc">Recommended: the two automatic fetches above wait for Wi-Fi and never use mobile data. Your own taps still work on any connection.</string>
+    <string name="pc_ai_auto_off">Automatic podcast pick is off, or waiting for Wi-Fi. Tap Try again to fetch now, or change it in AI settings.</string>
+    <string name="ai_index_refresh">Refresh index</string>
+    <string name="ai_index_auto_off">Showing the saved index. Automatic refresh is off, or waiting for Wi-Fi — tap Refresh index to update now.</string>
+    <string name="ai_downloads_summary">%1$d AI songs in this category • %2$d in Library • %3$d liked</string>
+    <string name="ai_downloads_review_waiting">%1$d waiting for your review inside</string>
+    <string name="ai_downloads_expand">Show AI Downloads</string>
+    <string name="ai_downloads_collapse">Hide AI Downloads</string>
+    <string name="ai_show_more_all">Show all %1$d</string>
+    <string name="ai_show_less">Show less</string>
+    <string name="tools_naat_title">Naat</string>
+    <string name="tools_naat_sub">Open the Naat section in Library</string>
+    <string name="tools_qawwali_title">Qawwali</string>
+    <string name="tools_qawwali_sub">Open the Qawwali section in Library</string>
+    <string name="tools_favourites_title">Favourites</string>
+    <string name="tools_favourites_sub">Liked songs in the section already open</string>
+    <string name="tools_playlists_title">Playlists</string>
+    <string name="tools_playlists_sub">Your playlists (My Libraries) in Library</string>
+    <string name="tools_8d_title">8D Bass</string>
+    <string name="tools_8d_sub">8D toggle in Now Playing — play a song first, headphones best</string>
+    <string name="tools_podcast_title">Podcast</string>
+    <string name="tools_podcast_sub">Podcast tab — paste a link, episodes and subscriptions</string>
 </resources>

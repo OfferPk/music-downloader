@@ -140,11 +140,14 @@ class PlayerController(
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
 
     /**
-     * Tag on the live queue (v3.70 Boundary): "autodj:5" /
-     * "aiarc:3" / null. Set only when a queue actually
-     * loads, cleared by previews/podcasts/radio, so the
-     * shuffle and Auto-DJ active state always describe the
-     * queue that is really playing.
+     * Tag on the live queue (v3.70 Boundary, v3.71 live
+     * truth): "autodj:5" / "aiarc:3" / null, derived from
+     * the live items themselves — set when a queue loads,
+     * re-derived on reconnect / transition / timeline change
+     * (a service-started Bluetooth/resumption queue included),
+     * cleared by previews/podcasts/radio and by an explicit
+     * queue-edit exit, so the shuffle and Auto-DJ active
+     * state always describe the queue really playing.
      */
     private val _queueTag = MutableStateFlow<String?>(null)
     val queueTag: StateFlow<String?> = _queueTag.asStateFlow()
@@ -377,7 +380,12 @@ class PlayerController(
         _podcast.value = null
         _radio.value = null
         _playerError.value = null
-        _queueTag.value = queueSource
+        // Only a strict Auto-DJ/Arc tag is a live queue tag;
+        // any other source (a library node, a forged value)
+        // reads as a plain queue here exactly as in the
+        // service's crossfade/session decisions.
+        _queueTag.value =
+            LiveQueueTagPolicy.restoreQueueSource(queueSource)
         _queue.value = playable
         _currentIndex.value = newStartIndex
         _currentSong.value = playable.getOrNull(newStartIndex)
@@ -530,19 +538,99 @@ class PlayerController(
     }
 
     /**
+     * Re-derive the live queue tag from the controller's
+     * items (v3.71): a queue the service started itself
+     * (Bluetooth auto-play, media-button play, resumption)
+     * or an external controller edited is described by its
+     * items, never by a remembered flag.
+     */
+    private fun syncLiveQueueTag(c: MediaController) {
+        _queueTag.value = LiveQueueTagPolicy.derive(
+            (0 until c.mediaItemCount).map { index ->
+                c.getMediaItemAt(index).mediaMetadata.extras
+                    ?.getString(EXTRA_QUEUE_SOURCE)
+            },
+        )
+    }
+
+    /**
+     * Explicit exit from a tagged queue before a queue edit
+     * (v3.71): rebuild the exact same queue without the
+     * Auto-DJ/Arc tag — same track, position and play state,
+     * like Stop Auto-DJ — so the edit that follows can never
+     * silently break the planned order/membership while the
+     * queue still wears the tag (and the Auto-DJ active
+     * state, derived from the tag, turns off truthfully).
+     * Returns false, changing nothing, when the live queue
+     * cannot be rebuilt exactly (UI/service queue mismatch
+     * or a track whose file is gone would shift the edit's
+     * indices): the edit is refused rather than applied to
+     * a different queue than the user sees.
+     */
+    private fun exitTaggedQueueForEdit(c: MediaController): Boolean {
+        if (_queueTag.value == null) return true
+        val queue = _queue.value
+        if (queue.isEmpty() || queue.size != c.mediaItemCount) {
+            return false
+        }
+        val liveIds = (0 until c.mediaItemCount).map { index ->
+            c.getMediaItemAt(index).mediaId.toLongOrNull()
+        }
+        if (liveIds != queue.map { it.id }) return false
+        if (queue.any { !repository.audioFileExists(it) }) {
+            return false
+        }
+        val index = c.currentMediaItemIndex
+            .coerceIn(0, queue.lastIndex)
+        // Preserve play intent exactly: a buffering queue
+        // keeps wanting to play, a paused/focus-paused queue
+        // stays paused, and an ended queue never restarts
+        // just because the user edited it.
+        val wasPlaying = c.playWhenReady &&
+            c.playbackState != Player.STATE_ENDED
+        val rebuilt = setQueue(
+            queue,
+            startIndex = index,
+            startPositionMs = c.currentPosition.coerceAtLeast(0L),
+            autoPlay = wasPlaying,
+            queueSource = null,
+        )
+        if (!rebuilt) return false
+        return _queueTag.value == null &&
+            _queue.value.map { it.id } == queue.map { it.id }
+    }
+
+    /**
      * Insert [song] right after the current track (Play Next).
      * Refused (false) when the playing queue is one section and
      * [song] is another — Play Next must not smuggle a Naat into
-     * a Songs queue or the reverse. An intentionally mixed
-     * playlist queue accepts any track. With nothing queued the
-     * song simply starts as its own one-track queue.
+     * a Songs queue or the reverse, and that refusal leaves a
+     * tagged queue untouched. An intentionally mixed playlist
+     * queue accepts any track exactly as assembled. Inserting
+     * into an Auto-DJ/Arc queue is the user's explicit exit
+     * from it (tag cleared first, then the insert). With
+     * nothing queued the song simply starts as its own
+     * one-track queue.
      */
     fun playNext(song: Song): Boolean {
         val c = controller ?: return false
         if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
             return playQueue(listOf(song))
         }
-        if (!canInsertIntoQueue(_queue.value, song)) return false
+        val decision = QueueEditPolicy.decide(
+            _queueTag.value,
+            QueueEditKind.INSERT,
+            insertCategoryAllowed =
+                canInsertIntoQueue(_queue.value, song),
+        )
+        if (decision == QueueEditDecision.REFUSE_CATEGORY) {
+            return false
+        }
+        if (decision == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
+            !exitTaggedQueueForEdit(c)
+        ) {
+            return false
+        }
         val at = (_currentIndex.value + 1).coerceAtMost(_queue.value.size)
         c.addMediaItem(at, song.toMediaItem())
         _queue.value = _queue.value.toMutableList().apply { add(at, song) }
@@ -555,7 +643,20 @@ class PlayerController(
         if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
             return playQueue(listOf(song))
         }
-        if (!canInsertIntoQueue(_queue.value, song)) return false
+        val decision = QueueEditPolicy.decide(
+            _queueTag.value,
+            QueueEditKind.INSERT,
+            insertCategoryAllowed =
+                canInsertIntoQueue(_queue.value, song),
+        )
+        if (decision == QueueEditDecision.REFUSE_CATEGORY) {
+            return false
+        }
+        if (decision == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
+            !exitTaggedQueueForEdit(c)
+        ) {
+            return false
+        }
         c.addMediaItem(song.toMediaItem())
         _queue.value = _queue.value + song
         return true
@@ -566,37 +667,73 @@ class PlayerController(
      * Only tracks after the playing one may move, and only within
      * that range — the current track and the played history never
      * shift, so section isolation and car/Bluetooth Next/Previous
-     * behaviour are untouched.
+     * behaviour are untouched. Reordering an Auto-DJ/Arc queue
+     * explicitly exits it first (its planned order is the
+     * promise being changed); a refused exit moves nothing.
      */
     fun moveQueueItem(from: Int, to: Int) {
         val c = controller ?: return
         val queue = _queue.value
         if (from !in queue.indices || to !in queue.indices || from == to) return
         if (from <= _currentIndex.value || to <= _currentIndex.value) return
+        if (QueueEditPolicy.decide(
+                _queueTag.value, QueueEditKind.MOVE,
+            ) == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
+            !exitTaggedQueueForEdit(c)
+        ) {
+            return
+        }
         c.moveMediaItem(from, to)
-        _queue.value = queue.toMutableList().apply { add(to, removeAt(from)) }
+        _queue.value = _queue.value.toMutableList()
+            .apply { add(to, removeAt(from)) }
         _currentIndex.value = c.currentMediaItemIndex
     }
 
-    /** Remove a queued track by position (not the playing one). */
+    /**
+     * Remove a queued track by position (not the playing one).
+     * Removing from an Auto-DJ/Arc queue explicitly exits it
+     * first; a refused exit removes nothing.
+     */
     fun removeQueueItem(index: Int) {
         val c = controller ?: return
         if (index !in _queue.value.indices || index == _currentIndex.value) return
+        if (QueueEditPolicy.decide(
+                _queueTag.value, QueueEditKind.REMOVE,
+            ) == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
+            !exitTaggedQueueForEdit(c)
+        ) {
+            return
+        }
         c.removeMediaItem(index)
         _queue.value = _queue.value.toMutableList().apply { removeAt(index) }
         _currentIndex.value = c.currentMediaItemIndex
     }
 
-    /** Drop everything after the current track. */
+    /**
+     * Drop everything after the current track. Clearing the
+     * upcoming Auto-DJ/Arc tracks explicitly exits it first;
+     * a refused exit clears nothing.
+     */
     fun clearUpcoming() {
         val c = controller ?: return
         val keep = _currentIndex.value + 1
         if (_queue.value.size <= keep) return
+        if (QueueEditPolicy.decide(
+                _queueTag.value, QueueEditKind.CLEAR_UPCOMING,
+            ) == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
+            !exitTaggedQueueForEdit(c)
+        ) {
+            return
+        }
         c.removeMediaItems(keep, c.mediaItemCount)
         _queue.value = _queue.value.take(keep)
     }
 
-    /** Jump to a queue position without rebuilding the queue. */
+    /**
+     * Jump to a queue position without rebuilding the queue.
+     * Navigation, not an edit: an Auto-DJ/Arc queue keeps its
+     * tag and its remaining planned order from there.
+     */
     fun jumpToQueueIndex(index: Int) {
         val c = controller ?: return
         if (index !in _queue.value.indices) return
@@ -963,6 +1100,7 @@ class PlayerController(
             return
         }
         _queue.value = remaining
+        syncLiveQueueTag(c)
         _currentIndex.value =
             c.currentMediaItemIndex.coerceIn(0, remaining.lastIndex)
         _currentSong.value = remaining.getOrNull(_currentIndex.value)
@@ -975,6 +1113,7 @@ class PlayerController(
     /** No queue, no current song — the mini-player hides itself. */
     private fun clearQueueState() {
         _queue.value = emptyList()
+        _queueTag.value = null
         _currentSong.value = null
         _currentIndex.value = 0
         _isPlaying.value = false
@@ -1032,6 +1171,12 @@ class PlayerController(
         }
         val mediaIds = (0 until c.mediaItemCount)
             .map { c.getMediaItemAt(it).mediaId }
+        // Live tag truth (v3.71): a queue the service started
+        // while the UI was gone (Bluetooth auto-play, play,
+        // resumption) carries its Auto-DJ/Arc tag on its
+        // items; derive it now, before the async rebuild, so
+        // Auto-DJ active/shuffle never describe a stale queue.
+        syncLiveQueueTag(c)
         // A preview / podcast has a non-numeric id and no queue —
         // leave its state alone.
         if (mediaIds.all { StreamRecoveryPolicy.isStreamMediaId(it) }) return
@@ -1059,6 +1204,9 @@ class PlayerController(
                 ctrl.getMediaItemAt(index).mediaId.toLongOrNull()
                     ?.let { songsById[it] }
             }
+            // Pruning deleted tracks may have changed the
+            // live items; the tag follows them exactly.
+            syncLiveQueueTag(ctrl)
             if (songs.isNotEmpty()) {
                 _queue.value = songs
                 _currentIndex.value = ctrl.currentMediaItemIndex
@@ -1087,6 +1235,22 @@ class PlayerController(
             _playbackSpeed.value = playbackParameters.speed
         }
 
+        override fun onTimelineChanged(
+            timeline: androidx.media3.common.Timeline,
+            reason: Int,
+        ) {
+            // Queue set/added/removed/reordered — including
+            // by an external controller: the live tag follows
+            // the items as they now stand (an untagged insert
+            // into a tagged queue ends the tag truthfully).
+            val c = controller ?: return
+            if (c.mediaItemCount == 0) {
+                _queueTag.value = null
+            } else {
+                syncLiveQueueTag(c)
+            }
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
                 _repeatWrapCount.value += 1
@@ -1095,6 +1259,13 @@ class PlayerController(
             _currentIndex.value = c.currentMediaItemIndex.coerceAtLeast(0)
             _positionMs.value = 0L
             _durationMs.value = c.duration.coerceAtLeast(0L)
+            // The tag describes the queue now playing, even
+            // when an external controller set it.
+            if (c.mediaItemCount == 0) {
+                _queueTag.value = null
+            } else {
+                syncLiveQueueTag(c)
+            }
             if (mediaItem == null) {
                 // The playlist was emptied (e.g. Stop from the
                 // notification) — no stream is playing any more,

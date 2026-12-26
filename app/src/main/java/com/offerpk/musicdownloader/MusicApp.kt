@@ -193,11 +193,25 @@ class MusicApp : Application(), ImageLoaderFactory {
             com.offerpk.musicdownloader.ai.AiDailySongsWork.sync(this)
         }
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            // Give the download engine a moment to unpack.
-            kotlinx.coroutines.delay(5_000)
-            runCatching {
-                com.offerpk.musicdownloader.ai.AiDailySongsManager
-                    .runIfDue(this@MusicApp)
+            // Daily trigger (v3.71): wait for the engine
+            // to actually be ready (bounded), instead of a
+            // fixed 5s guess that recorded engine_not_ready
+            // and skipped the day until the next open. If
+            // the engine never readies, the periodic worker
+            // and the next app open re-check; status stays
+            // truthful either way.
+            val ready = kotlinx.coroutines.withTimeoutOrNull(
+                90_000L,
+            ) {
+                downloadEngine.engineReady.first { it }
+                true
+            } ?: false
+            if (ready) {
+                runCatching {
+                    com.offerpk.musicdownloader.ai
+                        .AiDailySongsManager
+                        .runIfDue(this@MusicApp)
+                }
             }
         }
         restorePendingDownloads()

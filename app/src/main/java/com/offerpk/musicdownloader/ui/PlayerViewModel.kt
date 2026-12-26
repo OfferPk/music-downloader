@@ -30,8 +30,11 @@ import com.offerpk.musicdownloader.playback.smartShuffle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -151,13 +154,30 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     }
 
     /**
-     * True while an Auto-DJ mix is the playing queue (v3.60).
-     * Session-only: starting any normal queue clears it, and
-     * the saved transition/shuffle settings are never touched
-     * by the DJ, so they come back by themselves.
+     * True while an Auto-DJ mix is the playing queue (v3.60),
+     * derived from the live queue tag only (v3.71): starting
+     * any normal queue, a queue-edit exit, a service-started
+     * Bluetooth/resumption queue or a restore all flip it by
+     * the items really playing — no remembered flag can claim
+     * a DJ that ended or hide one that is running. The saved
+     * transition/shuffle settings are never touched by the
+     * DJ, so they come back by themselves.
      */
-    private val _autoDjActive = MutableStateFlow(false)
-    val autoDjActive: StateFlow<Boolean> = _autoDjActive.asStateFlow()
+    val autoDjActive: StateFlow<Boolean> = controller.queueTag
+        .map { tag ->
+            com.offerpk.musicdownloader.playback
+                .LiveQueueTagPolicy.autoDjActiveForTag(tag)
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            com.offerpk.musicdownloader.playback
+                .LiveQueueTagPolicy
+                .autoDjActiveForTag(controller.queueTag.value),
+        )
+
+    /** Live Auto-DJ/Arc queue tag, derived from live items. */
+    val queueTag: StateFlow<String?> = controller.queueTag
 
     /**
      * Sleep timer length in minutes (15 / 30 / 60), or null when no
@@ -310,9 +330,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      */
     fun playAll(songs: List<Song>) {
         if (songs.isEmpty()) return
-        if (controller.playQueue(lazyQueue(songs))) {
-            _autoDjActive.value = false
-        }
+        // Plain queue: the live tag clears on load, so the
+        // derived Auto-DJ active state turns off by itself.
+        controller.playQueue(lazyQueue(songs))
         applyModes()
     }
 
@@ -327,16 +347,13 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         // Intentional mixed playlist: preserved exactly,
         // categories and all (v3.70 boundary never
         // re-sorts the user's own list).
-        if (controller.playQueue(
-                buildIntentionalListQueue(
-                    songs, shuffle = _shuffleEnabled.value,
-                    smartShuffleEnabled = settings.smartShuffleEnabled,
-                    seed = settings.smartShuffleSeedOrNull,
-                ),
-            )
-        ) {
-            _autoDjActive.value = false
-        }
+        controller.playQueue(
+            buildIntentionalListQueue(
+                songs, shuffle = _shuffleEnabled.value,
+                smartShuffleEnabled = settings.smartShuffleEnabled,
+                seed = settings.smartShuffleSeedOrNull,
+            ),
+        )
         applyModes()
     }
 
@@ -348,17 +365,14 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      */
     fun playFromIntentionalList(song: Song, songs: List<Song>) {
         if (songs.isEmpty()) return
-        if (controller.playQueue(
-                buildIntentionalListQueue(
-                    songs, startSong = song,
-                    shuffle = _shuffleEnabled.value,
-                    smartShuffleEnabled = settings.smartShuffleEnabled,
-                    seed = settings.smartShuffleSeedOrNull,
-                ),
-            )
-        ) {
-            _autoDjActive.value = false
-        }
+        controller.playQueue(
+            buildIntentionalListQueue(
+                songs, startSong = song,
+                shuffle = _shuffleEnabled.value,
+                smartShuffleEnabled = settings.smartShuffleEnabled,
+                seed = settings.smartShuffleSeedOrNull,
+            ),
+        )
         applyModes()
     }
 
@@ -371,12 +385,7 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     fun playSong(song: Song, allSongs: List<Song>) {
         val section = sectionSongs(allSongs, song.category)
             .ifEmpty { listOf(song) }
-        if (controller.playQueue(
-                lazyQueue(section, startSong = song),
-            )
-        ) {
-            _autoDjActive.value = false
-        }
+        controller.playQueue(lazyQueue(section, startSong = song))
         applyModes()
     }
 
@@ -409,7 +418,6 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
                 .TaggedCrossfadePolicy.arcTag(),
         )
         if (started) {
-            _autoDjActive.value = false
             applyModes()
         }
         return started
@@ -428,10 +436,10 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             queueSource = com.offerpk.musicdownloader.playback
                 .AutoDjPolicy.queueTag(crossfadeSeconds),
         )
-        // Active only on success (v3.70): a refused or
-        // unplayable mix never claims the DJ is running.
+        // Active only on success (v3.70, derived v3.71): a
+        // refused or unplayable mix loads no tag, so the
+        // derived state never claims the DJ is running.
         if (started) {
-            _autoDjActive.value = true
             applyModes()
         }
         return started
@@ -514,23 +522,20 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * Nothing is deleted and playback does not restart.
      */
     fun stopAutoDj() {
-        if (!_autoDjActive.value) return
+        if (!autoDjActive.value) return
         val songs = queue.value
-        if (songs.isEmpty()) {
-            _autoDjActive.value = false
-            return
-        }
+        if (songs.isEmpty()) return
         val index = currentIndex.value
             .coerceIn(0, songs.lastIndex)
         val wasPlaying = isPlaying.value
-        if (controller.playQueue(
-                songs,
-                startIndex = index,
-                startPositionMs = positionMs.value,
-            )
-        ) {
-            _autoDjActive.value = false
-        }
+        // Rebuilt without the tag: the derived active state
+        // turns off exactly when the plain queue loads, and
+        // stays on truthfully if the rebuild is refused.
+        controller.playQueue(
+            songs,
+            startIndex = index,
+            startPositionMs = positionMs.value,
+        )
         applyModes()
         if (!wasPlaying) controller.pause()
     }
@@ -596,10 +601,6 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
                     queueSource = plan.queueTag,
                 )
                 if (loaded) {
-                    _autoDjActive.value =
-                        com.offerpk.musicdownloader.playback
-                            .TaggedCrossfadePolicy
-                            .isAutoDjTag(plan.queueTag)
                     applyModes()
                 }
                 loaded
@@ -680,10 +681,6 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             queueSource = plan.queueTag,
         )
         if (loaded) {
-            _autoDjActive.value =
-                com.offerpk.musicdownloader.playback
-                    .TaggedCrossfadePolicy
-                    .isAutoDjTag(plan.queueTag)
             applyModes()
         }
         refreshQueueHistory(songs)
@@ -752,7 +749,6 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
             autoPlay = autoPlay,
         )
         if (loaded) {
-            _autoDjActive.value = false
             applyModes()
         }
         return loaded
@@ -1041,9 +1037,6 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         }
         _shuffleEnabled.value = newEnabled
         settings.shuffleEnabled = newEnabled
-        _autoDjActive.value =
-            com.offerpk.musicdownloader.playback
-                .TaggedCrossfadePolicy.isAutoDjTag(tagAfter)
         applyModes()
         // Rebuilding the queue starts playback — stay paused if we were.
         if (!wasPlaying) controller.pause()

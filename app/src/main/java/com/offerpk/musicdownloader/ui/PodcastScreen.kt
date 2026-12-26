@@ -124,6 +124,15 @@ fun PodcastScreen(
      */
     urduLandingRequest: Int = 0,
     onUrduLandingRequestConsumed: () -> Unit = {},
+    /**
+     * The single activity-owned Podcast Urdu controller and
+     * its transport (v3.71 core 8). Owned above the tab
+     * switch in MainActivity so Urdu survives tab changes
+     * and backgrounding; this screen only observes/commands
+     * it and must never shut it down on dispose.
+     */
+    urduController: PodcastUrduController,
+    transport: PlayerController?,
 ) {
     val state by viewModel.state.collectAsState()
     val episodes by viewModel.episodes.collectAsState()
@@ -148,21 +157,12 @@ fun PodcastScreen(
     }
     var savedPodcast by remember { mutableStateOf(readSavedPodcast(prefs)) }
 
-    // Speed / jump transport. PlayerViewModel does not expose
-    // setPlaybackSpeed/seekBy, and this tab may not change it, so
-    // the screen holds its own PlayerController on the same
-    // playback session (Media3 allows several controllers) purely
-    // for speed and ±jump. Play/pause/stop/seek-bar still go
-    // through PlayerViewModel as before. If PlayerViewModel grows
-    // speed forwarding later, this second controller can go.
+    // Speed / jump transport + Urdu controller are owned by
+    // MainActivity (single instance, v3.71): leaving this tab
+    // must not disconnect the transport, shut Urdu down, or
+    // restore/duck the original voice. Play/pause/stop/seek
+    // still go through PlayerViewModel as before.
     val app = context.applicationContext as? MusicApp
-    val transport = remember(app) {
-        app?.let { PlayerController(it, it.repository) }
-    }
-    DisposableEffect(transport) {
-        transport?.connect()
-        onDispose { transport?.disconnect() }
-    }
     // transport never changes for a given app, so this conditional
     // collect is stable across recompositions.
     val speed: Float = if (transport != null) {
@@ -188,15 +188,7 @@ fun PodcastScreen(
                 ?: PodcastOriginalVolume.MUTED,
         )
     }
-    val urduController = remember(app, transport) {
-        PodcastUrduController(context) { volume ->
-            transport?.setVolume(volume)
-        }
-    }
     val urduState by urduController.state.collectAsState()
-    DisposableEffect(urduController) {
-        onDispose { urduController.shutdown() }
-    }
     val urduLanguageAnchor = remember { BringIntoViewRequester() }
     LaunchedEffect(urduLandingRequest) {
         if (urduLandingRequest > 0) {
@@ -219,24 +211,13 @@ fun PodcastScreen(
     val resolving = state is PodcastState.Resolving
     val playingTrack = (state as? PodcastState.Playing)?.track
 
-    // Urdu follows the playing podcast: start when a track plays
-    // with Urdu chosen, stop (and restore the original volume)
-    // the moment the language or track goes away.
-    LaunchedEffect(playingTrack?.videoId, podcastLanguage) {
-        val track = playingTrack
-        if (podcastLanguage == PodcastLanguage.URDU && track != null) {
-            urduController.start(track.videoId, urduVolumeChoice)
-        } else {
-            urduController.stop()
-        }
-    }
-    // Player clock -> Urdu sentence/voice. Pause, seek and speed
-    // all arrive here, so Urdu obeys the same transport.
-    LaunchedEffect(positionMs, isPlaying, speed, urduState) {
-        if (podcastLanguage == PodcastLanguage.URDU) {
-            urduController.onTick(positionMs, isPlaying, speed)
-        }
-    }
+    // Urdu start/stop/tick driving lives in MainActivity
+    // (v3.71): it reads the saved language + volume choice
+    // and the player clock above the tab switch, so Urdu
+    // keeps following the podcast on other tabs and in the
+    // background. The chips below write the same settings
+    // and command the same single controller at once, so
+    // the change is instant on this tab too.
 
     // Wi-Fi may have arrived (or the engine just became ready):
     // waiting/queued episodes get their chance to start.

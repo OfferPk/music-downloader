@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.ai
 
+import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.search.SearchResult
 import java.net.HttpURLConnection
 import java.net.URL
@@ -70,12 +72,15 @@ data class PodcastProfile(
         append("Topics by interest: ")
         append(
             topics.take(5).joinToString(", ") {
-                "${it.first} (${"%.1f".format(it.second)})"
+                "${AiAggregatePolicy.cleanToken(it.first)} " +
+                    "(${"%.1f".format(it.second)})"
             }.ifBlank { "unknown yet" },
         )
         append(". Favourite channels: ")
         append(
-            channels.take(4).joinToString(", ") { it.first }
+            AiAggregatePolicy.cleanNames(
+                channels.map { it.first }, 4,
+            ).joinToString(", ")
                 .ifBlank { "unknown yet" },
         )
         append(". Preferred length about $preferredMinutes minutes. ")
@@ -141,6 +146,25 @@ object PodcastAiPolicy {
 
     /** Skip replacements allowed per day before resting. */
     const val MAX_SKIPS_PER_DAY = 3
+
+    /**
+     * Hard podcast gate (v3.71): a pick must be at least
+     * this long, carry podcast evidence, and never be a
+     * song/naat/qawwali or a short clip — however strong
+     * its topic match. Unknown duration cannot verify
+     * length, so it never picks either.
+     */
+    const val MIN_PODCAST_SEC = 10L * 60L
+
+    /** Downloaded-episode fallback floor (already a podcast). */
+    const val MIN_OFFLINE_SEC = 5L * 60L
+
+    private val PODCAST_EVIDENCE = listOf(
+        "podcast", "episode", "interview", "talk show",
+        "conversation", "guftagu", "baat cheet", "bayan",
+        "lecture", "discussion", "debate", "storytelling",
+        "documentary", "پوڈکاسٹ",
+    )
 
     private val TOPIC_KEYWORDS: Map<String, List<String>> = mapOf(
         "business" to listOf(
@@ -329,9 +353,65 @@ object PodcastAiPolicy {
     }
 
     /**
-     * Rank real search results. Already-heard, skipped and
-     * already-recommended ids never come back; very short
-     * clips sink below real podcast-length episodes.
+     * Podcast evidence in title/channel (v3.71): the word
+     * podcast/episode/interview/... — a bare topic match
+     * is not evidence that a video is a podcast.
+     */
+    fun hasPodcastEvidence(title: String, channel: String): Boolean {
+        val haystack = " ${title.lowercase()} ${channel.lowercase()} "
+        return PODCAST_EVIDENCE.any { word ->
+            if (word.contains(' ') || word.any { it.code >= 128 }) {
+                word in haystack
+            } else {
+                Regex(
+                    "(?<![a-z])" + Regex.escape(word) + "(?![a-z])",
+                ).containsMatchIn(haystack)
+            }
+        }
+    }
+
+    /**
+     * The hard gate every podcast pick passes (v3.71),
+     * Gemini-planned and local alike: podcast evidence,
+     * at least [MIN_PODCAST_SEC] with a known duration,
+     * and never an explicit song/naat/qawwali. A music
+     * TOPIC podcast ("music podcast episode") still
+     * passes: the podcast evidence outranks the word
+     * song, but naat/qawwali never mix in, podcast or not.
+     */
+    fun passesPodcastGate(
+        title: String,
+        channel: String,
+        durationSec: Long,
+    ): Boolean {
+        if (durationSec < MIN_PODCAST_SEC) return false
+        if (!hasPodcastEvidence(title, channel)) return false
+        val detected = ContentCategoryClassifier
+            .classifyForAi(title, channel)
+        return detected != ContentCategory.NAAT &&
+            detected != ContentCategory.QAWWALI &&
+            !(detected == ContentCategory.SONGS &&
+                !hasStrongPodcastWord(title, channel))
+    }
+
+    private fun hasStrongPodcastWord(
+        title: String,
+        channel: String,
+    ): Boolean {
+        val haystack = " ${title.lowercase()} ${channel.lowercase()} "
+        return listOf("podcast", "episode", "پوڈکاسٹ").any { word ->
+            word in haystack
+        }
+    }
+
+    /**
+     * Rank real search results. Already-heard, skipped,
+     * seen and already-recommended ids never come back;
+     * the hard gate drops song/naat/short/unknown-length
+     * candidates outright (v3.71 — they used to only sink
+     * in score and could still be picked); duplicate
+     * fingerprints (same episode re-uploaded) keep only
+     * the best-ranked copy.
      */
     fun rankCandidates(
         candidates: List<SearchResult>,
@@ -350,30 +430,165 @@ object PodcastAiPolicy {
             }?.let { value += it.value * 2.0 }
             val minutes = result.durationSec / 60.0
             value += when {
-                result.durationSec <= 0L -> 0.0
-                minutes < 8 -> -8.0
                 minutes < 15 -> -2.0
                 minutes in 15.0..180.0 -> 4.0
                 else -> 1.0
             }
-            if (result.durationSec > 0) {
-                value -= abs(minutes - profile.preferredMinutes) / 60.0
-            }
+            value -= abs(minutes - profile.preferredMinutes) / 60.0
             result.viewCount?.takeIf { it > 0 }?.let {
                 value += ln(it.toDouble()) / 10.0
             }
-            if ("podcast" in result.title.lowercase() ||
-                "podcast" in result.artist.lowercase()
-            ) {
+            if (hasStrongPodcastWord(result.title, result.artist)) {
                 value += 2.0
             }
             return value
         }
-        return candidates
-            .filter { it.videoId.isNotBlank() && it.videoId !in excludedIds }
+        val ranked = candidates
+            .filter { result ->
+                result.videoId.isNotBlank() &&
+                    result.videoId !in excludedIds &&
+                    passesPodcastGate(
+                        result.title, result.artist,
+                        result.durationSec,
+                    )
+            }
             .distinctBy { it.videoId }
             .sortedByDescending { score(it) }
+        // Fingerprint dedupe (v3.71): keep the first
+        // (best-ranked) copy of each episode.
+        val kept = mutableListOf<SearchResult>()
+        for (result in ranked) {
+            val duplicate = kept.any { other ->
+                AiGeminiIdeasPolicy.sameFingerprint(
+                    result.title, result.artist,
+                    result.durationSec,
+                    other.title, other.artist,
+                    other.durationSec,
+                )
+            }
+            if (!duplicate) kept += result
+        }
+        return kept
     }
+
+    /**
+     * Offline fallback (v3.71): an already-downloaded,
+     * not-yet-heard episode from the phone itself. The
+     * old inline fallback excluded every episode id as
+     * "history", so it could never pick anything. Here
+     * history is the candidate pool; only seen/feedback
+     * ids are excluded. Played or mostly-heard episodes,
+     * explicit song/naat/qawwali titles and very short
+     * clips never pick; topic/channel/length rank the rest.
+     */
+    fun offlineFallback(
+        episodes: List<PodcastHistoryItem>,
+        profile: PodcastProfile,
+        seenIds: Set<String>,
+    ): PodcastHistoryItem? {
+        val topicWeights = profile.topics.toMap()
+        val channelWeights = profile.channels.toMap()
+        fun score(item: PodcastHistoryItem): Double {
+            var value = 0.0
+            topicsIn("${item.title} ${item.channel}").forEach {
+                value += (topicWeights[it] ?: 0.0) * 2.0
+            }
+            channelWeights.entries.firstOrNull {
+                it.key.equals(item.channel.trim(), ignoreCase = true)
+            }?.let { value += it.value * 2.0 }
+            val minutes = item.durationMs / 60_000.0
+            value -= abs(minutes - profile.preferredMinutes) / 60.0
+            return value
+        }
+        return episodes
+            .filter { item ->
+                val ratio = if (item.durationMs > 0) {
+                    item.positionMs.toDouble() / item.durationMs
+                } else {
+                    0.0
+                }
+                item.id.isNotBlank() && item.id !in seenIds &&
+                    !item.played && ratio < 0.2 &&
+                    item.durationMs >= MIN_OFFLINE_SEC * 1000L &&
+                    ContentCategoryClassifier.classifyForAi(
+                        item.title, item.channel,
+                    ).let { detected ->
+                        detected != ContentCategory.NAAT &&
+                            detected != ContentCategory.QAWWALI &&
+                            !(detected == ContentCategory.SONGS &&
+                                !hasStrongPodcastWord(
+                                    item.title, item.channel,
+                                ))
+                    }
+            }
+            .distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<PodcastHistoryItem> { score(it) }
+                    .thenBy { it.title.lowercase() }
+                    .thenBy { it.id },
+            )
+            .firstOrNull()
+    }
+
+    /**
+     * Seen policy (v3.71): every pick shown, skipped or
+     * listened to is seen forever (bounded store), so it
+     * never comes back as a fresh recommendation.
+     */
+    fun seenIds(
+        feedback: List<PodcastFeedback>,
+        storedSeenIds: Collection<String>,
+        todayPickId: String? = null,
+    ): Set<String> = buildSet {
+        addAll(storedSeenIds.filter { it.isNotBlank() })
+        feedback.forEach { add(it.id) }
+        todayPickId?.takeIf { it.isNotBlank() }?.let { add(it) }
+    }
+
+    /** Skip-cap verdict for one more Skip tap today. */
+    data class SkipDecision(
+        val skipsToday: Int,
+        val mayReplace: Boolean,
+        val replacementsLeft: Int,
+    )
+
+    /**
+     * Skip cap (v3.71): at most [MAX_SKIPS_PER_DAY]
+     * replacements a day. The cap is a policy, not a UI
+     * accident — a refresh tap after the cap must not
+     * mint a fresh pick either ([generationAllowed]).
+     */
+    fun skipDecision(
+        skipsDay: String,
+        skipsToday: Int,
+        today: String,
+    ): SkipDecision {
+        val next = if (skipsDay == today) {
+            skipsToday.coerceAtLeast(0) + 1
+        } else {
+            1
+        }
+        return SkipDecision(
+            skipsToday = next,
+            mayReplace = next <= MAX_SKIPS_PER_DAY,
+            replacementsLeft =
+            (MAX_SKIPS_PER_DAY - next).coerceAtLeast(0),
+        )
+    }
+
+    /**
+     * May a new pick be generated now? An existing pick
+     * for today is shown as-is; past the skip cap the
+     * card rests until tomorrow, refresh included.
+     */
+    fun generationAllowed(
+        skipsDay: String,
+        skipsToday: Int,
+        today: String,
+        hasTodayPick: Boolean,
+    ): Boolean = hasTodayPick ||
+        skipsDay != today ||
+        skipsToday <= MAX_SKIPS_PER_DAY
 
     fun today(): String = LocalDate.now().toString()
 
@@ -394,6 +609,23 @@ object PodcastAiPolicy {
             .take(120)
             .trim()
         if (query.length < 3) return null
+        // Hard gate (v3.71): Gemini's query must actually
+        // ask for a podcast and must not ask for a
+        // song/naat/qawwali — otherwise the local query
+        // wins and no song hunt ever starts from Gemini.
+        val queryWords = query.lowercase()
+            .split(Regex("[^a-z]+")).filter { it.isNotBlank() }
+        if ("podcast" !in queryWords ||
+            queryWords.size > 10 ||
+            queryWords.any {
+                it in setOf(
+                    "song", "songs", "naat", "qawwali",
+                    "qawali", "nasheed", "hamd",
+                )
+            }
+        ) {
+            return null
+        }
         val reason = obj.optString("reason").trim()
             .replace(Regex("""https?://\S+"""), "")
             .take(180)

@@ -376,7 +376,15 @@ private fun LiveRadioSection(
     var hasMore by remember { mutableStateOf(false) }
     var nextOffset by remember { mutableIntStateOf(0) }
     var favourites by remember {
-        mutableStateOf(RadioBrowser.decodeStations(settings.radioFavouritesRaw))
+        // Deduped on load (v3.71): the same station saved
+        // twice under different uuids shows once.
+        mutableStateOf(
+            RadioListLogic.dedupe(
+                RadioBrowser.decodeStations(
+                    settings.radioFavouritesRaw,
+                ),
+            ),
+        )
     }
     // A newer browse supersedes an older in-flight one, so a slow
     // answer for a chip the user already left can never overwrite
@@ -387,8 +395,10 @@ private fun LiveRadioSection(
     val playerError by playerViewModel.playerError.collectAsStateWithLifecycle()
 
     fun saveFavourites(next: List<RadioStation>) {
-        favourites = next
-        settings.radioFavouritesRaw = RadioBrowser.encodeStations(next)
+        val deduped = RadioListLogic.dedupe(next)
+        favourites = deduped
+        settings.radioFavouritesRaw =
+            RadioBrowser.encodeStations(deduped)
     }
 
     fun load(
@@ -666,7 +676,7 @@ private fun LiveRadioSection(
                     TextButton(
                         onClick = {
                             saveFavourites(
-                                RadioBrowser.toggleFavourite(
+                                RadioListLogic.toggleFavourite(
                                     favourites, current,
                                 ),
                             )
@@ -674,7 +684,7 @@ private fun LiveRadioSection(
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(
-                            if (RadioBrowser.isFavourite(favourites, current)) {
+                            if (RadioListLogic.isFavourite(favourites, current)) {
                                 "♥"
                             } else {
                                 "♡"
@@ -707,21 +717,28 @@ private fun LiveRadioSection(
     if (!loading && !failed && stations.isEmpty()) {
         Text(stringResource(R.string.radio_empty))
     }
-    if (stations.isNotEmpty()) {
+    val shownFavourites = RadioListLogic.visibleFavourites(
+        favourites, appliedSearch,
+    )
+    val shownStations = RadioListLogic.visibleStations(
+        stations, shownFavourites,
+    )
+    if (shownStations.isNotEmpty()) {
         Text(
             text = stringResource(
-                R.string.radio_station_count, stations.size,
+                R.string.radio_station_count, shownStations.size,
             ),
             style = MaterialTheme.typography.bodySmall,
         )
     }
 
-    if (favourites.isNotEmpty()) {
+    if (shownFavourites.isNotEmpty()) {
         Text(
-            text = stringResource(R.string.radio_favourites),
+            text = stringResource(R.string.radio_favourites) +
+                " (" + shownFavourites.size + ")",
             style = MaterialTheme.typography.titleMedium,
         )
-        favourites.forEach { station ->
+        shownFavourites.forEach { station ->
             StationRow(
                 station = station,
                 isFavourite = true,
@@ -732,16 +749,16 @@ private fun LiveRadioSection(
                 onPlay = { playerViewModel.playRadio(station) },
                 onToggleFavourite = {
                     saveFavourites(
-                        RadioBrowser.toggleFavourite(favourites, station),
+                        RadioListLogic.toggleFavourite(favourites, station),
                     )
                 },
             )
         }
     }
-    stations.forEach { station ->
+    shownStations.forEach { station ->
         StationRow(
             station = station,
-            isFavourite = RadioBrowser.isFavourite(favourites, station),
+            isFavourite = RadioListLogic.isFavourite(favourites, station),
             isPlaying = radio?.let {
                 RadioBrowser.identity(it) ==
                     RadioBrowser.identity(station)
@@ -749,7 +766,7 @@ private fun LiveRadioSection(
             onPlay = { playerViewModel.playRadio(station) },
             onToggleFavourite = {
                 saveFavourites(
-                    RadioBrowser.toggleFavourite(favourites, station),
+                    RadioListLogic.toggleFavourite(favourites, station),
                 )
             },
         )
@@ -758,7 +775,7 @@ private fun LiveRadioSection(
     if (loadMoreFailed) {
         Text(stringResource(R.string.radio_load_more_failed))
     }
-    if (hasMore && stations.isNotEmpty()) {
+    if (hasMore && shownStations.isNotEmpty()) {
         OutlinedButton(
             onClick = {
                 load(

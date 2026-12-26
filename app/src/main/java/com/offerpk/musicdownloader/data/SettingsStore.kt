@@ -1263,6 +1263,39 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putBoolean(KEY_AI_DAILY_WIFI_ONLY, value).apply()
 
+    /**
+     * Podcast AI auto-network (v3.71): the daily podcast
+     * card may ask Gemini/search by itself when opened.
+     * Default on (existing behaviour); off = only a manual
+     * tap reaches the network, the offline pick still works.
+     */
+    var aiPodcastAutoNetworkEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AI_PODCAST_AUTO_NETWORK, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_AI_PODCAST_AUTO_NETWORK, value).apply()
+
+    /**
+     * AI index auto-network (v3.71): the public GitHub
+     * index list may refresh by itself when AI Downloads
+     * opens. Default on; off = cached list only until a
+     * manual refresh. Nothing is ever uploaded either way.
+     */
+    var aiIndexAutoNetworkEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AI_INDEX_AUTO_NETWORK, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_AI_INDEX_AUTO_NETWORK, value).apply()
+
+    /**
+     * Podcast/index automatic traffic on Wi-Fi only
+     * (v3.71). Default on, like AI daily songs: automatic
+     * Gemini/search/index traffic never spends mobile
+     * data; a manual tap is the user's own choice.
+     */
+    var aiAutoNetworkWifiOnly: Boolean
+        get() = prefs.getBoolean(KEY_AI_AUTO_NETWORK_WIFI_ONLY, true)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_AI_AUTO_NETWORK_WIFI_ONLY, value).apply()
+
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
@@ -1395,6 +1428,12 @@ class SettingsStore(context: Context) {
         const val KEY_CAR_AUTO_LAST_RESULT = "car_auto_last_result"
         const val KEY_AI_DAILY_SONGS = "ai_daily_songs_enabled"
         const val KEY_AI_DAILY_WIFI_ONLY = "ai_daily_wifi_only"
+        const val KEY_AI_PODCAST_AUTO_NETWORK =
+            "ai_podcast_auto_network_enabled"
+        const val KEY_AI_INDEX_AUTO_NETWORK =
+            "ai_index_auto_network_enabled"
+        const val KEY_AI_AUTO_NETWORK_WIFI_ONLY =
+            "ai_auto_network_wifi_only"
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_M4A = "m4a"
     }

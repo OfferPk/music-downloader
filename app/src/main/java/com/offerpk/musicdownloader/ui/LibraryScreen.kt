@@ -252,6 +252,9 @@ fun LibraryScreen(
                     aiDownloadsAnchor.bringIntoView()
                 LibraryLandingKind.DEFAULT100 ->
                     default100Anchor.bringIntoView()
+                // Section/filter landing: the list itself is
+                // the destination, nothing to scroll to.
+                LibraryLandingKind.FILTER_ONLY -> Unit
             }
         }
         onLandingRequestConsumed()

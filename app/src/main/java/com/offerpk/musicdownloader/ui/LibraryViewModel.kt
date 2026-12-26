@@ -214,7 +214,32 @@ class LibraryViewModel(
      *   If removing the original then fails, a harmless duplicate
      *   remains rather than any audio being lost.
      */
+    /**
+     * Category move + AI migration hook (v3.71): after a
+     * successful move, the song's AI entry/record/tag/
+     * hisaab follow it to the new section, so the old
+     * section never reads it as deleted. The file move
+     * itself is unchanged; an AI-store failure never
+     * undoes or blocks the user's move.
+     */
     private suspend fun moveCategorySafely(
+        song: Song,
+        category: ContentCategory,
+    ): MoveOutcome {
+        val outcome = moveCategoryFileSafely(song, category)
+        if (outcome != MoveOutcome.FAILED) {
+            val from = ContentCategory.parseStrict(song.category)
+            if (from != null && from != category) {
+                runCatching {
+                    com.offerpk.musicdownloader.ai.AiCategoryMove
+                        .migrate(context, song, from, category)
+                }
+            }
+        }
+        return outcome
+    }
+
+    private suspend fun moveCategoryFileSafely(
         song: Song,
         category: ContentCategory,
     ): MoveOutcome = withContext(Dispatchers.IO) {

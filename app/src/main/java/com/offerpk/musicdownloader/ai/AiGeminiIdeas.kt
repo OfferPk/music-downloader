@@ -70,6 +70,13 @@ data class AiReviewItem(
     val detectedCategory: ContentCategory,
     val sourceQuery: String = "",
     val atMs: Long = System.currentTimeMillis(),
+    /**
+     * True when the AI classifier found NO explicit
+     * category evidence (v3.71): [detectedCategory] then
+     * only mirrors [wantedCategory] for old UI, and the
+     * row must read as "unknown", never as Songs.
+     */
+    val unknownCategory: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("videoId", videoId)
@@ -80,6 +87,7 @@ data class AiReviewItem(
         .put("detectedCategory", detectedCategory.name)
         .put("sourceQuery", sourceQuery)
         .put("atMs", atMs)
+        .put("unknownCategory", unknownCategory)
 
     companion object {
         fun fromJson(obj: JSONObject): AiReviewItem? {
@@ -103,6 +111,8 @@ data class AiReviewItem(
                 detectedCategory = detected,
                 sourceQuery = obj.optString("sourceQuery"),
                 atMs = obj.optLong("atMs"),
+                unknownCategory =
+                obj.optBoolean("unknownCategory", false),
             )
         }
     }
@@ -193,6 +203,32 @@ object AiGeminiIdeasPolicy {
     )
 
     /**
+     * Candidate fingerprint (v3.71): normalized title +
+     * artist, so the same recording re-uploaded under a
+     * new videoId is recognised before it can be picked
+     * twice in one batch or against the library.
+     */
+    fun fingerprintKey(title: String, artist: String): String =
+        normalizeKey(title) + "|" + normalizeKey(artist)
+
+    /**
+     * Same fingerprint AND durations within 3 seconds
+     * when both are known (unknown duration never proves
+     * a different recording on its own).
+     */
+    fun sameFingerprint(
+        titleA: String, artistA: String, durationA: Long,
+        titleB: String, artistB: String, durationB: Long,
+    ): Boolean {
+        val keyA = fingerprintKey(titleA, artistA)
+        if (keyA == "|" || keyA != fingerprintKey(titleB, artistB)) {
+            return false
+        }
+        return durationA <= 0L || durationB <= 0L ||
+            kotlin.math.abs(durationA - durationB) <= 3L
+    }
+
+    /**
      * Same song again? Title key must match, artist key must
      * match or be unknown on one side, and durations must be
      * within 3 seconds when both are known.
@@ -227,11 +263,15 @@ object AiGeminiIdeasPolicy {
     }
 
     /**
-     * Anti-Mix Firewall: a candidate the classifier puts in
-     * another category than the one searched for is never
-     * auto-downloaded. When it still matches the taste
-     * (liked artist or mood) it goes to Review instead of
-     * being silently dropped, so the user decides.
+     * Anti-Mix Firewall (v3.71 unknown-aware): a candidate
+     * the AI classifier puts in another category — or in
+     * NO category (unknown, never Songs by default) — is
+     * never auto-downloaded. When it still matches the
+     * taste (liked artist or mood) it goes to Review
+     * instead of being silently dropped, so the user
+     * decides. An unknown candidate by a liked artist of
+     * this exact category carries category-scoped taste
+     * evidence and ranks normally, so it is not held here.
      */
     fun reviewCandidates(
         candidates: List<SearchResult>,
@@ -244,52 +284,62 @@ object AiGeminiIdeasPolicy {
         val likedArtists = profile.artists.map {
             it.first.lowercase()
         }
+        fun likedArtist(result: SearchResult): Boolean =
+            likedArtists.any { artist ->
+                artist.isNotBlank() &&
+                    (result.artist.contains(
+                        artist, ignoreCase = true,
+                    ) || result.title.contains(
+                        artist, ignoreCase = true,
+                    ))
+            }
         return candidates
-            .filter { result ->
-                result.videoId.isNotBlank() &&
-                    result.videoId !in excludedIds &&
-                    result.videoId !in dismissedIds &&
-                    ContentCategoryClassifier.classify(
-                        result.title, result.artist,
-                    ) != profile.category &&
-                    !isTombstoned(
+            .mapNotNull { result ->
+                if (result.videoId.isBlank() ||
+                    result.videoId in excludedIds ||
+                    result.videoId in dismissedIds ||
+                    isTombstoned(
                         result.title, result.artist,
                         result.durationSec, tombstones,
                         profile.category,
-                    ) &&
-                    !isMutedSource(
+                    ) ||
+                    isMutedSource(
                         result.artist, profile.category,
                         mutedSources,
-                    ) &&
-                    (likedArtists.any { artist ->
-                        artist.isNotBlank() &&
-                            (result.artist.contains(
-                                artist, ignoreCase = true,
-                            ) || result.title.contains(
-                                artist, ignoreCase = true,
-                            ))
-                    } || AiSongsPolicy.moodsIn(
+                    )
+                ) {
+                    return@mapNotNull null
+                }
+                val detected = ContentCategoryClassifier
+                    .classifyForAi(result.title, result.artist)
+                val doubtful = when {
+                    detected == profile.category -> false
+                    detected == null && likedArtist(result) ->
+                        false
+                    else -> true
+                }
+                if (!doubtful) return@mapNotNull null
+                val tasteMatch = likedArtist(result) ||
+                    AiSongsPolicy.moodsIn(
                         "${result.title} ${result.artist}",
                     ).any { mood ->
                         profile.moods.any { it.first == mood }
-                    })
-            }
-            .distinctBy { it.videoId }
-            .take(3)
-            .map { result ->
+                    }
+                if (!tasteMatch) return@mapNotNull null
                 AiReviewItem(
                     videoId = result.videoId,
                     title = result.title,
                     artist = result.artist,
                     durationSec = result.durationSec,
                     wantedCategory = profile.category,
-                    detectedCategory =
-                    ContentCategoryClassifier.classify(
-                        result.title, result.artist,
-                    ),
+                    detectedCategory = detected
+                        ?: profile.category,
                     sourceQuery = "",
+                    unknownCategory = detected == null,
                 )
             }
+            .distinctBy { it.videoId }
+            .take(3)
     }
 
     /**
@@ -370,17 +420,29 @@ object AiGeminiIdeasPolicy {
             }
         }.toSet()
 
-    enum class GateBlock { TOMBSTONE, MUTED_SOURCE, WRONG_CATEGORY }
+    enum class GateBlock {
+        TOMBSTONE, MUTED_SOURCE, WRONG_CATEGORY,
+        UNKNOWN_CATEGORY,
+    }
 
     /**
-     * The one common gate (v3.69) every AI download path
-     * passes — daily, Try More, Review pick and Index pick:
-     * hard tombstone (category-scoped), muted source
-     * (category-scoped), and category truth. For a Review
-     * pick the user themselves chose the destination
-     * category, so [userChoseCategory] skips only the
-     * classifier check; tombstone/mute still block.
-     * Returns the block reason, or null = allowed.
+     * The one common gate (v3.69, unknown-aware v3.71)
+     * every AI download path passes — daily, Try More,
+     * Review pick and Index pick: hard tombstone
+     * (category-scoped), muted source (category-scoped),
+     * and category truth. An explicit other category
+     * blocks as [GateBlock.WRONG_CATEGORY]; NO explicit
+     * evidence blocks as [GateBlock.UNKNOWN_CATEGORY]
+     * (unknown is never Songs). For a Review pick the
+     * user themselves chose the destination category, so
+     * [userChoseCategory] skips only the classifier
+     * check; tombstone/mute still block. [unknownAllowed]
+     * is only for rows whose category was already chosen
+     * when the row was created (a queued entry retry, or
+     * an index entry whose stated category the caller
+     * verified against this section): explicit mismatch
+     * still blocks there. Returns the block reason, or
+     * null = allowed.
      */
     fun gateBlock(
         title: String,
@@ -390,15 +452,26 @@ object AiGeminiIdeasPolicy {
         tombstones: List<AiTombstone>,
         mutedKeys: Set<String>,
         userChoseCategory: Boolean = false,
-    ): GateBlock? = when {
-        isTombstoned(title, artist, durationSec, tombstones, category) ->
-            GateBlock.TOMBSTONE
-        isMutedSource(artist, category, mutedKeys) ->
-            GateBlock.MUTED_SOURCE
-        !userChoseCategory &&
-            ContentCategoryClassifier.classify(title, artist) != category ->
-            GateBlock.WRONG_CATEGORY
-        else -> null
+        unknownAllowed: Boolean = false,
+    ): GateBlock? {
+        if (isTombstoned(
+                title, artist, durationSec, tombstones, category,
+            )
+        ) {
+            return GateBlock.TOMBSTONE
+        }
+        if (isMutedSource(artist, category, mutedKeys)) {
+            return GateBlock.MUTED_SOURCE
+        }
+        if (userChoseCategory) return null
+        val detected = ContentCategoryClassifier
+            .classifyForAi(title, artist)
+        return when {
+            detected == category -> null
+            detected == null && unknownAllowed -> null
+            detected == null -> GateBlock.UNKNOWN_CATEGORY
+            else -> GateBlock.WRONG_CATEGORY
+        }
     }
 
     data class SourceScore(
@@ -926,6 +999,47 @@ class AiGeminiIdeasStore(context: Context) {
                     },
                 ),
             )
+        }
+    }
+
+    /**
+     * Category move (v3.71): a tombstone scoped to the
+     * song's old section follows the song to its new
+     * section, so the same recording cannot auto-return
+     * there as a re-upload. Legacy unscoped tombstones
+     * already guard every section and stay as they are.
+     * Nothing is deleted; muted sources are taste about
+     * a source in a section and do not move with one song.
+     */
+    fun migrateTombstoneCategory(
+        title: String,
+        artist: String,
+        from: ContentCategory,
+        to: ContentCategory,
+    ) {
+        if (from == to) return
+        val titleKey = AiGeminiIdeasPolicy.normalizeKey(title)
+        val artistKey = AiGeminiIdeasPolicy.normalizeKey(artist)
+        if (titleKey.isBlank()) return
+        AiVault.locked {
+            val state = load()
+            val moved = state.tombstones.map { stone ->
+                if (stone.category == from &&
+                    stone.titleKey == titleKey &&
+                    (stone.artistKey.isBlank() ||
+                        artistKey.isBlank() ||
+                        stone.artistKey == artistKey)
+                ) {
+                    stone.copy(category = to)
+                } else {
+                    stone
+                }
+            }.distinctBy {
+                Triple(it.titleKey, it.artistKey, it.category)
+            }
+            if (moved != state.tombstones) {
+                save(state.copy(tombstones = moved))
+            }
         }
     }
 

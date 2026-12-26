@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.ai
 
 import android.content.Context
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -120,13 +121,43 @@ object AiIndexPolicy {
             JSONArray().apply { keys.forEach { put(it) } },
         ).toString()
 
+    /**
+     * Stated-category truth (v3.71): an index row is only
+     * directly visible/downloadable in its stated section
+     * when its own name/artist/source carry explicit
+     * evidence of that same category. A row stated SONGS
+     * whose text says naat, or with no category evidence
+     * at all (unknown — never Songs by default), is held
+     * for Review instead; see [reviewEntries].
+     */
+    fun statedCategoryConfirmed(entry: AiIndexEntry): Boolean =
+        ContentCategoryClassifier.classifyForAi(
+            entry.name, entry.artist, entry.source,
+        ) == entry.category
+
     /** One category only, tombstones never return. */
     fun visible(
         entries: List<AiIndexEntry>,
         category: ContentCategory,
         deletedKeys: Set<String>,
     ): List<AiIndexEntry> = entries.filter {
-        it.category == category && it.key !in deletedKeys
+        it.category == category && it.key !in deletedKeys &&
+            statedCategoryConfirmed(it)
+    }
+
+    /**
+     * Index rows for [category] held for Review (v3.71):
+     * stated for this section but explicit evidence says
+     * another category, or there is no evidence at all.
+     * Tombstoned rows never return here either.
+     */
+    fun reviewEntries(
+        entries: List<AiIndexEntry>,
+        category: ContentCategory,
+        deletedKeys: Set<String>,
+    ): List<AiIndexEntry> = entries.filter {
+        it.category == category && it.key !in deletedKeys &&
+            !statedCategoryConfirmed(it)
     }
 }
 
@@ -268,7 +299,7 @@ internal object AiIndexDeletedMigration {
     }
 }
 
-class AiIndexStore(context: Context) {
+class AiIndexStore(private val context: Context) {
 
     // Public index cache: filesDir is fine, it is public
     // metadata and re-fetchable.
@@ -333,11 +364,51 @@ class AiIndexStore(context: Context) {
         }
 
     /**
+     * Category move (v3.71): if this song's index row was
+     * deleted in its old section, the tombstone also
+     * covers the new section (the old key is kept —
+     * zero deletion), so it never returns in either.
+     */
+    fun migrateDeletedCategory(
+        name: String,
+        artist: String,
+        from: ContentCategory,
+        to: ContentCategory,
+    ) {
+        if (from == to) return
+        AiVault.locked {
+            val keys = deletedKeys()
+            val oldKey = AiIndexEntry.keyOf(name, artist, from)
+            if (oldKey !in keys) return@locked
+            val newKey = AiIndexEntry.keyOf(name, artist, to)
+            if (newKey !in keys) {
+                AiVault.writeResult(
+                    deletedFile,
+                    AiIndexPolicy.deletedKeysJson(keys + newKey),
+                    AiIndexPolicy::isValidDeletedSchema,
+                )
+            }
+        }
+    }
+
+    /**
      * Fetch the public index and cache it. On any failure
      * the cached list is returned, so offline still works.
+     * Automatic fetches obey the index auto-network switch
+     * and the Wi-Fi gate (v3.71) and serve the cache when
+     * gated; [manual] is the user's own refresh tap and
+     * is never blocked by the auto switches.
      */
-    suspend fun fetchOrCache(): List<AiIndexEntry> =
+    suspend fun fetchOrCache(
+        manual: Boolean = false,
+    ): List<AiIndexEntry> =
         withContext(Dispatchers.IO) {
+            val decision = AiNetworkPolicy.decide(
+                context, AiAutoNetworkKind.INDEX, manual,
+            )
+            if (!AiNetworkPolicy.mayUseNetwork(decision)) {
+                return@withContext cached()
+            }
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(AiIndexPolicy.INDEX_URL)

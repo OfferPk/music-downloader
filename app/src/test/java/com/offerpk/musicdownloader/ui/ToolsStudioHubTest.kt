@@ -108,8 +108,10 @@ class ToolsStudioHubTest {
         // screens that already exist; a new destination must
         // be added deliberately with its screen.
         // v3.69 deliberately adds AI_HOME + PODCAST_TAB;
-        // v3.70 adds DEFAULT100 (exact Songs landing).
-        assertEquals(16, ToolsDestination.entries.size)
+        // v3.70 adds DEFAULT100 (exact Songs landing);
+        // v3.71 adds Naat/Qawwali/Favourites/Playlists/8D/
+        // plain-Podcast doors to existing screens.
+        assertEquals(22, ToolsDestination.entries.size)
         val used = ToolsCatalog.entries.map { it.destination }.toSet()
         assertTrue(used.size > 1)
         assertTrue(ToolsDestination.EQUALIZER in used)
@@ -121,5 +123,11 @@ class ToolsStudioHubTest {
         assertTrue(ToolsDestination.AI_HOME in used)
         assertTrue(ToolsDestination.PODCAST_TAB in used)
         assertTrue(ToolsDestination.DEFAULT100 in used)
+        assertTrue(ToolsDestination.LIBRARY_NAAT in used)
+        assertTrue(ToolsDestination.LIBRARY_QAWWALI in used)
+        assertTrue(ToolsDestination.LIBRARY_FAVOURITES in used)
+        assertTrue(ToolsDestination.LIBRARY_PLAYLISTS in used)
+        assertTrue(ToolsDestination.NOW_PLAYING_8D in used)
+        assertTrue(ToolsDestination.PODCAST_PLAIN in used)
     }
 }

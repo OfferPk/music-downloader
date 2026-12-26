@@ -225,6 +225,12 @@ class PodcastAiStore(context: Context) {
         val today: PodcastRecommendation? = null,
         val skipsDay: String = "",
         val skipsToday: Int = 0,
+        /**
+         * Every pick ever shown (v3.71 seen policy),
+         * bounded newest-last. Feedback alone capped at
+         * 200 signals, so old picks could return as fresh.
+         */
+        val seenIds: List<String> = emptyList(),
     )
 
     fun load(): State {
@@ -252,18 +258,40 @@ class PodcastAiStore(context: Context) {
                     )
                 }
             }
+            val todayPick = root.optJSONObject("today")?.let {
+                PodcastRecommendation.fromJson(it)
+            }
+            val storedSeen = buildList {
+                val array = root.optJSONArray("seenIds")
+                    ?: JSONArray()
+                for (i in 0 until array.length()) {
+                    array.optString(i).trim()
+                        .takeIf { it.isNotBlank() }
+                        ?.let { add(it) }
+                }
+            }
             State(
                 feedback = feedback,
-                today = root.optJSONObject("today")?.let {
-                    PodcastRecommendation.fromJson(it)
-                },
+                today = todayPick,
                 skipsDay = root.optString("skipsDay"),
                 skipsToday = root.optInt("skipsToday").coerceAtLeast(0),
+                // Old files have no seen list: derive it
+                // from feedback + today's pick, never lose it.
+                seenIds = PodcastAiPolicy.seenIds(
+                    feedback, storedSeen, todayPick?.videoId,
+                ).toList(),
             )
         }.getOrDefault(State())
     }
 
     fun save(state: State): AiVault.WriteResult {
+        // Seen policy (v3.71): whatever pick/feedback this
+        // save carries is seen from now on, even when the
+        // caller did not update the seen list itself.
+        val seen = PodcastAiPolicy.seenIds(
+            state.feedback, state.seenIds,
+            state.today?.videoId,
+        ).toList().takeLast(MAX_SEEN)
         val root = JSONObject()
                 .put(
                     "feedback",
@@ -285,6 +313,10 @@ class PodcastAiStore(context: Context) {
                 .put("today", state.today?.toJson() ?: JSONObject.NULL)
                 .put("skipsDay", state.skipsDay)
                 .put("skipsToday", state.skipsToday)
+                .put(
+                    "seenIds",
+                    JSONArray().apply { seen.forEach { put(it) } },
+                )
         return AiVault.writeResult(
             file, root.toString(), ::isValidSchema,
         )
@@ -317,10 +349,16 @@ class PodcastAiStore(context: Context) {
             ) {
                 return false
             }
+            if (root.has("seenIds") && !root.isNull("seenIds") &&
+                root.optJSONArray("seenIds") == null
+            ) {
+                return false
+            }
             return !root.has("today") || root.isNull("today") ||
                 root.optJSONObject("today") != null
         }
 
         private const val MAX_FEEDBACK = 200
+        private const val MAX_SEEN = 500
     }
 }
