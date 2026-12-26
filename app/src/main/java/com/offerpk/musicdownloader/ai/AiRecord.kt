@@ -25,6 +25,11 @@ data class AiRecordEvent(
     val fullPlays: Int = 0,
     val skips: Int = 0,
     val kept: Boolean = false,
+    /** Skips before 20% played = clear dislike (v3.68). */
+    val earlySkips: Int = 0,
+    /** Plays reaching 80%+ = clear like (v3.68). */
+    val likedPlays: Int = 0,
+    val lastPlayPercent: Int = -1,
     val updatedAtMs: Long = 0L,
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -32,6 +37,9 @@ data class AiRecordEvent(
         .put("fullPlays", fullPlays)
         .put("skips", skips)
         .put("kept", kept)
+        .put("earlySkips", earlySkips)
+        .put("likedPlays", likedPlays)
+        .put("lastPlayPercent", lastPlayPercent)
         .put("updatedAtMs", updatedAtMs)
 
     companion object {
@@ -43,6 +51,13 @@ data class AiRecordEvent(
                 fullPlays = obj.optInt("fullPlays").coerceAtLeast(0),
                 skips = obj.optInt("skips").coerceAtLeast(0),
                 kept = obj.optBoolean("kept", false),
+                earlySkips = obj.optInt("earlySkips")
+                    .coerceAtLeast(0),
+                likedPlays = obj.optInt("likedPlays")
+                    .coerceAtLeast(0),
+                lastPlayPercent = obj.optInt(
+                    "lastPlayPercent", -1,
+                ).coerceIn(-1, 100),
                 updatedAtMs = obj.optLong("updatedAtMs"),
             )
         }
@@ -125,6 +140,7 @@ object AiRecordPolicy {
     fun signalWeight(event: AiRecordEvent?): Double {
         if (event == null) return 0.0
         return event.fullPlays * 3.0 - event.skips * 2.0 +
+            event.likedPlays * 3.0 - event.earlySkips * 3.0 +
             if (event.kept) 4.0 else 0.0
     }
 
@@ -203,6 +219,23 @@ class AiRecordStore(context: Context) {
 
     fun recordSkip(videoId: String) =
         update(videoId) { it.copy(skips = it.skips + 1) }
+
+    /**
+     * Play-percent outcome (v3.68): before 20% is a clear
+     * dislike, 80%+ a clear like, between is mild.
+     */
+    fun recordPlayPercent(videoId: String, percent: Int) =
+        update(videoId) { event ->
+            val verdict =
+                AiGeminiIdeasPolicy.playPercentVerdict(percent)
+            event.copy(
+                earlySkips = event.earlySkips +
+                    if (verdict < 0) 1 else 0,
+                likedPlays = event.likedPlays +
+                    if (verdict > 0) 1 else 0,
+                lastPlayPercent = percent.coerceIn(0, 100),
+            )
+        }
 
     fun setKept(videoId: String, kept: Boolean) =
         update(videoId) { it.copy(kept = kept) }

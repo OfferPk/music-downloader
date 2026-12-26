@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +42,8 @@ import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiDailySongsManager
 import com.offerpk.musicdownloader.ai.AiDailySongsWork
+import com.offerpk.musicdownloader.ai.AiGeminiIdeasPolicy
+import com.offerpk.musicdownloader.ai.AiGeminiIdeasStore
 import com.offerpk.musicdownloader.ai.AiIndexEntry
 import com.offerpk.musicdownloader.ai.AiIndexPolicy
 import com.offerpk.musicdownloader.ai.AiIndexStore
@@ -468,11 +471,16 @@ fun PodcastAiCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    // Big Listen/Skip (v3.68): full-width,
+                    // easy one-thumb choice at 360px.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
+                            modifier = Modifier.weight(1f)
+                                .height(56.dp),
                             onClick = {
                                 val state = store.load()
                                 store.save(
@@ -495,6 +503,8 @@ fun PodcastAiCard(
                             Text(stringResource(R.string.pc_ai_listen))
                         }
                         OutlinedButton(
+                            modifier = Modifier.weight(1f)
+                                .height(56.dp),
                             onClick = {
                                 val today = PodcastAiPolicy.today()
                                 var state = store.load()
@@ -604,6 +614,27 @@ fun AiDownloadsSection(
     val songById = remember(songs) { songs.associateBy { it.videoId } }
     val playable = entries.mapNotNull { songById[it.videoId] }
         .filter { it.category == section.name }
+    // Gemini ideas (v3.68): review rows, arc order, source
+    // audit, stale cleanup — all phone-only state.
+    val ideasState = remember(songs, section, refresh) {
+        AiGeminiIdeasStore(context).load()
+    }
+    val reviewItems = ideasState.review.filter {
+        it.wantedCategory == section
+    }
+    val arc = remember(playable) {
+        AiGeminiIdeasPolicy.arcOrder(playable)
+    }
+    val arcSongs = arc.map { it.first }
+    val sourceScores = remember(recordRows, ideasState) {
+        AiGeminiIdeasPolicy.sourceScores(
+            recordRows, ideasState.muted,
+        ).take(5)
+    }
+    val staleRows = remember(recordRows) {
+        AiGeminiIdeasPolicy.staleAiSongs(recordRows)
+    }
+    var cleanupConfirm by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
@@ -647,6 +678,292 @@ fun AiDownloadsSection(
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            // Anti-Mix Review (v3.68): doubtful category,
+            // user decides, never auto-downloaded.
+            if (reviewItems.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.ai_review_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = stringResource(R.string.ai_review_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+                reviewItems.forEach { item ->
+                    Column(
+                        verticalArrangement =
+                        Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.ai_review_row,
+                                item.detectedCategory.label,
+                                item.wantedCategory.label,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                            verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                        ) {
+                            ContentCategory.entries.forEach { cat ->
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val app = context
+                                                .applicationContext
+                                                as? MusicApp
+                                                ?: return@launch
+                                            val store =
+                                                AiSongsStore(context)
+                                            val state = store.load()
+                                            if (state.entries.none {
+                                                    it.videoId ==
+                                                        item.videoId
+                                                }
+                                            ) {
+                                                store.save(
+                                                    state.copy(
+                                                        entries =
+                                                        state.entries +
+                                                            AiSongEntry(
+                                                                videoId =
+                                                                item.videoId,
+                                                                title =
+                                                                item.title,
+                                                                artist =
+                                                                item.artist,
+                                                                category =
+                                                                cat,
+                                                                day =
+                                                                PodcastAiPolicy
+                                                                    .today(),
+                                                                attempts = 1,
+                                                                sourceQuery =
+                                                                item.sourceQuery,
+                                                                durationSec =
+                                                                item.durationSec,
+                                                            ),
+                                                    ),
+                                                )
+                                            }
+                                            app.downloadEngine
+                                                .download(
+                                                    "https://www.youtube.com/watch?v=${item.videoId}",
+                                                    category = cat,
+                                                )
+                                            AiGeminiIdeasStore(
+                                                context,
+                                            ).removeReview(
+                                                item.videoId,
+                                            )
+                                            refresh++
+                                        }
+                                    },
+                                ) {
+                                    Text(cat.label)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    AiGeminiIdeasStore(context)
+                                        .removeReview(item.videoId)
+                                    refresh++
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.ai_review_dismiss,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            // Mini Radio Arc (v3.68).
+            if (arcSongs.size >= 2) {
+                Text(
+                    text = stringResource(R.string.ai_arc_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = stringResource(R.string.ai_arc_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+                val arcLabels = mapOf(
+                    AiGeminiIdeasPolicy.ArcSlot.WARM_UP to
+                        stringResource(R.string.ai_arc_warm),
+                    AiGeminiIdeasPolicy.ArcSlot.HIGH_ENERGY to
+                        stringResource(R.string.ai_arc_high),
+                    AiGeminiIdeasPolicy.ArcSlot.CLASSIC to
+                        stringResource(R.string.ai_arc_classic),
+                    AiGeminiIdeasPolicy.ArcSlot.COOL_DOWN to
+                        stringResource(R.string.ai_arc_cool),
+                )
+                Text(
+                    text = arc.joinToString(" → ") { (song, slot) ->
+                        (arcLabels[slot] ?: "") + ": " + song.title
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Button(
+                    onClick = {
+                        onPlay(arcSongs.first(), arcSongs)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.ai_arc_play))
+                }
+            }
+            // Source Audit (v3.68) + tombstone count.
+            if (sourceScores.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.ai_source_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                sourceScores.forEach { score ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(
+                                    R.string.ai_source_row,
+                                    score.sourceKey, score.brought,
+                                    score.liked, score.deleted,
+                                    score.score,
+                                ),
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (score.muted) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.ai_source_muted,
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .error,
+                                )
+                            }
+                        }
+                        if (score.muted) {
+                            OutlinedButton(
+                                onClick = {
+                                    AiGeminiIdeasStore(context)
+                                        .unmute(score.sourceKey)
+                                    refresh++
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.ai_source_unmute,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(
+                        R.string.ai_tombstone_count,
+                        ideasState.tombstones.size,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            // 14-day cleanup (v3.68): confirm first, files
+            // stay unless deleted in Library by the user.
+            if (staleRows.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { cleanupConfirm = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        stringResource(
+                            R.string.ai_cleanup_button,
+                            staleRows.size,
+                        ),
+                    )
+                }
+            }
+            if (cleanupConfirm) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { cleanupConfirm = false },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.ai_cleanup_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string.ai_cleanup_desc,
+                                staleRows.size,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val store = AiSongsStore(context)
+                                staleRows.forEach { row ->
+                                    store.remove(row.entry.videoId)
+                                }
+                                cleanupConfirm = false
+                                refresh++
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.ai_cleanup_confirm,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { cleanupConfirm = false },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.ai_cleanup_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
             // One place (v3.66): like these? Download five
             // more, same playlist-mood rules, learning from
             // every like/skip/delete so far.
@@ -822,6 +1139,17 @@ fun AiDownloadsSection(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            if (entry.reason.isNotBlank()) {
+                                Text(
+                                    text = entry.reason,
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         Column(
                             verticalArrangement =
@@ -829,7 +1157,7 @@ fun AiDownloadsSection(
                         ) {
                             if (song != null) {
                                 Button(
-                                    onClick = { onPlay(song, playable) },
+                                    onClick = { onPlay(song, arcSongs) },
                                 ) {
                                     Text(stringResource(R.string.pc_play))
                                 }

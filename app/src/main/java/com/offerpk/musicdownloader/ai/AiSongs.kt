@@ -57,6 +57,10 @@ data class AiSongEntry(
     val addedAtMs: Long = System.currentTimeMillis(),
     /** Search that found it (AI record source, v3.64). */
     val sourceQuery: String = "",
+    /** Seconds, for the hard tombstone fingerprint (v3.68). */
+    val durationSec: Long = 0L,
+    /** Kyun Chuna one-line reason (v3.68). */
+    val reason: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("videoId", videoId)
@@ -68,6 +72,8 @@ data class AiSongEntry(
         .put("attempts", attempts)
         .put("addedAtMs", addedAtMs)
         .put("sourceQuery", sourceQuery)
+        .put("durationSec", durationSec)
+        .put("reason", reason)
 
     companion object {
         fun fromJson(obj: JSONObject): AiSongEntry? {
@@ -87,6 +93,9 @@ data class AiSongEntry(
                 attempts = obj.optInt("attempts").coerceAtLeast(0),
                 addedAtMs = obj.optLong("addedAtMs"),
                 sourceQuery = obj.optString("sourceQuery"),
+                durationSec = obj.optLong("durationSec")
+                    .coerceAtLeast(0L),
+                reason = obj.optString("reason"),
             )
         }
     }
@@ -442,6 +451,8 @@ object AiSongsPolicy {
         candidates: List<SearchResult>,
         profile: AiCategoryProfile,
         excludedIds: Set<String>,
+        tombstones: List<AiTombstone> = emptyList(),
+        mutedSources: Set<String> = emptySet(),
     ): List<SearchResult> {
         val artistWeights = profile.artists.toMap()
         val moodWeights = profile.moods.toMap()
@@ -493,6 +504,19 @@ object AiSongsPolicy {
                     ContentCategoryClassifier.classify(
                         result.title, result.artist,
                     ) != profile.category
+                ) {
+                    return@filter false
+                }
+                // Hard tombstone (v3.68): a deleted song
+                // never returns, even as a re-upload with a
+                // new videoId. Muted sources never download.
+                if (AiGeminiIdeasPolicy.isTombstoned(
+                        result.title, result.artist,
+                        result.durationSec, tombstones,
+                    ) ||
+                    AiGeminiIdeasPolicy.sourceKey(
+                        result.artist,
+                    ) in mutedSources
                 ) {
                     return@filter false
                 }
@@ -596,7 +620,7 @@ object AiSongsPolicy {
 }
 
 /** AI entries + last-run status, phone-only (noBackupFilesDir). */
-class AiSongsStore(context: Context) {
+class AiSongsStore(private val context: Context) {
 
     private val dir = File(context.noBackupFilesDir, "ai")
     private val file: File get() = File(dir, "ai-songs.json")
@@ -650,9 +674,22 @@ class AiSongsStore(context: Context) {
         }
     }
 
-    /** Remove from the AI section only; the file is untouched. */
+    /**
+     * Remove from the AI section only; the file is untouched.
+     * The song also gets a hard tombstone (v3.68) so it can
+     * never auto-download again, even as a re-upload.
+     */
     fun remove(videoId: String) {
         val state = load()
+        state.entries.firstOrNull { it.videoId == videoId }
+            ?.let { entry ->
+                AiGeminiIdeasStore(context).addTombstone(
+                    AiGeminiIdeasPolicy.tombstoneFor(
+                        entry.title, entry.artist,
+                        entry.durationSec,
+                    ),
+                )
+            }
         save(
             state.copy(
                 entries = state.entries.map {
@@ -667,6 +704,7 @@ class AiSongsStore(context: Context) {
     }
 
     fun resetLearning() {
+        AiGeminiIdeasStore(context).reset()
         file.delete()
         File(dir, "ai-songs.json.tmp").delete()
     }
@@ -819,6 +857,19 @@ object AiDailySongsManager {
             val totals = AiRecordPolicy.totals(
                 AiRecordPolicy.rows(state.entries, songs, records),
             )
+            // Source Audit (v3.68): three deletes mute a
+            // source for good until the user unmutes it.
+            val ideasStore = AiGeminiIdeasStore(app)
+            var ideas = ideasStore.load()
+            val newlyMuted = AiGeminiIdeasPolicy.newlyMuted(
+                AiRecordPolicy.rows(state.entries, songs, records),
+                ideas.muted,
+            )
+            if (newlyMuted.isNotEmpty()) {
+                ideasStore.addMuted(newlyMuted)
+                ideas = ideasStore.load()
+            }
+            val mutedKeys = ideas.muted.map { it.sourceKey }.toSet()
             val allocation = if (forcedCategory != null) {
                 mapOf(forcedCategory to remaining)
             } else {
@@ -841,6 +892,7 @@ object AiDailySongsManager {
                     .getOrDefault(emptyList())
                 var ranked = AiSongsPolicy.rankCandidates(
                     candidates, profile, excluded,
+                    ideas.tombstones, mutedKeys,
                 )
                 // Mood gate left too few: search the local
                 // mood query too, same gate, before giving up.
@@ -851,8 +903,18 @@ object AiDailySongsManager {
                         .getOrDefault(emptyList())
                     ranked = AiSongsPolicy.rankCandidates(
                         candidates, profile, excluded,
+                        ideas.tombstones, mutedKeys,
                     )
                 }
+                // Anti-Mix Firewall (v3.68): doubtful
+                // category candidates are held for Review,
+                // never auto-downloaded into a category.
+                ideasStore.addReview(
+                    AiGeminiIdeasPolicy.reviewCandidates(
+                        candidates, profile, excluded,
+                        ideas.tombstones, mutedKeys,
+                    ).map { it.copy(sourceQuery = query) },
+                )
                 ranked.take(count).forEach { result ->
                     val entry = AiSongEntry(
                         videoId = result.videoId,
@@ -868,6 +930,10 @@ object AiDailySongsManager {
                         },
                         attempts = 1,
                         sourceQuery = query,
+                        durationSec = result.durationSec,
+                        reason = AiGeminiIdeasPolicy.reasonFor(
+                            result, profile,
+                        ),
                     )
                     state = state.copy(entries = state.entries + entry)
                     store.save(state)
