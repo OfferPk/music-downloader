@@ -1,4 +1,5 @@
-- Gemini key ab save hogi: Test ke baad Save dabayen, key sirf phone mein mehfooz rahegi.
-- AI ke download kiye har gaane par Library aur AI Downloads mein saaf AI tag lagega, pehle walay 5 par bhi.
-- Songs, Naat aur Qawwali alag rahenge. Library mehfooz, kuch delete nahi.
-- Purani app ke oopar update karein, uninstall na karein.
+- AI ab Library aur playlist ka mood samajh kar gaana layega: artist, andaaz, pasand, skip, delete se seekhega.
+- Mood match lazmi, andazay par download nahi. Pasand na aaye to agli batch khud behtar.
+- AI Downloads: Do you like these songs? Try download more se usi mood ke aur 5.
+- AI hisaab: download, Library mein, pasand, delete, skip sab saaf.
+- Songs, Naat, Qawwali alag. Key aur pasand sirf phone mein. Update purani app ke oopar, uninstall na karein.

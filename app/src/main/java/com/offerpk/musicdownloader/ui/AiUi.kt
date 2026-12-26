@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiDailySongsManager
 import com.offerpk.musicdownloader.ai.AiDailySongsWork
 import com.offerpk.musicdownloader.ai.AiIndexEntry
 import com.offerpk.musicdownloader.ai.AiIndexPolicy
@@ -566,6 +567,8 @@ fun AiDownloadsSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
+    var moreBusy by remember { mutableStateOf(false) }
+    var moreStatus by remember { mutableStateOf<String?>(null) }
     var indexEntries by remember {
         mutableStateOf(AiIndexStore(context).cached())
     }
@@ -632,17 +635,78 @@ fun AiDownloadsSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            // Clear account (v3.64): liked / kept / plays /
-            // full / skipped / removed / deleted.
+            // Clear account (v3.64, hisaab v3.66): downloaded /
+            // still in library / liked / kept / plays / full /
+            // skipped / removed / deleted.
             Text(
                 text = stringResource(
                     R.string.ai_record_totals,
-                    totals.total, totals.liked, totals.kept,
-                    totals.plays, totals.fullPlays, totals.skips,
-                    totals.removed, totals.deleted,
+                    totals.total, totals.inLibrary, totals.liked,
+                    totals.kept, totals.plays, totals.fullPlays,
+                    totals.skips, totals.removed, totals.deleted,
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
+            // One place (v3.66): like these? Download five
+            // more, same playlist-mood rules, learning from
+            // every like/skip/delete so far.
+            Text(
+                text = stringResource(R.string.ai_like_these),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(
+                onClick = {
+                    if (moreBusy) return@Button
+                    moreBusy = true
+                    moreStatus = null
+                    scope.launch {
+                        val app = context.applicationContext
+                            as? MusicApp
+                        moreStatus = if (app == null) {
+                            "engine_not_ready"
+                        } else {
+                            runCatching {
+                                AiDailySongsManager.runMore(
+                                    app, section,
+                                )
+                            }.getOrDefault("no_candidates")
+                        }
+                        moreBusy = false
+                        refresh++
+                    }
+                },
+                enabled = !moreBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    stringResource(
+                        if (moreBusy) {
+                            R.string.ai_more_busy
+                        } else {
+                            R.string.ai_try_more
+                        },
+                    ),
+                )
+            }
+            moreStatus?.let { status ->
+                Text(
+                    text = stringResource(
+                        when {
+                            status.startsWith("added_") ->
+                                R.string.ai_more_added
+                            status == "waiting_wifi" ->
+                                R.string.ai_more_wifi
+                            status == "off" -> R.string.ai_more_off
+                            status == "low_storage" ->
+                                R.string.ai_more_storage
+                            else -> R.string.ai_more_none
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
             if (entries.isEmpty()) {
                 Text(
                     text = stringResource(R.string.ai_empty),

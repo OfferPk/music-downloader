@@ -64,6 +64,8 @@ data class AiRecordRow(
 
 data class AiRecordTotals(
     val total: Int = 0,
+    /** Still in the library, not deleted (v3.66 hisaab). */
+    val inLibrary: Int = 0,
     val liked: Int = 0,
     val kept: Int = 0,
     val plays: Int = 0,
@@ -106,6 +108,7 @@ object AiRecordPolicy {
 
     fun totals(rows: List<AiRecordRow>): AiRecordTotals = AiRecordTotals(
         total = rows.size,
+        inLibrary = rows.count { it.song != null && !it.deleted },
         liked = rows.count { it.liked },
         kept = rows.count { it.kept && !it.removed && !it.deleted },
         plays = rows.sumOf { it.plays },
@@ -128,6 +131,7 @@ object AiRecordPolicy {
     /** Aggregate counts only — safe for a Gemini summary. */
     fun summaryForGemini(totals: AiRecordTotals): String =
         "AI record counts: brought ${totals.total}, " +
+            "in library ${totals.inLibrary}, " +
             "liked ${totals.liked}, kept ${totals.kept}, " +
             "plays ${totals.plays}, full ${totals.fullPlays}, " +
             "skipped ${totals.skips}, removed ${totals.removed}, " +

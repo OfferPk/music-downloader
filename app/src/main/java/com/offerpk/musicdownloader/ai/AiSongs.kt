@@ -126,6 +126,12 @@ data class AiCategoryProfile(
     val weight: Double,
     val artists: List<Pair<String, Double>>,
     val genres: List<Pair<String, Double>>,
+    /** Playlist/library mood, strongest first (v3.66). */
+    val moods: List<Pair<String, Double>> = emptyList(),
+    /** Words from liked titles, strongest first (v3.66). */
+    val titleWords: List<Pair<String, Double>> = emptyList(),
+    val dislikedArtists: Set<String> = emptySet(),
+    val dislikedMoods: Set<String> = emptySet(),
 )
 
 object AiSongsPolicy {
@@ -138,10 +144,77 @@ object AiSongsPolicy {
         1.0 + song.playCount.coerceAtLeast(0) * 2.0 +
             if (song.isFavourite) 5.0 else 0.0
 
+    /**
+     * Mood words recognised in titles, genres, albums and
+     * playlist names (v3.66). Chief's first AI five did not
+     * match his playlist mood, so mood is now learned from
+     * the whole gallery — library, playlists, favourites,
+     * plays, skips, likes and deletes — per category, and a
+     * candidate that matches none of it is not downloaded
+     * on a guess.
+     */
+    private val MOOD_KEYWORDS: Map<String, List<String>> = mapOf(
+        "punjabi" to listOf("punjabi", "bhangra"),
+        "sad" to listOf(
+            "sad", "dard", "judai", "bewafa", "heartbreak",
+            "alone", "rona", "tanha",
+        ),
+        "romantic" to listOf(
+            "romantic", "love", "ishq", "mohabbat", "pyaar",
+            "pyar", "dil",
+        ),
+        "party" to listOf(
+            "party", "dance", "dj", "remix", "bass", "club",
+            "wedding", "shaadi", "shadi",
+        ),
+        "chill" to listOf(
+            "chill", "lofi", "lo-fi", "slow", "acoustic",
+            "unplugged", "sukoon",
+        ),
+        "sufi" to listOf("sufi", "kalam", "kalaam"),
+        "classic" to listOf(
+            "old", "classic", "golden", "retro", "90s",
+        ),
+        "drive" to listOf("drive", "safar", "highway"),
+        "workout" to listOf("workout", "gym", "motivation"),
+        "urdu" to listOf("urdu"),
+        "hindi" to listOf("hindi", "bollywood"),
+    )
+
+    private val TITLE_STOP_WORDS = setOf(
+        "song", "songs", "video", "official", "audio",
+        "lyrics", "full", "new", "latest", "hd", "feat",
+        "featuring", "music", "youtube", "mp3", "with",
+        "from", "the", "and", "for",
+    )
+
+    /** Mood tokens present in free text, lower-cased. */
+    fun moodsIn(text: String): Set<String> {
+        val lower = " ${text.lowercase()} "
+        return MOOD_KEYWORDS.entries
+            .filter { (_, words) ->
+                words.any { word ->
+                    lower.contains(" $word ") ||
+                        lower.contains(" $word-") ||
+                        lower.contains("-$word ")
+                }
+            }
+            .map { it.key }
+            .toSet()
+    }
+
+    private fun titleWordsIn(text: String): Set<String> =
+        text.lowercase()
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 4 && it !in TITLE_STOP_WORDS }
+            .toSet()
+
     fun profiles(
         songs: List<Song>,
-        removed: List<AiSongEntry>,
+        entries: List<AiSongEntry>,
         records: List<AiRecordEvent> = emptyList(),
+        playlistNamesBySongId: Map<Long, List<String>> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis(),
     ): List<AiCategoryProfile> =
         ContentCategory.entries.map { category ->
             val inCategory = songs.filter {
@@ -149,13 +222,59 @@ object AiSongsPolicy {
             }
             val artists = mutableMapOf<String, Double>()
             val genres = mutableMapOf<String, Double>()
+            val moods = mutableMapOf<String, Double>()
+            val titleWords = mutableMapOf<String, Double>()
+            val dislikedArtists = mutableSetOf<String>()
+            val dislikedMoods = mutableSetOf<String>()
             val recordById = records.associateBy { it.videoId }
+            val entryById = entries.associateBy { it.videoId }
+            // Quick adaptation (v3.66): the newest AI batch's
+            // verdict counts double, so liking or deleting
+            // today's five steers the very next batch.
+            val latestEntryMs = entries.maxOfOrNull { it.addedAtMs }
+                ?: 0L
+            fun freshBoost(entry: AiSongEntry?): Double =
+                if (entry != null && latestEntryMs > 0 &&
+                    latestEntryMs - entry.addedAtMs <=
+                    2L * 24 * 60 * 60 * 1000
+                ) {
+                    2.0
+                } else {
+                    1.0
+                }
+            fun addMoods(text: String, weight: Double) {
+                moodsIn(text).forEach { mood ->
+                    moods[mood] = (moods[mood] ?: 0.0) + weight
+                }
+            }
             inCategory.forEach { song ->
-                // Record signals (v3.64): full/kept raise the
-                // style, skips lower it. Never below a floor.
-                val weight = (songWeight(song) +
-                    AiRecordPolicy.signalWeight(recordById[song.videoId]))
-                    .coerceAtLeast(0.1)
+                val record = recordById[song.videoId]
+                val entry = entryById[song.videoId]
+                var weight = songWeight(song) +
+                    AiRecordPolicy.signalWeight(record)
+                // Playlist membership is the user's own curation:
+                // the strongest mood evidence there is.
+                val playlists = playlistNamesBySongId[song.id]
+                    .orEmpty()
+                weight += playlists.size * 6.0
+                // Recently played = current mood.
+                val lastPlayed = song.lastPlayedAt ?: 0L
+                if (lastPlayed > 0) {
+                    val ageDays = (nowMs - lastPlayed) /
+                        (24L * 60 * 60 * 1000)
+                    weight += when {
+                        ageDays <= 7 -> 3.0
+                        ageDays <= 30 -> 1.0
+                        else -> 0.0
+                    }
+                }
+                // Liked / kept / fully played AI song: learn
+                // fast toward exactly that artist and mood.
+                val aiLoved = entry != null &&
+                    (song.isFavourite || record?.kept == true ||
+                        (record?.fullPlays ?: 0) > 0)
+                if (aiLoved) weight += 10.0 * freshBoost(entry)
+                weight = weight.coerceAtLeast(0.1)
                 if (song.uploader.isNotBlank()) {
                     artists[song.uploader.trim()] =
                         (artists[song.uploader.trim()] ?: 0.0) + weight
@@ -164,30 +283,85 @@ object AiSongsPolicy {
                     genres[genre.trim()] =
                         (genres[genre.trim()] ?: 0.0) + weight
                 }
-            }
-            // Removed/deleted AI songs teach dislike (v3.64:
-            // deleted from the library weighs more).
-            val libraryIds = songs.map { it.videoId }.toSet()
-            removed.filter { it.category == category }.forEach { entry ->
-                if (entry.artist.isNotBlank()) {
-                    val penalty = if (entry.videoId !in libraryIds) {
-                        8.0
-                    } else {
-                        6.0
+                addMoods(
+                    listOf(
+                        song.title, song.genre.orEmpty(),
+                        song.album.orEmpty(),
+                    ).joinToString(" "),
+                    weight,
+                )
+                playlists.forEach { name -> addMoods(name, 8.0) }
+                // Measured tempo/energy is mood evidence too,
+                // never invented when unmeasured.
+                val energy = song.djEnergy
+                val bpm = song.djBpm
+                if ((energy != null && energy >= 0.65f) ||
+                    (bpm != null && bpm >= 120f)
+                ) {
+                    moods["party"] = (moods["party"] ?: 0.0) + weight
+                }
+                if ((energy != null && energy <= 0.35f) ||
+                    (bpm != null && bpm <= 85f)
+                ) {
+                    moods["chill"] = (moods["chill"] ?: 0.0) + weight
+                }
+                if (song.isFavourite || song.playCount > 0 ||
+                    playlists.isNotEmpty() || aiLoved
+                ) {
+                    titleWordsIn(song.title).forEach { word ->
+                        titleWords[word] =
+                            (titleWords[word] ?: 0.0) + weight
                     }
-                    artists[entry.artist.trim()] =
-                        (artists[entry.artist.trim()] ?: 0.0) - penalty
+                }
+                // Repeated skips with no full play: that mood
+                // is not wanted, learn it quickly.
+                if (record != null && record.skips >= 2 &&
+                    record.fullPlays == 0 && !song.isFavourite
+                ) {
+                    moodsIn(song.title).forEach { mood ->
+                        moods[mood] = (moods[mood] ?: 0.0) -
+                            8.0 * freshBoost(entry)
+                        dislikedMoods += mood
+                    }
                 }
             }
+            // Removed/deleted AI songs teach dislike, fast:
+            // that artist and that mood do not come back.
+            val libraryIds = songs.map { it.videoId }.toSet()
+            entries.filter { it.category == category }.forEach { entry ->
+                val deleted = entry.status ==
+                    AiSongStatus.DOWNLOADED &&
+                    entry.videoId !in libraryIds
+                if (entry.status != AiSongStatus.REMOVED &&
+                    !deleted
+                ) {
+                    return@forEach
+                }
+                val penalty = (if (deleted) 10.0 else 8.0) *
+                    freshBoost(entry)
+                if (entry.artist.isNotBlank()) {
+                    artists[entry.artist.trim()] =
+                        (artists[entry.artist.trim()] ?: 0.0) - penalty
+                    dislikedArtists += entry.artist.trim().lowercase()
+                }
+                moodsIn(entry.title).forEach { mood ->
+                    moods[mood] = (moods[mood] ?: 0.0) - penalty
+                    dislikedMoods += mood
+                }
+            }
+            fun sorted(map: Map<String, Double>) =
+                map.entries.filter { it.value > 0 }
+                    .sortedByDescending { it.value }
+                    .map { it.key to it.value }
             AiCategoryProfile(
                 category = category,
                 weight = inCategory.sumOf { songWeight(it) },
-                artists = artists.entries.filter { it.value > 0 }
-                    .sortedByDescending { it.value }
-                    .map { it.key to it.value },
-                genres = genres.entries.filter { it.value > 0 }
-                    .sortedByDescending { it.value }
-                    .map { it.key to it.value },
+                artists = sorted(artists),
+                genres = sorted(genres),
+                moods = sorted(moods),
+                titleWords = sorted(titleWords),
+                dislikedArtists = dislikedArtists,
+                dislikedMoods = dislikedMoods,
             )
         }
 
@@ -224,15 +398,44 @@ object AiSongsPolicy {
 
     fun localQuery(profile: AiCategoryProfile): String {
         val artist = profile.artists.firstOrNull()?.first
+        val mood = profile.moods.firstOrNull()?.first
         val genre = profile.genres.firstOrNull()?.first
+            ?.takeIf { it.lowercase() != mood }
         val kind = when (profile.category) {
             ContentCategory.SONGS -> "song"
             ContentCategory.NAAT -> "naat"
             ContentCategory.QAWWALI -> "qawwali"
         }
-        return listOfNotNull(artist, genre, kind, "latest")
+        // Mood first, "latest" never: latest-only searching is
+        // what brought mood-mismatched songs (v3.66).
+        return listOfNotNull(artist, mood, genre, kind)
             .joinToString(" ")
-            .ifBlank { "latest $kind Urdu" }
+            .ifBlank { "$kind Urdu" }
+    }
+
+    /**
+     * A Gemini query is only used when it still carries the
+     * learned mood or a liked artist; otherwise the local
+     * mood query wins. Mood match is mandatory, not a guess.
+     */
+    fun ensureMoodQuery(
+        query: String?,
+        profile: AiCategoryProfile,
+    ): String {
+        val local = localQuery(profile)
+        val candidate = query?.trim().orEmpty()
+        if (candidate.isBlank()) return local
+        val lower = candidate.lowercase()
+        val mood = profile.moods.firstOrNull()?.first
+        val artist = profile.artists.firstOrNull()?.first
+        val carriesMood = mood == null || lower.contains(mood)
+        val carriesArtist = artist != null &&
+            lower.contains(artist.lowercase())
+        return if (carriesMood || carriesArtist) {
+            candidate
+        } else {
+            local
+        }
     }
 
     fun rankCandidates(
@@ -241,11 +444,31 @@ object AiSongsPolicy {
         excludedIds: Set<String>,
     ): List<SearchResult> {
         val artistWeights = profile.artists.toMap()
-        fun score(result: SearchResult): Double {
-            var value = 0.0
+        val moodWeights = profile.moods.toMap()
+        val genreWeights = profile.genres.toMap()
+        val wordWeights = profile.titleWords.toMap()
+        // Strong taste evidence = the mood gate is on. A weak
+        // or empty profile may still learn from a first batch.
+        val strongTaste = (profile.artists.firstOrNull()?.second
+            ?: 0.0) >= 8.0 ||
+            (profile.moods.firstOrNull()?.second ?: 0.0) >= 8.0
+        fun artistMatch(result: SearchResult): Double =
             artistWeights.entries.firstOrNull {
                 it.key.equals(result.artist.trim(), ignoreCase = true) ||
                     result.title.contains(it.key, ignoreCase = true)
+            }?.value ?: 0.0
+        fun moodMatch(result: SearchResult): Double =
+            moodsIn("${result.title} ${result.artist}")
+                .sumOf { moodWeights[it] ?: 0.0 }
+        fun wordMatch(result: SearchResult): Double =
+            titleWordsIn(result.title)
+                .sumOf { wordWeights[it] ?: 0.0 }
+        fun score(result: SearchResult): Double {
+            var value = artistMatch(result) +
+                moodMatch(result) * 2.0 +
+                wordMatch(result)
+            genreWeights.entries.firstOrNull {
+                result.title.contains(it.key, ignoreCase = true)
             }?.let { value += it.value }
             val minutes = result.durationSec / 60.0
             value += when {
@@ -262,19 +485,55 @@ object AiSongsPolicy {
         }
         return candidates
             .filter { result ->
-                result.videoId.isNotBlank() &&
-                    result.videoId !in excludedIds &&
+                if (result.videoId.isBlank() ||
+                    result.videoId in excludedIds ||
                     // Category truth: a candidate the classifier
                     // puts in another category never enters this
                     // category's five.
                     ContentCategoryClassifier.classify(
                         result.title, result.artist,
-                    ) == profile.category
+                    ) != profile.category
+                ) {
+                    return@filter false
+                }
+                // Deleted/removed style never returns.
+                if (result.artist.trim().lowercase() in
+                    profile.dislikedArtists
+                ) {
+                    return@filter false
+                }
+                val candidateMoods = moodsIn(
+                    "${result.title} ${result.artist}",
+                )
+                if (candidateMoods.any {
+                        it in profile.dislikedMoods &&
+                            (moodWeights[it] ?: 0.0) <= 0.0
+                    }
+                ) {
+                    return@filter false
+                }
+                // Mood gate: with strong taste evidence, a
+                // candidate matching no liked artist, mood,
+                // genre or liked-title word is a guess — skip
+                // it, do not download it.
+                if (strongTaste &&
+                    artistMatch(result) <= 0.0 &&
+                    moodMatch(result) <= 0.0 &&
+                    wordMatch(result) <= 0.0
+                ) {
+                    return@filter false
+                }
+                true
             }
             .distinctBy { it.videoId }
             .sortedByDescending { score(it) }
     }
 
+    /**
+     * Aggregate style only for Gemini: artist/mood/genre
+     * names with counts. The actual library list, titles and
+     * ids never leave the phone.
+     */
     fun summaryForGemini(
         profiles: List<AiCategoryProfile>,
         totals: AiRecordTotals? = null,
@@ -283,6 +542,9 @@ object AiSongsPolicy {
             .joinToString("; ") { profile ->
             "${profile.category.name}: artists " +
                 profile.artists.take(4).joinToString(", ") { it.first } +
+                ", moods " +
+                profile.moods.take(3).joinToString(", ") { it.first }
+                    .ifBlank { "unknown" } +
                 ", genres " +
                 profile.genres.take(3).joinToString(", ") { it.first }
                     .ifBlank { "unknown" }
@@ -301,6 +563,7 @@ object AiSongsPolicy {
         """
         You write YouTube search queries for daily song discovery.
         Listener style by category (aggregate only): ${summaryForGemini(profiles, totals)}
+        The mood is mandatory: every query must keep the same mood and language as the style above, and must contain the mood word. Never change the mood, never use "latest" alone.
         Reply with JSON only, no markdown, one query per category listed:
         {"SONGS":"<query>","NAAT":"<query>","QAWWALI":"<query>"}
         Each query max 8 words, in the style of that category only.
@@ -423,8 +686,27 @@ object AiDailySongsManager {
      * app open and from WorkManager; the mutex + daily count
      * make double runs harmless.
      */
-    suspend fun runIfDue(app: MusicApp) {
-        mutex.withLock {
+    suspend fun runIfDue(app: MusicApp): String =
+        runBatch(app, extra = 0, forcedCategory = null)
+
+    /**
+     * "Do you like these songs? Try download more" (v3.66):
+     * five more in the open category, same mood rules, on
+     * top of the daily five. Same gates (on/off, Wi-Fi,
+     * storage, engine); learning from likes/deletes so far
+     * is applied before searching, so the next batch adapts.
+     */
+    suspend fun runMore(
+        app: MusicApp,
+        category: ContentCategory,
+    ): String = runBatch(app, extra = DAILY_LIMIT, forcedCategory = category)
+
+    private suspend fun runBatch(
+        app: MusicApp,
+        extra: Int,
+        forcedCategory: ContentCategory?,
+    ): String {
+        return mutex.withLock {
             val settings = app.settings
             val store = AiSongsStore(app)
             var state = store.load()
@@ -435,22 +717,22 @@ object AiDailySongsManager {
             }
             if (!settings.aiDailySongsEnabled) {
                 finish("off")
-                return
+                return@withLock "off"
             }
             if (settings.aiDailyWifiOnly && app.downloadEngine.isMetered()) {
                 finish("waiting_wifi")
-                return
+                return@withLock "waiting_wifi"
             }
             val free = runCatching {
                 StatFs(app.filesDir.absolutePath).availableBytes
             }.getOrDefault(0L)
             if (free < AiSongsPolicy.MIN_FREE_BYTES) {
                 finish("low_storage")
-                return
+                return@withLock "low_storage"
             }
             if (!app.downloadEngine.engineReady.value) {
                 finish("engine_not_ready")
-                return
+                return@withLock "engine_not_ready"
             }
             val songs = app.repository.getAllSongsOnce()
             val libraryIds = songs.map { it.videoId }.toSet()
@@ -500,26 +782,48 @@ object AiDailySongsManager {
                         },
                     )
                 }
-            val remaining = AiSongsPolicy.remainingToday(
-                state.entries, today,
-            )
+            val remaining = if (extra > 0) {
+                extra
+            } else {
+                AiSongsPolicy.remainingToday(state.entries, today)
+            }
             if (remaining == 0) {
                 finish("done_today")
-                return
-            }
-            val removed = state.entries.filter {
-                it.status == AiSongStatus.REMOVED
+                return@withLock "done_today"
             }
             val records = AiRecordStore(app).load()
+            // Playlist mood (v3.66): the user's own playlists
+            // are the strongest style evidence. Names and
+            // membership stay on the phone; only aggregate
+            // mood/artist counts ever reach Gemini.
+            val playlistNamesBySongId =
+                mutableMapOf<Long, MutableList<String>>()
+            runCatching {
+                app.libraryRepository.getLibrariesOnce()
+                    .take(50)
+                    .forEach { library ->
+                        app.libraryRepository
+                            .getLibrarySongsOnce(library.id)
+                            .forEach { song ->
+                                playlistNamesBySongId
+                                    .getOrPut(song.id) {
+                                        mutableListOf()
+                                    } += library.name
+                            }
+                    }
+            }
             val profiles = AiSongsPolicy.profiles(
-                songs, removed, records,
+                songs, state.entries, records,
+                playlistNamesBySongId,
             )
             val totals = AiRecordPolicy.totals(
                 AiRecordPolicy.rows(state.entries, songs, records),
             )
-            val allocation = AiSongsPolicy.allocation(
-                profiles, remaining,
-            )
+            val allocation = if (forcedCategory != null) {
+                mapOf(forcedCategory to remaining)
+            } else {
+                AiSongsPolicy.allocation(profiles, remaining)
+            }
             // Gemini writes queries only; local style is the fallback.
             val geminiQueries = GeminiKeyStore(app).read()?.let { key ->
                 GeminiPodcastClient.songQueries(key, profiles, totals)
@@ -529,21 +833,39 @@ object AiDailySongsManager {
             var added = 0
             for ((category, count) in allocation) {
                 val profile = profiles.first { it.category == category }
-                val query = geminiQueries[category]
-                    ?: AiSongsPolicy.localQuery(profile)
-                val candidates = app.searchEngine
-                    .search(query, maxResults = 20)
+                val query = AiSongsPolicy.ensureMoodQuery(
+                    geminiQueries[category], profile,
+                )
+                var candidates = app.searchEngine
+                    .search(query, maxResults = 30)
                     .getOrDefault(emptyList())
-                val ranked = AiSongsPolicy.rankCandidates(
+                var ranked = AiSongsPolicy.rankCandidates(
                     candidates, profile, excluded,
                 )
+                // Mood gate left too few: search the local
+                // mood query too, same gate, before giving up.
+                val localQuery = AiSongsPolicy.localQuery(profile)
+                if (ranked.size < count && localQuery != query) {
+                    candidates = candidates + app.searchEngine
+                        .search(localQuery, maxResults = 30)
+                        .getOrDefault(emptyList())
+                    ranked = AiSongsPolicy.rankCandidates(
+                        candidates, profile, excluded,
+                    )
+                }
                 ranked.take(count).forEach { result ->
                     val entry = AiSongEntry(
                         videoId = result.videoId,
                         title = result.title,
                         artist = result.artist,
                         category = category,
-                        day = today,
+                        // Extra "more" batch does not eat the
+                        // daily five's count.
+                        day = if (extra > 0) {
+                            "$today+more"
+                        } else {
+                            today
+                        },
                         attempts = 1,
                         sourceQuery = query,
                     )
@@ -570,9 +892,14 @@ object AiDailySongsManager {
                     }
                 }
             }
-            finish(if (added > 0) "added_$added" else "no_candidates")
+            val status =
+                if (added > 0) "added_$added" else "no_candidates"
+            finish(status)
+            status
         }
     }
+
+    private const val DAILY_LIMIT = AiSongsPolicy.DAILY_LIMIT
 }
 
 class AiDailySongsWorker(
