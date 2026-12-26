@@ -129,9 +129,16 @@ fun PreviewTrack.toPodcastMediaItem(): MediaItem {
 
 /** Live radio station as a Media3 item (v3.58): remote stream,
  *  category RADIO so it never mixes with Songs/Naat/Qawwali. */
+fun RadioStation.radioMediaId(): String =
+    StreamRecoveryPolicy.RADIO_PREFIX +
+        uuid.ifBlank { "url-" + streamUrl.hashCode() }
+
 fun RadioStation.toRadioMediaItem(): MediaItem {
     return MediaItem.Builder()
-        .setMediaId("${StreamRecoveryPolicy.RADIO_PREFIX}$uuid")
+        // Blank uuid must never collide (v3.82): FM93 city
+        // variants with no uuid shared one mediaId, so a
+        // switch looked like the same item and never moved.
+        .setMediaId(radioMediaId())
         .setUri(streamUrl)
         .setMediaMetadata(
             MediaMetadata.Builder()

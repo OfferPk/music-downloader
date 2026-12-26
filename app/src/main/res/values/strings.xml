@@ -1718,6 +1718,7 @@
     <string name="radio_https_note">Only secure (HTTPS) stations are shown, so some stations may not appear. Radio is a live stream — nothing is saved in your Library.</string>
     <string name="radio_station_count">%1$d stations — tap one to play</string>
     <string name="radio_playing_badge">Playing</string>
+    <string name="radio_connecting">Connecting…</string>
     <string name="radio_tap_to_play">Play %1$s</string>
     <string name="radio_favourite_add">Add %1$s to favourites</string>
     <string name="radio_favourite_remove">Remove %1$s from favourites</string>
@@ -1833,11 +1834,11 @@
     <string name="ai_key_network">No connection — key could not be tested</string>
     <string name="ai_key_deleted">Key deleted from this phone</string>
     <string name="ai_key_save_failed">Key could not be saved</string>
-    <string name="ai_daily_title">AI daily songs (5 a day)</string>
-    <string name="ai_daily_desc">Every day 5 songs in your listening style download by themselves into the AI Downloads section, each in its own Songs, Naat or Qawwali category.</string>
+    <string name="ai_daily_title">AI songs (5 every 2-3 hours)</string>
+    <string name="ai_daily_desc">No daily limit for now: after every update 5 songs, then 5 more every 2-3 hours in your listening style, each in its own Songs, Naat or Qawwali category with an AI tag. Deleted songs never return.</string>
     <string name="ai_daily_wifi">AI songs on Wi-Fi only</string>
     <string name="ai_daily_wifi_desc">Recommended: AI songs never use mobile data.</string>
-    <string name="ai_daily_status">AI songs today: %1$d of 5</string>
+    <string name="ai_daily_status">AI songs today: %1$d (no daily limit)</string>
     <string name="ai_reset_learning">Reset AI learning</string>
     <string name="ai_reset_done">AI learning reset — removed songs can return</string>
     <string name="pc_ai_title">AI podcast for today</string>
@@ -1997,7 +1998,7 @@
     <string name="ai_home_downloads">AI Downloads in Library</string>
     <string name="ai_home_default100">Default 100 list</string>
     <string name="ai_home_podcast_urdu">Podcast in Urdu</string>
-    <string name="ai_home_status">AI daily songs: %1$s • today %2$d of 5 • key %3$s</string>
+    <string name="ai_home_status">AI songs: %1$s • today %2$d • key %3$s</string>
     <string name="ai_home_on">on</string>
     <string name="ai_home_off">off</string>
     <string name="ai_home_key_saved">saved</string>
@@ -2046,4 +2047,18 @@
     <string name="tools_podcast_sub">Podcast tab — paste a link, episodes and subscriptions</string>
     <string name="pc_idle">Paste a podcast link above to start listening.</string>
     <string name="pc_unsubscribe_confirm_body">Only the follow will end. Episodes already added and downloaded stay exactly as they are; queued auto-downloads of this show will leave the queue.</string>
+    <string name="ai_status_reason">Last AI try: %1$s</string>
+    <string name="ai_retry_now">Try again now</string>
+    <string name="ai_reason_off">AI songs are off in Settings.</string>
+    <string name="ai_reason_wifi">Waiting for Wi-Fi (Wi-Fi-only is on).</string>
+    <string name="ai_reason_storage">Phone storage is low, so AI stopped safely.</string>
+    <string name="ai_reason_engine">Download engine is not ready yet.</string>
+    <string name="ai_reason_search">Search failed. Tap Try again.</string>
+    <string name="ai_reason_none">No matching song found this time. Tap Try again.</string>
+    <string name="ai_reason_added">New AI songs were added to the queue.</string>
+    <string name="ai_reason_waiting">AI songs are waiting in the download queue.</string>
+    <string name="ai_reason_already">Those songs were already in the queue.</string>
+    <string name="ai_reason_next">Next batch in about 2-3 hours. Tap Try again for 5 now.</string>
+    <string name="ai_reason_backoff">Search just failed; resting a little. Tap Try again.</string>
+    <string name="ai_reason_trying">Trying now…</string>
 </resources>

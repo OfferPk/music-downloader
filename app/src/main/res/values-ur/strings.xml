@@ -1718,6 +1718,7 @@
     <string name="radio_https_note">Sirf mehfooz (HTTPS) station dikhai dete hain, is liye kuch station nazar nahi aa sakte. Radio live stream hai — Library mein kuch save nahi hota.</string>
     <string name="radio_station_count">%1$d station — chalane ke liye ek par tap karein</string>
     <string name="radio_playing_badge">Chal raha hai</string>
+    <string name="radio_connecting">رابطہ ہو رہا ہے…</string>
     <string name="radio_tap_to_play">%1$s chalain</string>
     <string name="radio_favourite_add">%1$s pasandeeda mein shamil karein</string>
     <string name="radio_favourite_remove">%1$s pasandeeda se hatayen</string>
@@ -1833,11 +1834,11 @@
     <string name="ai_key_network">رابطہ نہیں — key جانچی نہیں جا سکی</string>
     <string name="ai_key_deleted">key اس فون سے حذف ہو گئی</string>
     <string name="ai_key_save_failed">key محفوظ نہیں ہو سکی</string>
-    <string name="ai_daily_title">AI روزانہ گانے (روز 5)</string>
-    <string name="ai_daily_desc">ہر روز آپ کے سننے کے انداز کے 5 گانے خود AI Downloads حصے میں آئیں گے، ہر گانا اپنی Songs، Naat یا Qawwali قسم میں۔</string>
+    <string name="ai_daily_title">AI گانے (ہر 2-3 گھنٹے میں 5)</string>
+    <string name="ai_daily_desc">فی الحال روزانہ کی حد نہیں: ہر اپڈیٹ کے بعد 5 گانے، پھر ہر 2-3 گھنٹے میں مزید 5، آپ کے سننے کے انداز میں، ہر گانا اپنی Songs، Naat یا Qawwali قسم میں AI نشان کے ساتھ۔ حذف شدہ گانے واپس نہیں آتے۔</string>
     <string name="ai_daily_wifi">AI گانے صرف Wi-Fi پر</string>
     <string name="ai_daily_wifi_desc">بہتر یہی ہے: AI گانے موبائل ڈیٹا کبھی استعمال نہ کریں۔</string>
-    <string name="ai_daily_status">آج کے AI گانے: 5 میں سے %1$d</string>
+    <string name="ai_daily_status">آج کے AI گانے: %1$d (روزانہ حد نہیں)</string>
     <string name="ai_reset_learning">AI سیکھا ہوا صاف کریں</string>
     <string name="ai_reset_done">AI سیکھا ہوا صاف ہو گیا — ہٹائے گئے گانے واپس آ سکتے ہیں</string>
     <string name="pc_ai_title">آج کی AI پوڈکاسٹ</string>
@@ -1997,7 +1998,7 @@
     <string name="ai_home_downloads">لائبریری میں AI ڈاؤن لوڈز</string>
     <string name="ai_home_default100">Default 100 فہرست</string>
     <string name="ai_home_podcast_urdu">اردو میں پوڈکاسٹ</string>
-    <string name="ai_home_status">AI روزانہ گانے: %1$s • آج %2$d از 5 • چابی %3$s</string>
+    <string name="ai_home_status">AI گانے: %1$s • آج %2$d • چابی %3$s</string>
     <string name="ai_home_on">آن</string>
     <string name="ai_home_off">بند</string>
     <string name="ai_home_key_saved">محفوظ ہے</string>
@@ -2046,4 +2047,18 @@
     <string name="tools_podcast_sub">پوڈکاسٹ ٹیب — لنک لگائیں، اقساط اور سبسکرپشنز</string>
     <string name="pc_idle">سننا شروع کرنے کے لیے اوپر پوڈکاسٹ کا لنک لگائیں۔</string>
     <string name="pc_unsubscribe_confirm_body">صرف فالو ختم ہوگا۔ پہلے سے شامل اور ڈاؤن لوڈ شدہ اقساط ویسے ہی رہیں گی؛ اس شو کی قطار میں لگی خودکار ڈاؤن لوڈ قطار سے نکل جائیں گی۔</string>
+    <string name="ai_status_reason">آخری AI کوشش: %1$s</string>
+    <string name="ai_retry_now">ابھی دوبارہ آزمائیں</string>
+    <string name="ai_reason_off">AI گانے Settings میں بند ہیں۔</string>
+    <string name="ai_reason_wifi">Wi-Fi کا انتظار ہے (صرف Wi-Fi والا اصول چل رہا ہے)۔</string>
+    <string name="ai_reason_storage">فون میں جگہ کم ہے، اس لیے AI حفاظت سے رک گیا۔</string>
+    <string name="ai_reason_engine">ڈاؤن لوڈ انجن ابھی تیار نہیں۔</string>
+    <string name="ai_reason_search">تلاش ناکام ہوئی۔ دوبارہ آزمائیں دبائیں۔</string>
+    <string name="ai_reason_none">اس بار پسند سے ملتا گانا نہیں ملا۔ دوبارہ آزمائیں دبائیں۔</string>
+    <string name="ai_reason_added">نئے AI گانے قطار میں شامل ہو گئے۔</string>
+    <string name="ai_reason_waiting">AI گانے ڈاؤن لوڈ قطار میں انتظار کر رہے ہیں۔</string>
+    <string name="ai_reason_already">وہ گانے پہلے سے قطار میں تھے۔</string>
+    <string name="ai_reason_next">اگلا گروپ تقریباً 2-3 گھنٹے میں۔ ابھی 5 کے لیے دوبارہ آزمائیں دبائیں۔</string>
+    <string name="ai_reason_backoff">تلاش ابھی ناکام ہوئی؛ تھوڑا آرام ہے۔ دوبارہ آزمائیں دبائیں۔</string>
+    <string name="ai_reason_trying">ابھی کوشش ہو رہی ہے…</string>
 </resources>

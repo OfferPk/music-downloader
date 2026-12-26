@@ -1,5 +1,5 @@
-# version: 3.81
-- Podcast Download Now Anyway aur auto nishan ab band honay par bhi yaad rehte hain; Wi-Fi rule band karne se ruki qistain chal parti hain.
-- Playlist ki nayi qistain aakhir se milti hain; background check Wi-Fi-only ka khayal rakhta hai.
-- Tools mein Smart seedha khulta hai, gaana na chale to saaf paighaam milta hai; Urdu haroof ka faasla theek.
+# version: 3.82
+- Radio channel badalna theek: purani awaz pehle band, nayi foran, Connecting/Playing saaf; scroll aur cache bhi theek.
+- AI gano par rozana hard cap khatam: update ke baad 5 lazmi, phir har 2-3 ghantay 5 mazeed, pasand ke mutabiq, AI tag ke saath.
+- AI na aaye to saaf wajah aur Dobara try button; delete kiye gaye gaane wapas nahi aate, categories mix nahi.
 - Update oopar, uninstall na karein, gaane mehfooz rahenge.

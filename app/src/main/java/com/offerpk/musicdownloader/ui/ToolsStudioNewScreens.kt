@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -87,6 +89,12 @@ fun ToolsStudioNewScreen(
         .AutoDjAnalysisManager? = null,
     onSavePlaylist: (String, List<Song>) -> Unit = { _, _ -> },
 ) {
+    if (tab == ToolsNewTab.RADIO) {
+        // Radio owns a LazyColumn (v3.82): composing every
+        // station in a scroll Column caused overlap/ghosting.
+        LiveRadioSection(settings, playerViewModel, onBack)
+        return
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(16.dp),
@@ -97,7 +105,7 @@ fun ToolsStudioNewScreen(
         }
         when (tab) {
             ToolsNewTab.REMIX -> RemixLabSection(songs, repository, playerViewModel)
-            ToolsNewTab.RADIO -> LiveRadioSection(settings, playerViewModel)
+            ToolsNewTab.RADIO -> Unit
             ToolsNewTab.AMBIENT -> AmbientSection(settings)
             ToolsNewTab.AUTO_DJ -> if (
                 libraryRepository != null && autoDjAnalysis != null
@@ -393,6 +401,7 @@ fun WorldRadioEntryCard(
 private fun LiveRadioSection(
     settings: SettingsStore,
     playerViewModel: PlayerViewModel,
+    onBack: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     // Browsing state survives rotation/process death; the typed
@@ -433,6 +442,16 @@ private fun LiveRadioSection(
     var inFlightKey by remember { mutableStateOf<String?>(null) }
     val radio by playerViewModel.radio.collectAsStateWithLifecycle()
     val playerError by playerViewModel.playerError.collectAsStateWithLifecycle()
+    val playbackState by playerViewModel.playbackState
+        .collectAsStateWithLifecycle()
+    val isPlaying by playerViewModel.isPlaying
+        .collectAsStateWithLifecycle()
+    val radioState = RadioPlaybackPolicy.state(
+        hasStation = radio != null,
+        playbackState = playbackState,
+        isPlaying = isPlaying,
+        hasError = playerError != null,
+    )
 
     fun saveFavourites(next: List<RadioStation>) {
         val deduped = RadioListLogic.dedupe(next)
@@ -447,6 +466,7 @@ private fun LiveRadioSection(
         search: String,
         offset: Int,
         reset: Boolean,
+        force: Boolean = false,
     ) {
         val browse = RadioBrowseQuery(country, cat, search, offset)
         val flightKey = browse.cacheKey + "|" + offset
@@ -468,15 +488,24 @@ private fun LiveRadioSection(
             cacheSavedAtMs = cachedEntry?.savedAtMs ?: 0L
         }
         if (reset) {
-            // Instant reopen: the last list for this exact browse
-            // shows while the fresh one loads. No cache for this
-            // browse means no stale list from another browse.
+            // Instant reopen (v3.82): cache shows at once with
+            // NO Loading spinner; a fresh cache (30 min) is
+            // not fetched again at all, so Back never reloads.
             stations = cached
             hasMore = false
             nextOffset = 0
             failed = false
             offlineCache = false
-            loading = true
+            loading = cached.isEmpty()
+            if (!force && cached.isNotEmpty() &&
+                RadioPlaybackPolicy.cacheIsFresh(
+                    cacheSavedAtMs,
+                    System.currentTimeMillis(),
+                )
+            ) {
+                inFlightKey = null
+                return
+            }
         } else {
             loadingMore = true
         }
@@ -530,17 +559,42 @@ private fun LiveRadioSection(
         }
     }
 
-    fun browse(country: String?, cat: RadioCategory, search: String) {
+    fun browse(
+        country: String?,
+        cat: RadioCategory,
+        search: String,
+        force: Boolean = false,
+    ) {
         countryCode = country
         categoryName = cat.name
         appliedSearch = search.trim()
-        load(country, cat, search.trim(), offset = 0, reset = true)
+        load(
+            country, cat, search.trim(),
+            offset = 0, reset = true, force = force,
+        )
     }
 
     LaunchedEffect(Unit) {
         load(countryCode, category, appliedSearch, offset = 0, reset = true)
     }
+    val shownFavourites = RadioListLogic.visibleFavourites(
+        favourites, appliedSearch,
+    )
+    val shownStations = RadioListLogic.visibleStations(
+        stations, shownFavourites,
+    )
+    val visibleStationCount =
+        shownStations.size + shownFavourites.size
 
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+    item(key = "radio-header") {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    OutlinedButton(onClick = onBack) {
+        Text(stringResource(R.string.common_back_arrow))
+    }
     Text(
         text = stringResource(R.string.tools_radio_title),
         style = MaterialTheme.typography.headlineSmall,
@@ -681,8 +735,23 @@ private fun LiveRadioSection(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                LiveStatusText(
+                    text = stringResource(
+                        when (radioState) {
+                            RadioPlaybackUiState.LOADING ->
+                                R.string.radio_connecting
+                            RadioPlaybackUiState.PLAYING ->
+                                R.string.radio_playing_badge
+                            RadioPlaybackUiState.FAILED ->
+                                R.string.radio_station_off
+                            RadioPlaybackUiState.NONE ->
+                                R.string.radio_connecting
+                        },
+                    ),
+                    assertive =
+                        radioState == RadioPlaybackUiState.FAILED,
+                )
                 if (playerError != null) {
-                    Text(stringResource(R.string.radio_station_off))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { playerViewModel.playRadio(current) },
@@ -759,29 +828,24 @@ private fun LiveRadioSection(
             },
         )
         OutlinedButton(
-            onClick = { browse(countryCode, category, appliedSearch) },
+            onClick = {
+                browse(countryCode, category, appliedSearch, force = true)
+            },
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text(stringResource(R.string.radio_retry)) }
     }
     if (failed) {
         Text(stringResource(R.string.radio_failed))
         OutlinedButton(
-            onClick = { browse(countryCode, category, appliedSearch) },
+            onClick = {
+                browse(countryCode, category, appliedSearch, force = true)
+            },
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text(stringResource(R.string.radio_retry)) }
     }
     if (!loading && !failed && stations.isEmpty()) {
         Text(stringResource(R.string.radio_empty))
     }
-    val shownFavourites = RadioListLogic.visibleFavourites(
-        favourites, appliedSearch,
-    )
-    val shownStations = RadioListLogic.visibleStations(
-        stations, shownFavourites,
-    )
-    // Count truth (v3.75): favourites shown above count too.
-    val visibleStationCount =
-        shownStations.size + shownFavourites.size
     if (visibleStationCount > 0) {
         Text(
             text = stringResource(
@@ -790,14 +854,20 @@ private fun LiveRadioSection(
             style = MaterialTheme.typography.bodySmall,
         )
     }
-
+    }
+    }
     if (shownFavourites.isNotEmpty()) {
-        Text(
-            text = stringResource(R.string.radio_favourites) +
-                " (" + shownFavourites.size + ")",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        shownFavourites.forEach { station ->
+        item(key = "radio-favourites-header") {
+            Text(
+                text = stringResource(R.string.radio_favourites) +
+                    " (" + shownFavourites.size + ")",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        items(
+            shownFavourites,
+            key = { "fav:" + RadioBrowser.identity(it) + it.streamUrl },
+        ) { station ->
             StationRow(
                 station = station,
                 isFavourite = true,
@@ -805,6 +875,7 @@ private fun LiveRadioSection(
                     RadioBrowser.identity(it) ==
                         RadioBrowser.identity(station)
                 } == true,
+                playbackState = radioState,
                 onPlay = { playerViewModel.playRadio(station) },
                 onToggleFavourite = {
                     saveFavourites(
@@ -814,7 +885,10 @@ private fun LiveRadioSection(
             )
         }
     }
-    shownStations.forEach { station ->
+    items(
+        shownStations,
+        key = { "st:" + RadioBrowser.identity(it) + it.streamUrl },
+    ) { station ->
         StationRow(
             station = station,
             isFavourite = RadioListLogic.isFavourite(favourites, station),
@@ -822,6 +896,7 @@ private fun LiveRadioSection(
                 RadioBrowser.identity(it) ==
                     RadioBrowser.identity(station)
             } == true,
+            playbackState = radioState,
             onPlay = { playerViewModel.playRadio(station) },
             onToggleFavourite = {
                 saveFavourites(
@@ -831,6 +906,8 @@ private fun LiveRadioSection(
         )
     }
 
+    item(key = "radio-load-more") {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (loadMoreFailed) {
         Text(stringResource(R.string.radio_load_more_failed))
     }
@@ -856,6 +933,9 @@ private fun LiveRadioSection(
             )
         }
     }
+    }
+    }
+    }
 }
 
 /** Country • language • tags • bitrate line under a station name. */
@@ -872,6 +952,8 @@ private fun StationRow(
     station: RadioStation,
     isFavourite: Boolean,
     isPlaying: Boolean,
+    playbackState: RadioPlaybackUiState =
+        RadioPlaybackUiState.NONE,
     onPlay: () -> Unit,
     onToggleFavourite: () -> Unit,
 ) {
@@ -913,11 +995,32 @@ private fun StationRow(
                     )
                 }
                 if (isPlaying) {
+                    // Tap feedback at once (v3.82): Connecting
+                    // while buffering, Playing only when sound
+                    // is really on, Failed with retry above.
                     Text(
-                        text = "▶ " +
-                            stringResource(R.string.radio_playing_badge),
+                        text = when (playbackState) {
+                            RadioPlaybackUiState.LOADING ->
+                                "… " + stringResource(
+                                    R.string.radio_connecting,
+                                )
+                            RadioPlaybackUiState.FAILED ->
+                                "! " + stringResource(
+                                    R.string.radio_station_off,
+                                )
+                            else -> "▶ " + stringResource(
+                                R.string.radio_playing_badge,
+                            )
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (
+                            playbackState ==
+                            RadioPlaybackUiState.FAILED
+                        ) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
                         maxLines = 1,
                     )
                 }

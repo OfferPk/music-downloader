@@ -755,6 +755,13 @@ class PlayerController(
         cancelRepeatCounter()
         desiredRepeatTarget = null
         c.repeatMode = Player.REPEAT_MODE_OFF
+        // Purani stream pehle band + release (v3.82): a live
+        // stream left buffering under the new station caused
+        // overlap/ghosting and switches that never landed.
+        c.stop()
+        c.clearMediaItems()
+        _isPlaying.value = false
+        _playbackState.value = Player.STATE_BUFFERING
         c.setMediaItem(station.toRadioMediaItem())
         c.prepare()
         c.play()
@@ -762,9 +769,12 @@ class PlayerController(
 
     fun stopRadio() {
         _radio.value = null
+        _playerError.value = null
         _positionMs.value = 0L
         _durationMs.value = 0L
+        _isPlaying.value = false
         controller?.stop()
+        controller?.clearMediaItems()
     }
 
     /**

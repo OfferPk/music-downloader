@@ -73,6 +73,77 @@ import com.offerpk.musicdownloader.download.PodcastSubscription
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+@Composable
+private fun aiReasonRes(status: String): Int = when {
+    status == "off" -> R.string.ai_reason_off
+    status == "waiting_wifi" -> R.string.ai_reason_wifi
+    status == "low_storage" -> R.string.ai_reason_storage
+    status == "engine_not_ready" -> R.string.ai_reason_engine
+    status.startsWith("search_failed") ->
+        R.string.ai_reason_search
+    status.startsWith("no_candidates") ->
+        R.string.ai_reason_none
+    status.startsWith("added_") ||
+        status.startsWith("mixed_") -> R.string.ai_reason_added
+    status.startsWith("waiting_") ||
+        status.startsWith("checking_") ->
+        R.string.ai_reason_waiting
+    status.startsWith("already_queued") ->
+        R.string.ai_reason_already
+    status == "waiting_next_batch" -> R.string.ai_reason_next
+    status == "search_backoff" -> R.string.ai_reason_backoff
+    else -> R.string.ai_reason_next
+}
+
+/** Saaf wajah + dobara try (v3.82): never silent zero. */
+@Composable
+fun AiStatusReasonRetry() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember {
+        mutableStateOf(
+            AiSongsStore(context).load().lastStatus,
+        )
+    }
+    var trying by remember { mutableStateOf(false) }
+    if (status.isNotBlank()) {
+        LiveStatusText(
+            text = stringResource(
+                R.string.ai_status_reason,
+                stringResource(aiReasonRes(status)),
+            ),
+        )
+    }
+    OutlinedButton(
+        onClick = {
+            val app = context.applicationContext as? MusicApp
+            if (app != null && !trying) {
+                trying = true
+                scope.launch {
+                    status = runCatching {
+                        AiDailySongsManager.runIfDue(
+                            app, force = true,
+                        )
+                    }.getOrDefault("search_failed")
+                    trying = false
+                }
+            }
+        },
+        enabled = !trying,
+        modifier = Modifier.heightIn(min = 48.dp),
+    ) {
+        Text(
+            stringResource(
+                if (trying) {
+                    R.string.ai_reason_trying
+                } else {
+                    R.string.ai_retry_now
+                },
+            ),
+        )
+    }
+}
+
 /**
  * Settings: the user's own Gemini key + AI daily songs
  * switches (v3.63). The key field is always masked and the
@@ -284,6 +355,7 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            AiStatusReasonRetry()
             Text(
                 text = stringResource(R.string.ai_backup_note),
                 style = MaterialTheme.typography.bodySmall,
@@ -2064,6 +2136,7 @@ fun AiHomeSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            AiStatusReasonRetry()
             if (AiVault.lastRecovery != null) {
                 Text(
                     text = stringResource(R.string.ai_vault_recovered),
