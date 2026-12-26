@@ -125,6 +125,32 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
     /**
+     * 8D Bass player toggle (v3.67). Saved in settings (and
+     * backups); the service ramps it click-free on both the
+     * main and crossfade players, no restart, file untouched.
+     */
+    private val _surround8dEnabled =
+        MutableStateFlow(settings.surround8dEnabled)
+    val surround8dEnabled: StateFlow<Boolean> =
+        _surround8dEnabled.asStateFlow()
+
+    /** Turn 8D Bass on/off; applies to the playing song at once. */
+    fun setSurround8d(enabled: Boolean) {
+        settings.surround8dEnabled = enabled
+        _surround8dEnabled.value = enabled
+        controller.applySurround8d()
+    }
+
+    /**
+     * Re-read the saved toggle (it can also change from a
+     * song-row Audio FX dialog, which has no view model), so
+     * the Now Playing chip never shows a stale state.
+     */
+    fun refreshSurround8d() {
+        _surround8dEnabled.value = settings.surround8dEnabled
+    }
+
+    /**
      * True while an Auto-DJ mix is the playing queue (v3.60).
      * Session-only: starting any normal queue clears it, and
      * the saved transition/shuffle settings are never touched

@@ -86,6 +86,11 @@ import kotlinx.coroutines.delay
 
 private enum class LibraryFilter {
     ALL, FAVOURITES, BROWSE, SMART, LIBRARIES,
+
+    // Default 100 (v3.67): the built-in list segment, separate
+    // from My Library — its entries never join the library
+    // counts or song numbers until downloaded into Songs.
+    DEFAULT100,
 }
 
 @Composable
@@ -127,6 +132,9 @@ fun LibraryScreen(
     onOpenCarMode: () -> Unit = {},
     /** Tools & Studio hub (v3.32); navigation only. */
     onOpenToolsHub: () -> Unit = {},
+    /** World Live Radio front door (v3.67); navigation only,
+     *  radio streams never mix into Songs/Naat/Qawwali. */
+    onOpenWorldRadio: () -> Unit = {},
     /** Folder import (v2.76): inserts one imported row. */
     onAddImportedSong: suspend (Song) -> Long = { 0L },
     /** Multi-select bulk actions (v2.53). No bulk delete exists. */
@@ -164,6 +172,13 @@ fun LibraryScreen(
     onVoiceListeningStart: () -> Unit = {},
     onVoiceListeningEnd: (com.offerpk.musicdownloader.playback
         .VoiceParseResult?) -> Unit = {},
+    /** Default 100 card Preview/Download (v3.67). */
+    onDefault100Preview: suspend (
+        com.offerpk.musicdownloader.data.Default100Entry,
+    ) -> Default100ActionResult = { Default100ActionResult.FAILED },
+    onDefault100Download: suspend (
+        com.offerpk.musicdownloader.data.Default100Entry,
+    ) -> Default100ActionResult = { Default100ActionResult.FAILED },
     modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -308,6 +323,16 @@ fun LibraryScreen(
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
         ) {
+        // World Live Radio (v3.67): front-door card, one tap
+        // straight to the radio screen. Additive — nothing
+        // below moves, and no station enters the Library.
+        WorldRadioEntryCard(
+            onClick = onOpenWorldRadio,
+            modifier = Modifier.padding(
+                start = 16.dp, top = 12.dp, end = 16.dp,
+            ),
+        )
+
         // Tools & Studio hub (v3.32): searchable door to
         // every tool/setting. Additive — nothing below moves.
         val toolsHubLabel = stringResource(R.string.tools_hub_button)
@@ -359,7 +384,11 @@ fun LibraryScreen(
         // Search filters the song tabs by title or artist, right here in
         // the UI. The libraries tab has its own names, so the box hides
         // there instead of sitting dead.
-        if (filter != LibraryFilter.LIBRARIES && filter != LibraryFilter.SMART) {
+        if (
+            filter != LibraryFilter.LIBRARIES &&
+            filter != LibraryFilter.SMART &&
+            filter != LibraryFilter.DEFAULT100
+        ) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -410,6 +439,12 @@ fun LibraryScreen(
                     onClick = {
                         section = cat
                         browseGroupKey = null
+                        if (
+                            filter == LibraryFilter.DEFAULT100 &&
+                            cat != ContentCategory.SONGS
+                        ) {
+                            filter = LibraryFilter.ALL
+                        }
                     },
                     label = {
                         Text("${cat.label} (${categoryCounts[cat.name] ?: 0})")
@@ -423,15 +458,19 @@ fun LibraryScreen(
                 )
             }
         }
-        AiDownloadsSection(
-            songs = songs,
-            section = section,
-            onPlay = { song, aiSongs ->
-                onSongTap(song, aiSongs, true)
-            },
-            onToggleFavourite = onToggleFavourite,
-            onDelete = { songToDelete = it },
-        )
+        // AI Downloads belongs to My Library, not to the
+        // Default 100 list segment.
+        if (filter != LibraryFilter.DEFAULT100) {
+            AiDownloadsSection(
+                songs = songs,
+                section = section,
+                onPlay = { song, aiSongs ->
+                    onSongTap(song, aiSongs, true)
+                },
+                onToggleFavourite = onToggleFavourite,
+                onDelete = { songToDelete = it },
+            )
+        }
         if (section != com.offerpk.musicdownloader.data.ContentCategory.SONGS) {
             Row(
                 modifier = Modifier
@@ -648,9 +687,22 @@ fun LibraryScreen(
                 onClick = { filter = LibraryFilter.LIBRARIES },
                 label = { Text("${stringResource(R.string.library_my_libraries)} (${libraries.size})") },
             )
+            // Default 100 (v3.67): its own segment; opening it
+            // lands on Songs because every entry is Songs.
+            FilterChip(
+                selected = filter == LibraryFilter.DEFAULT100,
+                onClick = {
+                    section = ContentCategory.SONGS
+                    browseGroupKey = null
+                    filter = LibraryFilter.DEFAULT100
+                },
+                label = {
+                    Text(stringResource(R.string.default100_title))
+                },
+            )
         }
 
-        if (selectionMode) {
+        if (selectionMode && filter != LibraryFilter.DEFAULT100) {
             // Bulk action bar. Safe actions only — favourite,
             // playlist, section move; there is no bulk delete.
             Card(
@@ -800,6 +852,25 @@ fun LibraryScreen(
         }
 
         when (filter) {
+            LibraryFilter.DEFAULT100 -> {
+                Default100Section(
+                    songs = songs,
+                    onPreview = onDefault100Preview,
+                    onDownload = onDefault100Download,
+                    onPlayLibrarySong = { song ->
+                        // Songs queue only, like a Songs-list tap.
+                        onSongTap(
+                            song,
+                            songs.filter {
+                                it.category ==
+                                    ContentCategory.SONGS.name
+                            },
+                            true,
+                        )
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             LibraryFilter.ALL, LibraryFilter.FAVOURITES -> {
                 // Paging window over the shown list: the lazy list
                 // only ever holds a page of rows, growing as the

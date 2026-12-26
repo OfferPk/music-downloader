@@ -20,6 +20,8 @@ import com.offerpk.musicdownloader.playback.AutoDjSource
 import com.offerpk.musicdownloader.playback.CrossfadePolicy
 import com.offerpk.musicdownloader.playback.FocusDuckMode
 import com.offerpk.musicdownloader.playback.TransitionMode
+import com.offerpk.musicdownloader.podcast.PodcastLanguage
+import com.offerpk.musicdownloader.podcast.PodcastOriginalVolume
 
 /** Small settings store (SharedPreferences — no account, no cloud, on-device only). */
 class SettingsStore(context: Context) {
@@ -316,6 +318,18 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putInt(KEY_BASS, AudioFxPolicy.sanitizeBassStrength(value))
             .apply()
+
+    /**
+     * 8D Bass player toggle (v3.67): slow stereo auto-pan, deep
+     * bass and light reverb applied live in the player chain.
+     * Default off — playback is bit-exact untouched until the
+     * user turns it on. Playback-only: the file, library record
+     * and downloads never change. Travels in backups.
+     */
+    var surround8dEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SURROUND_8D, false)
+        set(value) = prefs.edit()
+            .putBoolean(KEY_SURROUND_8D, value).apply()
 
     /**
      * Save the whole equalizer state in one synchronous edit. The
@@ -1110,17 +1124,81 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putString(KEY_AUTO_BACKUP_LAST_STATUS, value).apply()
 
-    /** Favourite radio stations, encoded by ui layer (v3.58). */
+    /** Favourite radio stations, encoded by ui layer (v3.58).
+     *  Saved + backed up; format unchanged since v3.58. */
+    /**
+     * Podcast language (v3.67 Hissa 5): original voice or Urdu
+     * machine translation read aloud. Default: original — Urdu
+     * starts only when the user chooses it. In backup/restore.
+     */
+    var podcastLanguage: PodcastLanguage
+        get() = PodcastLanguage.fromStored(
+            prefs.getString(KEY_PODCAST_LANGUAGE, null),
+        )
+        set(value) = prefs.edit()
+            .putString(KEY_PODCAST_LANGUAGE, value.stored).apply()
+
+    /** Original voice under the Urdu: muted or kept low. */
+    var podcastUrduOriginalVolume: PodcastOriginalVolume
+        get() = PodcastOriginalVolume.fromStored(
+            prefs.getString(KEY_PODCAST_URDU_VOLUME, null),
+        )
+        set(value) = prefs.edit()
+            .putString(KEY_PODCAST_URDU_VOLUME, value.stored).apply()
+
     var radioFavouritesRaw: String
         get() = prefs.getString(KEY_RADIO_FAVOURITES, "") ?: ""
         set(value) = prefs.edit()
             .putString(KEY_RADIO_FAVOURITES, value).apply()
+
+    /**
+     * Last radio station lists per browse (v3.67), encoded by
+     * RadioBrowser's cache codec. A convenience cache only —
+     * shown instantly on reopen and as the offline list — so it
+     * is deliberately NOT part of backup/restore; favourites
+     * above are the user's own data and stay backed up.
+     */
+    var radioCacheRaw: String
+        get() = prefs.getString(KEY_RADIO_CACHE, "") ?: ""
+        set(value) = prefs.edit()
+            .putString(KEY_RADIO_CACHE, value).apply()
 
     /** Ambient mixer volumes, encoded "RAIN=50,WIND=20" (v3.58). */
     var ambientVolumesRaw: String
         get() = prefs.getString(KEY_AMBIENT_VOLUMES, "") ?: ""
         set(value) = prefs.edit()
             .putString(KEY_AMBIENT_VOLUMES, value).apply()
+
+    /**
+     * Default 100 entries the user hid from the list (v3.67),
+     * encoded by [Default100Policy]. Hiding only hides the list
+     * entry; a downloaded song and its file are never touched.
+     * Travels in backup/restore; an old backup without this field
+     * leaves the phone's hidden set alone.
+     */
+    var default100HiddenIdsRaw: String
+        get() = Default100Policy.encodeHidden(
+            Default100Policy.decodeHidden(
+                prefs.getString(KEY_DEFAULT100_HIDDEN, ""),
+            ),
+        )
+        set(value) = prefs.edit()
+            .putString(
+                KEY_DEFAULT100_HIDDEN,
+                Default100Policy.encodeHidden(
+                    Default100Policy.decodeHidden(value),
+                ),
+            ).apply()
+
+    /** Typed view of [default100HiddenIdsRaw]. */
+    var default100HiddenIds: Set<String>
+        get() = Default100Policy.decodeHidden(
+            prefs.getString(KEY_DEFAULT100_HIDDEN, ""),
+        )
+        set(value) {
+            default100HiddenIdsRaw =
+                Default100Policy.encodeHidden(value)
+        }
 
     // ---- v3.59 safe volume booster route defaults (dB, 0 = off) ----
     var boostSpeakerDb: Float
@@ -1222,6 +1300,7 @@ class SettingsStore(context: Context) {
         const val KEY_EQ_PRESET = "eq_preset"
         const val KEY_EQ_BANDS = "eq_bands"
         const val KEY_BASS = "bass_boost"
+        const val KEY_SURROUND_8D = "surround_8d_bass"
         const val KEY_EQ_AUTO_OUTPUT = "eq_auto_output"
         const val KEY_EQ_ROUTE_PREFIX = "eq_route_preset_"
         const val KEY_EQ_CATEGORY_PREFIX = "eq_category_preset_"
@@ -1295,7 +1374,11 @@ class SettingsStore(context: Context) {
         const val KEY_AUTO_BACKUP_LAST_STATUS = "auto_backup_last_status"
         const val KEY_THEME_STUDIO = "theme_studio_v1"
         const val KEY_RADIO_FAVOURITES = "radio_favourites_v1"
+        const val KEY_RADIO_CACHE = "radio_cache_v1"
+        const val KEY_PODCAST_LANGUAGE = "podcast_language_v1"
+        const val KEY_PODCAST_URDU_VOLUME = "podcast_urdu_volume_v1"
         const val KEY_AMBIENT_VOLUMES = "ambient_volumes_v1"
+        const val KEY_DEFAULT100_HIDDEN = "default100_hidden_ids_v1"
         const val KEY_RESTORE_UNDO_JOURNAL = "restore_undo_journal_v1"
         const val KEY_BOOST_SPEAKER = "boost_speaker_db"
         const val KEY_BOOST_HEADPHONE = "boost_headphone_db"

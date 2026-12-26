@@ -1,0 +1,338 @@
+package com.offerpk.musicdownloader.podcast
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/** What the Podcast screen shows for the Urdu language choice. */
+sealed interface PodcastUrduState {
+    data object Idle : PodcastUrduState
+    data object LoadingCaptions : PodcastUrduState
+
+    /** Captions found; the ~30 MB model is not on the phone yet. */
+    data object ModelNeeded : PodcastUrduState
+    data object DownloadingModel : PodcastUrduState
+    data class Translating(val done: Int, val total: Int) :
+        PodcastUrduState
+
+    /**
+     * Urdu sentences ready. [currentText] is the sentence at the
+     * player clock (shown on screen, RTL); [voiceReady] false
+     * means text-only because no Urdu TTS voice is installed.
+     */
+    data class Ready(
+        val currentText: String?,
+        val voiceReady: Boolean,
+        val manualCaptions: Boolean,
+    ) : PodcastUrduState
+
+    /** Honest fallback: original voice keeps playing, said plainly. */
+    data class Fallback(val kind: PodcastUrduPolicy.Fallback) :
+        PodcastUrduState
+}
+
+/**
+ * Podcast Urdu (v3.67 Hissa 5) orchestrator: captions (manual
+ * first, else auto original-language) -> on-phone ML Kit
+ * translation -> Urdu TTS following the player clock. The
+ * original voice is ducked only while Urdu truly speaks, and
+ * restored on pause/stop/language change/fallback — the podcast
+ * itself, its download, Library and categories are never touched.
+ *
+ * Sync is approximate by design (machine translation read aloud,
+ * not dubbing): each sentence is spoken inside its video window,
+ * late sentences are skipped rather than piled up, and a seek,
+ * pause or speed change re-syncs from the new position.
+ */
+class PodcastUrduController(
+    context: Context,
+    /** Apply a volume to the podcast player (1f = original). */
+    private val setOriginalVolume: (Float) -> Unit,
+) {
+    private val appContext = context.applicationContext
+    private val fetcher = PodcastCaptionFetcher(appContext)
+    private val translator = PodcastUrduTranslator()
+    private val speaker = PodcastUrduSpeaker(appContext)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main,
+    )
+
+    private val _state =
+        MutableStateFlow<PodcastUrduState>(PodcastUrduState.Idle)
+    val state: StateFlow<PodcastUrduState> = _state.asStateFlow()
+
+    private var job: Job? = null
+    private var videoId: String? = null
+    private var sentences: List<CaptionSentence> = emptyList()
+    private var urduTexts: List<String> = emptyList()
+    private var manualCaptions: Boolean = false
+    private var volumeChoice: PodcastOriginalVolume =
+        PodcastOriginalVolume.MUTED
+    private var lastPositionMs: Long = -1L
+    private var lastVoiceCheckMs: Long = 0L
+    private var lastTickRealMs: Long = 0L
+    private var ducked: Boolean = false
+
+    // Translated sentences remembered for this app session only,
+    // so replaying the same podcast does not translate twice.
+    private val sessionCache =
+        mutableMapOf<String, Pair<List<CaptionSentence>, List<String>>>()
+
+    fun setVolumeChoice(choice: PodcastOriginalVolume) {
+        volumeChoice = choice
+        if (ducked) setOriginalVolume(choice.volume)
+    }
+
+    /** Begin (or restart) Urdu for [videoId]. Original keeps playing. */
+    fun start(videoId: String, choice: PodcastOriginalVolume) {
+        if (this.videoId == videoId &&
+            _state.value !is PodcastUrduState.Idle &&
+            _state.value !is PodcastUrduState.Fallback
+        ) {
+            setVolumeChoice(choice)
+            return
+        }
+        stopSpeech(restoreVolume = true)
+        this.videoId = videoId
+        volumeChoice = choice
+        sentences = emptyList()
+        urduTexts = emptyList()
+        lastPositionMs = -1L
+        job?.cancel()
+        _state.value = PodcastUrduState.LoadingCaptions
+        job = scope.launch { prepare(videoId, userPressedDownload = false) }
+    }
+
+    /**
+     * The user pressed "download the Urdu model": only then, and
+     * only on an unmetered connection, may ~30 MB move.
+     */
+    fun downloadModel() {
+        val id = videoId ?: return
+        if (!PodcastUrduPolicy.mayDownloadModel(
+                userPressedDownload = true,
+                unmeteredConnection = isUnmetered(),
+            )
+        ) {
+            _state.value = PodcastUrduState.Fallback(
+                PodcastUrduPolicy.Fallback.MODEL_MISSING,
+            )
+            return
+        }
+        job?.cancel()
+        _state.value = PodcastUrduState.DownloadingModel
+        job = scope.launch {
+            translator.downloadModel()
+                .onSuccess { prepare(id, userPressedDownload = true) }
+                .onFailure {
+                    _state.value = PodcastUrduState.Fallback(
+                        PodcastUrduPolicy.Fallback.MODEL_MISSING,
+                    )
+                }
+        }
+    }
+
+    private suspend fun prepare(
+        id: String,
+        userPressedDownload: Boolean,
+    ) {
+        sessionCache[id]?.let { (cachedSentences, cachedUrdu) ->
+            sentences = cachedSentences
+            urduTexts = cachedUrdu
+            publishReady(currentText = null)
+            return
+        }
+        when (val result = fetcher.fetch(id)) {
+            is CaptionFetchResult.NoCaptions -> {
+                _state.value = PodcastUrduState.Fallback(
+                    PodcastUrduPolicy.Fallback.NO_CAPTIONS,
+                )
+            }
+            is CaptionFetchResult.Failed -> {
+                _state.value = PodcastUrduState.Fallback(
+                    PodcastUrduPolicy.Fallback.FAILED,
+                )
+            }
+            is CaptionFetchResult.Found -> {
+                sentences = result.sentences
+                manualCaptions = result.manual
+                if (result.alreadyUrdu) {
+                    // Creator's own Urdu captions: no model needed.
+                    urduTexts = result.sentences.map { it.text }
+                    sessionCache[id] = sentences to urduTexts
+                    publishReady(currentText = null)
+                    return
+                }
+                if (!translator.isModelDownloaded()) {
+                    _state.value = if (userPressedDownload) {
+                        PodcastUrduState.Fallback(
+                            PodcastUrduPolicy.Fallback.MODEL_MISSING,
+                        )
+                    } else {
+                        PodcastUrduState.ModelNeeded
+                    }
+                    return
+                }
+                translateAll(id)
+            }
+        }
+    }
+
+    private suspend fun translateAll(id: String) {
+        val total = sentences.size
+        val translated = ArrayList<String>(total)
+        _state.value = PodcastUrduState.Translating(0, total)
+        for ((index, sentence) in sentences.withIndex()) {
+            // A sentence that fails keeps its original text on
+            // screen; it is never spoken as fake Urdu (tick
+            // checks the script before speaking).
+            val urdu = translator.translate(sentence.text)
+                .getOrDefault(sentence.text)
+            translated.add(urdu)
+            if (index % 10 == 9 || index == total - 1) {
+                _state.value =
+                    PodcastUrduState.Translating(index + 1, total)
+            }
+        }
+        urduTexts = translated
+        sessionCache[id] = sentences to urduTexts
+        publishReady(currentText = null)
+    }
+
+    private fun publishReady(currentText: String?) {
+        val voiceReady =
+            speaker.refreshVoice() == PodcastUrduSpeaker.State.READY
+        _state.value = PodcastUrduState.Ready(
+            currentText = currentText,
+            voiceReady = voiceReady,
+            manualCaptions = manualCaptions,
+        )
+        if (!voiceReady &&
+            speaker.state == PodcastUrduSpeaker.State.VOICE_MISSING
+        ) {
+            // Text still shows; the screen adds the install path.
+            // Original volume stays full — nothing is ducked for
+            // a voice that cannot speak.
+            restoreVolume()
+        }
+    }
+
+    /**
+     * Player clock tick from the screen. Drives the on-screen
+     * Urdu sentence and the voice; pause/seek/speed all land
+     * here, so Urdu follows the same transport as the original.
+     */
+    fun onTick(positionMs: Long, isPlaying: Boolean, speed: Float) {
+        val ready = _state.value as? PodcastUrduState.Ready ?: run {
+            lastPositionMs = positionMs
+            lastTickRealMs = System.currentTimeMillis()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val seeked = PodcastUrduPolicy.isSeekJump(
+            lastPositionMs, positionMs, now - lastTickRealMs, speed,
+        )
+        lastPositionMs = positionMs
+        lastTickRealMs = now
+        val index = PodcastUrduPolicy.sentenceIndexAt(
+            sentences, positionMs,
+        )
+        val currentText = urduTexts.getOrNull(index)
+        if (currentText != ready.currentText) {
+            _state.value = ready.copy(currentText = currentText)
+        }
+        if (!isPlaying) {
+            stopSpeech(restoreVolume = true)
+            return
+        }
+        // The user may have just installed Urdu voice data and
+        // come back: re-check (throttled) so text-only mode
+        // turns into speech without restarting the podcast.
+        if (!ready.voiceReady && now - lastVoiceCheckMs > 5_000L) {
+            lastVoiceCheckMs = now
+            if (speaker.refreshVoice() ==
+                PodcastUrduSpeaker.State.READY
+            ) {
+                _state.value = ready.copy(voiceReady = true)
+                return
+            }
+        }
+        if (seeked) speaker.stop()
+        if (!ready.voiceReady || index < 0) return
+        val text = urduTexts.getOrNull(index) ?: return
+        // Never read an untranslated (Latin-script) sentence with
+        // the Urdu voice and call it Urdu.
+        if (!containsUrduScript(text)) return
+        if (PodcastUrduPolicy.shouldSpeak(
+                sentences, index, positionMs,
+                isPlaying = true,
+                speakingIndex = speaker.speakingIndex,
+            )
+        ) {
+            val rate = PodcastUrduPolicy.speechRate(
+                sentences[index], text, speed,
+            )
+            if (speaker.speak(index, text, rate)) {
+                ducked = true
+                setOriginalVolume(volumeChoice.volume)
+            }
+        }
+    }
+
+    /** Language switched back / podcast stopped / tab disposed. */
+    fun stop() {
+        job?.cancel()
+        stopSpeech(restoreVolume = true)
+        videoId = null
+        sentences = emptyList()
+        urduTexts = emptyList()
+        lastPositionMs = -1L
+        _state.value = PodcastUrduState.Idle
+    }
+
+    fun shutdown() {
+        stop()
+        speaker.shutdown()
+        translator.close()
+        scope.cancel()
+    }
+
+    private fun stopSpeech(restoreVolume: Boolean) {
+        speaker.stop()
+        if (restoreVolume) restoreVolume()
+    }
+
+    private fun restoreVolume() {
+        if (ducked) {
+            ducked = false
+            setOriginalVolume(1f)
+        }
+    }
+
+    private fun isUnmetered(): Boolean {
+        val manager = appContext.getSystemService(
+            ConnectivityManager::class.java,
+        ) ?: return false
+        val network = manager.activeNetwork ?: return false
+        val capabilities =
+            manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+        )
+    }
+
+    companion object {
+        /** Urdu/Arabic script block check for translated text. */
+        fun containsUrduScript(text: String): Boolean =
+            text.any { it in '\u0600'..'\u06FF' }
+    }
+}

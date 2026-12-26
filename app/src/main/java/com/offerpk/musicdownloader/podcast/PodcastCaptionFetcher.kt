@@ -1,0 +1,233 @@
+package com.offerpk.musicdownloader.podcast
+
+import android.content.Context
+import com.farimarwat.commons.YoutubeDLRequest
+import com.farimarwat.library.YoutubeDL
+import com.offerpk.musicdownloader.download.CookieStore
+import com.offerpk.musicdownloader.download.NetworkTimeouts
+import com.offerpk.musicdownloader.download.YoutubeClients
+import com.offerpk.musicdownloader.download.withNetworkTimeouts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import kotlin.coroutines.resume
+
+/** Result of looking for one caption track for one video. */
+sealed interface CaptionFetchResult {
+    data class Found(
+        val sentences: List<CaptionSentence>,
+        /** true when the track was already Urdu (no translation). */
+        val alreadyUrdu: Boolean,
+        /** true when the creator's manual captions were used. */
+        val manual: Boolean,
+    ) : CaptionFetchResult
+
+    /** The video simply has no usable captions. */
+    data object NoCaptions : CaptionFetchResult
+
+    data class Failed(val message: String) : CaptionFetchResult
+}
+
+/**
+ * Podcast Urdu (v3.67 Hissa 5): fetch ONE caption track with the
+ * yt-dlp already on the phone — `--skip-download --write-subs`
+ * for the creator's manual captions first, `--write-auto-subs`
+ * in the original language only as the fallback (see
+ * [PodcastUrduPolicy.CAPTION_ATTEMPTS]). No audio is downloaded,
+ * nothing enters the Library, and the caption file lives in the
+ * app cache (the system may clear it; it is re-fetched then).
+ */
+class PodcastCaptionFetcher(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val cookieStore = CookieStore(appContext)
+
+    private fun cacheDir(videoId: String): File =
+        File(appContext.cacheDir, "podcast-urdu/$videoId")
+            .apply { mkdirs() }
+
+    suspend fun fetch(videoId: String): CaptionFetchResult {
+        if (!videoId.matches(VIDEO_ID)) {
+            return CaptionFetchResult.Failed("bad video id")
+        }
+        // Cached track from an earlier listen of the same video.
+        readCached(videoId)?.let { return it }
+        var lastError: String? = null
+        for (attempt in PodcastUrduPolicy.CAPTION_ATTEMPTS) {
+            val result = runAttempt(videoId, attempt)
+            when (result) {
+                is CaptionFetchResult.Found -> return result
+                is CaptionFetchResult.Failed ->
+                    lastError = result.message
+                CaptionFetchResult.NoCaptions -> Unit
+            }
+        }
+        // A hard failure on every attempt (offline, bot-check) is
+        // reported as failed; a clean run with no file is the
+        // honest "this video has no captions".
+        return lastError?.let { CaptionFetchResult.Failed(it) }
+            ?: CaptionFetchResult.NoCaptions
+    }
+
+    private suspend fun readCached(
+        videoId: String,
+    ): CaptionFetchResult.Found? = withContext(Dispatchers.IO) {
+        val dir = cacheDir(videoId)
+        val marker = File(dir, MARKER)
+        val caption = dir.listFiles()
+            ?.firstOrNull { it.name.endsWith(".vtt") }
+            ?: return@withContext null
+        if (!marker.isFile) return@withContext null
+        val flags = runCatching { marker.readText().trim() }
+            .getOrDefault("")
+        val sentences = runCatching {
+            PodcastCaptions.sentencesFrom(caption.readText())
+        }.getOrDefault(emptyList())
+        if (sentences.isEmpty()) {
+            null
+        } else {
+            CaptionFetchResult.Found(
+                sentences = sentences,
+                alreadyUrdu = flags.contains("urdu"),
+                manual = flags.contains("manual"),
+            )
+        }
+    }
+
+    private suspend fun runAttempt(
+        videoId: String,
+        attempt: CaptionAttempt,
+    ): CaptionFetchResult {
+        val dir = cacheDir(videoId)
+        // Clear any partial file from a previous attempt so only
+        // this attempt's track can be read back. Cache only —
+        // never a library or episode file.
+        withContext(Dispatchers.IO) {
+            dir.listFiles()?.forEach { it.delete() }
+        }
+        val template = File(dir, "captions.%(ext)s").absolutePath
+        var lastError: Throwable? = null
+        for (client in YoutubeClients.ORDERED) {
+            val outcome = withTimeoutOrNull(ATTEMPT_CAP_MS) {
+                runYtDlp(videoId, attempt, template, client)
+            }
+            if (outcome == null) {
+                lastError = IllegalStateException("timeout")
+                continue
+            }
+            val file = withContext(Dispatchers.IO) {
+                dir.listFiles()?.firstOrNull {
+                    it.name.endsWith(".vtt") && it.length() > 0
+                }
+            }
+            if (file != null) {
+                val sentences = withContext(Dispatchers.IO) {
+                    runCatching {
+                        PodcastCaptions.sentencesFrom(file.readText())
+                    }.getOrDefault(emptyList())
+                }
+                if (sentences.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            File(dir, MARKER).writeText(
+                                buildString {
+                                    if (attempt.alreadyUrdu) {
+                                        append("urdu ")
+                                    }
+                                    if (attempt.manual) append("manual")
+                                }.trim(),
+                            )
+                        }
+                    }
+                    return CaptionFetchResult.Found(
+                        sentences = sentences,
+                        alreadyUrdu = attempt.alreadyUrdu,
+                        manual = attempt.manual,
+                    )
+                }
+                // A track file with no speech in it is no track.
+                return CaptionFetchResult.NoCaptions
+            }
+            // No file: either this track does not exist (clean
+            // exit) or yt-dlp failed. Only a failure is retried
+            // with the next client; "no such track" moves on to
+            // the next attempt at once.
+            if (outcome.isSuccess) return CaptionFetchResult.NoCaptions
+            lastError = outcome.exceptionOrNull()
+            val message = lastError?.message ?: ""
+            if (!com.offerpk.musicdownloader.download.AntiBlockPolicy
+                    .shouldTryNextClient(message)
+            ) {
+                break
+            }
+        }
+        val message = lastError?.message ?: ""
+        // yt-dlp says so plainly when a video has no subtitles at
+        // all; that is NoCaptions, not a failure to frighten with.
+        return if ("no subtitles" in message.lowercase() ||
+            "no automatic captions" in message.lowercase()
+        ) {
+            CaptionFetchResult.NoCaptions
+        } else {
+            CaptionFetchResult.Failed(message.ifBlank { "captions failed" })
+        }
+    }
+
+    private suspend fun runYtDlp(
+        videoId: String,
+        attempt: CaptionAttempt,
+        template: String,
+        client: String?,
+    ): Result<Unit> = suspendCancellableCoroutine { cont ->
+        val request = YoutubeDLRequest(
+            "https://www.youtube.com/watch?v=$videoId",
+        ).apply {
+            PodcastUrduPolicy.captionArgs(attempt, template)
+                .forEach { (name, value) ->
+                    if (value == null) {
+                        addOption(name)
+                    } else {
+                        addOption(name, value)
+                    }
+                }
+            withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
+            YoutubeClients.extractorArgs(client)?.let { args ->
+                addOption("--extractor-args", args)
+            }
+            cookieStore.fileForUrl("https://www.youtube.com/")
+                ?.let { addOption("--cookies", it.absolutePath) }
+        }
+        val job = YoutubeDL.download(
+            request = request,
+            onEndProcess = { response ->
+                if (cont.isActive) {
+                    cont.resume(
+                        if (response.exitCode == 0) {
+                            Result.success(Unit)
+                        } else {
+                            Result.failure(
+                                IllegalStateException(
+                                    response.err?.ifBlank {
+                                        "yt-dlp ${response.exitCode}"
+                                    } ?: "yt-dlp ${response.exitCode}",
+                                ),
+                            )
+                        },
+                    )
+                }
+            },
+            onError = { error ->
+                if (cont.isActive) cont.resume(Result.failure(error))
+            },
+        )
+        cont.invokeOnCancellation { job.cancel() }
+    }
+
+    companion object {
+        private val VIDEO_ID = Regex("""[A-Za-z0-9_-]{6,20}""")
+        private const val MARKER = "track.txt"
+        private const val ATTEMPT_CAP_MS = 90_000L
+    }
+}

@@ -124,6 +124,9 @@ class PlayerController(
      */
     private var pendingEqApply: Boolean = false
 
+    /** Same remembered-before-connect rule for the 8D toggle. */
+    private var pendingSurroundApply: Boolean = false
+
     /**
      * Sleep-timer armed state (v2.70), remembered before connect
      * and re-sent on every connect: the service must know a sleep
@@ -241,6 +244,10 @@ class PlayerController(
                 if (pendingEqApply) {
                     pendingEqApply = false
                     applyEqualizer()
+                }
+                if (pendingSurroundApply) {
+                    pendingSurroundApply = false
+                    applySurround8d()
                 }
                 sleepTimerArmed?.let { setSleepTimerArmed(it) }
                 flushDesiredRepeat()
@@ -589,6 +596,28 @@ class PlayerController(
         c.sendCustomCommand(
             androidx.media3.session.SessionCommand(
                 PlaybackService.COMMAND_APPLY_EQ, android.os.Bundle.EMPTY,
+            ),
+            android.os.Bundle.EMPTY,
+        )
+    }
+
+    /**
+     * Tell the service the saved 8D Bass toggle changed (v3.67).
+     * A dedicated command, not the EQ one: it ramps both the
+     * main and any crossfade overlap player without cancelling
+     * a running fade. Safe before connecting — remembered and
+     * sent on connect, like the equalizer apply.
+     */
+    fun applySurround8d() {
+        val c = controller
+        if (c == null) {
+            pendingSurroundApply = true
+            return
+        }
+        c.sendCustomCommand(
+            androidx.media3.session.SessionCommand(
+                PlaybackService.COMMAND_APPLY_SURROUND_8D,
+                android.os.Bundle.EMPTY,
             ),
             android.os.Bundle.EMPTY,
         )

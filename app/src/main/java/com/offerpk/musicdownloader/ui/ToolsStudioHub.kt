@@ -99,7 +99,7 @@ object ToolsCatalog {
         ToolsEntry(
             "radio", ToolsGroup.STUDIO,
             ToolsDestination.LIVE_RADIO,
-            "radio live station fm pakistan islamic naat punjabi ریڈیو",
+            "radio live station fm pakistan country world news sports islamic naat punjabi urdu hindi lofi jazz rock pop ریڈیو",
         ),
         ToolsEntry(
             "ambient", ToolsGroup.STUDIO,

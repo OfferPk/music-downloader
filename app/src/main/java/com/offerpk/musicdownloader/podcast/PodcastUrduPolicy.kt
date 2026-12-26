@@ -1,0 +1,221 @@
+package com.offerpk.musicdownloader.podcast
+
+/**
+ * Podcast Urdu (v3.67 Hissa 5): every decision that can be made
+ * without Android lives here, so it is unit-tested exactly:
+ * which caption track to ask yt-dlp for, when the Urdu voice
+ * speaks, how fast, and when the honest answer is "original
+ * voice only" instead of a fake Urdu claim.
+ */
+
+/** Language the user chose for podcast playback. */
+enum class PodcastLanguage(val stored: String) {
+    ORIGINAL("original"),
+    URDU("urdu"),
+    ;
+
+    companion object {
+        fun fromStored(value: String?): PodcastLanguage =
+            entries.firstOrNull { it.stored == value } ?: ORIGINAL
+    }
+}
+
+/** What happens to the original English voice under the Urdu. */
+enum class PodcastOriginalVolume(val stored: String, val volume: Float) {
+    MUTED("muted", 0f),
+    LOW("low", 0.12f),
+    ;
+
+    companion object {
+        fun fromStored(value: String?): PodcastOriginalVolume =
+            entries.firstOrNull { it.stored == value } ?: MUTED
+    }
+}
+
+/** One caption-fetch attempt: which yt-dlp flags, in which order. */
+data class CaptionAttempt(
+    /** yt-dlp --sub-langs value; exactly one track family. */
+    val subLangs: String,
+    /** true = creator's manual captions, false = auto captions. */
+    val manual: Boolean,
+    /** true when the track is already Urdu (no translation needed). */
+    val alreadyUrdu: Boolean,
+)
+
+object PodcastUrduPolicy {
+
+    /**
+     * Caption attempts in strict order: the creator's manual
+     * Urdu first (no translation at all), then manual English,
+     * then YouTube auto captions in the ORIGINAL language only
+     * ("en-orig" / plain "en"). YouTube's auto-TRANSLATED Urdu
+     * track is deliberately never requested: it rate-limits
+     * (429) and its quality is out of our control — translation
+     * happens on the phone instead. One track per attempt, so a
+     * manual track can never be overwritten by an auto one.
+     */
+    val CAPTION_ATTEMPTS: List<CaptionAttempt> = listOf(
+        CaptionAttempt("ur,ur-PK", manual = true, alreadyUrdu = true),
+        CaptionAttempt(
+            "en,en-US,en-GB,en-orig",
+            manual = true,
+            alreadyUrdu = false,
+        ),
+        CaptionAttempt(
+            "en-orig,en",
+            manual = false,
+            alreadyUrdu = false,
+        ),
+    )
+
+    /**
+     * yt-dlp options for one attempt (skip-download: no audio),
+     * as name/value pairs; a null value is a bare flag.
+     */
+    fun captionArgs(
+        attempt: CaptionAttempt,
+        outputTemplate: String,
+    ): List<Pair<String, String?>> = listOf(
+        "--skip-download" to null,
+        (if (attempt.manual) "--write-subs" else "--write-auto-subs") to null,
+        "--sub-langs" to attempt.subLangs,
+        "--sub-format" to "vtt",
+        "--no-playlist" to null,
+        "--no-warnings" to null,
+        "-o" to outputTemplate,
+    )
+
+    /** Rough ML Kit English+Urdu model size, shown before download. */
+    const val MODEL_SIZE_MB = 30
+
+    /**
+     * The translation model (~30 MB) downloads only when the user
+     * asked for Urdu AND is on an unmetered connection (Wi-Fi),
+     * unless they explicitly pressed the download button anyway.
+     * Never silently on mobile data.
+     */
+    fun mayDownloadModel(
+        userPressedDownload: Boolean,
+        unmeteredConnection: Boolean,
+    ): Boolean = userPressedDownload && unmeteredConnection
+
+    /** Index of the sentence that owns [positionMs], or -1. */
+    fun sentenceIndexAt(
+        sentences: List<CaptionSentence>,
+        positionMs: Long,
+    ): Int {
+        if (sentences.isEmpty() || positionMs < sentences.first().startMs) {
+            return -1
+        }
+        var lo = 0
+        var hi = sentences.lastIndex
+        var found = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            if (sentences[mid].startMs <= positionMs) {
+                found = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return found
+    }
+
+    /**
+     * Should the Urdu voice start sentence [index] now?
+     * Only while playing, only inside (or just before) its video
+     * window, and never re-speak the sentence already speaking.
+     * A sentence whose window has fully passed is skipped, not
+     * read late over the next one — sync stays approximate but
+     * never piles up.
+     */
+    fun shouldSpeak(
+        sentences: List<CaptionSentence>,
+        index: Int,
+        positionMs: Long,
+        isPlaying: Boolean,
+        speakingIndex: Int,
+    ): Boolean {
+        if (!isPlaying || index !in sentences.indices) return false
+        if (index == speakingIndex) return false
+        val sentence = sentences[index]
+        return positionMs >= sentence.startMs - LEAD_MS &&
+            positionMs < sentence.endMs
+    }
+
+    /** Start speaking this far before the sentence's video time. */
+    const val LEAD_MS = 250L
+
+    /**
+     * A jump bigger than this between two ticks is a seek (or a
+     * speed change catching up), not normal playback: stop the
+     * current Urdu sentence and re-sync from the new position.
+     */
+    const val SEEK_JUMP_MS = 2_000L
+
+    fun isSeekJump(
+        lastPositionMs: Long,
+        positionMs: Long,
+        elapsedRealMs: Long,
+        speed: Float,
+    ): Boolean {
+        if (lastPositionMs < 0) return false
+        val expected = lastPositionMs + (elapsedRealMs * speed).toLong()
+        return kotlin.math.abs(positionMs - expected) > SEEK_JUMP_MS
+    }
+
+    /**
+     * Urdu speech rate: follow the podcast speed, and stretch a
+     * little when the Urdu sentence is long for its video window
+     * so it finishes before the next sentence. Clamped so it
+     * never becomes unintelligible; sync is approximate, this is
+     * machine translation read aloud, not dubbing.
+     */
+    fun speechRate(
+        sentence: CaptionSentence,
+        urduText: String,
+        playbackSpeed: Float,
+    ): Float {
+        val windowSec = ((sentence.endMs - sentence.startMs) / 1000f)
+            .coerceAtLeast(0.5f)
+        // Urdu TTS reads roughly 12 characters per second at 1x.
+        val neededSec = urduText.length / CHARS_PER_SECOND
+        val fit = (neededSec / windowSec).coerceIn(0.9f, 1.45f)
+        return (playbackSpeed.coerceIn(0.5f, 2f) * fit)
+            .coerceIn(0.6f, 2.2f)
+    }
+
+    private const val CHARS_PER_SECOND = 12f
+
+    /** Honest end states; every one keeps the original playable. */
+    enum class Fallback {
+        /** Urdu voice is speaking. */
+        NONE,
+
+        /** Video has no captions: Urdu cannot be made. */
+        NO_CAPTIONS,
+
+        /** Translation model not on the phone yet. */
+        MODEL_MISSING,
+
+        /** No Urdu TTS voice installed: show text + install path. */
+        TTS_VOICE_MISSING,
+
+        /** Captions/translation failed for another reason. */
+        FAILED,
+    }
+
+    /** Original volume to apply: ducked only while Urdu truly speaks. */
+    fun originalVolumeFor(
+        language: PodcastLanguage,
+        choice: PodcastOriginalVolume,
+        fallback: Fallback,
+    ): Float = if (language == PodcastLanguage.URDU &&
+        fallback == Fallback.NONE
+    ) {
+        choice.volume
+    } else {
+        1f
+    }
+}

@@ -157,11 +157,18 @@ class LoudnessGainAudioProcessor : BaseAudioProcessor() {
  * keeping Media3's own chain (silence skipping + Sonic speed)
  * after it. Speed changes therefore still work exactly as
  * before, on already-normalised PCM.
+ *
+ * When [surroundProcessor] is given (v3.67 8D Bass) it runs
+ * after the gain stage: loudness/volume boost first, then the
+ * 8D pan/bass/reverb with its trim + soft-clip limiter as the
+ * final guard on total gain. Each player (main and crossfade
+ * overlap) gets its own pair, fed the same settings.
  */
 @OptIn(UnstableApi::class)
 class LoudnessRenderersFactory(
     context: Context,
     private val processor: LoudnessGainAudioProcessor,
+    private val surroundProcessor: Surround8dAudioProcessor? = null,
 ) : DefaultRenderersFactory(context) {
 
     override fun buildAudioSink(
@@ -171,7 +178,10 @@ class LoudnessRenderersFactory(
     ): AudioSink =
         DefaultAudioSink.Builder(context)
             .setAudioProcessors(
-                arrayOf<AudioProcessor>(processor),
+                listOfNotNull<AudioProcessor>(
+                    processor,
+                    surroundProcessor,
+                ).toTypedArray(),
             )
             .build()
 }

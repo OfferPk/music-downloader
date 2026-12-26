@@ -13,6 +13,7 @@ work = "2.9.1"
 documentfile = "1.0.1"
 youtubedlBoom = "1.0.24"
 youtubedlCommons = "1.3"
+mlkitTranslate = "17.0.3"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -36,6 +37,10 @@ androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx"
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 youtubedl-boom-lite = { group = "io.github.farimarwat", name = "youtubedl-boom-lite", version.ref = "youtubedlBoom" }
 youtubedl-boom-commons = { group = "io.github.farimarwat", name = "youtubedl-boom-commons", version.ref = "youtubedlCommons" }
+# Podcast Urdu (v3.67 Hissa 5): on-device English->Urdu translation.
+# Thin Play-services client; the ~30 MB language model downloads
+# on demand over Wi-Fi only, it is NOT bundled in the APK.
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

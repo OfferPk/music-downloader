@@ -227,6 +227,10 @@ fun NowPlayingScreen(
         { _, _ -> },
     onAddQueueToPlaylist: (Long, List<Song>) -> Unit =
         { _, _ -> },
+    // 8D Bass player toggle (v3.67); defaults keep older call
+    // sites inert with the chip showing off.
+    surround8dEnabled: Boolean = false,
+    onSetSurround8d: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // v2.66: artwork/spacers follow the window so landscape and
@@ -645,20 +649,57 @@ fun NowPlayingScreen(
             )
         }
 
-        androidx.compose.material3.TextButton(
-            onClick = { showSkipBoost = true },
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .heightIn(min = 48.dp),
+        // Audio FX row (v3.67): the 8D Bass toggle chip sits
+        // beside the Audio FX button, below the transport and
+        // the four secondary buttons, so at 360dp nothing
+        // overlaps and no button shrinks — chip + button are
+        // ~230dp together inside the 312dp content width, and
+        // the row wraps instead of clipping at large font.
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(
+                8.dp,
+                Alignment.CenterHorizontally,
+            ),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            FilterChip(
+                selected = surround8dEnabled,
+                onClick = { onSetSurround8d(!surround8dEnabled) },
+                label = {
+                    Text(stringResource(R.string.surround_8d_title))
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+            androidx.compose.material3.TextButton(
+                onClick = { showSkipBoost = true },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.v359_audio_fx),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        if (surround8dEnabled) {
             Text(
-                text = stringResource(R.string.v359_audio_fx),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
+                text = stringResource(
+                    R.string.surround_8d_headphone_note,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
         if (showSkipBoost) {
-            SkipBoostDialog(song = song, positionMs = positionMs) {
+            SkipBoostDialog(
+                song = song,
+                positionMs = positionMs,
+                surround8dEnabled = surround8dEnabled,
+                onSetSurround8d = onSetSurround8d,
+            ) {
                 showSkipBoost = false
             }
         }
