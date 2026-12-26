@@ -1776,6 +1776,7 @@
     <string name="ai_downloads_title">AI Downloads</string>
     <string name="ai_downloads_desc">وہ گانے جو AI آپ کے لیے لایا۔ Remove سے گانا یہاں سے چھپے گا اور آپ کا انداز سیکھے گا — فائل لائبریری میں رہے گی جب تک آپ وہاں سے خود حذف نہ کریں۔</string>
     <string name="ai_badge">AI</string>
+    <string name="ai_download_tag">AI download</string>
     <string name="ai_remove">ہٹائیں</string>
     <string name="ai_queued">ڈاؤن لوڈ ہو رہا ہے…</string>
     <string name="ai_empty">اس قسم میں ابھی کوئی AI گانا نہیں۔</string>

@@ -92,6 +92,35 @@ data class AiSongEntry(
     }
 }
 
+/**
+ * Which library songs carry the clear AI tag (v3.65 fix):
+ * Chief's AI-downloaded five showed as ordinary songs in the
+ * main Library list, because only the AI Downloads section
+ * marked them. Every AI entry that actually landed (queued
+ * counts — it may already be in the library before the next
+ * run marks it downloaded; removed counts too, it was still
+ * AI-downloaded) tags its song, matched by videoId AND
+ * category so a tag can never cross Songs/Naat/Qawwali.
+ * FAILED entries never downloaded, so they never tag a song
+ * the user later got themselves. Existing AI songs are
+ * tagged from the stored entries — no migration, no rewrite.
+ */
+object AiTagPolicy {
+
+    fun taggedKeys(
+        entries: List<AiSongEntry>,
+    ): Set<Pair<String, String>> =
+        entries
+            .filter { it.status != AiSongStatus.FAILED }
+            .map { it.videoId to it.category.name }
+            .toSet()
+
+    fun isAiDownload(
+        song: Song,
+        taggedKeys: Set<Pair<String, String>>,
+    ): Boolean = (song.videoId to song.category) in taggedKeys
+}
+
 data class AiCategoryProfile(
     val category: ContentCategory,
     val weight: Double,

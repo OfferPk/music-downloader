@@ -5,7 +5,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
 import java.security.KeyStore
-import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -31,14 +30,20 @@ import org.json.JSONObject
  */
 object GeminiKeyCrypto {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val IV_BYTES = 12
     private const val TAG_BITS = 128
 
     /** Returns "iv:ciphertext", both Base64. */
     fun encrypt(key: SecretKey, plain: String): String {
-        val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        // Android Keystore keys require randomized encryption:
+        // the caller must NOT supply its own IV, or Cipher.init
+        // throws on the phone ("Key could not be saved", v3.64
+        // bug — the JVM unit test used a software key, which
+        // accepts a caller IV, so CI never saw it). Let the
+        // cipher/Keystore generate the IV and store that IV
+        // with the ciphertext, exactly as decrypt expects.
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
         val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
         val encoder = Base64.getEncoder()
         return encoder.encodeToString(iv) + ":" +

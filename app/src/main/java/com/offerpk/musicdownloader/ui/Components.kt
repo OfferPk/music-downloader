@@ -123,6 +123,13 @@ fun SongRow(
      * the row exactly as before.
      */
     libraryNumber: Int? = null,
+    /**
+     * AI-downloaded song (v3.65): a clear AI pill on the
+     * artist line, so an AI song is recognisable in the main
+     * Library list too, not only in the AI Downloads section.
+     * Default false keeps every other caller untouched.
+     */
+    isAiDownload: Boolean = false,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
@@ -238,13 +245,46 @@ fun SongRow(
             // string in a ~104dp column at 360dp wide, so the
             // artist was cut first. Now the artist always gets
             // a full line and the meta details get the next.
-            Text(
-                text = song.uploader,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (isAiDownload) {
+                    val aiLabel = stringResource(
+                        R.string.ai_download_tag,
+                    )
+                    Text(
+                        text = stringResource(R.string.ai_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme
+                            .onSecondaryContainer,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .background(
+                                color = MaterialTheme.colorScheme
+                                    .secondaryContainer,
+                                shape = RoundedCornerShape(50),
+                            )
+                            .padding(
+                                horizontal = 7.dp,
+                                vertical = 1.dp,
+                            )
+                            .semantics {
+                                contentDescription = aiLabel
+                            },
+                    )
+                }
+                Text(
+                    text = song.uploader,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
             Text(
                 text = formatDuration(song.durationSec) +
                     (song.album?.takeIf { it.isNotBlank() }

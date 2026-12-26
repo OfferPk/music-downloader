@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -28,8 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -654,12 +658,54 @@ fun AiDownloadsSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = song?.title ?: entry.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            // Clear AI tag on every AI song here
+                            // too (v3.65): a pill, not only the
+                            // small "• AI" in the line below.
+                            Row(
+                                verticalAlignment =
+                                Alignment.CenterVertically,
+                                horizontalArrangement =
+                                Arrangement.spacedBy(6.dp),
+                            ) {
+                                val aiLabel = stringResource(
+                                    R.string.ai_download_tag,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.ai_badge,
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme
+                                        .onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .background(
+                                            color = MaterialTheme
+                                                .colorScheme
+                                                .secondaryContainer,
+                                            shape =
+                                            RoundedCornerShape(50),
+                                        )
+                                        .padding(
+                                            horizontal = 7.dp,
+                                            vertical = 1.dp,
+                                        )
+                                        .semantics {
+                                            contentDescription =
+                                                aiLabel
+                                        },
+                                )
+                                Text(
+                                    text = song?.title ?: entry.title,
+                                    style = MaterialTheme.typography
+                                        .bodyLarge,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                             val row = rowById[entry.videoId]
                             Text(
                                 text = listOf(

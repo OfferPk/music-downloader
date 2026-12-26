@@ -53,6 +53,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiSongsStore
+import com.offerpk.musicdownloader.ai.AiTagPolicy
 import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.data.PlaylistM3u
@@ -117,6 +119,12 @@ fun LibraryDetailScreen(
         PlaylistPolish.playlistCoverPaths(library.customArtworkPath, songs)
     }
     val context = LocalContext.current
+    // AI tag (v3.65): same clear AI pill as the main Library.
+    val aiTaggedKeys = remember(songs) {
+        AiTagPolicy.taggedKeys(
+            AiSongsStore(context).load().entries,
+        )
+    }
     val shareLabel = stringResource(R.string.playlist_share_list)
     val scope = rememberCoroutineScope()
     // M3U export: the user picks where the .m3u file goes (SAF, no
@@ -522,6 +530,8 @@ fun LibraryDetailScreen(
                             showDelete = false,
                             onRemoveFromLibrary = onRemoveFromLibrary,
                             onCustomArtwork = { songForArtwork = it },
+                            isAiDownload = AiTagPolicy
+                                .isAiDownload(song, aiTaggedKeys),
                         )
                     }
                 }

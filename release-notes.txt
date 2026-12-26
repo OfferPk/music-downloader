@@ -1,5 +1,4 @@
-- Settings mein apni Gemini API key add karein, key sirf phone mein mehfooz rahegi.
-- Podcast tab par roz 1 AI podcast aap ke andaz ki, Skip ya Listen ke saath.
-- Roz 5 AI gaane AI Downloads mein, har gaana apni category mein.
-- AI record: pasand, rakhe, play, pura, skip, remove aur delete ka saaf hisaab; yehi kal ki pasand behtar karega.
-- Library mehfooz. Purani app ke oopar update karein, uninstall na karein.
+- Gemini key ab save hogi: Test ke baad Save dabayen, key sirf phone mein mehfooz rahegi.
+- AI ke download kiye har gaane par Library aur AI Downloads mein saaf AI tag lagega, pehle walay 5 par bhi.
+- Songs, Naat aur Qawwali alag rahenge. Library mehfooz, kuch delete nahi.
+- Purani app ke oopar update karein, uninstall na karein.
