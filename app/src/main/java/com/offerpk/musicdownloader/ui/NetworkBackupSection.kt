@@ -79,8 +79,7 @@ import kotlinx.coroutines.withContext
  * Smart network controls + playlist backup/restore (SAF, no extra
  * storage permission). Import merges, never overwrites.
  */
-@OptIn(ExperimentalLayoutApi::class)
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun NetworkBackupSection(
     settings: SettingsStore,
