@@ -807,23 +807,19 @@ fun AiDownloadsSection(
                     color = MaterialTheme.colorScheme
                         .onSurfaceVariant,
                 )
+                val arcLabels = mapOf(
+                    AiGeminiIdeasPolicy.ArcSlot.WARM_UP to
+                        stringResource(R.string.ai_arc_warm),
+                    AiGeminiIdeasPolicy.ArcSlot.HIGH_ENERGY to
+                        stringResource(R.string.ai_arc_high),
+                    AiGeminiIdeasPolicy.ArcSlot.CLASSIC to
+                        stringResource(R.string.ai_arc_classic),
+                    AiGeminiIdeasPolicy.ArcSlot.COOL_DOWN to
+                        stringResource(R.string.ai_arc_cool),
+                )
                 Text(
                     text = arc.joinToString(" → ") { (song, slot) ->
-                        stringResource(
-                            when (slot) {
-                                AiGeminiIdeasPolicy.ArcSlot
-                                    .WARM_UP -> R.string.ai_arc_warm
-                                AiGeminiIdeasPolicy.ArcSlot
-                                    .HIGH_ENERGY ->
-                                    R.string.ai_arc_high
-                                AiGeminiIdeasPolicy.ArcSlot
-                                    .CLASSIC ->
-                                    R.string.ai_arc_classic
-                                AiGeminiIdeasPolicy.ArcSlot
-                                    .COOL_DOWN ->
-                                    R.string.ai_arc_cool
-                            },
-                        ) + ": " + song.title
+                        (arcLabels[slot] ?: "") + ": " + song.title
                     },
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 3,
