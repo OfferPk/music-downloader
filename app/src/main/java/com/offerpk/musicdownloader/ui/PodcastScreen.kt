@@ -212,6 +212,7 @@ fun PodcastScreen(
     var subscriptionUrl by rememberSaveable { mutableStateOf("") }
     var subscriptionBadLink by remember { mutableStateOf(false) }
     var cleanupConfirm by remember { mutableStateOf(false) }
+    var unsubscribeConfirmUrl by remember { mutableStateOf<String?>(null) }
 
     val resolving = state is PodcastState.Resolving
     val playingTrack = (state as? PodcastState.Playing)?.track
@@ -586,11 +587,7 @@ fun PodcastScreen(
         when (val s = state) {
             PodcastState.Idle -> {
                 Text(
-                    text = if (ytdlpVersion != null) {
-                        "${stringResource(R.string.download_ready)} (yt-dlp $ytdlpVersion)"
-                    } else {
-                        stringResource(R.string.download_ready)
-                    },
+                    text = stringResource(R.string.pc_idle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -905,6 +902,7 @@ fun PodcastScreen(
                 text = stringResource(
                     R.string.pc_subs_summary,
                     summary.total, summary.failed, summary.due,
+                    summary.newTotal,
                 ),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -942,7 +940,7 @@ fun PodcastScreen(
                         )
                     },
                     onRemove = {
-                        viewModel.unsubscribe(subscription.url)
+                        unsubscribeConfirmUrl = subscription.url
                     },
                 )
             }
@@ -967,6 +965,38 @@ fun PodcastScreen(
                     ),
                 )
             }
+        }
+        unsubscribeConfirmUrl?.let { confirmUrl ->
+            ResponsiveAlertDialog(
+                onDismissRequest = { unsubscribeConfirmUrl = null },
+                title = {
+                    Text(stringResource(R.string.pc_subs_remove))
+                },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.pc_unsubscribe_confirm_body,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.unsubscribe(confirmUrl)
+                            unsubscribeConfirmUrl = null
+                        },
+                    ) {
+                        Text(stringResource(R.string.pc_subs_remove))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { unsubscribeConfirmUrl = null },
+                    ) {
+                        Text(stringResource(R.string.library_cancel))
+                    }
+                },
+            )
         }
         if (cleanupConfirm) {
             ResponsiveAlertDialog(

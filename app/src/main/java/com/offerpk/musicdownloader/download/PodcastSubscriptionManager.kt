@@ -115,13 +115,18 @@ object PodcastSubscriptionManager {
         return true
     }
 
-    /** Unsubscribe; episodes already added stay exactly as-is. */
+    /**
+     * Unsubscribe (v3.76): follow ends and that show's queued
+     * auto episodes leave the queue; rows, partials and
+     * downloaded episodes stay exactly as-is.
+     */
     fun unsubscribe(url: String) {
         save(
             PodcastSubscriptionPlanner.unsubscribe(
                 _subscriptions.value, url,
             ),
         )
+        PodcastDownloadManager.dequeueSubscription(url)
     }
 
     fun setAutoDownload(url: String, enabled: Boolean) {
@@ -134,6 +139,9 @@ object PodcastSubscriptionManager {
         save(_subscriptions.value.map { sub ->
             if (sub.url == url) sub.copy(autoWifiOnly = enabled) else sub
         })
+        // Retroactive (v3.76): already-queued episodes of this
+        // show take the rule at once, not just future ones.
+        if (enabled) PodcastDownloadManager.applyAutoWifiOnly(url)
     }
 
     /**
@@ -299,6 +307,7 @@ object PodcastSubscriptionManager {
                         title = entry.title,
                         show = entry.show.ifBlank { updated.title },
                         durationMs = entry.durationMs,
+                        sourceSubscriptionUrl = updated.url,
                         addedAtMs = System.currentTimeMillis(),
                     ),
                 )

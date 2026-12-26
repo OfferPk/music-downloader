@@ -522,6 +522,7 @@ private fun MainScreen(
     val podcastState by podcastViewModel.state.collectAsState()
     val podcastPlayRequest by podcastViewModel.playRequest.collectAsState()
     val playerError by playerViewModel.playerError.collectAsState()
+    val radioStation by playerViewModel.radio.collectAsState()
     val previewRequest by searchViewModel.previewRequest.collectAsState()
     val previewError by searchViewModel.previewError.collectAsState()
     val previewRecovering by searchViewModel.previewRecovering
@@ -867,6 +868,13 @@ private fun MainScreen(
         showEqualizer = false
         showToolsHub = false
         showAiHome = false
+        // v3.76: a Tools-new screen (Remix/Radio/Ambient/
+        // Auto-DJ) or a hub-return flag left over from
+        // before the shortcut must not resurface on top of
+        // the shortcut landing, or Back from the next
+        // overlay would return to a hub never opened.
+        toolsNewTab = null
+        overlayReturnToHub = false
         openLibraryId = null
         onShortcutConsumed()
     }
@@ -1722,6 +1730,20 @@ private fun MainScreen(
                             podcastSubscriptions,
                             System.currentTimeMillis(),
                         ),
+                    // Radio primitives only (v3.76): active,
+                    // declared bitrate/codec, error code —
+                    // station name/url/uuid/tags stay here.
+                    radioActive = radioStation != null,
+                    radioDeclaredBitrateKbps =
+                        radioStation?.bitrate ?: 0,
+                    radioCodec = radioStation?.codec.orEmpty(),
+                    radioErrorCode =
+                        if (radioStation != null) {
+                            playerError?.errorCode
+                        } else {
+                            null
+                        },
+                    playbackState = playerViewModel.playbackState,
                 )
             }
         }

@@ -317,6 +317,10 @@
     <string name="queue_drag_handle">Drag to reorder %1$s</string>
     <string name="queue_move_up">Move %1$s up</string>
     <string name="queue_move_down">Move %1$s down</string>
+    <string name="queue_updating">Updating queue…</string>
+    <string name="queue_moved_position">%1$s moved to %2$d of %3$d in Up Next</string>
+    <string name="queue_remaining">%1$s left in queue</string>
+    <string name="queue_remaining_approx">~%1$s left in queue</string>
     <string name="duplicate_title">Already in your Library</string>
     <string name="duplicate_body">"%1$s" is already downloaded. Play it now, or download it again?</string>
     <string name="duplicate_play">Play Now</string>
@@ -409,6 +413,7 @@
     <string name="eq_preset_pop">Pop: voice and melody bands raised, gentle bass.</string>
     <string name="eq_preset_rock">Rock: strong bass and treble, middle lowered.</string>
     <string name="eq_preset_vocal">Vocal: voice bands raised so words stay clear.</string>
+    <string name="eq_preset_classical">Classical: gentle bass and treble lift, middle kept natural so instruments stay clear.</string>
     <string name="eq_preset_custom">Custom: your own slider levels, saved on this phone.</string>
     <string name="eq_custom_kept_note">Choosing a preset or Reset never erases Custom — tap Custom to get your own sliders back. Moving any slider switches to Custom.</string>
     <string name="eq_speed_category_note">Speed is remembered separately for Songs, Naat and Qawwali, and applies when that section plays. It never mixes the sections.</string>
@@ -687,6 +692,17 @@
     <string name="diagnostics_share">Share Report</string>
     <string name="diagnostics_share_subject">Music Downloader diagnostics</string>
     <string name="diagnostics_share_failed">Could not open sharing. Copy Report still works.</string>
+    <string name="diagnostics_loading">Checking…</string>
+    <string name="diagnostics_ai_title">AI daily songs</string>
+    <string name="diagnostics_ai_daily">Daily: %1$s · key %2$s · today %3$d, remaining %4$d</string>
+    <string name="diagnostics_ai_entries">Entries: queued %1$d · downloaded %2$d · removed %3$d · failed %4$d · index cache %5$d</string>
+    <string name="diagnostics_ai_last_status">Last run status: %1$s</string>
+    <string name="diagnostics_radio_title">Radio</string>
+    <string name="diagnostics_radio_active">active</string>
+    <string name="diagnostics_radio_inactive">not active</string>
+    <string name="diagnostics_radio_live">Station: %1$s · state %2$s · declared %3$d kbps · codec %4$s · error code %5$s</string>
+    <string name="diagnostics_radio_saved">Favourites %1$d · cache entries %2$d · stations %3$d · newest %4$d day(s) old</string>
+    <string name="diagnostics_radio_saved_unknown_age">Favourites %1$d · cache entries %2$d · stations %3$d · cache age unknown</string>
     <string name="diagnostics_cache_unknown">Cache health: %1$s, limit unknown. Read-only check — nothing is deleted here.</string>
     <string name="diagnostics_db_ok">Library database: ok</string>
     <string name="diagnostics_db_problem">Library database: problem found — your songs are not deleted; share this report for help.</string>
@@ -951,9 +967,9 @@
     <string name="pc_subs_remove">Unsubscribe</string>
     <string name="pc_subs_never_checked">Not checked yet</string>
     <string name="pc_subs_last_checked">Last checked %1$s</string>
-    <string name="pc_subs_new_found">%1$d new episode(s) found</string>
+    <string name="pc_subs_new_found">New at last check: %1$d</string>
     <string name="pc_subs_check_failed">Last check failed: %1$s</string>
-    <string name="pc_subs_summary">%1$d subscription(s) · %2$d failed · %3$d due for a check</string>
+    <string name="pc_subs_summary">%1$d subscription(s) · %2$d failed · %3$d due for a check · %4$d new at last check</string>
     <string name="pc_subs_checking_one">Checking %1$s (%2$d of %3$d)…</string>
     <string name="pc_subs_check_due">A check is due now. Tap Check now, or the background check will run when Android allows.</string>
     <string name="pc_subs_retry_at">Background retry after %1$s if the phone has network; Android may delay it. You can also tap Check now.</string>
@@ -1748,7 +1764,7 @@
     <string name="v359_car_empty">skipped, chosen list is empty</string>
     <string name="v359_car_wrong_device">skipped, different device</string>
     <string name="tools_autodj_title">Pro Auto-DJ</string>
-    <string name="tools_autodj_sub">Tempo dekh kar mix, crossfade ke saath</string>
+    <string name="tools_autodj_sub">Mixes by tempo, with crossfade</string>
     <string name="autodj_title">Pro Auto-DJ</string>
     <string name="autodj_note">Raftaar aur taaqat phone par hi naapi jati hai. Ek mix mein sirf ek qisam rehti hai — Songs, Naat aur Qawwali kabhi mix nahi hote.</string>
     <string name="autodj_source">Kya chale</string>
@@ -2017,4 +2033,6 @@
     <string name="tools_8d_sub">8D toggle in Now Playing — play a song first, headphones best</string>
     <string name="tools_podcast_title">Podcast</string>
     <string name="tools_podcast_sub">Podcast tab — paste a link, episodes and subscriptions</string>
+    <string name="pc_idle">Paste a podcast link above to start listening.</string>
+    <string name="pc_unsubscribe_confirm_body">Only the follow will end. Episodes already added and downloaded stay exactly as they are; queued auto-downloads of this show will leave the queue.</string>
 </resources>

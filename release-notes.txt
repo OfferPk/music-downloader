@@ -1,7 +1,6 @@
-# version: 3.75
-- Crossfade skip-intro walay gaanay par bhi chalega, Car Mode tartib wohi jo dikhti hai.
-- Queue tabdeeli refuse ho to saaf pata chalega, jhooti kamyabi nahi.
-- Default 100 bulk rotation par bhi chalta rahega, hisaab mehfooz.
-- Backup bari file par saaf jawab, privacy switches restore par mehfooz.
-- Podcast AI offline pick asal mein milegi, live stream pick nahi banegi.
+# version: 3.76
+- Crossfade mein aanay walay gaanay par bhi EQ aur Bass lagega, awaz ka rang nahi badlega.
+- Queue update hotay waqt saaf nishan, gaana hilay to nayi jagah boli jayegi.
+- Podcast Urdu behtar, unsubscribe par tasdeeq, Wi-Fi girne par download ruk kar wahi se chalega.
+- Tools Urdu unwaan saaf, Diagnostics mein AI aur Radio ki gin-ti.
 - Update oopar, uninstall na karein.

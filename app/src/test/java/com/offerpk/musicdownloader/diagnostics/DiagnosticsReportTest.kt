@@ -160,4 +160,194 @@ class DiagnosticsReportTest {
         assertEquals("1.5 KB", DiagnosticsReport.formatBytes(1_500L))
         assertEquals("1.5 MB", DiagnosticsReport.formatBytes(1_500_000L))
     }
+
+    @Test
+    fun aiLastStatusAllowlistDropsPoison() {
+        // Known stored shapes map to their code.
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.NONE,
+            DiagnosticsReport.aiLastStatusCode(""),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.NONE,
+            DiagnosticsReport.aiLastStatusCode(null),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.OFF,
+            DiagnosticsReport.aiLastStatusCode("off"),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.WAITING_WIFI,
+            DiagnosticsReport.aiLastStatusCode("waiting_wifi"),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.ADDED,
+            DiagnosticsReport.aiLastStatusCode("added_3"),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.ADDED,
+            DiagnosticsReport.aiLastStatusCode("added_3_NAAT"),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.MIXED,
+            DiagnosticsReport.aiLastStatusCode(
+                "mixed_q1_w2_c3_SONGS",
+            ),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.SEARCH_FAILED,
+            DiagnosticsReport.aiLastStatusCode(
+                "search_failed_QAWWALI",
+            ),
+        )
+        // Poison never survives as itself: only OTHER.
+        val poison = "key=AIzaSySecret https://evil.example " +
+            "My Private Song +92 300 1234567"
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.OTHER,
+            DiagnosticsReport.aiLastStatusCode(poison),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.OTHER,
+            DiagnosticsReport.aiLastStatusCode("added_9999"),
+        )
+        assertEquals(
+            DiagnosticsReport.AiLastStatusCode.OTHER,
+            DiagnosticsReport.aiLastStatusCode("off extra"),
+        )
+    }
+
+    @Test
+    fun radioCodecAndStateAllowlistsDropPoison() {
+        assertEquals(
+            DiagnosticsReport.RadioCodec.MP3,
+            DiagnosticsReport.radioCodec("MP3"),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioCodec.AAC_PLUS,
+            DiagnosticsReport.radioCodec("aac+"),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioCodec.OGG,
+            DiagnosticsReport.radioCodec("vorbis"),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioCodec.UNKNOWN,
+            DiagnosticsReport.radioCodec(
+                "https://evil.example/stream?token=secret",
+            ),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioCodec.UNKNOWN,
+            DiagnosticsReport.radioCodec(null),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioPlaybackState.IDLE,
+            DiagnosticsReport.radioPlaybackState(1),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioPlaybackState.BUFFERING,
+            DiagnosticsReport.radioPlaybackState(2),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioPlaybackState.READY,
+            DiagnosticsReport.radioPlaybackState(3),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioPlaybackState.ENDED,
+            DiagnosticsReport.radioPlaybackState(4),
+        )
+        assertEquals(
+            DiagnosticsReport.RadioPlaybackState.UNKNOWN,
+            DiagnosticsReport.radioPlaybackState(99),
+        )
+    }
+
+    @Test
+    fun aiAndRadioLinesAreCountsOnlyAndClamped() {
+        val report = DiagnosticsReport.build(
+            input().copy(
+                ai = DiagnosticsReport.AiCounts(
+                    dailyEnabled = true,
+                    keySaved = true,
+                    todayCount = 3,
+                    todayRemaining = 2,
+                    queued = 4,
+                    downloaded = 10,
+                    removed = -5,
+                    failed = 1,
+                    indexCacheEntries = 7,
+                    lastStatus = DiagnosticsReport
+                        .aiLastStatusCode(
+                            "poison https://evil.example",
+                        ),
+                ),
+                radio = DiagnosticsReport.RadioCounts(
+                    active = true,
+                    state = DiagnosticsReport
+                        .radioPlaybackState(3),
+                    declaredBitrateKbps = 99_999,
+                    codec = DiagnosticsReport.radioCodec(
+                        "evil-codec-name",
+                    ),
+                    errorCode = 2001,
+                    favourites = 6,
+                    cacheEntries = 2,
+                    cacheStations = 40,
+                    cacheAgeDays = 3,
+                ),
+            ),
+        )
+        assertTrue(
+            report.contains(
+                "AI daily songs: on; key saved: yes; " +
+                    "today 3, remaining 2",
+            ),
+        )
+        assertTrue(
+            report.contains(
+                "AI entries: queued 4, downloaded 10, " +
+                    "removed 0, failed 1; index cache 7; " +
+                    "last status other",
+            ),
+        )
+        assertTrue(
+            report.contains(
+                "Radio: active yes; state ready; " +
+                    "declared bitrate 1024 kbps; " +
+                    "codec UNKNOWN; error code 2001",
+            ),
+        )
+        assertTrue(
+            report.contains(
+                "Radio saved: favourites 6; " +
+                    "cache entries 2, stations 40, " +
+                    "newest age 3 day(s)",
+            ),
+        )
+        assertFalse(report.contains("evil"))
+        assertFalse(report.contains("99999"))
+    }
+
+    @Test
+    fun radioInactiveAndUnknownAgeLines() {
+        val report = DiagnosticsReport.build(
+            input().copy(
+                radio = DiagnosticsReport.RadioCounts(
+                    active = false,
+                    declaredBitrateKbps = -50,
+                ),
+            ),
+        )
+        assertTrue(
+            report.contains(
+                "Radio: active no; state unknown; " +
+                    "declared bitrate 0 kbps; " +
+                    "codec UNKNOWN; error code none",
+            ),
+        )
+        assertTrue(report.contains("newest age unknown"))
+        // No AI counts passed: no AI lines invented.
+        assertFalse(report.contains("AI daily songs"))
+    }
 }

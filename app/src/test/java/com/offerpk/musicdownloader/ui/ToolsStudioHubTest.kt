@@ -130,4 +130,82 @@ class ToolsStudioHubTest {
         assertTrue(ToolsDestination.NOW_PLAYING_8D in used)
         assertTrue(ToolsDestination.PODCAST_PLAIN in used)
     }
+
+    @Test
+    fun catalogCountIsExact() {
+        // v3.76: 41 doors, pinned so a row added or lost
+        // silently fails here instead of on the phone.
+        assertEquals(41, ToolsCatalog.entries.size)
+        assertEquals(
+            14,
+            ToolsCatalog.entries.count {
+                it.group == ToolsGroup.STUDIO
+            },
+        )
+        assertEquals(
+            15,
+            ToolsCatalog.entries.count {
+                it.group == ToolsGroup.TOOLS
+            },
+        )
+        assertEquals(
+            12,
+            ToolsCatalog.entries.count {
+                it.group == ToolsGroup.SETTINGS
+            },
+        )
+        assertEquals(
+            41,
+            ToolsCatalog.grouped("").sumOf { it.second.size },
+        )
+    }
+
+    @Test
+    fun emptyStateChipWordsFindTheirRow() {
+        // Every suggestion chip on the empty state must
+        // land on its row, never on another empty state.
+        val chips = mapOf(
+            "wifi" to "wifi",
+            "ai" to "ai",
+            "default 100" to "default100",
+            "podcast urdu" to "podcast_urdu",
+            "backup" to "backup",
+            "naat" to "naat",
+            "qawwali" to "qawwali",
+            "favourites" to "favourites",
+            "playlists" to "playlists",
+            "8d" to "8d",
+            "podcast" to "podcast",
+        )
+        chips.forEach { (word, id) ->
+            assertTrue(
+                "chip '$word' must find $id",
+                id in ids(word),
+            )
+        }
+    }
+
+    @Test
+    fun shownTitleWordsFindTheirRow() {
+        // The UI passes each row's shown title/subtitle
+        // (v3.76 Urdu-script titles included); searching
+        // those exact words finds the row.
+        val shown = mapOf(
+            "queue" to "ڈاؤن لوڈ کی قطار",
+            "sleep" to "نیند کا ٹائمر",
+            "diagnostics" to "تشخیص اور رپورٹ",
+        )
+        assertTrue(
+            "queue" in ToolsCatalog.search("قطار", shown)
+                .map { it.id },
+        )
+        assertTrue(
+            "sleep" in ToolsCatalog.search("ٹائمر", shown)
+                .map { it.id },
+        )
+        assertTrue(
+            "diagnostics" in ToolsCatalog
+                .search("تشخیص", shown).map { it.id },
+        )
+    }
 }

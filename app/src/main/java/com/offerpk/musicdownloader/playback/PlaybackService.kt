@@ -1454,6 +1454,22 @@ class PlaybackService : MediaLibraryService() {
             }
         })
         val nextStart = skipRangeForItem(nextItem).startMs ?: 0L
+        // Share the main player's audio session before the
+        // item is set (v3.76), so the Equalizer/BassBoost
+        // bound to that session shape the incoming track
+        // during the overlap too — before this the overlap
+        // played flat and the tone jumped at hand-over.
+        // Phone/OEM risk: some audio stacks ignore or
+        // reject a shared session, or route effects on it
+        // differently, so a failure here must never break
+        // the crossfade — the overlap then simply keeps
+        // its own session (plain sound) and the main
+        // player's EQ applies again from hand-over, as
+        // before. Needs a phone check on the real device.
+        AudioFxPolicy.secondaryEqSessionId(player.audioSessionId)
+            ?.let { sessionId ->
+                runCatching { secondary.setAudioSessionId(sessionId) }
+            }
         secondary.setMediaItem(nextItem, nextStart)
         secondary.prepare()
         secondary.play()

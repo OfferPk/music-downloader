@@ -291,6 +291,8 @@ object PodcastSubscriptionPlanner {
         val failed: Int = 0,
         val due: Int = 0,
         val scheduled: Int = 0,
+        /** Sum of last-check new counts (v3.76). */
+        val newTotal: Int = 0,
         /** Earliest future check; 0 when one is due now/none. */
         val nextCheckMs: Long = 0L,
     )
@@ -355,6 +357,7 @@ object PodcastSubscriptionPlanner {
             },
             due = next.count { it <= nowMs },
             scheduled = next.count { it > nowMs },
+            newTotal = clean.sumOf { it.lastNewCount.coerceAtLeast(0) },
             nextCheckMs = next.filter { it > nowMs }
                 .minOrNull() ?: 0L,
         )

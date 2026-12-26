@@ -58,12 +58,23 @@ class PlayerViewModel(
 
     val isConnected: StateFlow<Boolean> = controller.isConnected
     val isPlaying: StateFlow<Boolean> = controller.isPlaying
+
+    /** Raw player state, read-only (diagnostics, v3.76). */
+    val playbackState: StateFlow<Int> = controller.playbackState
     val positionMs: StateFlow<Long> = controller.positionMs
 
     /** Current playback speed (1f = normal), for lyrics timing. */
     val playbackSpeed: StateFlow<Float> = controller.playbackSpeed
     val durationMs: StateFlow<Long> = controller.durationMs
     val queue: StateFlow<List<Song>> = controller.queue
+
+    /**
+     * True while the shown queue is syncing from the live
+     * player timeline (v3.76) — connect, or an external
+     * controller edited the queue. Now Playing shows its
+     * Up Next progress line from this.
+     */
+    val queueUpdating: StateFlow<Boolean> = controller.queueUpdating
 
     /**
      * Recently played queues (v2.88), newest first, summarised

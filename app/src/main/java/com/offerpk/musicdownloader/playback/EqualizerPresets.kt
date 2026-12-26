@@ -11,6 +11,10 @@ object EqualizerPresets {
         "Pop" to listOf(200, 400, 600, 400, 200),
         "Rock" to listOf(700, 300, -200, 400, 800),
         "Vocal" to listOf(-300, 200, 800, 600, 200),
+        // Gentle smile: warm low end and a little air on top,
+        // middle left near natural so instruments keep their
+        // own voice (v3.76).
+        "Classical" to listOf(400, 300, 100, 200, 400),
         "Custom" to listOf(0, 0, 0, 0, 0),
     )
 

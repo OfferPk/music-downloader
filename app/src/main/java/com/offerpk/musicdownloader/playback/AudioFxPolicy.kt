@@ -70,6 +70,19 @@ object AudioFxPolicy {
         value.coerceIn(0, MAX_BASS_STRENGTH)
 
     /**
+     * Audio session the crossfade overlap (secondary) player
+     * should share so the Equalizer/BassBoost already bound to
+     * the main player's session shape the incoming track too —
+     * without it the overlap plays flat and the tone jumps at
+     * hand-over. Only a real session id is shared: 0 means the
+     * main player has no session yet and a negative id is
+     * corrupt, so both give null and the secondary keeps its
+     * own session instead of being pointed at a dead one.
+     */
+    fun secondaryEqSessionId(mainSessionId: Int): Int? =
+        mainSessionId.takeIf { it > 0 }
+
+    /**
      * Spread our five band levels across however many bands the
      * phone's hardware equalizer really has, interpolating between
      * neighbouring levels and clamping to the device range. The old
