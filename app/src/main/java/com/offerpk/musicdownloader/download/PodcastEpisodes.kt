@@ -131,9 +131,6 @@ object PodcastEpisodePlanner {
                 // rule still upgrades the flag in place; the
                 // status and partial file stay untouched.
                 PodcastDownloadStatus.QUEUED,
-                PodcastDownloadStatus.WAITING_WIFI,
-                PodcastDownloadStatus.WAITING_BUDGET,
-                PodcastDownloadStatus.WAITING_SCHEDULE,
                 -> if (forceWifiOnly && !episode.autoWifiOnly) {
                     episode.copy(autoWifiOnly = true)
                 } else {
