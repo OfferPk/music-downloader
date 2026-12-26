@@ -374,6 +374,30 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * (3/5/8) while the saved transition setting stays as the
      * user left it. Shuffle never reorders a planned mix.
      */
+    /**
+     * Play a Mini Radio Arc / AI queue exactly in the given
+     * order (v3.69 Pure Flow): shuffle never reorders it,
+     * one category only (defence in depth), and the queue
+     * carries the arc tag so hand-overs crossfade 3s in
+     * Songs — inside Naat/Qawwali only when the user's own
+     * crossfade setting allows overlap. The saved shuffle
+     * and transition settings are never rewritten.
+     */
+    fun playAiQueue(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val category = songs.first().category
+        val exact = songs.filter { it.category == category }
+            .distinctBy { it.id }
+        if (exact.isEmpty()) return
+        _autoDjActive.value = false
+        controller.playQueue(
+            exact,
+            queueSource = com.offerpk.musicdownloader.playback
+                .TaggedCrossfadePolicy.arcTag(),
+        )
+        applyModes()
+    }
+
     fun playAutoDj(songs: List<Song>, crossfadeSeconds: Int) {
         if (songs.isEmpty()) return
         _autoDjActive.value = true

@@ -51,7 +51,9 @@ import com.offerpk.musicdownloader.ai.AiSongEntry
 import com.offerpk.musicdownloader.ai.AiRecordPolicy
 import com.offerpk.musicdownloader.ai.AiRecordStore
 import com.offerpk.musicdownloader.ai.AiSongStatus
+import com.offerpk.musicdownloader.ai.AiSongsPolicy
 import com.offerpk.musicdownloader.ai.AiSongsStore
+import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.ai.GeminiKeyStatus
 import com.offerpk.musicdownloader.ai.GeminiKeyStore
 import com.offerpk.musicdownloader.ai.GeminiPodcastClient
@@ -89,12 +91,13 @@ fun GeminiSettingsSection(settings: SettingsStore) {
     }
     var wifiOnly by remember { mutableStateOf(settings.aiDailyWifiOnly) }
     val todayCount = remember(dailyEnabled) {
-        val today = PodcastAiPolicy.today()
-        AiSongsStore(context).load().entries.count {
-            it.day == today && it.status != AiSongStatus.FAILED &&
-                it.status != AiSongStatus.REMOVED
-        }
+        AiSongsPolicy.dailyCountToday(
+            AiSongsStore(context).load().entries,
+            PodcastAiPolicy.today(),
+        )
     }
+    var confirmReset by remember { mutableStateOf(false) }
+    var confirmDeleteKey by remember { mutableStateOf(false) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -177,12 +180,7 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                 }
                 if (hasKey) {
                     OutlinedButton(
-                        onClick = {
-                            keyStore.delete()
-                            hasKey = false
-                            keyText = ""
-                            statusRes = R.string.ai_key_deleted
-                        },
+                        onClick = { confirmDeleteKey = true },
                         enabled = !testing,
                     ) {
                         Text(stringResource(R.string.ai_key_delete))
@@ -223,15 +221,105 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = stringResource(R.string.ai_backup_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedButton(
-                onClick = {
-                    PodcastAiStore(context).reset()
-                    AiSongsStore(context).resetLearning()
-                    AiRecordStore(context).reset()
-                    statusRes = R.string.ai_reset_done
-                },
+                onClick = { confirmReset = true },
             ) {
                 Text(stringResource(R.string.ai_reset_learning))
+            }
+            if (confirmDeleteKey) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmDeleteKey = false },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.ai_key_delete_confirm_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string.ai_key_delete_confirm_desc,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                keyStore.delete()
+                                hasKey = false
+                                keyText = ""
+                                statusRes = R.string.ai_key_deleted
+                                confirmDeleteKey = false
+                            },
+                        ) {
+                            Text(
+                                stringResource(R.string.ai_confirm_yes),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { confirmDeleteKey = false },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.ai_cleanup_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+            if (confirmReset) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmReset = false },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.ai_reset_confirm_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string.ai_reset_confirm_desc,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                PodcastAiStore(context).reset()
+                                AiSongsStore(context).resetLearning()
+                                AiRecordStore(context).reset()
+                                statusRes = R.string.ai_reset_done
+                                confirmReset = false
+                            },
+                        ) {
+                            Text(
+                                stringResource(R.string.ai_confirm_yes),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { confirmReset = false },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.ai_cleanup_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
             }
         }
     }
@@ -570,7 +658,8 @@ fun PodcastAiCard(
 fun AiDownloadsSection(
     songs: List<Song>,
     section: ContentCategory,
-    onPlay: (Song, List<Song>) -> Unit,
+    /** Exact-order AI queue (arc / rotated arc), v3.69. */
+    onPlayQueue: (List<Song>) -> Unit,
     onToggleFavourite: (Song) -> Unit = {},
     onDelete: (Song) -> Unit = {},
 ) {
@@ -622,8 +711,10 @@ fun AiDownloadsSection(
     val reviewItems = ideasState.review.filter {
         it.wantedCategory == section
     }
-    val arc = remember(playable) {
-        AiGeminiIdeasPolicy.arcOrder(playable)
+    val arc = remember(playable, section) {
+        AiGeminiIdeasPolicy.arcOrder(
+            playable, section,
+        ) { song -> java.io.File(song.filePath).isFile }
     }
     val arcSongs = arc.map { it.first }
     val sourceScores = remember(recordRows, ideasState) {
@@ -635,6 +726,11 @@ fun AiDownloadsSection(
         AiGeminiIdeasPolicy.staleAiSongs(recordRows)
     }
     var cleanupConfirm by remember { mutableStateOf(false) }
+    var gateStatusRes by remember { mutableStateOf<Int?>(null) }
+    var tombstoneClearConfirm by remember { mutableStateOf(false) }
+    var indexDeleteItem by remember {
+        mutableStateOf<AiIndexEntry?>(null)
+    }
 
     Card(
         modifier = Modifier
@@ -727,49 +823,82 @@ fun AiDownloadsSection(
                                                 .applicationContext
                                                 as? MusicApp
                                                 ?: return@launch
+                                            // Common gate (v3.69):
+                                            // tombstone/mute in the
+                                            // chosen category block
+                                            // even a manual pick.
+                                            val ideas =
+                                                AiGeminiIdeasStore(
+                                                    context,
+                                                ).load()
+                                            val block =
+                                                AiGeminiIdeasPolicy
+                                                    .gateBlock(
+                                                        item.title,
+                                                        item.artist,
+                                                        item.durationSec,
+                                                        cat,
+                                                        ideas.tombstones,
+                                                        AiGeminiIdeasPolicy
+                                                            .activeMutedKeys(
+                                                                ideas.muted,
+                                                            ),
+                                                        userChoseCategory =
+                                                        true,
+                                                    )
+                                            if (block != null) {
+                                                gateStatusRes =
+                                                    R.string
+                                                        .ai_gate_blocked
+                                                return@launch
+                                            }
                                             val store =
                                                 AiSongsStore(context)
-                                            val state = store.load()
-                                            if (state.entries.none {
-                                                    it.videoId ==
-                                                        item.videoId
-                                                }
-                                            ) {
-                                                store.save(
-                                                    state.copy(
-                                                        entries =
-                                                        state.entries +
-                                                            AiSongEntry(
-                                                                videoId =
-                                                                item.videoId,
-                                                                title =
-                                                                item.title,
-                                                                artist =
-                                                                item.artist,
-                                                                category =
-                                                                cat,
-                                                                day =
-                                                                PodcastAiPolicy
-                                                                    .today(),
-                                                                attempts = 1,
-                                                                sourceQuery =
-                                                                item.sourceQuery,
-                                                                durationSec =
-                                                                item.durationSec,
-                                                            ),
-                                                    ),
-                                                )
-                                            }
-                                            app.downloadEngine
+                                            store.upsert(
+                                                AiSongEntry(
+                                                    videoId =
+                                                    item.videoId,
+                                                    title = item.title,
+                                                    artist = item.artist,
+                                                    category = cat,
+                                                    day = PodcastAiPolicy
+                                                        .today(),
+                                                    attempts = 1,
+                                                    sourceQuery =
+                                                    item.sourceQuery,
+                                                    durationSec =
+                                                    item.durationSec,
+                                                    origin = AiSongEntry
+                                                        .ORIGIN_REVIEW,
+                                                ),
+                                            )
+                                            val outcome = app
+                                                .downloadEngine
                                                 .download(
                                                     "https://www.youtube.com/watch?v=${item.videoId}",
                                                     category = cat,
                                                 )
-                                            AiGeminiIdeasStore(
-                                                context,
-                                            ).removeReview(
-                                                item.videoId,
-                                            )
+                                            if (outcome ==
+                                                ShareDownloadOutcome
+                                                    .NOT_STARTED
+                                            ) {
+                                                // Outcome-aware: the
+                                                // review row stays.
+                                                store.setStatus(
+                                                    item.videoId,
+                                                    AiSongStatus.FAILED,
+                                                )
+                                                gateStatusRes =
+                                                    R.string
+                                                        .ai_download_failed_stay
+                                            } else {
+                                                AiGeminiIdeasStore(
+                                                    context,
+                                                ).removeReview(
+                                                    item.videoId,
+                                                )
+                                                gateStatusRes = null
+                                            }
                                             refresh++
                                         }
                                     },
@@ -780,7 +909,7 @@ fun AiDownloadsSection(
                             OutlinedButton(
                                 onClick = {
                                     AiGeminiIdeasStore(context)
-                                        .removeReview(item.videoId)
+                                        .dismissReview(item.videoId)
                                     refresh++
                                 },
                             ) {
@@ -794,7 +923,14 @@ fun AiDownloadsSection(
                     }
                 }
             }
-            // Mini Radio Arc (v3.68).
+            gateStatusRes?.let { res ->
+                Text(
+                    text = stringResource(res),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            // Mini Radio Arc (v3.68, Pure Flow v3.69).
             if (arcSongs.size >= 2) {
                 Text(
                     text = stringResource(R.string.ai_arc_title),
@@ -826,9 +962,7 @@ fun AiDownloadsSection(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Button(
-                    onClick = {
-                        onPlay(arcSongs.first(), arcSongs)
-                    },
+                    onClick = { onPlayQueue(arcSongs) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.ai_arc_play))
@@ -877,7 +1011,11 @@ fun AiDownloadsSection(
                             OutlinedButton(
                                 onClick = {
                                     AiGeminiIdeasStore(context)
-                                        .unmute(score.sourceKey)
+                                        .unmute(
+                                            score.sourceKey,
+                                            score.category ?: section,
+                                            score.deleted,
+                                        )
                                     refresh++
                                 },
                             ) {
@@ -890,15 +1028,96 @@ fun AiDownloadsSection(
                         }
                     }
                 }
+                val scopedTombstones = ideasState.tombstones
+                    .count {
+                        it.category == null || it.category == section
+                    }
                 Text(
                     text = stringResource(
                         R.string.ai_tombstone_count,
-                        ideasState.tombstones.size,
+                        scopedTombstones,
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme
                         .onSurfaceVariant,
                 )
+                if (scopedTombstones > 0) {
+                    OutlinedButton(
+                        onClick = { tombstoneClearConfirm = true },
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.ai_tombstone_clear,
+                            ),
+                        )
+                    }
+                }
+                if (tombstoneClearConfirm) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = {
+                            tombstoneClearConfirm = false
+                        },
+                        title = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .ai_tombstone_clear_title,
+                                ),
+                            )
+                        },
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .ai_tombstone_clear_desc,
+                                    scopedTombstones,
+                                ),
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val store =
+                                        AiGeminiIdeasStore(context)
+                                    val state = store.load()
+                                    store.save(
+                                        state.copy(
+                                            tombstones = state
+                                                .tombstones
+                                                .filter {
+                                                    it.category !=
+                                                        null &&
+                                                        it.category !=
+                                                        section
+                                                },
+                                        ),
+                                    )
+                                    tombstoneClearConfirm = false
+                                    refresh++
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.ai_confirm_yes,
+                                    ),
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            OutlinedButton(
+                                onClick = {
+                                    tombstoneClearConfirm = false
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.ai_cleanup_cancel,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                }
             }
             // 14-day cleanup (v3.68): confirm first, files
             // stay unless deleted in Library by the user.
@@ -928,7 +1147,7 @@ fun AiDownloadsSection(
                     text = {
                         Text(
                             stringResource(
-                                R.string.ai_cleanup_desc,
+                                R.string.ai_cleanup_desc2,
                                 staleRows.size,
                             ),
                         )
@@ -938,7 +1157,9 @@ fun AiDownloadsSection(
                             onClick = {
                                 val store = AiSongsStore(context)
                                 staleRows.forEach { row ->
-                                    store.remove(row.entry.videoId)
+                                    store.removeCleanup(
+                                        row.entry.videoId,
+                                    )
                                 }
                                 cleanupConfirm = false
                                 refresh++
@@ -1006,19 +1227,30 @@ fun AiDownloadsSection(
                 )
             }
             moreStatus?.let { status ->
+                val addedCount = status.removePrefix("added_")
+                    .substringBefore("_").toIntOrNull()
                 Text(
-                    text = stringResource(
-                        when {
-                            status.startsWith("added_") ->
-                                R.string.ai_more_added
+                    text = if (status.startsWith("added_") &&
+                        addedCount != null
+                    ) {
+                        stringResource(
+                            R.string.ai_more_added_count,
+                            addedCount,
+                        )
+                    } else {
+                        stringResource(
+                            when {
+                                status.startsWith("added_") ->
+                                    R.string.ai_more_added
                             status == "waiting_wifi" ->
                                 R.string.ai_more_wifi
                             status == "off" -> R.string.ai_more_off
                             status == "low_storage" ->
                                 R.string.ai_more_storage
-                            else -> R.string.ai_more_none
-                        },
-                    ),
+                                else -> R.string.ai_more_none
+                            },
+                        )
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme
                         .onSurfaceVariant,
@@ -1026,7 +1258,7 @@ fun AiDownloadsSection(
             }
             if (entries.isEmpty()) {
                 Text(
-                    text = stringResource(R.string.ai_empty),
+                    text = stringResource(R.string.ai_empty_cta),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1157,7 +1389,19 @@ fun AiDownloadsSection(
                         ) {
                             if (song != null) {
                                 Button(
-                                    onClick = { onPlay(song, arcSongs) },
+                                    onClick = {
+                                        val idx = arcSongs
+                                            .indexOfFirst {
+                                                it.id == song.id
+                                            }
+                                        val queue = if (idx >= 0) {
+                                            arcSongs.drop(idx) +
+                                                arcSongs.take(idx)
+                                        } else {
+                                            listOf(song)
+                                        }
+                                        onPlayQueue(queue)
+                                    },
                                 ) {
                                     Text(stringResource(R.string.pc_play))
                                 }
@@ -1275,48 +1519,76 @@ fun AiDownloadsSection(
                                                 item.source,
                                                 maxResults = 10,
                                             ).getOrDefault(emptyList())
-                                        val best = results.firstOrNull {
-                                            com.offerpk.musicdownloader
-                                                .data
-                                                .ContentCategoryClassifier
-                                                .classify(
-                                                    it.title, it.artist,
-                                                ) == section
-                                        } ?: return@launch
-                                        val store = AiSongsStore(context)
-                                        val state = store.load()
-                                        if (state.entries.none {
-                                                it.videoId ==
-                                                    best.videoId
+                                        val ideas =
+                                            AiGeminiIdeasStore(context)
+                                                .load()
+                                        val mutedKeys =
+                                            AiGeminiIdeasPolicy
+                                                .activeMutedKeys(
+                                                    ideas.muted,
+                                                )
+                                        // Common gate (v3.69):
+                                        // category truth +
+                                        // tombstone + mute.
+                                        val best = results
+                                            .firstOrNull { result ->
+                                                AiGeminiIdeasPolicy
+                                                    .gateBlock(
+                                                        result.title,
+                                                        result.artist,
+                                                        result.durationSec,
+                                                        section,
+                                                        ideas.tombstones,
+                                                        mutedKeys,
+                                                    ) == null
                                             }
-                                        ) {
-                                            store.save(
-                                                state.copy(
-                                                    entries =
-                                                    state.entries +
-                                                        AiSongEntry(
-                                                            videoId =
-                                                            best.videoId,
-                                                            title =
-                                                            best.title,
-                                                            artist =
-                                                            best.artist,
-                                                            category =
-                                                            section,
-                                                            day =
-                                                            PodcastAiPolicy
-                                                                .today(),
-                                                            attempts = 1,
-                                                            sourceQuery =
-                                                            item.source,
-                                                        ),
-                                                ),
-                                            )
+                                        if (best == null) {
+                                            gateStatusRes =
+                                                if (results.isEmpty()) {
+                                                    R.string
+                                                        .ai_download_failed_stay
+                                                } else {
+                                                    R.string
+                                                        .ai_gate_blocked
+                                                }
+                                            return@launch
                                         }
-                                        app.downloadEngine.download(
-                                            best.watchUrl,
-                                            category = section,
+                                        val store = AiSongsStore(context)
+                                        store.upsert(
+                                            AiSongEntry(
+                                                videoId = best.videoId,
+                                                title = best.title,
+                                                artist = best.artist,
+                                                category = section,
+                                                day = PodcastAiPolicy
+                                                    .today(),
+                                                attempts = 1,
+                                                sourceQuery = item.source,
+                                                durationSec =
+                                                best.durationSec,
+                                                origin = AiSongEntry
+                                                    .ORIGIN_INDEX,
+                                            ),
                                         )
+                                        val outcome = app
+                                            .downloadEngine
+                                            .download(
+                                                best.watchUrl,
+                                                category = section,
+                                            )
+                                        if (outcome ==
+                                            ShareDownloadOutcome
+                                                .NOT_STARTED
+                                        ) {
+                                            store.setStatus(
+                                                best.videoId,
+                                                AiSongStatus.FAILED,
+                                            )
+                                            gateStatusRes = R.string
+                                                .ai_download_failed_stay
+                                        } else {
+                                            gateStatusRes = null
+                                        }
                                         refresh++
                                     }
                                 },
@@ -1328,18 +1600,144 @@ fun AiDownloadsSection(
                                 )
                             }
                             OutlinedButton(
-                                onClick = {
-                                    AiIndexStore(context).delete(item)
-                                    indexDeleted =
-                                        AiIndexStore(context)
-                                            .deletedKeys()
-                                },
+                                onClick = { indexDeleteItem = item },
                             ) {
                                 Text(stringResource(R.string.ai_delete))
                             }
                         }
                     }
                 }
+            }
+            indexDeleteItem?.let { item ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { indexDeleteItem = null },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string.ai_index_delete_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string.ai_index_delete_desc,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                AiIndexStore(context).delete(item)
+                                indexDeleted = AiIndexStore(context)
+                                    .deletedKeys()
+                                indexDeleteItem = null
+                            },
+                        ) {
+                            Text(
+                                stringResource(R.string.ai_confirm_yes),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { indexDeleteItem = null },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.ai_cleanup_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * AI home (v3.69 discoverability): one compact card from
+ * Tools & Studio gathering the existing AI doors — settings
+ * + Gemini key, AI Downloads, Default 100, Podcast Urdu —
+ * with a truthful status line. It owns no state and routes
+ * only; every screen still lives where it always did.
+ */
+@Composable
+fun AiHomeSection(
+    settings: SettingsStore,
+    onOpenSettings: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenDefault100: () -> Unit,
+    onOpenPodcastUrdu: () -> Unit,
+) {
+    val context = LocalContext.current
+    val todayCount = remember {
+        AiSongsPolicy.dailyCountToday(
+            AiSongsStore(context).load().entries,
+            PodcastAiPolicy.today(),
+        )
+    }
+    val hasKey = remember { GeminiKeyStore(context).hasKey() }
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.ai_home_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.ai_home_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(
+                    R.string.ai_home_status,
+                    stringResource(
+                        if (settings.aiDailySongsEnabled) {
+                            R.string.ai_home_on
+                        } else {
+                            R.string.ai_home_off
+                        },
+                    ),
+                    todayCount,
+                    stringResource(
+                        if (hasKey) {
+                            R.string.ai_home_key_saved
+                        } else {
+                            R.string.ai_home_key_none
+                        },
+                    ),
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(
+                onClick = onOpenDownloads,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.ai_home_downloads))
+            }
+            OutlinedButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.ai_home_settings))
+            }
+            OutlinedButton(
+                onClick = onOpenDefault100,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.ai_home_default100))
+            }
+            OutlinedButton(
+                onClick = onOpenPodcastUrdu,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.ai_home_podcast_urdu))
             }
         }
     }

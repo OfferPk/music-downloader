@@ -61,21 +61,27 @@ data class AiSongEntry(
     val durationSec: Long = 0L,
     /** Kyun Chuna one-line reason (v3.68). */
     val reason: String = "",
+    /**
+     * Where this entry came from (v3.69): daily / more /
+     * review / index. Only daily entries eat the daily
+     * five count; a manual Review/Index pick never does.
+     */
+    val origin: String = ORIGIN_DAILY,
+    /**
+     * Why a REMOVED entry was removed (v3.69): "" / user /
+     * cleanup. Cleanup carries no tombstone and no taste
+     * or source penalty.
+     */
+    val removedReason: String = "",
 ) {
-    fun toJson(): JSONObject = JSONObject()
-        .put("videoId", videoId)
-        .put("title", title)
-        .put("artist", artist)
-        .put("category", category.name)
-        .put("day", day)
-        .put("status", status.name)
-        .put("attempts", attempts)
-        .put("addedAtMs", addedAtMs)
-        .put("sourceQuery", sourceQuery)
-        .put("durationSec", durationSec)
-        .put("reason", reason)
-
     companion object {
+        const val ORIGIN_DAILY = "daily"
+        const val ORIGIN_MORE = "more"
+        const val ORIGIN_REVIEW = "review"
+        const val ORIGIN_INDEX = "index"
+        const val REASON_USER = "user"
+        const val REASON_CLEANUP = "cleanup"
+
         fun fromJson(obj: JSONObject): AiSongEntry? {
             val id = obj.optString("videoId").trim()
             if (id.isBlank()) return null
@@ -96,9 +102,28 @@ data class AiSongEntry(
                 durationSec = obj.optLong("durationSec")
                     .coerceAtLeast(0L),
                 reason = obj.optString("reason"),
+                origin = obj.optString("origin")
+                    .ifBlank { ORIGIN_DAILY },
+                removedReason = obj.optString("removedReason"),
             )
         }
     }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("videoId", videoId)
+        .put("title", title)
+        .put("artist", artist)
+        .put("category", category.name)
+        .put("day", day)
+        .put("status", status.name)
+        .put("attempts", attempts)
+        .put("addedAtMs", addedAtMs)
+        .put("sourceQuery", sourceQuery)
+        .put("durationSec", durationSec)
+        .put("reason", reason)
+        .put("origin", origin)
+        .put("removedReason", removedReason)
+
 }
 
 /**
@@ -346,6 +371,13 @@ object AiSongsPolicy {
                 ) {
                     return@forEach
                 }
+                // 14-day cleanup is not dislike (v3.69): no
+                // taste penalty for a song nobody played.
+                if (entry.removedReason ==
+                    AiSongEntry.REASON_CLEANUP && !deleted
+                ) {
+                    return@forEach
+                }
                 val penalty = (if (deleted) 10.0 else 8.0) *
                     freshBoost(entry)
                 if (entry.artist.isNotBlank()) {
@@ -510,13 +542,11 @@ object AiSongsPolicy {
                 // Hard tombstone (v3.68): a deleted song
                 // never returns, even as a re-upload with a
                 // new videoId. Muted sources never download.
-                if (AiGeminiIdeasPolicy.isTombstoned(
+                if (AiGeminiIdeasPolicy.gateBlock(
                         result.title, result.artist,
-                        result.durationSec, tombstones,
-                    ) ||
-                    AiGeminiIdeasPolicy.sourceKey(
-                        result.artist,
-                    ) in mutedSources
+                        result.durationSec, profile.category,
+                        tombstones, mutedSources,
+                    ) != null
                 ) {
                     return@filter false
                 }
@@ -610,13 +640,25 @@ object AiSongsPolicy {
         }.toMap()
     }
 
-    /** New AI songs still allowed today. */
+    /**
+     * New AI songs still allowed today (v3.69 truthful
+     * count): only daily-origin entries still queued or
+     * downloaded eat the five. Manual Review/Index picks,
+     * Try-More extras, failed and removed entries do not.
+     */
     fun remainingToday(entries: List<AiSongEntry>, day: String): Int {
         val today = entries.count {
-            it.day == day && it.status != AiSongStatus.FAILED
+            it.day == day &&
+                it.origin == AiSongEntry.ORIGIN_DAILY &&
+                (it.status == AiSongStatus.QUEUED ||
+                    it.status == AiSongStatus.DOWNLOADED)
         }
         return (DAILY_LIMIT - today).coerceAtLeast(0)
     }
+
+    /** Daily count shown in Settings: same truth as above. */
+    fun dailyCountToday(entries: List<AiSongEntry>, day: String): Int =
+        DAILY_LIMIT - remainingToday(entries, day)
 }
 
 /** AI entries + last-run status, phone-only (noBackupFilesDir). */
@@ -632,9 +674,9 @@ class AiSongsStore(private val context: Context) {
     )
 
     fun load(): State {
-        val text = runCatching {
-            if (file.isFile) file.readText() else null
-        }.getOrNull() ?: return State()
+        val text = AiVault.read(file) { candidate ->
+            runCatching { JSONObject(candidate) }.isSuccess
+        } ?: return State()
         return runCatching {
             val root = JSONObject(text)
             val array = root.optJSONArray("entries") ?: JSONArray()
@@ -653,8 +695,7 @@ class AiSongsStore(private val context: Context) {
     }
 
     fun save(state: State) {
-        runCatching {
-            val root = JSONObject()
+        val root = JSONObject()
                 .put(
                     "entries",
                     JSONArray().apply {
@@ -665,12 +706,44 @@ class AiSongsStore(private val context: Context) {
                 )
                 .put("lastRunDay", state.lastRunDay)
                 .put("lastStatus", state.lastStatus)
-            dir.mkdirs()
-            val tmp = File(dir, "ai-songs.json.tmp")
-            tmp.writeText(root.toString())
-            tmp.setReadable(true, true)
-            tmp.setWritable(true, true)
-            if (!tmp.renameTo(file)) tmp.delete()
+        AiVault.write(file, root.toString())
+    }
+
+    /**
+     * Insert or replace one entry by videoId (v3.69): a
+     * manual Review/Index pick for a song already in the
+     * record (even REMOVED) becomes one fresh queued entry
+     * with its manual origin, so the hisaab never double
+     * counts and the daily five is never eaten.
+     */
+    fun upsert(entry: AiSongEntry) {
+        AiVault.locked {
+            val state = load()
+            save(
+                state.copy(
+                    entries = state.entries.filter {
+                        it.videoId != entry.videoId
+                    } + entry,
+                ),
+            )
+        }
+    }
+
+    /** Mark one entry's status (outcome-aware picks). */
+    fun setStatus(videoId: String, status: AiSongStatus) {
+        AiVault.locked {
+            val state = load()
+            save(
+                state.copy(
+                    entries = state.entries.map {
+                        if (it.videoId == videoId) {
+                            it.copy(status = status)
+                        } else {
+                            it
+                        }
+                    },
+                ),
+            )
         }
     }
 
@@ -680,33 +753,64 @@ class AiSongsStore(private val context: Context) {
      * never auto-download again, even as a re-upload.
      */
     fun remove(videoId: String) {
-        val state = load()
-        state.entries.firstOrNull { it.videoId == videoId }
-            ?.let { entry ->
-                AiGeminiIdeasStore(context).addTombstone(
-                    AiGeminiIdeasPolicy.tombstoneFor(
-                        entry.title, entry.artist,
-                        entry.durationSec,
-                    ),
-                )
-            }
-        save(
-            state.copy(
-                entries = state.entries.map {
-                    if (it.videoId == videoId) {
-                        it.copy(status = AiSongStatus.REMOVED)
-                    } else {
-                        it
-                    }
-                },
-            ),
-        )
+        AiVault.locked {
+            val state = load()
+            state.entries.firstOrNull { it.videoId == videoId }
+                ?.let { entry ->
+                    AiGeminiIdeasStore(context).addTombstone(
+                        AiGeminiIdeasPolicy.tombstoneFor(
+                            entry.title, entry.artist,
+                            entry.durationSec, entry.category,
+                        ),
+                    )
+                }
+            save(
+                state.copy(
+                    entries = state.entries.map {
+                        if (it.videoId == videoId) {
+                            it.copy(
+                                status = AiSongStatus.REMOVED,
+                                removedReason =
+                                AiSongEntry.REASON_USER,
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                ),
+            )
+        }
+    }
+
+    /**
+     * 14-day cleanup removal (v3.69): its own reason — no
+     * tombstone, no source-delete, no taste penalty. The
+     * library file is untouched, exactly as before.
+     */
+    fun removeCleanup(videoId: String) {
+        AiVault.locked {
+            val state = load()
+            save(
+                state.copy(
+                    entries = state.entries.map {
+                        if (it.videoId == videoId) {
+                            it.copy(
+                                status = AiSongStatus.REMOVED,
+                                removedReason =
+                                AiSongEntry.REASON_CLEANUP,
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                ),
+            )
+        }
     }
 
     fun resetLearning() {
         AiGeminiIdeasStore(context).reset()
-        file.delete()
-        File(dir, "ai-songs.json.tmp").delete()
+        AiVault.delete(file)
     }
 
     private companion object {
@@ -791,7 +895,13 @@ object AiDailySongsManager {
             )
             state.entries
                 .filter {
-                    it.status == AiSongStatus.QUEUED && it.day != today
+                    it.status == AiSongStatus.QUEUED &&
+                        it.day != today &&
+                        // Try More retries only its own
+                        // category (v3.69), never another
+                        // section's queued picks.
+                        (forcedCategory == null ||
+                            it.category == forcedCategory)
                 }
                 .forEach { entry ->
                     val outcome = app.downloadEngine.download(
@@ -869,7 +979,7 @@ object AiDailySongsManager {
                 ideasStore.addMuted(newlyMuted)
                 ideas = ideasStore.load()
             }
-            val mutedKeys = ideas.muted.map { it.sourceKey }.toSet()
+            val mutedKeys = AiGeminiIdeasPolicy.activeMutedKeys(ideas.muted)
             val allocation = if (forcedCategory != null) {
                 mapOf(forcedCategory to remaining)
             } else {
@@ -913,6 +1023,7 @@ object AiDailySongsManager {
                     AiGeminiIdeasPolicy.reviewCandidates(
                         candidates, profile, excluded,
                         ideas.tombstones, mutedKeys,
+                        ideas.dismissedReviewIds.toSet(),
                     ).map { it.copy(sourceQuery = query) },
                 )
                 ranked.take(count).forEach { result ->
@@ -931,6 +1042,11 @@ object AiDailySongsManager {
                         attempts = 1,
                         sourceQuery = query,
                         durationSec = result.durationSec,
+                        origin = if (extra > 0) {
+                            AiSongEntry.ORIGIN_MORE
+                        } else {
+                            AiSongEntry.ORIGIN_DAILY
+                        },
                         reason = AiGeminiIdeasPolicy.reasonFor(
                             result, profile,
                         ),
@@ -958,8 +1074,12 @@ object AiDailySongsManager {
                     }
                 }
             }
-            val status =
-                if (added > 0) "added_$added" else "no_candidates"
+            val status = when {
+                added > 0 && forcedCategory != null ->
+                    "added_${added}_${forcedCategory.name}"
+                added > 0 -> "added_$added"
+                else -> "no_candidates"
+            }
             finish(status)
             status
         }

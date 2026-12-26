@@ -107,6 +107,8 @@ fun LibraryScreen(
      * section list whose tap queues the whole section.
      */
     onSongTap: (Song, List<Song>, Boolean) -> Unit,
+    /** Mini Arc / AI queue: exact order, tagged (v3.69). */
+    onPlayAiQueue: (List<Song>) -> Unit = {},
     onToggleFavourite: (Song) -> Unit,
     onDelete: (Song) -> Unit,
     onCreateLibrary: (String) -> Unit,
@@ -464,9 +466,7 @@ fun LibraryScreen(
             AiDownloadsSection(
                 songs = songs,
                 section = section,
-                onPlay = { song, aiSongs ->
-                    onSongTap(song, aiSongs, true)
-                },
+                onPlayQueue = onPlayAiQueue,
                 onToggleFavourite = onToggleFavourite,
                 onDelete = { songToDelete = it },
             )

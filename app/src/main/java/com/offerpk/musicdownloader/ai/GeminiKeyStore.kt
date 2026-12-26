@@ -159,9 +159,9 @@ class PodcastAiStore(context: Context) {
     )
 
     fun load(): State {
-        val text = runCatching {
-            if (file.isFile) file.readText() else null
-        }.getOrNull() ?: return State()
+        val text = AiVault.read(file) { candidate ->
+            runCatching { JSONObject(candidate) }.isSuccess
+        } ?: return State()
         return runCatching {
             val root = JSONObject(text)
             val feedbackArray = root.optJSONArray("feedback") ?: JSONArray()
@@ -196,8 +196,7 @@ class PodcastAiStore(context: Context) {
     }
 
     fun save(state: State) {
-        runCatching {
-            val root = JSONObject()
+        val root = JSONObject()
                 .put(
                     "feedback",
                     JSONArray().apply {
@@ -218,19 +217,12 @@ class PodcastAiStore(context: Context) {
                 .put("today", state.today?.toJson() ?: JSONObject.NULL)
                 .put("skipsDay", state.skipsDay)
                 .put("skipsToday", state.skipsToday)
-            dir.mkdirs()
-            val tmp = File(dir, "podcast-ai.json.tmp")
-            tmp.writeText(root.toString())
-            tmp.setReadable(true, true)
-            tmp.setWritable(true, true)
-            if (!tmp.renameTo(file)) tmp.delete()
-        }
+        AiVault.write(file, root.toString())
     }
 
     /** User's own reset: forget feedback and today's pick. */
     fun reset() {
-        file.delete()
-        File(dir, "podcast-ai.json.tmp").delete()
+        AiVault.delete(file)
     }
 
     private companion object {

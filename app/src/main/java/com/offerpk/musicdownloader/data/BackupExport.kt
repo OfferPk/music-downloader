@@ -289,6 +289,14 @@ data class BackupSettings(
     // Absent in older backups = leave the phone's choice alone.
     val podcastLanguage: String? = null,
     val podcastUrduOriginalVolume: String? = null,
+    /**
+     * AI switches only (v3.69 backup truth): the Gemini key,
+     * taste profile, tombstones and AI record NEVER enter
+     * backup. Absent in older backups = leave the phone's
+     * switches exactly as they are.
+     */
+    val aiDailySongsEnabled: Boolean? = null,
+    val aiDailyWifiOnly: Boolean? = null,
 )
 
 /** A whole parsed backup document. */
@@ -736,6 +744,12 @@ object BackupFormat {
         settings.surround8dEnabled?.let {
             obj.put("surround8dEnabled", it)
         }
+        settings.aiDailySongsEnabled?.let {
+            obj.put("aiDailySongsEnabled", it)
+        }
+        settings.aiDailyWifiOnly?.let {
+            obj.put("aiDailyWifiOnly", it)
+        }
         settings.musicSpeed?.let { obj.put("musicSpeed", it.toDouble()) }
         settings.naatSpeed?.let { obj.put("naatSpeed", it.toDouble()) }
         settings.qawwaliSpeed?.let { obj.put("qawwaliSpeed", it.toDouble()) }
@@ -1115,6 +1129,8 @@ object BackupFormat {
             },
             bassBoost = int("bassBoost")?.coerceIn(0, 1000),
             surround8dEnabled = bool("surround8dEnabled"),
+            aiDailySongsEnabled = bool("aiDailySongsEnabled"),
+            aiDailyWifiOnly = bool("aiDailyWifiOnly"),
             musicSpeed = (obj.opt("musicSpeed") as? Number)?.toFloat()
                 ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
             naatSpeed = (obj.opt("naatSpeed") as? Number)?.toFloat()
@@ -1427,6 +1443,8 @@ class BackupManager(
             eqCustomBands = store.eqCustomBands,
             bassBoost = store.bassBoost,
             surround8dEnabled = store.surround8dEnabled,
+            aiDailySongsEnabled = store.aiDailySongsEnabled,
+            aiDailyWifiOnly = store.aiDailyWifiOnly,
             musicSpeed = store.speedForCategory(ContentCategory.SONGS),
             naatSpeed = store.speedForCategory(ContentCategory.NAAT),
             qawwaliSpeed = store.speedForCategory(ContentCategory.QAWWALI),
@@ -2474,6 +2492,9 @@ class BackupManager(
             "eqCustomBands" -> store.eqCustomBands = string()
             "bassBoost" -> store.bassBoost = int()
             "surround8dEnabled" -> store.surround8dEnabled = bool()
+            "aiDailySongsEnabled" ->
+                store.aiDailySongsEnabled = bool()
+            "aiDailyWifiOnly" -> store.aiDailyWifiOnly = bool()
             // Old backups carry only musicSpeed: that is the Songs
             // speed, and must not be spread into Naat/Qawwali.
             "musicSpeed" -> store.setSpeedForCategory(

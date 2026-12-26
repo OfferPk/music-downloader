@@ -26,12 +26,19 @@ data class AiTombstone(
     val artistKey: String,
     val durationSec: Long = 0L,
     val atMs: Long = System.currentTimeMillis(),
+    /**
+     * Category this tombstone guards (v3.69). Null = legacy
+     * tombstone from before scoping; it keeps guarding every
+     * category (migration-safe: never silently unblocks).
+     */
+    val category: ContentCategory? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("titleKey", titleKey)
         .put("artistKey", artistKey)
         .put("durationSec", durationSec)
         .put("atMs", atMs)
+        .put("category", category?.name ?: "")
 
     companion object {
         fun fromJson(obj: JSONObject): AiTombstone? {
@@ -43,6 +50,9 @@ data class AiTombstone(
                 durationSec = obj.optLong("durationSec")
                     .coerceAtLeast(0L),
                 atMs = obj.optLong("atMs"),
+                category = ContentCategory.entries.firstOrNull {
+                    it.name == obj.optString("category")
+                },
             )
         }
     }
@@ -98,11 +108,26 @@ data class AiMutedSource(
     val sourceKey: String,
     val deletes: Int,
     val atMs: Long = System.currentTimeMillis(),
+    /** Category scope (v3.69); null = legacy, every category. */
+    val category: ContentCategory? = null,
+    /**
+     * Delete count already forgiven by an unmute (v3.69).
+     * Unmuting used to do nothing: the score still showed
+     * 3+ deletes, so the source stayed muted and was
+     * re-muted on the next run. Now an unmute records the
+     * baseline, and only 3 NEW deletes past it re-mute.
+     */
+    val baselineDeletes: Int = 0,
+    /** False = user unmuted; kept only for its baseline. */
+    val active: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("sourceKey", sourceKey)
         .put("deletes", deletes)
         .put("atMs", atMs)
+        .put("category", category?.name ?: "")
+        .put("baselineDeletes", baselineDeletes)
+        .put("active", active)
 
     companion object {
         fun fromJson(obj: JSONObject): AiMutedSource? {
@@ -112,6 +137,12 @@ data class AiMutedSource(
                 sourceKey = key,
                 deletes = obj.optInt("deletes").coerceAtLeast(0),
                 atMs = obj.optLong("atMs"),
+                category = ContentCategory.entries.firstOrNull {
+                    it.name == obj.optString("category")
+                },
+                baselineDeletes = obj.optInt("baselineDeletes")
+                    .coerceAtLeast(0),
+                active = obj.optBoolean("active", true),
             )
         }
     }
@@ -149,10 +180,12 @@ object AiGeminiIdeasPolicy {
         title: String,
         artist: String,
         durationSec: Long,
+        category: ContentCategory? = null,
     ): AiTombstone = AiTombstone(
         titleKey = normalizeKey(title),
         artistKey = normalizeKey(artist),
         durationSec = durationSec.coerceAtLeast(0L),
+        category = category,
     )
 
     /**
@@ -165,12 +198,18 @@ object AiGeminiIdeasPolicy {
         artist: String,
         durationSec: Long,
         tombstones: List<AiTombstone>,
+        category: ContentCategory? = null,
     ): Boolean {
         val titleKey = normalizeKey(title)
         if (titleKey.isBlank()) return false
         val artistKey = normalizeKey(artist)
         return tombstones.any { stone ->
-            stone.titleKey == titleKey &&
+            // Category scope (v3.69): a Songs tombstone never
+            // blocks a Naat; a legacy unscoped one still
+            // guards everywhere until it is re-scoped.
+            (stone.category == null || category == null ||
+                stone.category == category) &&
+                stone.titleKey == titleKey &&
                 (stone.artistKey.isBlank() ||
                     artistKey.isBlank() ||
                     stone.artistKey == artistKey ||
@@ -196,6 +235,7 @@ object AiGeminiIdeasPolicy {
         excludedIds: Set<String>,
         tombstones: List<AiTombstone>,
         mutedSources: Set<String>,
+        dismissedIds: Set<String> = emptySet(),
     ): List<AiReviewItem> {
         val likedArtists = profile.artists.map {
             it.first.lowercase()
@@ -204,14 +244,19 @@ object AiGeminiIdeasPolicy {
             .filter { result ->
                 result.videoId.isNotBlank() &&
                     result.videoId !in excludedIds &&
+                    result.videoId !in dismissedIds &&
                     ContentCategoryClassifier.classify(
                         result.title, result.artist,
                     ) != profile.category &&
                     !isTombstoned(
                         result.title, result.artist,
                         result.durationSec, tombstones,
+                        profile.category,
                     ) &&
-                    sourceKey(result.artist) !in mutedSources &&
+                    !isMutedSource(
+                        result.artist, profile.category,
+                        mutedSources,
+                    ) &&
                     (likedArtists.any { artist ->
                         artist.isNotBlank() &&
                             (result.artist.contains(
@@ -289,8 +334,72 @@ object AiGeminiIdeasPolicy {
     fun sourceKey(artist: String): String =
         normalizeKey(artist)
 
+    /** Scoped mute key: "SONGS|artist" (v3.69). */
+    fun scopedSourceKey(
+        artist: String,
+        category: ContentCategory,
+    ): String = category.name + "|" + sourceKey(artist)
+
+    /**
+     * Is this source muted in [category]? [mutedKeys] holds
+     * scoped keys plus legacy plain keys (which mute every
+     * category, migration-safe).
+     */
+    fun isMutedSource(
+        artist: String,
+        category: ContentCategory,
+        mutedKeys: Set<String>,
+    ): Boolean {
+        val key = sourceKey(artist)
+        if (key.isBlank()) return false
+        return key in mutedKeys ||
+            scopedSourceKey(artist, category) in mutedKeys
+    }
+
+    /** Active muted keys (scoped + legacy) for gate checks. */
+    fun activeMutedKeys(muted: List<AiMutedSource>): Set<String> =
+        muted.filter { it.active }.map { entry ->
+            if (entry.category == null) {
+                entry.sourceKey
+            } else {
+                entry.category.name + "|" + entry.sourceKey
+            }
+        }.toSet()
+
+    enum class GateBlock { TOMBSTONE, MUTED_SOURCE, WRONG_CATEGORY }
+
+    /**
+     * The one common gate (v3.69) every AI download path
+     * passes — daily, Try More, Review pick and Index pick:
+     * hard tombstone (category-scoped), muted source
+     * (category-scoped), and category truth. For a Review
+     * pick the user themselves chose the destination
+     * category, so [userChoseCategory] skips only the
+     * classifier check; tombstone/mute still block.
+     * Returns the block reason, or null = allowed.
+     */
+    fun gateBlock(
+        title: String,
+        artist: String,
+        durationSec: Long,
+        category: ContentCategory,
+        tombstones: List<AiTombstone>,
+        mutedKeys: Set<String>,
+        userChoseCategory: Boolean = false,
+    ): GateBlock? = when {
+        isTombstoned(title, artist, durationSec, tombstones, category) ->
+            GateBlock.TOMBSTONE
+        isMutedSource(artist, category, mutedKeys) ->
+            GateBlock.MUTED_SOURCE
+        !userChoseCategory &&
+            ContentCategoryClassifier.classify(title, artist) != category ->
+            GateBlock.WRONG_CATEGORY
+        else -> null
+    }
+
     data class SourceScore(
         val sourceKey: String,
+        val category: ContentCategory? = null,
         val brought: Int,
         val liked: Int,
         val deleted: Int,
@@ -300,26 +409,40 @@ object AiGeminiIdeasPolicy {
 
     /**
      * Source Audit: per channel/artist score from the AI
-     * record. Liked/kept/full-played raise it, deleted and
-     * removed lower it. Three deletes mute the source.
+     * record, per category (v3.69 — a Songs source's deletes
+     * never mute it in Naat). Liked/kept/full-played raise
+     * it, deleted and user-removed lower it; 14-day cleanup
+     * removals never count against a source. Three deletes
+     * past the unmute baseline mute the source.
      */
     fun sourceScores(
         rows: List<AiRecordRow>,
         muted: List<AiMutedSource>,
-    ): List<SourceScore> {
-        val mutedKeys = muted.map { it.sourceKey }.toSet()
-        return rows
-            .groupBy { sourceKey(it.entry.artist) }
-            .filterKeys { it.isNotBlank() }
-            .map { (key, group) ->
+    ): List<SourceScore> =
+        rows.groupBy {
+            sourceKey(it.entry.artist) to it.entry.category
+        }.filterKeys { it.first.isNotBlank() }
+            .map { (keyCat, group) ->
+                val (key, category) = keyCat
                 val liked = group.count {
                     it.liked || it.kept || it.fullPlays > 0
                 }
                 val deleted = group.count {
-                    it.deleted || it.removed
+                    it.deleted ||
+                        (it.removed && !it.cleanupRemoved)
                 }
+                val entries = muted.filter {
+                    it.sourceKey == key &&
+                        (it.category == null ||
+                            it.category == category)
+                }
+                val baseline = entries
+                    .maxOfOrNull { it.baselineDeletes } ?: 0
+                val activelyMuted = entries.any { it.active } ||
+                    deleted - baseline >= SOURCE_MUTE_DELETES
                 SourceScore(
                     sourceKey = key,
+                    category = category,
                     brought = group.size,
                     liked = liked,
                     deleted = deleted,
@@ -327,36 +450,57 @@ object AiGeminiIdeasPolicy {
                         group.sumOf { it.fullPlays } * 2 -
                         group.sumOf { it.skips } -
                         deleted * 4,
-                    muted = key in mutedKeys ||
-                        deleted >= SOURCE_MUTE_DELETES,
+                    muted = activelyMuted,
                 )
             }
             .sortedByDescending { it.score }
-    }
 
-    /** Sources that crossed the mute line and are not muted yet. */
+    /**
+     * Sources that crossed the mute line (3 deletes past
+     * their unmute baseline) and are not actively muted yet.
+     * An unmuted source with only its old deletes never
+     * re-mutes (v3.69 baseline fix).
+     */
     fun newlyMuted(
         rows: List<AiRecordRow>,
         muted: List<AiMutedSource>,
-    ): List<AiMutedSource> {
-        val mutedKeys = muted.map { it.sourceKey }.toSet()
-        return sourceScores(rows, muted)
-            .filter {
-                it.deleted >= SOURCE_MUTE_DELETES &&
-                    it.sourceKey !in mutedKeys
+    ): List<AiMutedSource> =
+        sourceScores(rows, muted)
+            .filter { score ->
+                val baseline = muted.filter {
+                    it.sourceKey == score.sourceKey &&
+                        (it.category == null ||
+                            it.category == score.category)
+                }.maxOfOrNull { it.baselineDeletes } ?: 0
+                score.deleted - baseline >= SOURCE_MUTE_DELETES &&
+                    muted.none {
+                        it.active &&
+                            it.sourceKey == score.sourceKey &&
+                            (it.category == null ||
+                                it.category == score.category)
+                    }
             }
-            .map {
+            .map { score ->
+                val baseline = muted.filter {
+                    it.sourceKey == score.sourceKey &&
+                        (it.category == null ||
+                            it.category == score.category)
+                }.maxOfOrNull { it.baselineDeletes } ?: 0
                 AiMutedSource(
-                    sourceKey = it.sourceKey,
-                    deletes = it.deleted,
+                    sourceKey = score.sourceKey,
+                    deletes = score.deleted,
+                    category = score.category,
+                    baselineDeletes = baseline,
+                    active = true,
                 )
             }
-    }
 
     /**
      * 14-day cleanup candidates: AI songs still in the
      * library, never played, brought at least 14 days ago.
-     * Only ever shown for a user-confirmed cleanup.
+     * Only ever shown for a user-confirmed cleanup, and a
+     * cleanup removal is its own reason (v3.69): no
+     * tombstone, no source penalty, no taste penalty.
      */
     fun staleAiSongs(
         rows: List<AiRecordRow>,
@@ -372,58 +516,108 @@ object AiGeminiIdeasPolicy {
 
     enum class ArcSlot { WARM_UP, HIGH_ENERGY, CLASSIC, COOL_DOWN }
 
+    const val ARC_MAX = 5
+
     /**
-     * 5-Song Mini Radio Arc: order today's AI songs
-     * warm-up -> high-energy -> classic -> cool-down using
-     * measured energy/BPM when present, title mood words
-     * otherwise. Unknown energy is never invented as a
-     * number; it simply sits in the middle slots.
+     * Measured energy 0..1, or null when unknown (v3.69):
+     * non-finite values are unknown, finite ones are
+     * clamped, BPM is finite-checked and clamped, and mood
+     * words only speak when they really say party/chill.
+     * Unknown is never dressed up as high energy.
+     */
+    fun arcEnergy(song: Song): Double? {
+        song.djEnergy?.takeIf { it.isFinite() }?.let {
+            return it.toDouble().coerceIn(0.0, 1.0)
+        }
+        song.djBpm?.takeIf { it.isFinite() && it > 0f }?.let {
+            return ((it - 60f) / 120f).coerceIn(0f, 1f).toDouble()
+        }
+        val moods = AiSongsPolicy.moodsIn(song.title)
+        return when {
+            "party" in moods || "workout" in moods -> 0.85
+            "chill" in moods || "sad" in moods -> 0.2
+            "classic" in moods -> 0.45
+            else -> null
+        }
+    }
+
+    /**
+     * Mini Radio Arc (v3.69 Pure Flow): at most [ARC_MAX]
+     * songs, one category only, deduped by id and videoId,
+     * file must exist before display, ordered warm-up ->
+     * high-energy -> classic -> cool-down. A slot label is
+     * only used when the energy really earns it: unknown
+     * energy sits in Classic, never false HIGH. Input order
+     * (newest AI first) decides which five make the arc.
      */
     fun arcOrder(
         songs: List<Song>,
+        category: ContentCategory? = null,
+        fileExists: (Song) -> Boolean = { true },
     ): List<Pair<Song, ArcSlot>> {
-        if (songs.size <= 1) {
-            return songs.map { it to ArcSlot.WARM_UP }
+        val seenIds = mutableSetOf<Long>()
+        val seenVideoIds = mutableSetOf<String>()
+        val pool = songs.filter { song ->
+            (category == null || song.category == category.name) &&
+                song.trashedAt == null &&
+                seenIds.add(song.id) &&
+                (song.videoId.isBlank() ||
+                    seenVideoIds.add(song.videoId)) &&
+                fileExists(song)
+        }.take(ARC_MAX)
+        if (pool.size <= 1) {
+            return pool.map { it to ArcSlot.CLASSIC }
         }
-        fun energy(song: Song): Double {
-            song.djEnergy?.let { return it.toDouble() }
-            song.djBpm?.let {
-                return ((it - 60f) / 120f).coerceIn(0f, 1f)
-                    .toDouble()
-            }
-            val moods = AiSongsPolicy.moodsIn(song.title)
-            return when {
-                "party" in moods || "workout" in moods -> 0.85
-                "chill" in moods || "sad" in moods -> 0.2
-                "classic" in moods -> 0.45
-                else -> 0.55
-            }
+        val energy = pool.associateWith { arcEnergy(it) }
+        val known = pool.filter { energy[it] != null }
+            .sortedBy { energy[it] }
+        val remaining = pool.toMutableList()
+        var warmUp: Song? = null
+        var coolDown: Song? = null
+        var high: Song? = null
+        // Warm-up + cool-down: the two gentlest, only when
+        // they really are gentle.
+        val gentle = known.filter { (energy[it] ?: 1.0) <= 0.55 }
+        if (gentle.isNotEmpty()) {
+            warmUp = gentle.first()
+            remaining.remove(warmUp)
         }
-        val sorted = songs.sortedBy { energy(it) }
-        val result = mutableListOf<Pair<Song, ArcSlot>>()
-        val remaining = sorted.toMutableList()
-        // Warm-up: gentlest. Cool-down: second gentlest, last.
-        val warmUp = remaining.removeAt(0)
-        val coolDown = if (remaining.isNotEmpty()) {
-            remaining.removeAt(0)
-        } else {
-            null
+        if (gentle.size >= 2) {
+            coolDown = gentle[1].takeIf { it in remaining }
+            coolDown?.let { remaining.remove(it) }
         }
-        result += warmUp to ArcSlot.WARM_UP
-        // High-energy: the strongest remaining, early.
-        if (remaining.isNotEmpty()) {
-            val high = remaining.maxByOrNull { energy(it) }!!
+        // High-energy: strongest remaining, only when it
+        // really is high.
+        val strongest = remaining
+            .filter { energy[it] != null }
+            .maxByOrNull { energy[it] ?: 0.0 }
+        if (strongest != null &&
+            (energy[strongest] ?: 0.0) >= 0.65
+        ) {
+            high = strongest
             remaining.remove(high)
-            result += high to ArcSlot.HIGH_ENERGY
         }
-        // Classic/middle: whatever is left, gentlest first.
-        remaining.forEach { result += it to ArcSlot.CLASSIC }
-        if (coolDown != null) result += coolDown to ArcSlot.COOL_DOWN
-        return result
+        // Classic middle: known gentlest first, unknown last
+        // in input order — honest, never invented.
+        val classic = remaining.sortedWith(
+            compareBy<Song> { energy[it] == null }
+                .thenBy { energy[it] ?: 0.0 },
+        )
+        return buildList {
+            warmUp?.let { add(it to ArcSlot.WARM_UP) }
+            high?.let { add(it to ArcSlot.HIGH_ENERGY) }
+            classic.forEach { add(it to ArcSlot.CLASSIC) }
+            coolDown?.let { add(it to ArcSlot.COOL_DOWN) }
+        }
     }
 }
 
-/** Phone-only store for review/tombstone/mute state. */
+/**
+ * Phone-only store for review/tombstone/mute state.
+ * Writes go through the AI vault (v3.69): shared lock,
+ * atomic unique-temp + fsync, last-good bak, corrupt
+ * quarantine. Taste/tombstones never leave the phone.
+ */
 class AiGeminiIdeasStore(context: Context) {
 
     private val dir = File(context.noBackupFilesDir, "ai")
@@ -434,12 +628,14 @@ class AiGeminiIdeasStore(context: Context) {
         val review: List<AiReviewItem> = emptyList(),
         val tombstones: List<AiTombstone> = emptyList(),
         val muted: List<AiMutedSource> = emptyList(),
+        /** Review rows the user dismissed: never re-offered. */
+        val dismissedReviewIds: List<String> = emptyList(),
     )
 
     fun load(): State {
-        val text = runCatching {
-            if (file.isFile) file.readText() else null
-        }.getOrNull() ?: return State()
+        val text = AiVault.read(file) { candidate ->
+            runCatching { JSONObject(candidate) }.isSuccess
+        } ?: return State()
         return runCatching {
             val root = JSONObject(text)
             fun <T> list(
@@ -460,112 +656,203 @@ class AiGeminiIdeasStore(context: Context) {
                     "tombstones", AiTombstone::fromJson,
                 ),
                 muted = list("muted", AiMutedSource::fromJson),
+                dismissedReviewIds = buildList {
+                    val array = root.optJSONArray("dismissedReview")
+                        ?: JSONArray()
+                    for (i in 0 until array.length()) {
+                        array.optString(i).takeIf { it.isNotBlank() }
+                            ?.let { add(it) }
+                    }
+                },
             )
         }.getOrDefault(State())
     }
 
     fun save(state: State) {
-        runCatching {
-            val root = JSONObject()
-                .put(
-                    "review",
-                    JSONArray().apply {
-                        state.review
-                            .takeLast(
-                                AiGeminiIdeasPolicy.MAX_REVIEW,
-                            )
-                            .forEach { put(it.toJson()) }
-                    },
-                )
-                .put(
-                    "tombstones",
-                    JSONArray().apply {
-                        state.tombstones.takeLast(MAX_TOMBSTONES)
-                            .forEach { put(it.toJson()) }
-                    },
-                )
-                .put(
-                    "muted",
-                    JSONArray().apply {
-                        state.muted.takeLast(MAX_MUTED)
-                            .forEach { put(it.toJson()) }
-                    },
-                )
-            dir.mkdirs()
-            val tmp = File(dir, "ai-gemini-ideas.json.tmp")
-            tmp.writeText(root.toString())
-            tmp.setReadable(true, true)
-            tmp.setWritable(true, true)
-            if (!tmp.renameTo(file)) tmp.delete()
-        }
+        val root = JSONObject()
+            .put(
+                "review",
+                JSONArray().apply {
+                    state.review
+                        .takeLast(AiGeminiIdeasPolicy.MAX_REVIEW)
+                        .forEach { put(it.toJson()) }
+                },
+            )
+            .put(
+                "tombstones",
+                JSONArray().apply {
+                    state.tombstones.takeLast(MAX_TOMBSTONES)
+                        .forEach { put(it.toJson()) }
+                },
+            )
+            .put(
+                "muted",
+                JSONArray().apply {
+                    state.muted.takeLast(MAX_MUTED)
+                        .forEach { put(it.toJson()) }
+                },
+            )
+            .put(
+                "dismissedReview",
+                JSONArray().apply {
+                    state.dismissedReviewIds
+                        .takeLast(MAX_DISMISSED)
+                        .forEach { put(it) }
+                },
+            )
+        AiVault.write(file, root.toString())
     }
 
     fun addReview(items: List<AiReviewItem>) {
         if (items.isEmpty()) return
-        val state = load()
-        val known = state.review.map { it.videoId }.toSet()
-        save(
-            state.copy(
-                review = state.review +
-                    items.filter { it.videoId !in known },
-            ),
-        )
+        AiVault.locked {
+            val state = load()
+            val known = state.review.map { it.videoId }.toSet() +
+                state.dismissedReviewIds.toSet()
+            save(
+                state.copy(
+                    review = state.review +
+                        items.filter { it.videoId !in known },
+                ),
+            )
+        }
     }
 
     fun removeReview(videoId: String) {
-        val state = load()
-        save(
-            state.copy(
-                review = state.review.filter {
-                    it.videoId != videoId
-                },
-            ),
-        )
+        AiVault.locked {
+            val state = load()
+            save(
+                state.copy(
+                    review = state.review.filter {
+                        it.videoId != videoId
+                    },
+                ),
+            )
+        }
+    }
+
+    /** Dismiss = remembered exclusion, never re-offered. */
+    fun dismissReview(videoId: String) {
+        AiVault.locked {
+            val state = load()
+            save(
+                state.copy(
+                    review = state.review.filter {
+                        it.videoId != videoId
+                    },
+                    dismissedReviewIds =
+                    (state.dismissedReviewIds + videoId).distinct(),
+                ),
+            )
+        }
     }
 
     fun addTombstone(stone: AiTombstone) {
         if (stone.titleKey.isBlank()) return
-        val state = load()
-        if (state.tombstones.any {
-                it.titleKey == stone.titleKey &&
-                    it.artistKey == stone.artistKey
+        AiVault.locked {
+            val state = load()
+            if (state.tombstones.any {
+                    it.titleKey == stone.titleKey &&
+                        it.artistKey == stone.artistKey &&
+                        it.category == stone.category
+                }
+            ) {
+                return@locked
             }
-        ) {
-            return
+            save(state.copy(tombstones = state.tombstones + stone))
         }
-        save(state.copy(tombstones = state.tombstones + stone))
+    }
+
+    /**
+     * Remove the tombstone matching this song in this
+     * category (trash restore, v3.69): the song is back by
+     * the user's own hand, so it may return. A legacy
+     * unscoped tombstone for the same song is removed too —
+     * restoring is the user's explicit undo.
+     */
+    fun removeTombstoneFor(
+        title: String,
+        artist: String,
+        category: ContentCategory?,
+    ) {
+        val titleKey = AiGeminiIdeasPolicy.normalizeKey(title)
+        val artistKey = AiGeminiIdeasPolicy.normalizeKey(artist)
+        if (titleKey.isBlank()) return
+        AiVault.locked {
+            val state = load()
+            save(
+                state.copy(
+                    tombstones = state.tombstones.filterNot { stone ->
+                        stone.titleKey == titleKey &&
+                            (stone.artistKey.isBlank() ||
+                                artistKey.isBlank() ||
+                                stone.artistKey == artistKey) &&
+                            (stone.category == null ||
+                                category == null ||
+                                stone.category == category)
+                    },
+                ),
+            )
+        }
     }
 
     fun addMuted(sources: List<AiMutedSource>) {
         if (sources.isEmpty()) return
-        val state = load()
-        val known = state.muted.map { it.sourceKey }.toSet()
-        save(
-            state.copy(
-                muted = state.muted +
-                    sources.filter { it.sourceKey !in known },
-            ),
-        )
+        AiVault.locked {
+            val state = load()
+            // Replace any same source+category entry (an
+            // unmuted baseline becomes the active mute).
+            val freshKeys = sources.map {
+                it.sourceKey to it.category
+            }.toSet()
+            save(
+                state.copy(
+                    muted = state.muted.filter {
+                        (it.sourceKey to it.category) !in freshKeys
+                    } + sources,
+                ),
+            )
+        }
     }
 
-    fun unmute(sourceKey: String) {
-        val state = load()
-        save(
-            state.copy(
-                muted = state.muted.filter {
-                    it.sourceKey != sourceKey
-                },
-            ),
-        )
+    /**
+     * Unmute that actually works (v3.69): keep an inactive
+     * entry whose baseline is the current delete count, so
+     * only 3 new deletes past it can re-mute the source.
+     */
+    fun unmute(
+        sourceKey: String,
+        category: ContentCategory? = null,
+        currentDeletes: Int = 0,
+    ) {
+        AiVault.locked {
+            val state = load()
+            val kept = state.muted.filterNot {
+                it.sourceKey == sourceKey &&
+                    (it.category == null || category == null ||
+                        it.category == category)
+            }
+            save(
+                state.copy(
+                    muted = kept + AiMutedSource(
+                        sourceKey = sourceKey,
+                        deletes = currentDeletes,
+                        category = category,
+                        baselineDeletes = currentDeletes,
+                        active = false,
+                    ),
+                ),
+            )
+        }
     }
 
     fun reset() {
-        file.delete()
-        File(dir, "ai-gemini-ideas.json.tmp").delete()
+        AiVault.delete(file)
     }
 
     private companion object {
         const val MAX_TOMBSTONES = 1000
         const val MAX_MUTED = 200
+        const val MAX_DISMISSED = 500
     }
 }

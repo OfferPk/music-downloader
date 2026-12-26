@@ -217,6 +217,10 @@ class PlaybackService : MediaLibraryService() {
         val fromId: String,
         val baseVolume: Float,
         val durationMs: Long,
+        /** Exact to-track + tag + category (v3.69 stillSafe). */
+        val toId: String = "",
+        val tag: String? = null,
+        val category: ContentCategory? = null,
         /** Next track's measured loudness gain (1 = unknown/off). */
         val nextLoudnessGain: Float = 1f,
     )
@@ -930,21 +934,25 @@ class PlaybackService : MediaLibraryService() {
                 // saved setting itself is never rewritten, so a
                 // normal queue afterwards behaves exactly as
                 // before — stopping the DJ restores it by itself.
-                val djSeconds = AutoDjPolicy
-                    .crossfadeSecondsFromTag(
-                        if (::player.isInitialized) {
-                            player.currentMediaItem?.mediaMetadata
-                                ?.extras?.getString(EXTRA_QUEUE_SOURCE)
-                        } else {
-                            null
-                        },
-                    )
+                val queueTag = if (::player.isInitialized) {
+                    player.currentMediaItem?.mediaMetadata
+                        ?.extras?.getString(EXTRA_QUEUE_SOURCE)
+                } else {
+                    null
+                }
+                // Shared effective decision (v3.69): a tagged
+                // Auto-DJ / Mini Arc queue fades even when the
+                // global transition mode is OFF.
+                val effective = TaggedCrossfadePolicy.effective(
+                    queueTag,
+                    app.settings.transitionMode,
+                    app.settings.crossfadeSeconds,
+                    app.settings.crossfadeAllowNaatQawwali,
+                )
                 val eligible = ::player.isInitialized &&
                     player.isPlaying &&
                     crossfadeState == null &&
-                    (djSeconds != null ||
-                        app.settings.transitionMode ==
-                        TransitionMode.CROSSFADE)
+                    effective.mode == TransitionMode.CROSSFADE
                 if (eligible) maybeStartCrossfade()
                 delay(if (eligible) 200L else 1_000L)
             }
@@ -966,27 +974,26 @@ class PlaybackService : MediaLibraryService() {
         val currentItem = player.currentMediaItem ?: return
         if (crossfadeBlockedForId == currentItem.mediaId) return
         val nextItem = player.getMediaItemAt(nextIndex)
-        val djSeconds = AutoDjPolicy.crossfadeSecondsFromTag(
-            currentItem.mediaMetadata.extras
-                ?.getString(EXTRA_QUEUE_SOURCE),
+        val queueTag = currentItem.mediaMetadata.extras
+            ?.getString(EXTRA_QUEUE_SOURCE)
+        val effective = TaggedCrossfadePolicy.effective(
+            queueTag,
+            app.settings.transitionMode,
+            app.settings.crossfadeSeconds,
+            app.settings.crossfadeAllowNaatQawwali,
         )
         val plan = CrossfadePolicy.plan(
             TransitionInput(
-                mode = if (djSeconds != null) {
-                    TransitionMode.CROSSFADE
-                } else {
-                    app.settings.transitionMode
-                },
-                crossfadeSeconds = djSeconds
-                    ?: app.settings.crossfadeSeconds,
+                mode = effective.mode,
+                crossfadeSeconds = effective.crossfadeSeconds,
                 currentCategory = categoryOfItem(currentItem),
                 nextCategory = categoryOfItem(nextItem),
-                // The user explicitly started an Auto-DJ mix in
-                // this one category, so its hand-overs may fade;
-                // the planner still never crosses a category
-                // boundary, DJ or not.
-                allowNaatQawwaliCrossfade = djSeconds != null ||
-                    app.settings.crossfadeAllowNaatQawwali,
+                // Auto-DJ (explicit mix) may fade inside
+                // Naat/Qawwali; Mini Arc only when the user's
+                // setting allows. The planner still never
+                // crosses a category boundary.
+                allowNaatQawwaliCrossfade =
+                effective.allowNaatQawwaliCrossfade,
                 hasNextTrack = true,
                 sameTrack = nextIndex == player.currentMediaItemIndex,
                 // Any counted repeat blocks too: the completion
@@ -1010,6 +1017,8 @@ class PlaybackService : MediaLibraryService() {
             toIndex = nextIndex,
             fromId = currentItem.mediaId,
             nextItem = nextItem,
+            tag = effective.tag,
+            category = categoryOfItem(currentItem),
             // Fade over what is actually left (a seek into the
             // window starts a shorter fade, never a longer one).
             durationMs = remaining,
@@ -1022,6 +1031,8 @@ class PlaybackService : MediaLibraryService() {
         fromId: String,
         nextItem: MediaItem,
         durationMs: Long,
+        tag: String? = null,
+        category: ContentCategory? = null,
     ) {
         val baseVolume = player.volume.coerceIn(0f, 1f)
         // The overlap player carries the next track's own
@@ -1068,6 +1079,9 @@ class PlaybackService : MediaLibraryService() {
             baseVolume = baseVolume,
             durationMs = durationMs,
             nextLoudnessGain = nextLoudnessGain,
+            toId = nextItem.mediaId,
+            tag = tag,
+            category = category,
         )
         crossfadeState = state
         crossfadePlayer = secondary
@@ -1097,10 +1111,31 @@ class PlaybackService : MediaLibraryService() {
             while (true) {
                 delay(50L)
                 if (crossfadeState !== state) return@launch
+                // Revalidate the exact to-track, category
+                // and tag every step (v3.69): a shuffle
+                // rebuild or queue edit cancels the fade.
+                // Global OFF never cancels a tagged fade.
+                val nextIdx = player.nextMediaItemIndex
+                val nextItemNow = if (nextIdx == C.INDEX_UNSET) {
+                    null
+                } else {
+                    player.getMediaItemAt(nextIdx)
+                }
                 val stillSafe = player.isPlaying &&
                     !sleepTimerArmed &&
-                    app.settings.transitionMode ==
-                    TransitionMode.CROSSFADE &&
+                    TaggedCrossfadePolicy.stillSafe(
+                        fadeTag = state.tag,
+                        fadeToId = state.toId,
+                        fadeCategory = state.category,
+                        currentTag = player.currentMediaItem
+                            ?.mediaMetadata?.extras
+                            ?.getString(EXTRA_QUEUE_SOURCE),
+                        nextId = nextItemNow?.mediaId,
+                        nextCategory = categoryOfItem(nextItemNow),
+                        globalMode = app.settings.transitionMode,
+                        globalAllowNaatQawwali =
+                        app.settings.crossfadeAllowNaatQawwali,
+                    ) &&
                     player.repeatMode != Player.REPEAT_MODE_ONE &&
                     !repeatCounter.isActive &&
                     player.currentMediaItemIndex == state.fromIndex &&

@@ -70,6 +70,8 @@ enum class ToolsDestination {
     LIVE_RADIO,
     AMBIENT_MIXER,
     AUTO_DJ,
+    AI_HOME,
+    PODCAST_TAB,
 }
 
 enum class ToolsGroup { STUDIO, TOOLS, SETTINGS }
@@ -250,6 +252,23 @@ object ToolsCatalog {
             ToolsDestination.LIBRARY_TAB,
             "whatsapp clip share trim send bhejen واٹس ایپ کلپ",
         ),
+        // AI discoverability (v3.69): AI/Gemini/Default 100/
+        // Podcast Urdu findable from the hub search.
+        ToolsEntry(
+            "ai", ToolsGroup.TOOLS,
+            ToolsDestination.AI_HOME,
+            "ai gemini daily songs review arc source audit tombstone rozana گانے جیمنی",
+        ),
+        ToolsEntry(
+            "default100", ToolsGroup.TOOLS,
+            ToolsDestination.LIBRARY_TAB,
+            "default 100 sidhu moose wala gurinder gill urdu indian list fehrist فہرست",
+        ),
+        ToolsEntry(
+            "podcast_urdu", ToolsGroup.TOOLS,
+            ToolsDestination.PODCAST_TAB,
+            "podcast urdu english listen tarjuma پوڈکاسٹ اردو ترجمہ",
+        ),
     )
 
     /**
@@ -316,6 +335,9 @@ private fun titleRes(id: String): Int = when (id) {
     "audio_focus" -> R.string.tools_audio_focus_title
     "battery" -> R.string.tools_battery_title
     "whatsapp_clip" -> R.string.tools_whatsapp_clip_title
+    "ai" -> R.string.tools_ai_title
+    "default100" -> R.string.tools_default100_title
+    "podcast_urdu" -> R.string.tools_podcast_urdu_title
     else -> R.string.tools_hub_title
 }
 
@@ -352,6 +374,9 @@ private fun subtitleRes(id: String): Int = when (id) {
     "audio_focus" -> R.string.tools_audio_focus_sub
     "battery" -> R.string.tools_battery_sub
     "whatsapp_clip" -> R.string.tools_whatsapp_clip_sub
+    "ai" -> R.string.tools_ai_sub
+    "default100" -> R.string.tools_default100_sub
+    "podcast_urdu" -> R.string.tools_podcast_urdu_sub
     else -> R.string.tools_hub_sub
 }
 
