@@ -100,16 +100,16 @@ class AiIndexStore(context: Context) {
 
     /** Cached list for offline use; empty before first fetch. */
     fun cached(): List<AiIndexEntry> {
-        val text = runCatching {
-            if (cacheFile.isFile) cacheFile.readText() else null
-        }.getOrNull() ?: return emptyList()
+        val text = AiVault.read(cacheFile) { candidate ->
+            runCatching { JSONObject(candidate) }.isSuccess
+        } ?: return emptyList()
         return AiIndexPolicy.parse(text)
     }
 
     fun deletedKeys(): Set<String> {
-        val text = runCatching {
-            if (deletedFile.isFile) deletedFile.readText() else null
-        }.getOrNull() ?: return emptySet()
+        val text = AiVault.read(deletedFile) { candidate ->
+            runCatching { JSONObject(candidate) }.isSuccess
+        } ?: return emptySet()
         return runCatching {
             val array = JSONObject(text).optJSONArray("keys")
                 ?: JSONArray()
@@ -124,10 +124,10 @@ class AiIndexStore(context: Context) {
 
     /** Delete from the index on this phone; never returns. */
     fun delete(entry: AiIndexEntry) {
-        val keys = deletedKeys() + entry.key
-        runCatching {
-            dir.mkdirs()
-            deletedFile.writeText(
+        AiVault.locked {
+            val keys = deletedKeys() + entry.key
+            AiVault.write(
+                deletedFile,
                 JSONObject().put(
                     "keys",
                     JSONArray().apply { keys.forEach { put(it) } },
@@ -158,12 +158,7 @@ class AiIndexStore(context: Context) {
                     .take(512 * 1024)
                 val parsed = AiIndexPolicy.parse(text)
                 if (parsed.isEmpty()) return@withContext cached()
-                runCatching {
-                    dir.mkdirs()
-                    val tmp = File(dir, "ai-index-cache.json.tmp")
-                    tmp.writeText(text)
-                    if (!tmp.renameTo(cacheFile)) tmp.delete()
-                }
+                AiVault.write(cacheFile, text)
                 parsed
             } catch (_: Exception) {
                 cached()

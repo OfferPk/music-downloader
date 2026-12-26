@@ -340,13 +340,59 @@ class LibraryViewModel(
      */
     fun deleteSong(song: Song) {
         viewModelScope.launch {
-            repository.trashSong(song, trashDir())
+            if (repository.trashSong(song, trashDir())) {
+                aiTombstoneOnDelete(song)
+            }
+        }
+    }
+
+    /**
+     * AI tombstone on Library trash/delete (v3.69): deleting
+     * an AI-downloaded song from the Library writes the
+     * category-scoped hard tombstone, so it never auto-
+     * returns (re-upload included). Non-AI songs are left
+     * exactly as before — no new behaviour for them.
+     */
+    private fun aiTombstoneOnDelete(song: Song) {
+        runCatching {
+            val entry = com.offerpk.musicdownloader.ai
+                .AiSongsStore(context).load().entries
+                .firstOrNull {
+                    it.videoId == song.videoId &&
+                        it.category.name == song.category &&
+                        it.status != com.offerpk.musicdownloader.ai
+                            .AiSongStatus.FAILED
+                } ?: return
+            com.offerpk.musicdownloader.ai.AiGeminiIdeasStore(
+                context,
+            ).addTombstone(
+                com.offerpk.musicdownloader.ai
+                    .AiGeminiIdeasPolicy.tombstoneFor(
+                        entry.title, entry.artist,
+                        entry.durationSec, entry.category,
+                    ),
+            )
         }
     }
 
     /** Restore one trashed song exactly (Library Health trash). */
     fun restoreTrashedSong(song: Song) {
-        viewModelScope.launch { repository.restoreTrashedSong(song) }
+        viewModelScope.launch {
+            if (repository.restoreTrashedSong(song)) {
+                // The user brought it back by hand: its AI
+                // tombstone goes too (v3.69).
+                runCatching {
+                    com.offerpk.musicdownloader.ai
+                        .AiGeminiIdeasStore(context)
+                        .removeTombstoneFor(
+                            song.title, song.uploader,
+                            ContentCategory.entries.firstOrNull {
+                                it.name == song.category
+                            },
+                        )
+                }
+            }
+        }
     }
 
     /**
@@ -356,7 +402,12 @@ class LibraryViewModel(
      */
     fun deleteTrashedPermanently(songs: List<Song>) {
         viewModelScope.launch {
-            songs.forEach { repository.deleteTrashedSongPermanently(it) }
+            songs.forEach { song ->
+                // Permanent delete keeps the AI tombstone
+                // (v3.69): write it before the row goes.
+                aiTombstoneOnDelete(song)
+                repository.deleteTrashedSongPermanently(song)
+            }
         }
     }
 

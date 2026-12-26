@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -606,6 +607,7 @@ private fun MainScreen(
     // Tools & Studio hub (v3.32): one more door to the
     // existing tools/settings; nothing moves or is removed.
     var showToolsHub by rememberSaveable { mutableStateOf(false) }
+    var showAiHome by rememberSaveable { mutableStateOf(false) }
     var toolsNewTab by rememberSaveable { mutableStateOf<String?>(null) }
     // Where Back from a Tools-new screen lands: the hub when it
     // was opened from there, the tab underneath when the World
@@ -1652,6 +1654,47 @@ private fun MainScreen(
         return
     }
 
+    if (showAiHome) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize()
+                    .padding(16.dp),
+            ) {
+                androidx.compose.material3.TextButton(
+                    onClick = { showAiHome = false },
+                ) {
+                    androidx.compose.material3.Text(
+                        stringResource(R.string.common_back_arrow),
+                    )
+                }
+                com.offerpk.musicdownloader.ui.AiHomeSection(
+                    settings = app.settings,
+                    onOpenSettings = {
+                        showAiHome = false
+                        tab = Tab.DOWNLOAD
+                    },
+                    onOpenDownloads = {
+                        showAiHome = false
+                        tab = Tab.LIBRARY
+                    },
+                    onOpenDefault100 = {
+                        showAiHome = false
+                        tab = Tab.LIBRARY
+                    },
+                    onOpenPodcastUrdu = {
+                        showAiHome = false
+                        tab = Tab.PODCAST
+                    },
+                )
+            }
+        }
+        return
+    }
+
     if (showToolsHub) {
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -1694,6 +1737,10 @@ private fun MainScreen(
                                 toolsNewTab = ToolsNewTab.AMBIENT.name
                             ToolsDestination.AUTO_DJ ->
                                 toolsNewTab = ToolsNewTab.AUTO_DJ.name
+                            ToolsDestination.AI_HOME ->
+                                showAiHome = true
+                            ToolsDestination.PODCAST_TAB ->
+                                tab = Tab.PODCAST
                             ToolsDestination.NOW_PLAYING_OR_LIBRARY ->
                                 if (currentSong != null) {
                                     showNowPlaying = true
@@ -1840,6 +1887,10 @@ private fun MainScreen(
                         // the song's whole section, favourites first.
                         playerViewModel.playSong(song, songs)
                     }
+                    showNowPlaying = true
+                },
+                onPlayAiQueue = { queue ->
+                    playerViewModel.playAiQueue(queue)
                     showNowPlaying = true
                 },
                 onToggleFavourite = { libraryViewModel.toggleFavourite(it) },

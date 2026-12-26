@@ -262,6 +262,8 @@ fun backupSettingsFields(
     "autoDjCrossfadeSeconds" to settings.autoDjCrossfadeSeconds,
     "podcastLanguage" to settings.podcastLanguage,
     "podcastUrduOriginalVolume" to settings.podcastUrduOriginalVolume,
+    "aiDailySongsEnabled" to settings.aiDailySongsEnabled,
+    "aiDailyWifiOnly" to settings.aiDailyWifiOnly,
     "autoBackupFrequency" to settings.autoBackupFrequency,
     "autoBackupKeep" to settings.autoBackupKeep,
     "savedSearches" to settings.savedSearches,

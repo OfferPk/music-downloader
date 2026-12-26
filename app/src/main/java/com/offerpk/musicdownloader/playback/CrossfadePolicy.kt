@@ -118,6 +118,112 @@ data class CrossfadeGains(val outgoing: Float, val incoming: Float)
  *    gain, is attenuate-only here, so normalisation + crossfade
  *    can never push a player above the listening volume or clip.
  */
+/**
+ * The effective transition for one queue (v3.69 Pure Flow):
+ * a tagged queue (Auto-DJ / Mini Arc) crossfades at its tag
+ * length even when the global transition mode is OFF, and
+ * the saved setting is never rewritten. Auto-DJ is the
+ * user's explicit mix in one category, so its Naat/Qawwali
+ * hand-overs may fade; a Mini Arc overlap inside
+ * Naat/Qawwali only happens when the user's own setting
+ * allows it. One shared decision for the monitor, the
+ * planner and the running fade's stillSafe revalidation.
+ */
+data class EffectiveTransition(
+    val mode: TransitionMode,
+    val crossfadeSeconds: Int,
+    val allowNaatQawwaliCrossfade: Boolean,
+    /** Tag on the queue ("autodj:5" / "aiarc:3"), or null. */
+    val tag: String?,
+) {
+    val tagged: Boolean get() = tag != null
+}
+
+object TaggedCrossfadePolicy {
+
+    const val ARC_TAG_PREFIX = "aiarc:"
+    const val ARC_CROSSFADE_SECONDS = 3
+
+    fun arcTag(): String = ARC_TAG_PREFIX + ARC_CROSSFADE_SECONDS
+
+    /** Seconds from an autodj:/aiarc: tag, or null = untagged. */
+    fun taggedSeconds(tag: String?): Int? {
+        if (tag == null) return null
+        val raw = when {
+            tag.startsWith("autodj:") ->
+                tag.removePrefix("autodj:")
+            tag.startsWith(ARC_TAG_PREFIX) ->
+                tag.removePrefix(ARC_TAG_PREFIX)
+            else -> return null
+        }
+        val seconds = raw.toIntOrNull() ?: return null
+        return seconds.takeIf {
+            it in CrossfadePolicy.MIN_CROSSFADE_SECONDS..
+                CrossfadePolicy.MAX_CROSSFADE_SECONDS
+        }
+    }
+
+    fun effective(
+        tag: String?,
+        globalMode: TransitionMode,
+        globalSeconds: Int,
+        globalAllowNaatQawwali: Boolean,
+    ): EffectiveTransition {
+        val seconds = taggedSeconds(tag)
+            ?: return EffectiveTransition(
+                mode = globalMode,
+                crossfadeSeconds = globalSeconds,
+                allowNaatQawwaliCrossfade =
+                globalAllowNaatQawwali,
+                tag = null,
+            )
+        return EffectiveTransition(
+            mode = TransitionMode.CROSSFADE,
+            crossfadeSeconds = seconds,
+            allowNaatQawwaliCrossfade =
+            tag!!.startsWith("autodj:") || globalAllowNaatQawwali,
+            tag = tag,
+        )
+    }
+
+    /**
+     * A running fade is still safe only while the exact
+     * to-track, its category and the queue tag are unchanged
+     * (v3.69): a shuffle rebuild, queue edit or category
+     * change cancels the fade instead of fading into the
+     * wrong song. The global mode being OFF never cancels a
+     * tagged fade — that was the old stillSafe bug.
+     */
+    fun stillSafe(
+        fadeTag: String?,
+        fadeToId: String,
+        fadeCategory: ContentCategory?,
+        currentTag: String?,
+        nextId: String?,
+        nextCategory: ContentCategory?,
+        globalMode: TransitionMode,
+        globalAllowNaatQawwali: Boolean,
+    ): Boolean {
+        if (nextId == null || nextId != fadeToId) return false
+        if (nextCategory == null || nextCategory != fadeCategory) {
+            return false
+        }
+        if (currentTag != fadeTag) return false
+        val effective = effective(
+            currentTag, globalMode,
+            CrossfadePolicy.DEFAULT_CROSSFADE_SECONDS,
+            globalAllowNaatQawwali,
+        )
+        if (effective.mode != TransitionMode.CROSSFADE) return false
+        if (fadeCategory != ContentCategory.SONGS &&
+            !effective.allowNaatQawwaliCrossfade
+        ) {
+            return false
+        }
+        return true
+    }
+}
+
 object CrossfadePolicy {
 
     const val MIN_CROSSFADE_SECONDS: Int = 2

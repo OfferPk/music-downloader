@@ -75,6 +75,8 @@ data class AiRecordRow(
     val kept: Boolean,
     val removed: Boolean,
     val deleted: Boolean,
+    /** Removed by 14-day cleanup, not by dislike (v3.69). */
+    val cleanupRemoved: Boolean = false,
 )
 
 data class AiRecordTotals(
@@ -88,6 +90,8 @@ data class AiRecordTotals(
     val skips: Int = 0,
     val removed: Int = 0,
     val deleted: Int = 0,
+    /** 14-day cleanup removals, counted apart (v3.69). */
+    val cleanup: Int = 0,
 )
 
 object AiRecordPolicy {
@@ -114,6 +118,10 @@ object AiRecordPolicy {
                         song != null && song.trashedAt == null &&
                         (song.isFavourite || song.playCount > 0)),
                 removed = entry.status == AiSongStatus.REMOVED,
+                cleanupRemoved = entry.status ==
+                    AiSongStatus.REMOVED &&
+                    entry.removedReason ==
+                    AiSongEntry.REASON_CLEANUP,
                 deleted = song?.trashedAt != null ||
                     (entry.status == AiSongStatus.DOWNLOADED &&
                         song == null),
@@ -129,8 +137,9 @@ object AiRecordPolicy {
         plays = rows.sumOf { it.plays },
         fullPlays = rows.sumOf { it.fullPlays },
         skips = rows.sumOf { it.skips },
-        removed = rows.count { it.removed },
+        removed = rows.count { it.removed && !it.cleanupRemoved },
         deleted = rows.count { it.deleted },
+        cleanup = rows.count { it.cleanupRemoved },
     )
 
     /**
@@ -160,9 +169,9 @@ class AiRecordStore(context: Context) {
     private val file: File get() = File(dir, "ai-record.json")
 
     fun load(): List<AiRecordEvent> {
-        val text = runCatching {
-            if (file.isFile) file.readText() else null
-        }.getOrNull() ?: return emptyList()
+        val text = AiVault.read(file) { candidate ->
+            runCatching { JSONObject(candidate) }.isSuccess
+        } ?: return emptyList()
         return runCatching {
             val array = JSONObject(text).optJSONArray("events")
                 ?: JSONArray()
@@ -177,22 +186,15 @@ class AiRecordStore(context: Context) {
     }
 
     private fun save(events: List<AiRecordEvent>) {
-        runCatching {
-            val root = JSONObject().put(
-                "events",
-                JSONArray().apply {
-                    events.takeLast(MAX_EVENTS).forEach {
-                        put(it.toJson())
-                    }
-                },
-            )
-            dir.mkdirs()
-            val tmp = File(dir, "ai-record.json.tmp")
-            tmp.writeText(root.toString())
-            tmp.setReadable(true, true)
-            tmp.setWritable(true, true)
-            if (!tmp.renameTo(file)) tmp.delete()
-        }
+        val root = JSONObject().put(
+            "events",
+            JSONArray().apply {
+                events.takeLast(MAX_EVENTS).forEach {
+                    put(it.toJson())
+                }
+            },
+        )
+        AiVault.write(file, root.toString())
     }
 
     private fun update(
@@ -200,6 +202,13 @@ class AiRecordStore(context: Context) {
         change: (AiRecordEvent) -> AiRecordEvent,
     ) {
         if (videoId.isBlank()) return
+        AiVault.locked { updateLocked(videoId, change) }
+    }
+
+    private fun updateLocked(
+        videoId: String,
+        change: (AiRecordEvent) -> AiRecordEvent,
+    ) {
         val events = load().toMutableList()
         val index = events.indexOfFirst { it.videoId == videoId }
         val current = if (index >= 0) {
@@ -241,8 +250,7 @@ class AiRecordStore(context: Context) {
         update(videoId) { it.copy(kept = kept) }
 
     fun reset() {
-        file.delete()
-        File(dir, "ai-record.json.tmp").delete()
+        AiVault.delete(file)
     }
 
     private companion object {
