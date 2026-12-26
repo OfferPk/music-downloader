@@ -1,4 +1,4 @@
-# version: 3.88
-- App ke andar ki jaanch (lint) ki ghaltiyan jad se theek: purane phone par bhi mehfooz, car/media search theek.
-- Widget ke rang aur media search ka rasta durust; Songs, Naat, Qawwali hamesha alag.
+# version: 3.89
+- Backup export adhoora reh jaye to saaf paighaam aur dobara export ka button; kuch delete nahi hota.
+- Section move/restore ki jaanch durust: kamyab move ab ghalat "badla hua" nahi gina jata.
 - Update oopar, uninstall na karein.

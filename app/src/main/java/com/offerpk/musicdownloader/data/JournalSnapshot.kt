@@ -86,7 +86,9 @@ object JournalSnapshotPolicy {
      * never reads more than the header.
      */
     fun headerHashOf(file: File): String = try {
-        if (!file.isFile) {
+        // Zero-byte file has no header to prove (v3.89):
+        // blank, never the empty-input digest posing as proof.
+        if (!file.isFile || file.length() == 0L) {
             ""
         } else {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -148,6 +150,26 @@ object JournalSnapshotPolicy {
     }
 
     /**
+     * Probes at each entry's CURRENT row path (v3.89).
+     * Probing the planned fromPath made a successfully
+     * moved song report `changed`: its file is gone from
+     * the old folder precisely because the move landed.
+     * A missing row gets a not-exists probe.
+     */
+    fun probesFor(
+        snapshot: JournalSnapshot,
+        current: List<Song>,
+    ): Map<Long, JournalSnapshotFileProbe> {
+        val byId = current.associateBy { it.id }
+        return snapshot.entries.associate { entry ->
+            entry.songId to (
+                byId[entry.songId]?.let { probe(it.filePath) }
+                    ?: JournalSnapshotFileProbe(false)
+                )
+        }
+    }
+
+    /**
      * Classify planned entries against the current library.
      * Pure: identity must match, target wins, then source,
      * anything else is changed; absent row is missing.
@@ -181,11 +203,22 @@ object JournalSnapshotPolicy {
         for (entry in snapshot.entries) {
             val song = byId[entry.songId]
             val probe = probes[entry.songId]
+            // Exists/size stand alone (v3.89): a blank-hash
+            // (legacy v1) entry still reports a vanished or
+            // resized file. A recorded hash with a blank
+            // probe hash is unverifiable = changed, never a
+            // silent pass. sizeBytes 0 + blank hash means
+            // the file was already missing at plan time
+            // (category-only move is legitimate), so only
+            // the category verdict applies then.
+            val plannedMissing = entry.sizeBytes == 0L &&
+                entry.headerHash.isBlank()
             val fileChanged = probe != null &&
-                entry.headerHash.isNotBlank() &&
+                !plannedMissing &&
                 (!probe.exists ||
-                    probe.sizeBytes != entry.sizeBytes ||
-                    (probe.headerHash.isNotBlank() &&
+                    (entry.sizeBytes > 0L &&
+                        probe.sizeBytes != entry.sizeBytes) ||
+                    (entry.headerHash.isNotBlank() &&
                         probe.headerHash != entry.headerHash))
             when {
                 song == null -> missing++
@@ -244,19 +277,54 @@ object JournalSnapshotPolicy {
             )
         }
         val root = JSONObject()
-            .put("v", 2)
+            .put("v", 3)
             .put("operationId", snapshot.operationId)
             .put("kind", snapshot.kind.name)
             .put("state", snapshot.state.name)
             .put("startedAtMs", snapshot.startedAtMs)
             .put("completedAtMs", snapshot.completedAtMs)
             .put("entries", entries)
-        // Root checksum (v3.87): a hand-edited but
-        // schema-valid snapshot must not pass as recovery
-        // truth. Checksum covers the entries payload.
-        root.put("checksum", checksumOf(entries.toString()))
+        // Root checksum (v3.87 entries; v3.89 whole root):
+        // a hand-edited but schema-valid snapshot must not
+        // pass as recovery truth. The v3 checksum binds
+        // every root field plus the entries, so flipping
+        // state to COMPLETED cannot hide the banner or
+        // open the 7-day cleanup path.
+        root.put(
+            "checksum",
+            checksumOf(
+                canonicalRoot(
+                    3,
+                    snapshot.operationId,
+                    snapshot.kind.name,
+                    snapshot.state.name,
+                    snapshot.startedAtMs,
+                    snapshot.completedAtMs,
+                    entries.toString(),
+                ),
+            ),
+        )
         return root.toString()
     }
+
+    /** Canonical root string the v3 checksum binds. */
+    internal fun canonicalRoot(
+        version: Int,
+        operationId: Long,
+        kind: String,
+        state: String,
+        startedAtMs: Long,
+        completedAtMs: Long,
+        entriesJson: String,
+    ): String = listOf(
+        "v=$version",
+        "operationId=$operationId",
+        "kind=$kind",
+        "state=$state",
+        "startedAtMs=$startedAtMs",
+        "completedAtMs=$completedAtMs",
+        "entries=$entriesJson",
+    ).joinToString("\n")
 
     /** SHA-256 hex of [text]; snapshot integrity only. */
     fun checksumOf(text: String): String =
@@ -276,7 +344,7 @@ object JournalSnapshotPolicy {
         return try {
             val root = JSONObject(raw)
             val version = root.optInt("v", 0)
-            if (version != 1 && version != 2) return null
+            if (version !in 1..3) return null
             val kind = JournalSnapshotKind.entries
                 .firstOrNull {
                     it.name == root.optString("kind")
@@ -296,6 +364,35 @@ object JournalSnapshotPolicy {
                     return null
                 }
             }
+            if (version == 3) {
+                val checksum = root.optString("checksum")
+                val expected = checksumOf(
+                    canonicalRoot(
+                        3,
+                        root.optLong("operationId", 0L),
+                        root.optString("kind"),
+                        root.optString("state"),
+                        root.optLong("startedAtMs", 0L),
+                        root.optLong("completedAtMs", 0L),
+                        array.toString(),
+                    ),
+                )
+                if (checksum.isBlank() ||
+                    checksum != expected
+                ) {
+                    return null
+                }
+            }
+            // Downgrade guard (v3.89): a v1 document that
+            // carries a checksum or per-entry header hashes
+            // was written by a newer version and relabelled
+            // to skip integrity checks — reject it. Genuine
+            // legacy v1 has neither field.
+            if (version == 1 &&
+                root.optString("checksum").isNotBlank()
+            ) {
+                return null
+            }
             val entries = mutableListOf<JournalSnapshotEntry>()
             val seen = mutableSetOf<Long>()
             for (i in 0 until array.length()) {
@@ -308,6 +405,11 @@ object JournalSnapshotPolicy {
                 val to = ContentCategory.parseStrict(
                     obj.optString("to"),
                 ) ?: return null
+                if (version == 1 &&
+                    obj.optString("headerHash").isNotBlank()
+                ) {
+                    return null
+                }
                 val size = obj.optLong("sizeBytes", -1L)
                 val modified = obj.optLong("modifiedMs", -1L)
                 if (songId <= 0L || videoId.isBlank() ||

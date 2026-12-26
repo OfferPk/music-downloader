@@ -2906,8 +2906,13 @@ class BackupManager(
         ) {
             return null
         }
+        val songs = songRepository.getAllSongsOnce()
         return JournalSnapshotPolicy.classify(
-            snapshot, songRepository.getAllSongsOnce(),
+            snapshot,
+            songs,
+            // Missing-file probe (v3.89): a row whose file
+            // vanished counts changed, not already-target.
+            JournalSnapshotPolicy.probesFor(snapshot, songs),
         )
     }
 
@@ -2916,6 +2921,28 @@ class BackupManager(
         // Acknowledgement metadata only (v3.86): snapshot
         // stays for the 7-day cleanup, nothing rolls back.
         journalStore?.acknowledgeRestoreSnapshot()
+    }
+
+    // Interrupted export marker (v3.89): kind + start time
+    // only; URI/password/content never enter the marker.
+    fun markExportInProgress(
+        encrypted: Boolean,
+        startedAtMs: Long = System.currentTimeMillis(),
+    ): Boolean = journalStore?.markExportInProgress(
+        if (encrypted) {
+            RestoreJournalStore.ExportKind.ENCRYPTED
+        } else {
+            RestoreJournalStore.ExportKind.PLAIN
+        },
+        startedAtMs,
+    ) ?: false
+
+    fun exportInProgress():
+        RestoreJournalStore.ExportInProgress? =
+        journalStore?.exportInProgress()
+
+    fun clearExportInProgress() {
+        journalStore?.clearExportInProgress()
     }
 
     /**

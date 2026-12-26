@@ -188,10 +188,28 @@ class MusicApp : Application(), ImageLoaderFactory {
             }
             // Pending public publishes (R1): one bounded
             // retry pass; success/missing clears only the
-            // entry, nothing is ever deleted.
+            // entry, nothing is ever deleted. Boot guard
+            // (v3.89): while a move/restore snapshot is
+            // IN_PROGRESS, skip this boot — re-publishing
+            // into the old category folder could resurrect
+            // a public copy in the wrong section. Entries
+            // stay parked for the next boot.
             runCatching {
-                com.offerpk.musicdownloader.download
-                    .PendingPublish.reconcileOnce(this@MusicApp)
+                if (!settings.restoreJournalStore
+                        .anySnapshotInProgress()
+                ) {
+                    com.offerpk.musicdownloader.download
+                        .PendingPublish
+                        .reconcileOnce(this@MusicApp)
+                }
+            }
+            // Shared playlist M3U cache (v3.89): titles +
+            // paths, gone after 24 hours. Cache folder
+            // only; audio never matches.
+            runCatching {
+                com.offerpk.musicdownloader.data
+                    .PlaylistShareCacheCleanup
+                    .clean(cacheDir, System.currentTimeMillis())
             }
             runCatching {
                 StorageSafety.trimCache(

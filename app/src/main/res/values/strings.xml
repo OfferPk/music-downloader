@@ -522,6 +522,9 @@
     <string name="backup_summary_category_move_failed">Category moves that could not be done: %1$d (those songs stayed where they were)</string>
     <string name="backup_restore_interrupted">A restore was interrupted before it finished. What it had already merged is still here — nothing was rolled back or deleted. You can restore the same backup again to finish it.</string>
     <string name="backup_restore_interrupted_dismiss">Got it</string>
+    <string name="backup_export_interrupted">The last backup export may not have finished, so that file may be incomplete. Export again to make a complete backup. Nothing was deleted.</string>
+    <string name="backup_export_retry">Export Again</string>
+    <string name="backup_export_interrupted_dismiss">Got it</string>
     <string name="trash_move_title">Move to trash?</string>
     <string name="trash_move_body">This song goes to the 30-day trash (Library Health). It can be restored exactly — favourite, playlists and bookmarks included. Permanent deletion only happens from trash, with your confirmation. Nothing is auto-deleted after 30 days.</string>
     <string name="trash_move_confirm">Move to Trash</string>

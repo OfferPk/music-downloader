@@ -92,6 +92,22 @@ object AiVault {
      * non-positive means "unknown" and the write proceeds —
      * a probe must never block a save it cannot measure.
      */
+    /**
+     * Transient-IO seams (v3.89, tests override): one
+     * read attempt and the pause between attempts. A
+     * momentary read failure must not look like
+     * corruption and quarantine a good file; a momentary
+     * write failure retries the idempotent temp-rename.
+     * Pauses stay tiny — the shared lock is held.
+     */
+    internal var readAttempt: (File) -> String? = { file ->
+        if (file.isFile) file.readText() else null
+    }
+    internal var retryPause: (Long) -> Unit = { ms ->
+        runCatching { Thread.sleep(ms) }
+    }
+    private val retryPausesMs = longArrayOf(50L, 150L)
+
     internal var freeSpaceBytes: (File) -> Long? = { dir ->
         runCatching { dir.usableSpace }.getOrNull()
             ?.takeIf { it > 0L }
@@ -170,10 +186,19 @@ object AiVault {
         text: String,
     ): Boolean = runCatching { valid(text) }.getOrDefault(false)
 
-    private fun readTextOrNull(file: File): String? =
-        runCatching {
-            if (file.isFile) file.readText() else null
-        }.getOrNull()
+    private fun readTextOrNull(file: File): String? {
+        // Bounded retry (v3.89): only a file that exists
+        // but fails to read retries; absent stays absent.
+        repeat(retryPausesMs.size + 1) { attempt ->
+            val result = runCatching { readAttempt(file) }
+            if (result.isSuccess) return result.getOrNull()
+            if (!file.isFile) return null
+            if (attempt < retryPausesMs.size) {
+                retryPause(retryPausesMs[attempt])
+            }
+        }
+        return null
+    }
 
     /**
      * Move [file] aside under a UUID quarantine name; returns
@@ -355,6 +380,28 @@ object AiVault {
      * so a failure leaves the old bytes fully intact.
      */
     internal fun writeAtomicBytes(
+        file: File,
+        bytes: ByteArray,
+    ): WriteResult {
+        // Bounded retry (v3.89): the temp-rename is
+        // idempotent and the live file is never truncated,
+        // so a transient IO failure may retry. NO_SPACE
+        // and NO_DIRECTORY never retry.
+        var result = writeAtomicBytesOnce(file, bytes)
+        var attempt = 0
+        while (!result.ok &&
+            result is WriteResult.Failed &&
+            result.reason == FailReason.IO_ERROR &&
+            attempt < retryPausesMs.size
+        ) {
+            retryPause(retryPausesMs[attempt])
+            attempt++
+            result = writeAtomicBytesOnce(file, bytes)
+        }
+        return result
+    }
+
+    private fun writeAtomicBytesOnce(
         file: File,
         bytes: ByteArray,
     ): WriteResult {

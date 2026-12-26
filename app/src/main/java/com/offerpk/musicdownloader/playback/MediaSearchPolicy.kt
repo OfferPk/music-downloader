@@ -47,6 +47,45 @@ object MediaSearchPolicy {
         return joined.takeIf { it.isNotEmpty() }
     }
 
+    /** Dedupe window for one spoken command (v3.89). */
+    const val DEDUPE_WINDOW_MS = 3_000L
+
+    /**
+     * Normalized dedupe key (v3.89): case, extra spaces
+     * and a leading play/chalao filler do not make the
+     * same command a new one. Assistant may deliver it
+     * twice — intent plus session item — in either form.
+     */
+    fun dedupeKey(query: String): String {
+        var key = query.trim().lowercase()
+            .replace(Regex("\\s+"), " ")
+        for (filler in listOf(
+            "play ", "chalao ", "chala do ", "چلاؤ ",
+        )) {
+            if (key.startsWith(filler)) {
+                key = key.removePrefix(filler).trim()
+                break
+            }
+        }
+        return key
+    }
+
+    /**
+     * True when [query] may run now (v3.89): not the same
+     * normalized command inside the dedupe window. Both
+     * delivery paths (intent + session item) share this
+     * one check and stamp, so neither restarts the queue
+     * the other just started.
+     */
+    fun shouldRunSearch(
+        lastKey: String?,
+        lastAtMs: Long,
+        query: String,
+        nowMs: Long,
+    ): Boolean =
+        dedupeKey(query) != lastKey ||
+            nowMs - lastAtMs >= DEDUPE_WINDOW_MS
+
     /**
      * Queue for a voice search over the playable library:
      * top hit first, then only its section. Empty when the

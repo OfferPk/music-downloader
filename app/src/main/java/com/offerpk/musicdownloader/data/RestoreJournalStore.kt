@@ -92,7 +92,21 @@ class RestoreJournalStore(
     fun writeRestoreSnapshot(
         entries: List<JournalSnapshotEntry>,
         startedAtMs: Long,
-    ): Boolean = snapshotStore.write(
+    ): Boolean {
+        // Overwrite guard (v3.89), same as category-move:
+        // an unacknowledged interrupted restore snapshot is
+        // evidence; a new restore refuses to replace it
+        // until the user dismisses the banner. Completed /
+        // acknowledged snapshots may be replaced.
+        val existing = restoreSnapshot()
+        if (existing != null &&
+            existing.state ==
+            JournalSnapshotState.IN_PROGRESS &&
+            existing.operationId != startedAtMs
+        ) {
+            return false
+        }
+        return snapshotStore.write(
         JournalSnapshot(
             operationId = startedAtMs,
             kind = JournalSnapshotKind.RESTORE,
@@ -100,8 +114,9 @@ class RestoreJournalStore(
             startedAtMs = startedAtMs,
             completedAtMs = 0L,
             entries = entries,
-        ),
-    )
+            ),
+        )
+    }
 
     fun completeRestoreSnapshot(): Boolean =
         snapshotStore.complete(JournalSnapshotKind.RESTORE)
@@ -229,6 +244,95 @@ class RestoreJournalStore(
             ?: InProgress(startedAtMs = 0L, songsTotal = null)
     }
 
+    // ---- Interrupted export marker (v3.89) ----
+    // Manual backup export wrote straight to the picked
+    // SAF stream with only an in-memory busy flag: process
+    // death mid-write left a partial file and no trace.
+    // The marker records only that an export started and
+    // whether it was encrypted — never the URI, filename,
+    // password, key or any taste/library content.
+
+    enum class ExportKind { PLAIN, ENCRYPTED }
+
+    data class ExportInProgress(
+        val startedAtMs: Long,
+        val kind: ExportKind,
+    )
+
+    private val exportMarkerFile: File
+        get() = File(dir, EXPORT_MARKER_FILE_NAME)
+
+    fun markExportInProgress(
+        kind: ExportKind,
+        startedAtMs: Long,
+    ): Boolean {
+        val text = JSONObject()
+            .put("v", 1)
+            .put("startedAtMs", startedAtMs)
+            .put("kind", kind.name)
+            .toString()
+        val existing = runCatching {
+            if (exportMarkerFile.isFile) {
+                exportMarkerFile.readText()
+            } else {
+                null
+            }
+        }.getOrNull()
+        if (existing == text) return true
+        return AiVault.write(exportMarkerFile, text) {
+            parseExportMarker(it) != null
+        }
+    }
+
+    fun clearExportInProgress() {
+        if (exportMarkerFile.isFile) {
+            AiVault.delete(exportMarkerFile)
+        }
+    }
+
+    /**
+     * Surviving export marker, or null. An unparseable
+     * marker still counts (details lost, interruption
+     * real), exactly like the restore marker.
+     */
+    fun exportInProgress(): ExportInProgress? {
+        val file = exportMarkerFile
+        if (!file.isFile) return null
+        val text = runCatching { file.readText() }.getOrNull()
+        return text?.let { parseExportMarker(it) }
+            ?: ExportInProgress(0L, ExportKind.PLAIN)
+    }
+
+    private fun parseExportMarker(
+        text: String,
+    ): ExportInProgress? = try {
+        val root = JSONObject(text)
+        if (root.optInt("v", 0) != 1) {
+            null
+        } else {
+            ExportInProgress(
+                startedAtMs = root.optLong("startedAtMs", 0L),
+                kind = ExportKind.entries.firstOrNull {
+                    it.name == root.optString("kind")
+                } ?: ExportKind.PLAIN,
+            )
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * True while either journal snapshot is IN_PROGRESS
+     * (v3.89 boot guard): pending public publishes must
+     * not re-index a category folder an interrupted
+     * move/restore may have half-changed.
+     */
+    fun anySnapshotInProgress(): Boolean =
+        JournalSnapshotKind.entries.any { kind ->
+            snapshotStore.read(kind)?.state ==
+                JournalSnapshotState.IN_PROGRESS
+        }
+
     private fun parseMarker(text: String): InProgress? = try {
         val root = JSONObject(text)
         if (root.optInt("v", 0) != 1) {
@@ -247,6 +351,8 @@ class RestoreJournalStore(
     companion object {
         const val JOURNAL_FILE_NAME = "restore-undo-journal.json"
         const val MARKER_FILE_NAME = "restore-in-progress.json"
+        const val EXPORT_MARKER_FILE_NAME =
+            "export-in-progress.json"
     }
 }
 

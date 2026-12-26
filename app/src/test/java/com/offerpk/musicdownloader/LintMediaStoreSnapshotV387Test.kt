@@ -422,7 +422,20 @@ class LintMediaStoreSnapshotV387Test {
             File("../.github/workflows/android.yml"),
         ).first { it.isFile }.readText()
         assertTrue(ci.contains("lintDebug"))
-        assertTrue(ci.contains("continue-on-error: true"))
+        // v3.89 gating: lint job block itself carries no
+        // continue-on-error (upload step may), and
+        // publish waits for lint.
+        val lintBlock = ci.substringAfter("\n  lint:")
+            .substringBefore("\n  publish:")
+        assertFalse(
+            lintBlock.substringBefore("steps:")
+                .contains("continue-on-error"),
+        )
+        assertTrue(
+            ci.contains(
+                "needs: [build, update-proof, lint]",
+            ),
+        )
         assertFalse(ci.contains("lint-baseline"))
     }
 }
