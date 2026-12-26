@@ -2067,6 +2067,13 @@
     <string name="ai_reason_backoff">تلاش ابھی ناکام ہوئی؛ تھوڑا آرام ہے۔ دوبارہ آزمائیں دبائیں۔</string>
     <string name="ai_reason_trying">ابھی کوشش ہو رہی ہے…</string>
     <string name="move_undo_button">آخری منتقلی واپس کریں</string>
+    <string name="move_snapshot_interrupted">حصہ بدلنے کا کام درمیان میں رک گیا۔ منصوبہ %1$d: نئے حصے میں پہنچے %2$d، پرانے حصے میں باقی %3$d، بدلے ہوئے %4$d، غائب %5$d۔ کچھ حذف نہیں ہوا۔ اگلی منتقلی کے لیے تصدیق کریں۔</string>
+    <string name="move_snapshot_acknowledge">رکی ہوئی منتقلی کی تصدیق کریں</string>
+    <string name="copy_public_copying">نقل ہو رہی ہے…</string>
+    <string name="v359_car_permission_hint">آپ کے جوڑے ہوئے کار آلات کی فہرست کے لیے بلوٹوتھ اجازت چاہیے۔ کچھ بانٹا نہیں جاتا۔</string>
+    <string name="v359_car_permission_button">بلوٹوتھ کی اجازت دیں</string>
+    <string name="backup_exporting">برآمد ہو رہی ہے…</string>
+    <string name="backup_restore_dismiss_desc">رکی ہوئی بحالی کا نوٹس بند کریں</string>
     <string name="move_undo_none">واپس کرنے کے لیے کوئی منتقلی نہیں ہے۔</string>
     <string name="move_undo_done">%1$d واپس ہو گئے، %2$d ویسے ہی رہے۔</string>
     <string name="move_undo_stopped">واپسی رک گئی۔ کچھ حذف نہیں ہوا۔</string>

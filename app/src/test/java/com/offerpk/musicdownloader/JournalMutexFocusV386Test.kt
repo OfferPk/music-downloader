@@ -476,7 +476,7 @@ class JournalMutexFocusV386Test {
         assertTrue(vm.contains("FreshMovePolicy.decide"))
         assertTrue(vm.contains("writeMoveSnapshot"))
         assertTrue(vm.contains("relocateStaleCategoryCopies"))
-        assertTrue(vm.contains("publicCopyInFlight"))
+        assertTrue(vm.contains("publicCopyRunning"))
         assertTrue(vm.contains("move_failed_stayed"))
         assertTrue(vm.contains("bulk_category_only_part"))
     }
