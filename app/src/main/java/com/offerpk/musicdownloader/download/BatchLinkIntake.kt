@@ -256,7 +256,9 @@ object BatchLinkIntake {
             BatchPlatform.YOUTUBE
         host == "fb.watch" || host.endsWith("facebook.com") ->
             BatchPlatform.FACEBOOK
-        host.endsWith("tiktok.com") -> BatchPlatform.TIKTOK
+        // Exact host or a real subdomain only: a look-alike
+        // like evil-tiktok.com is not TikTok (v3.67).
+        TikTokLink.isTikTokHost(host) -> BatchPlatform.TIKTOK
         host.endsWith("instagram.com") -> BatchPlatform.INSTAGRAM
         else -> BatchPlatform.WEB
     }

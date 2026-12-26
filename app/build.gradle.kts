@@ -14,8 +14,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 169
-        versionName = "3.66"
+        versionCode = 170
+        versionName = "3.67"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.
@@ -207,6 +207,8 @@ dependencies {
     // yt-dlp on the device (lite ffmpeg: audio extraction only, smaller APK).
     implementation(libs.youtubedl.boom.lite)
     implementation(libs.youtubedl.boom.commons)
+    // Podcast Urdu on-device translation (model on demand, Wi-Fi).
+    implementation(libs.mlkit.translate)
     testImplementation("junit:junit:4.13.2")
     // Real org.json for unit tests (Android stub throws otherwise).
     testImplementation("org.json:json:20240303")

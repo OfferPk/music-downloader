@@ -60,6 +60,13 @@ internal fun parseMmSs(raw: String): Long? {
 fun SkipBoostDialog(
     song: Song,
     positionMs: Long?,
+    // 8D Bass toggle (v3.67): Now Playing passes its live state
+    // + setter so the switch applies instantly; the song-row
+    // menu passes neither and the dialog reads/writes the saved
+    // setting itself (the service picks it up on the next track,
+    // route change or Now Playing open).
+    surround8dEnabled: Boolean? = null,
+    onSetSurround8d: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -76,6 +83,11 @@ fun SkipBoostDialog(
     var car by remember(song.id) { mutableStateOf(song.boostCarDb) }
     var messageRes by remember { mutableStateOf<Int?>(null) }
     var silenceWorking by remember { mutableStateOf(false) }
+    var surround8d by remember {
+        mutableStateOf(
+            surround8dEnabled ?: app.settings.surround8dEnabled,
+        )
+    }
 
     fun save(onDone: () -> Unit = {}) {
         val range = SkipRangePolicy.sanitize(
@@ -148,6 +160,39 @@ fun SkipBoostDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(song.title, style = MaterialTheme.typography.titleSmall)
+                // 8D Bass (v3.67): same toggle as the Now Playing
+                // chip. Playback-only — file/library untouched,
+                // off restores the original sound at once.
+                Row(
+                    verticalAlignment =
+                        androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.surround_8d_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.Switch(
+                        checked = surround8d,
+                        onCheckedChange = { enabled ->
+                            surround8d = enabled
+                            if (onSetSurround8d != null) {
+                                onSetSurround8d(enabled)
+                            } else {
+                                app.settings.surround8dEnabled =
+                                    enabled
+                            }
+                        },
+                    )
+                }
+                Text(
+                    stringResource(R.string.surround_8d_note),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(R.string.surround_8d_mono_note),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 Text(stringResource(R.string.v359_skip_title), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(R.string.v359_skip_note), style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

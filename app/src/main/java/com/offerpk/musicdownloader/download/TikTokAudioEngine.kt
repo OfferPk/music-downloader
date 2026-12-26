@@ -13,6 +13,8 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -818,13 +820,63 @@ context.getString(R.string.err_not_tiktok_link),
         url: String,
         category: ContentCategory?,
         attempt: Int = 0,
+        photoRetryDone: Boolean = false,
+        shortResolved: Boolean = false,
     ) {
         val gen = gate.begin()
-        if (attempt == 0) {
+        if (attempt == 0 && !photoRetryDone) {
             activeDownloadStartedAtMs =
                 System.currentTimeMillis()
         }
         _state.value = DownloadState.FetchingInfo(url)
+        // Short link (v3.67): vt/vm/tiktok.com/t wrappers are
+        // resolved here first with a bounded, TikTok-hosts-only
+        // redirect walk (see TikTokLink), so a photo/slideshow
+        // post reaches yt-dlp in its /video/ form instead of
+        // dying as "Unsupported URL" blamed on the user's link.
+        // The queue slot stays held (FetchingInfo) and a cancel
+        // during the walk invalidates [gen], so a late result
+        // never starts a download the user already stopped.
+        if (!shortResolved && TikTokLink.isShortLink(url)) {
+            scope.launch {
+                val outcome = TikTokLink.resolveShortLink(url) {
+                    fetchRedirectHeaders(it)
+                }
+                if (!gate.isCurrent(gen)) return@launch
+                when (outcome) {
+                    is TikTokLink.ResolveOutcome.Canonical ->
+                        beginDownload(
+                            outcome.url, category, attempt,
+                            photoRetryDone, shortResolved = true,
+                        )
+                    // Resolver could not settle it: yt-dlp gets
+                    // the original short link, as before v3.67,
+                    // and the photo retry below still guards it.
+                    TikTokLink.ResolveOutcome.Fallback ->
+                        beginDownload(
+                            url, category, attempt,
+                            photoRetryDone, shortResolved = true,
+                        )
+                    // The chain tried to leave TikTok or redirect
+                    // forever: stopped, and said plainly — the
+                    // link is never followed off TikTok and the
+                    // user is never told it was not a TikTok link.
+                    TikTokLink.ResolveOutcome.Blocked ->
+                        _state.value = DownloadState.Error(
+                            message = context.getString(
+                                R.string.err_tt_redirect_blocked,
+                            ),
+                            details = errorDetails(
+                                "tiktok short-link redirect " +
+                                    "blocked (off-host, downgrade " +
+                                    "or over the hop cap)",
+                                category,
+                            ),
+                        )
+                }
+            }
+            return
+        }
         val infoRequest = downloadEngine.applyCookies(
             YoutubeDLRequest(url), url,
         )
@@ -834,13 +886,23 @@ context.getString(R.string.err_not_tiktok_link),
             request = infoRequest,
             onSuccess = { info ->
                 if (gate.isCurrent(gen)) {
-                    startDownload(url, info, gen, category, attempt)
+                    startDownload(
+                        url, info, gen, category, attempt,
+                        photoRetryDone = photoRetryDone,
+                    )
                 }
             },
             onError = { error ->
                 if (!gate.isCurrent(gen)) return@getInfo
                 val raw = error.message ?: ""
-                if (!maybeRetry(raw, url, category, attempt, gen)) {
+                if (!maybePhotoRetry(
+                        raw, category, attempt, photoRetryDone,
+                    ) &&
+                    !maybeRetry(
+                        raw, url, category, attempt, gen,
+                        photoRetryDone,
+                    )
+                ) {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
                         details = errorDetails(raw, category),
@@ -848,6 +910,77 @@ context.getString(R.string.err_not_tiktok_link),
                 }
             },
         )
+    }
+
+    /**
+     * Header-only fetch for the short-link walk (v3.67): status
+     * and Location only, body never read, redirects never
+     * followed by the connection itself. No cookies, no
+     * Authorization, no account material of any kind is sent —
+     * the imported-cookies path stays with yt-dlp exactly as
+     * before. Only TikTokLink-validated https TikTok URLs ever
+     * reach here; anything else is refused before connecting.
+     * Null means the request itself failed (offline, timeout),
+     * which the resolver treats as "let yt-dlp try".
+     */
+    private fun fetchRedirectHeaders(
+        url: String,
+    ): TikTokLink.RedirectResponse? {
+        val parsed = runCatching { URL(url) }.getOrNull()
+            ?: return null
+        if (parsed.protocol != "https" ||
+            !TikTokLink.isTikTokHost(parsed.host)
+        ) {
+            return null
+        }
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (parsed.openConnection()
+                as HttpURLConnection).apply {
+                connectTimeout = REDIRECT_TIMEOUT_MS
+                readTimeout = REDIRECT_TIMEOUT_MS
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13) " +
+                        "MusicDownloader",
+                )
+                setRequestProperty("Accept", "*/*")
+            }
+            TikTokLink.RedirectResponse(
+                status = connection.responseCode,
+                location = connection.getHeaderField("Location"),
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /**
+     * The one photo-post retry (v3.67): yt-dlp said
+     * "Unsupported URL" naming a resolved /photo/ post, so the
+     * same user/ID is tried once as /video/, which carries the
+     * song. Already-spent or unnamed photo posts return false
+     * and the real cause is reported — never a retry loop.
+     */
+    private fun maybePhotoRetry(
+        raw: String,
+        category: ContentCategory?,
+        attempt: Int,
+        photoRetryDone: Boolean,
+    ): Boolean {
+        val retryUrl = TikTokLink.photoRetryUrl(raw, photoRetryDone)
+            ?: return false
+        _state.value = DownloadState.FetchingInfo(retryUrl)
+        beginDownload(
+            retryUrl, category, attempt,
+            photoRetryDone = true, shortResolved = true,
+        )
+        return true
     }
 
     /**
@@ -866,7 +999,14 @@ context.getString(R.string.err_not_tiktok_link),
         category: ContentCategory?,
         attempt: Int,
         gen: Int,
+        photoRetryDone: Boolean = false,
     ): Boolean {
+        // "Unsupported URL" (v3.67) fails identically on every
+        // retry of the same form — it used to burn two generic
+        // retries before blaming the link. The photo retry is
+        // its only cure; otherwise the real cause is reported
+        // at once.
+        if (TikTokLink.isUnsupportedUrlError(raw)) return false
         val delayMs = AntiBlockPolicy.retryDelayMs(
             classifyDownloadError(raw),
             attempt = attempt + 1,
@@ -876,7 +1016,10 @@ context.getString(R.string.err_not_tiktok_link),
         scope.launch {
             delay(delayMs)
             if (gate.isCurrent(gen)) {
-                beginDownload(url, category, attempt + 1)
+                beginDownload(
+                    url, category, attempt + 1,
+                    photoRetryDone, shortResolved = true,
+                )
             }
         }
         return true
@@ -890,6 +1033,7 @@ context.getString(R.string.err_not_tiktok_link),
         category: ContentCategory?,
         attempt: Int,
         saveRescueTried: Boolean,
+        photoRetryDone: Boolean = false,
     ): Boolean {
         val rescue = rescueDir()
         if (!shouldRescueSaveFolder(
@@ -904,6 +1048,7 @@ context.getString(R.string.err_not_tiktok_link),
         startDownload(
             url, info, gen, category, attempt,
             saveRescueTried = true,
+            photoRetryDone = photoRetryDone,
         )
         return true
     }
@@ -915,6 +1060,7 @@ context.getString(R.string.err_not_tiktok_link),
         category: ContentCategory?,
         attempt: Int = 0,
         saveRescueTried: Boolean = false,
+        photoRetryDone: Boolean = false,
     ) {
         var free = SaveFolderPolicy.freeBytesIn(context, musicDir)
         if (free in 0 until SaveFolderPolicy.MIN_FREE_BYTES) {
@@ -1258,11 +1404,16 @@ message = context.getString(
                     }
                 } else {
                     val raw = response.err ?: ""
-                    if (!maybeRescue(
+                    if (!maybePhotoRetry(
+                            raw, category, attempt,
+                            photoRetryDone,
+                        ) && !maybeRescue(
                             raw, url, info, gen, category,
                             attempt, saveRescueTried,
+                            photoRetryDone,
                         ) && !maybeRetry(
                             raw, url, category, attempt, gen,
+                            photoRetryDone,
                         )
                     ) {
                         _state.value = DownloadState.Error(
@@ -1275,11 +1426,15 @@ message = context.getString(
             onError = { error ->
                 if (!gate.isCurrent(gen)) return@download
                 val raw = error.message ?: ""
-                if (!maybeRescue(
+                if (!maybePhotoRetry(
+                        raw, category, attempt, photoRetryDone,
+                    ) && !maybeRescue(
                             raw, url, info, gen, category,
                             attempt, saveRescueTried,
+                            photoRetryDone,
                         ) && !maybeRetry(
                             raw, url, category, attempt, gen,
+                            photoRetryDone,
                         )
                     ) {
                     _state.value = DownloadState.Error(
@@ -1406,6 +1561,9 @@ unsupportedUrlMessage = context.getString(R.string.err_tt_unsupported),
 
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
+
+        /** Per-hop timeout for the short-link redirect walk. */
+        private const val REDIRECT_TIMEOUT_MS = 8_000
 
         /** "<title>-<15-to-20-digit TikTok video id>.mp3" — see migrateLegacySongs. */
         private val LEGACY_TIKTOK_FILE =

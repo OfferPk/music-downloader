@@ -26,9 +26,6 @@ private val FB_SHARE_TOKEN =
     Regex("(?:[a-z]+\\.)?facebook\\.com/share/([rv])/([A-Za-z0-9]+)")
 private val FB_WATCH_SHORT = Regex("fb\\.watch/([A-Za-z0-9_-]+)")
 
-private val TT_VIDEO_ID =
-    Regex("(?:[a-z]+\\.)?tiktok\\.com/@([^/\\s?]+)/video/(\\d+)")
-private val TT_SHORT = Regex("(v[mt]\\.tiktok\\.com)/([A-Za-z0-9]+)")
 
 /**
  * The first Facebook video URL in shared text, normalised to a plain
@@ -139,10 +136,15 @@ fun extractYouTubeVideoId(text: String): String? {
 }
 
 /**
- * The first TikTok video URL in shared text, normalised to a plain
- * tiktok.com/@user/video/<id> URL — or the short link as-is when it
- * is a vt.tiktok.com or vm.tiktok.com wrapper (yt-dlp follows the
- * redirect) — or null when the text holds no TikTok video link.
+ * The first TikTok post URL in shared text, normalised by
+ * [TikTokLink]: a plain tiktok.com/@user/video/<id> URL (a
+ * photo/slideshow post's /photo/ form becomes the same user/ID
+ * /video/ form that carries the song) — or the short link as-is
+ * when it is a vt.tiktok.com, vm.tiktok.com or tiktok.com/t/
+ * wrapper (the TikTok engine resolves it safely before
+ * downloading) — or null when the text holds no TikTok post
+ * link. Host matching is exact: a look-alike host that merely
+ * contains "tiktok.com" never counts.
  *
  * Same pattern as [extractFacebookUrl]: TikTok shares a video as
  * plain text, sometimes with a caption line above the link, and the
@@ -151,18 +153,7 @@ fun extractYouTubeVideoId(text: String): String? {
 fun extractTikTokUrl(text: String): String? {
     for (token in URL_TOKEN.findAll(text)) {
         val raw = token.value.trimEnd('.', ',', ')', ']', '!')
-        val lower = raw.lowercase()
-        if (!lower.contains("tiktok.com")) continue
-        val video = TT_VIDEO_ID.find(raw)?.groupValues
-        if (video != null && video.size >= 3) {
-            return "https://www.tiktok.com/@${video[1]}/video/${video[2]}"
-        }
-        val short = TT_SHORT.find(raw)?.groupValues
-        if (short != null && short.size >= 3) {
-            // Keep the original short host (vt. or vm.) — yt-dlp
-            // follows the redirect to the full video link.
-            return "https://${short[1]}/${short[2]}"
-        }
+        TikTokLink.normalizedDownloadUrl(raw)?.let { return it }
     }
     return null
 }

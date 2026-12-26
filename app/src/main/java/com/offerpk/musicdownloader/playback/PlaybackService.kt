@@ -232,6 +232,19 @@ class PlaybackService : MediaLibraryService() {
      * and an unknown track always plays at gain 1.
      */
     private val loudnessProcessor = LoudnessGainAudioProcessor()
+
+    /**
+     * 8D Bass toggle (v3.67): the main player's surround stage,
+     * after the loudness gain stage so its trim + soft-clip
+     * limiter is the final guard on total gain. The crossfade
+     * overlap player gets its own instance fed the same setting
+     * (and the main player's pan phase, so the orbit continues
+     * across the hand-over). Off = bit-exact pass-through; the
+     * file and library are never touched.
+     */
+    private val surroundProcessor = Surround8dAudioProcessor()
+    private var crossfadeSurroundProcessor: Surround8dAudioProcessor? =
+        null
     @Volatile
     private var loudnessBySongId: Map<Long, Song> = emptyMap()
 
@@ -378,7 +391,9 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         player = ExoPlayer.Builder(
             this,
-            LoudnessRenderersFactory(this, loudnessProcessor),
+            LoudnessRenderersFactory(
+                this, loudnessProcessor, surroundProcessor,
+            ),
         )
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -440,6 +455,9 @@ class PlaybackService : MediaLibraryService() {
         startListeningFlushMonitor()
         app.loudnessAnalysis.requestScan()
         currentRoute = detectRoute()
+        // Saved 8D choice applies from the first sample (no ramp
+        // from dry at service start), with this route's bass cap.
+        applySurround8d(immediate = true)
         applyEqualizer()
         runCatching {
             (getSystemService(AUDIO_SERVICE) as AudioManager)
@@ -671,7 +689,25 @@ class PlaybackService : MediaLibraryService() {
         if (route == currentRoute) return
         currentRoute = route
         applyEqualizer(smooth = true)
+        // 8D bass cap follows the output too (speaker gentler
+        // than headphones), ramped so the change never thumps.
+        applySurround8d()
         applyLoudnessGainForCurrent()
+    }
+
+    /**
+     * Push the saved 8D Bass choice to both players (main and
+     * any running crossfade overlap) with the current route's
+     * bass amount. The processors ramp the change click-free;
+     * playback never restarts and no file is touched.
+     */
+    private fun applySurround8d(immediate: Boolean = false) {
+        val enabled = app.settings.surround8dEnabled
+        val bass = Surround8dPolicy.bassAmount(currentRoute)
+        surroundProcessor.setSurround(enabled, bass, immediate)
+        crossfadeSurroundProcessor?.setSurround(
+            enabled, bass, immediate,
+        )
     }
 
     private fun applyEqualizerEffect(
@@ -979,9 +1015,23 @@ class PlaybackService : MediaLibraryService() {
         val secondaryProcessor = LoudnessGainAudioProcessor().apply {
             setTargetGain(nextLoudnessGain, immediate = true)
         }
+        // Same 8D setting as the main player from its first
+        // sample, continuing the same orbit phase, so the effect
+        // neither drops nor doubles across the hand-over.
+        val secondarySurround = Surround8dAudioProcessor().apply {
+            setSurround(
+                enabled = app.settings.surround8dEnabled,
+                bassAmount = Surround8dPolicy.bassAmount(currentRoute),
+                immediate = true,
+                initialPanPhase = surroundProcessor.currentPanPhase(),
+            )
+        }
+        crossfadeSurroundProcessor = secondarySurround
         val secondary = ExoPlayer.Builder(
             this,
-            LoudnessRenderersFactory(this, secondaryProcessor),
+            LoudnessRenderersFactory(
+                this, secondaryProcessor, secondarySurround,
+            ),
         )
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -1096,6 +1146,7 @@ class PlaybackService : MediaLibraryService() {
         val targetPosition = secondary.currentPosition.coerceAtLeast(0L)
         crossfadeState = null
         crossfadePlayer = null
+        crossfadeSurroundProcessor = null
         crossfadeJob = null
         crossfadeBlockedForId = null
         runCatching {
@@ -1121,6 +1172,7 @@ class PlaybackService : MediaLibraryService() {
     ) {
         val state = crossfadeState ?: return
         crossfadeState = null
+        crossfadeSurroundProcessor = null
         crossfadeJob?.cancel()
         crossfadeJob = null
         crossfadePlayer?.let { secondary ->
@@ -1287,13 +1339,23 @@ class PlaybackService : MediaLibraryService() {
                 VolumeBoostPolicy.combinedGainDb(0.0, boostDb, null),
             )
         }
-        val eqHeadroomDb = if (app.settings.eqEnabled ||
-            app.settings.eqAutoOutput || app.settings.bassBoost > 0
-        ) {
-            EQ_HEADROOM_DB
-        } else {
-            0.0
-        }
+        // Headroom for everything downstream of the gain stage:
+        // EQ/bass boost, plus the 8D bass/pan/reverb when its
+        // toggle is on, so loudness + volume boost + 8D together
+        // stay inside the total-gain cap (the 8D limiter is the
+        // final guard either way).
+        val eqHeadroomDb =
+            (if (app.settings.eqEnabled ||
+                app.settings.eqAutoOutput || app.settings.bassBoost > 0
+            ) {
+                EQ_HEADROOM_DB
+            } else {
+                0.0
+            }) + if (app.settings.surround8dEnabled) {
+                SURROUND_HEADROOM_DB
+            } else {
+                0.0
+            }
         val loudnessDb = LoudnessPolicy.gainDb(
             enabled = true,
             measurement = LoudnessMeasurement(lufs!!, peak!!),
@@ -2165,6 +2227,11 @@ class PlaybackService : MediaLibraryService() {
             // New track, new measured gain (1 for a stream or an
             // unmeasured track); measure current/next first.
             applyLoudnessGainForCurrent()
+            // Re-sync the 8D toggle too: a change made from a
+            // song-row Audio FX dialog has no controller command,
+            // so the next track is where it lands (the Now
+            // Playing chip/dialog apply instantly by command).
+            applySurround8d()
             requestLoudnessScan()
             // Seamless advance: already playing, no isPlaying edge.
             maybeRecordPlay()
@@ -2617,6 +2684,21 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction ==
+                COMMAND_APPLY_SURROUND_8D
+            ) {
+                // 8D toggle: ramp both players (main + any
+                // crossfade overlap) to the saved choice and
+                // re-resolve the loudness headroom. Unlike an EQ
+                // change this must not cancel a running crossfade
+                // — the overlap carries the same effect, so the
+                // hand-over stays seamless either way.
+                applySurround8d()
+                applyLoudnessGainForCurrent()
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_SUCCESS),
+                )
+            }
             if (customCommand.customAction == COMMAND_APPLY_EQ) {
                 // The user just changed a setting (EQ or track
                 // transition): cancel any running fade without
@@ -2630,6 +2712,7 @@ class PlaybackService : MediaLibraryService() {
                 // A loudness toggle applies to the playing track
                 // at once, and switching it on wakes measurement.
                 applyLoudnessGainForCurrent()
+                applySurround8d()
                 requestLoudnessScan()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
@@ -2956,6 +3039,10 @@ class PlaybackService : MediaLibraryService() {
             "com.offerpk.musicdownloader.TOGGLE_FAVOURITE"
         const val COMMAND_APPLY_EQ = "com.offerpk.musicdownloader.APPLY_EQ"
 
+        /** 8D Bass toggle changed; apply to both players at once. */
+        const val COMMAND_APPLY_SURROUND_8D =
+            "com.offerpk.musicdownloader.APPLY_SURROUND_8D"
+
         /** Sleep-timer armed state from the UI (v2.70). */
         const val COMMAND_SLEEP_TIMER_ARMED =
             "com.offerpk.musicdownloader.SLEEP_TIMER_ARMED"
@@ -2967,6 +3054,9 @@ class PlaybackService : MediaLibraryService() {
          * band still cannot push the peak into clipping.
          */
         private const val EQ_HEADROOM_DB: Double = 3.0
+
+        /** Extra headroom reserved while 8D Bass is on. */
+        private const val SURROUND_HEADROOM_DB: Double = 2.0
 
         /** Delay between EQ ramp steps on a route/category change. */
         private const val EQ_RAMP_STEP_MS = 40L

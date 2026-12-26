@@ -74,6 +74,15 @@ import com.offerpk.musicdownloader.download.SavedPodcast
 import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
+import com.offerpk.musicdownloader.podcast.PodcastLanguage
+import com.offerpk.musicdownloader.podcast.PodcastOriginalVolume
+import com.offerpk.musicdownloader.podcast.PodcastUrduController
+import com.offerpk.musicdownloader.podcast.PodcastUrduPolicy
+import com.offerpk.musicdownloader.podcast.PodcastUrduSpeaker
+import com.offerpk.musicdownloader.podcast.PodcastUrduState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.abs
 
 /**
@@ -95,6 +104,7 @@ import kotlin.math.abs
  * Qawwali library; deleting a downloaded episode always asks for
  * explicit confirmation first.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PodcastScreen(
     viewModel: PodcastViewModel,
@@ -148,6 +158,32 @@ fun PodcastScreen(
         1f
     }
 
+    // Podcast language (v3.67 Hissa 5): original voice or Urdu
+    // machine translation read by the phone's Urdu voice. The
+    // choice is saved in SettingsStore (and backup); the
+    // controller ducks the original only while Urdu truly speaks
+    // and always restores it on stop/pause/language change.
+    var podcastLanguage by remember {
+        mutableStateOf(
+            app?.settings?.podcastLanguage ?: PodcastLanguage.ORIGINAL,
+        )
+    }
+    var urduVolumeChoice by remember {
+        mutableStateOf(
+            app?.settings?.podcastUrduOriginalVolume
+                ?: PodcastOriginalVolume.MUTED,
+        )
+    }
+    val urduController = remember(app, transport) {
+        PodcastUrduController(context) { volume ->
+            transport?.setVolume(volume)
+        }
+    }
+    val urduState by urduController.state.collectAsState()
+    DisposableEffect(urduController) {
+        onDispose { urduController.shutdown() }
+    }
+
     var url by rememberSaveable { mutableStateOf(savedPodcast?.url ?: "") }
     var episodeToDelete by remember {
         mutableStateOf<PodcastEpisode?>(null)
@@ -158,6 +194,25 @@ fun PodcastScreen(
 
     val resolving = state is PodcastState.Resolving
     val playingTrack = (state as? PodcastState.Playing)?.track
+
+    // Urdu follows the playing podcast: start when a track plays
+    // with Urdu chosen, stop (and restore the original volume)
+    // the moment the language or track goes away.
+    LaunchedEffect(playingTrack?.videoId, podcastLanguage) {
+        val track = playingTrack
+        if (podcastLanguage == PodcastLanguage.URDU && track != null) {
+            urduController.start(track.videoId, urduVolumeChoice)
+        } else {
+            urduController.stop()
+        }
+    }
+    // Player clock -> Urdu sentence/voice. Pause, seek and speed
+    // all arrive here, so Urdu obeys the same transport.
+    LaunchedEffect(positionMs, isPlaying, speed, urduState) {
+        if (podcastLanguage == PodcastLanguage.URDU) {
+            urduController.onTick(positionMs, isPlaying, speed)
+        }
+    }
 
     // Wi-Fi may have arrived (or the engine just became ready):
     // waiting/queued episodes get their chance to start.
@@ -307,6 +362,113 @@ fun PodcastScreen(
                 modifier = Modifier.weight(1f),
             ) {
                 Text(stringResource(R.string.pc_play))
+            }
+        }
+
+        // Language select: original voice / Urdu. Urdu is machine
+        // translation of the captions read aloud — said plainly,
+        // never sold as dubbing.
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.pc_lang_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FilterChip(
+                        selected =
+                            podcastLanguage == PodcastLanguage.ORIGINAL,
+                        onClick = {
+                            podcastLanguage = PodcastLanguage.ORIGINAL
+                            app?.settings?.podcastLanguage =
+                                PodcastLanguage.ORIGINAL
+                            urduController.stop()
+                        },
+                        label = {
+                            Text(
+                                stringResource(R.string.pc_lang_original),
+                            )
+                        },
+                    )
+                    FilterChip(
+                        selected =
+                            podcastLanguage == PodcastLanguage.URDU,
+                        onClick = {
+                            podcastLanguage = PodcastLanguage.URDU
+                            app?.settings?.podcastLanguage =
+                                PodcastLanguage.URDU
+                            playingTrack?.let { track ->
+                                urduController.start(
+                                    track.videoId, urduVolumeChoice,
+                                )
+                            }
+                        },
+                        label = {
+                            Text(stringResource(R.string.pc_lang_urdu))
+                        },
+                    )
+                }
+                if (podcastLanguage == PodcastLanguage.URDU) {
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        PodcastOriginalVolume.entries.forEach { choice ->
+                            FilterChip(
+                                selected = urduVolumeChoice == choice,
+                                onClick = {
+                                    urduVolumeChoice = choice
+                                    app?.settings
+                                        ?.podcastUrduOriginalVolume =
+                                        choice
+                                    urduController
+                                        .setVolumeChoice(choice)
+                                },
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            if (choice ==
+                                                PodcastOriginalVolume.MUTED
+                                            ) {
+                                                R.string
+                                                    .pc_urdu_volume_muted
+                                            } else {
+                                                R.string.pc_urdu_volume_low
+                                            },
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.pc_lang_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color =
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PodcastUrduStatus(
+                        state = urduState,
+                        onDownloadModel = {
+                            urduController.downloadModel()
+                        },
+                        onInstallVoice = {
+                            runCatching {
+                                context.startActivity(
+                                    PodcastUrduSpeaker
+                                        .installVoiceIntent(),
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
 
@@ -843,6 +1005,135 @@ fun PodcastScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(16.dp),
             )
+        }
+    }
+}
+
+/**
+ * Urdu status under the language select: every state is said
+ * plainly — captions loading, model download (Wi-Fi, size shown),
+ * translating progress, the current Urdu sentence (RTL), or the
+ * honest fallback with the original voice still playing.
+ */
+@Composable
+private fun PodcastUrduStatus(
+    state: PodcastUrduState,
+    onDownloadModel: () -> Unit,
+    onInstallVoice: () -> Unit,
+) {
+    when (state) {
+        PodcastUrduState.Idle -> Unit
+        PodcastUrduState.LoadingCaptions -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+            Text(
+                text = stringResource(R.string.pc_urdu_loading_captions),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        PodcastUrduState.ModelNeeded -> Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.pc_urdu_model_needed,
+                    PodcastUrduPolicy.MODEL_SIZE_MB,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(onClick = onDownloadModel) {
+                Text(stringResource(R.string.pc_urdu_model_download))
+            }
+        }
+        PodcastUrduState.DownloadingModel -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+            Text(
+                text = stringResource(
+                    R.string.pc_urdu_model_downloading,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        is PodcastUrduState.Translating -> Text(
+            text = stringResource(
+                R.string.pc_urdu_translating, state.done, state.total,
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        is PodcastUrduState.Ready -> Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (state.voiceReady) {
+                Text(
+                    text = stringResource(R.string.pc_urdu_ready),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.pc_urdu_tts_missing),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedButton(onClick = onInstallVoice) {
+                    Text(stringResource(R.string.pc_urdu_tts_install))
+                }
+            }
+            state.currentText?.takeIf { it.isNotBlank() }?.let { text ->
+                Text(
+                    text = stringResource(
+                        R.string.pc_urdu_sentence_label,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                ) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+        is PodcastUrduState.Fallback -> Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    when (state.kind) {
+                        PodcastUrduPolicy.Fallback.NO_CAPTIONS ->
+                            R.string.pc_urdu_no_captions
+                        PodcastUrduPolicy.Fallback.MODEL_MISSING ->
+                            R.string.pc_urdu_model_missing
+                        PodcastUrduPolicy.Fallback.TTS_VOICE_MISSING ->
+                            R.string.pc_urdu_tts_missing
+                        else -> R.string.pc_urdu_failed
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (state.kind ==
+                PodcastUrduPolicy.Fallback.MODEL_MISSING
+            ) {
+                Button(onClick = onDownloadModel) {
+                    Text(
+                        stringResource(R.string.pc_urdu_model_download),
+                    )
+                }
+            }
+            if (state.kind ==
+                PodcastUrduPolicy.Fallback.TTS_VOICE_MISSING
+            ) {
+                OutlinedButton(onClick = onInstallVoice) {
+                    Text(stringResource(R.string.pc_urdu_tts_install))
+                }
+            }
         }
     }
 }

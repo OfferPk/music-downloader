@@ -85,6 +85,8 @@ fun DownloadScreen(
     onOpenDownloads: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     onOpenToolsHub: () -> Unit = {},
+    /** World Live Radio front door (v3.67); navigation only. */
+    onOpenWorldRadio: () -> Unit = {},
     onBatchDownload: (BatchIntakeResult) -> Unit = {},
     onPasteAutoDownload: (BatchIntakeResult) -> Unit = onBatchDownload,
     backupManager: com.offerpk.musicdownloader.data.BackupManager? = null,
@@ -245,6 +247,11 @@ fun DownloadScreen(
             )
             OutlinedButton(onClick = onOpenDownloads) { Text(stringResource(R.string.downloads_title)) }
         }
+
+        // World Live Radio (v3.67): front-door card at the top,
+        // one tap straight to the radio screen. Additive only —
+        // the Tools & Studio entry below also still opens it.
+        WorldRadioEntryCard(onClick = onOpenWorldRadio)
 
         // Tools & Studio hub (v3.32): one searchable door to
         // every tool and setting. Additive only — every card

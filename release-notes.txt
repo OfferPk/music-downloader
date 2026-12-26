@@ -1,5 +1,6 @@
-- AI ab Library aur playlist ka mood samajh kar gaana layega: artist, andaaz, pasand, skip, delete se seekhega.
-- Mood match lazmi, andazay par download nahi. Pasand na aaye to agli batch khud behtar.
-- AI Downloads: Do you like these songs? Try download more se usi mood ke aur 5.
-- AI hisaab: download, Library mein, pasand, delete, skip sab saaf.
-- Songs, Naat, Qawwali alag. Key aur pasand sirf phone mein. Update purani app ke oopar, uninstall na karein.
+- TikTok photo/short link se bhi gaana download hoga.
+- Library mein Default 100 fehrist: Sidhu, Gurinder, Urdu, Indian.
+- Now Playing mein 8D Bass toggle, asal file mehfooz.
+- World Radio saamnay card, mulk/category search, ek tap play.
+- Podcast Urdu: captions se machine tarjuma Urdu awaz mein.
+- Songs, Naat, Qawwali alag. Update oopar, uninstall na karein.

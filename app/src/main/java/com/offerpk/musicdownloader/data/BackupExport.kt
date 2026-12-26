@@ -198,6 +198,8 @@ data class BackupSettings(
     val eqPreset: String? = null,
     val eqCustomBands: String? = null,
     val bassBoost: Int? = null,
+    /** 8D Bass player toggle (v3.67); absent = leave as-is. */
+    val surround8dEnabled: Boolean? = null,
     /** Songs speed (legacy field name, kept for old backups). */
     val musicSpeed: Float? = null,
     val naatSpeed: Float? = null,
@@ -257,6 +259,13 @@ data class BackupSettings(
     val themeStudio: String? = null,
     val radioFavourites: String? = null,
     val ambientVolumes: String? = null,
+    /**
+     * Default 100 entries hidden from the list (v3.67), encoded
+     * by Default100Policy. Absent in older backups = leave the
+     * phone's hidden set alone; restoring it only hides list
+     * entries, never deletes a song or file.
+     */
+    val default100HiddenIds: String? = null,
     val autoBackupFrequency: String? = null,
     val autoBackupKeep: Int? = null,
     /** Encoded saved searches / smart playlists / listening goals. */
@@ -275,6 +284,11 @@ data class BackupSettings(
     val autoDjMode: String? = null,
     val autoDjSource: String? = null,
     val autoDjCrossfadeSeconds: Int? = null,
+    // Podcast language (v3.67 Hissa 5): "original"/"urdu" and
+    // the original-voice choice under Urdu, "muted"/"low".
+    // Absent in older backups = leave the phone's choice alone.
+    val podcastLanguage: String? = null,
+    val podcastUrduOriginalVolume: String? = null,
 )
 
 /** A whole parsed backup document. */
@@ -719,6 +733,9 @@ object BackupFormat {
         settings.eqPreset?.let { obj.put("eqPreset", it) }
         settings.eqCustomBands?.let { obj.put("eqCustomBands", it) }
         settings.bassBoost?.let { obj.put("bassBoost", it) }
+        settings.surround8dEnabled?.let {
+            obj.put("surround8dEnabled", it)
+        }
         settings.musicSpeed?.let { obj.put("musicSpeed", it.toDouble()) }
         settings.naatSpeed?.let { obj.put("naatSpeed", it.toDouble()) }
         settings.qawwaliSpeed?.let { obj.put("qawwaliSpeed", it.toDouble()) }
@@ -791,6 +808,14 @@ object BackupFormat {
         settings.themeStudio?.let { obj.put("themeStudio", it) }
         settings.radioFavourites?.let { obj.put("radioFavourites", it) }
         settings.ambientVolumes?.let { obj.put("ambientVolumes", it) }
+        settings.default100HiddenIds?.let {
+            obj.put(
+                "default100HiddenIds",
+                Default100Policy.encodeHidden(
+                    Default100Policy.decodeHidden(it),
+                ),
+            )
+        }
         settings.boostSpeakerDb?.let { obj.put("boostSpeakerDb", it.toDouble()) }
         settings.boostHeadphoneDb?.let { obj.put("boostHeadphoneDb", it.toDouble()) }
         settings.boostCarDb?.let { obj.put("boostCarDb", it.toDouble()) }
@@ -804,6 +829,10 @@ object BackupFormat {
         settings.autoDjSource?.let { obj.put("autoDjSource", it) }
         settings.autoDjCrossfadeSeconds?.let {
             obj.put("autoDjCrossfadeSeconds", it)
+        }
+        settings.podcastLanguage?.let { obj.put("podcastLanguage", it) }
+        settings.podcastUrduOriginalVolume?.let {
+            obj.put("podcastUrduOriginalVolume", it)
         }
         settings.autoBackupFrequency?.let {
             obj.put("autoBackupFrequency", it)
@@ -1085,6 +1114,7 @@ object BackupFormat {
                 it.matches(Regex("-?\\d+(,-?\\d+){0,9}"))
             },
             bassBoost = int("bassBoost")?.coerceIn(0, 1000),
+            surround8dEnabled = bool("surround8dEnabled"),
             musicSpeed = (obj.opt("musicSpeed") as? Number)?.toFloat()
                 ?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f),
             naatSpeed = (obj.opt("naatSpeed") as? Number)?.toFloat()
@@ -1192,6 +1222,15 @@ object BackupFormat {
                 },
             radioFavourites = (obj.opt("radioFavourites") as? String)
                 ?.takeIf { it.length <= 20000 },
+            // Re-encoded through the owning policy: only known
+            // catalog ids can ever be restored as hidden.
+            default100HiddenIds =
+                (obj.opt("default100HiddenIds") as? String)
+                    ?.takeIf { it.length <= 10000 }?.let {
+                        Default100Policy.encodeHidden(
+                            Default100Policy.decodeHidden(it),
+                        )
+                    },
             ambientVolumes = (obj.opt("ambientVolumes") as? String)
                 ?.takeIf {
                     it.length <= 200 &&
@@ -1212,6 +1251,11 @@ object BackupFormat {
             autoDjMode = (obj.opt("autoDjMode") as? String)?.takeIf { it in setOf("LONG_DRIVE","HIGH_ENERGY","LATE_NIGHT","MATCH_CURRENT") },
             autoDjSource = (obj.opt("autoDjSource") as? String)?.takeIf { it in setOf("SONGS","NAAT","QAWWALI","FAVOURITES","PLAYLIST") },
             autoDjCrossfadeSeconds = (obj.opt("autoDjCrossfadeSeconds") as? Number)?.toInt()?.takeIf { it in setOf(3,5,8) },
+            podcastLanguage = (obj.opt("podcastLanguage") as? String)
+                ?.takeIf { it == "original" || it == "urdu" },
+            podcastUrduOriginalVolume =
+                (obj.opt("podcastUrduOriginalVolume") as? String)
+                    ?.takeIf { it == "muted" || it == "low" },
             autoBackupFrequency = string("autoBackupFrequency")
                 ?.takeIf {
                     it == "OFF" || it == "DAILY" || it == "WEEKLY"
@@ -1382,6 +1426,7 @@ class BackupManager(
             eqPreset = store.eqPreset,
             eqCustomBands = store.eqCustomBands,
             bassBoost = store.bassBoost,
+            surround8dEnabled = store.surround8dEnabled,
             musicSpeed = store.speedForCategory(ContentCategory.SONGS),
             naatSpeed = store.speedForCategory(ContentCategory.NAAT),
             qawwaliSpeed = store.speedForCategory(ContentCategory.QAWWALI),
@@ -1440,6 +1485,7 @@ class BackupManager(
             themeStudio = store.themeStudioRaw,
             radioFavourites = store.radioFavouritesRaw,
             ambientVolumes = store.ambientVolumesRaw,
+            default100HiddenIds = store.default100HiddenIdsRaw,
             boostSpeakerDb = store.boostSpeakerDb,
             boostHeadphoneDb = store.boostHeadphoneDb,
             boostCarDb = store.boostCarDb,
@@ -1452,6 +1498,9 @@ class BackupManager(
             autoDjMode = store.autoDjMode.name,
             autoDjSource = store.autoDjSource.name,
             autoDjCrossfadeSeconds = store.autoDjCrossfadeSeconds,
+            podcastLanguage = store.podcastLanguage.stored,
+            podcastUrduOriginalVolume =
+                store.podcastUrduOriginalVolume.stored,
             autoBackupFrequency = store.autoBackupFrequency,
             autoBackupKeep = store.autoBackupKeep,
             // Re-encoded through the owning policies, exactly as
@@ -2424,6 +2473,7 @@ class BackupManager(
             "eqPreset" -> store.eqPreset = string()
             "eqCustomBands" -> store.eqCustomBands = string()
             "bassBoost" -> store.bassBoost = int()
+            "surround8dEnabled" -> store.surround8dEnabled = bool()
             // Old backups carry only musicSpeed: that is the Songs
             // speed, and must not be spread into Naat/Qawwali.
             "musicSpeed" -> store.setSpeedForCategory(
@@ -2605,6 +2655,9 @@ class BackupManager(
             "themeStudio" -> store.themeStudioRaw = string()
             "radioFavourites" -> store.radioFavouritesRaw = string()
             "ambientVolumes" -> store.ambientVolumesRaw = string()
+            // Undo may write null back: that means nothing hidden.
+            "default100HiddenIds" -> store.default100HiddenIdsRaw =
+                (value as? String).orEmpty()
             "boostSpeakerDb" -> store.boostSpeakerDb = float().coerceIn(0f, 6f)
             "boostHeadphoneDb" -> store.boostHeadphoneDb = float().coerceIn(0f, 10f)
             "boostCarDb" -> store.boostCarDb = float().coerceIn(0f, 10f)
@@ -2621,6 +2674,13 @@ class BackupManager(
                 com.offerpk.musicdownloader.playback.AutoDjSource
                     .fromName(string())
             "autoDjCrossfadeSeconds" -> store.autoDjCrossfadeSeconds = int()
+            "podcastLanguage" -> store.podcastLanguage =
+                com.offerpk.musicdownloader.podcast.PodcastLanguage
+                    .fromStored(string())
+            "podcastUrduOriginalVolume" ->
+                store.podcastUrduOriginalVolume =
+                    com.offerpk.musicdownloader.podcast
+                        .PodcastOriginalVolume.fromStored(string())
             "autoBackupFrequency" ->
                 store.autoBackupFrequency = string()
             "autoBackupKeep" -> store.autoBackupKeep = int()

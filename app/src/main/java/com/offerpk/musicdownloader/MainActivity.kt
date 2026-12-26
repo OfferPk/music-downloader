@@ -43,6 +43,7 @@ import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.PodcastState
 import com.offerpk.musicdownloader.download.PodcastViewModel
+import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.download.TikTokViewModel
 import com.offerpk.musicdownloader.download.WaitingJobs
 import com.offerpk.musicdownloader.download.extractFacebookUrl
@@ -55,6 +56,7 @@ import com.offerpk.musicdownloader.playback.carOpenOnLaunch
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
+import com.offerpk.musicdownloader.ui.Default100ActionResult
 import com.offerpk.musicdownloader.ui.DiagnosticsScreen
 import com.offerpk.musicdownloader.ui.DiscoverScreen
 import com.offerpk.musicdownloader.ui.DownloadScreen
@@ -412,6 +414,7 @@ private fun MainScreen(
     val repeatAll by playerViewModel.repeatAll.collectAsStateWithLifecycle()
     val repeatMode by playerViewModel.repeatMode.collectAsStateWithLifecycle()
     val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsStateWithLifecycle()
+    val surround8dEnabled by playerViewModel.surround8dEnabled.collectAsStateWithLifecycle()
     val sleepTimerMinutes by playerViewModel.sleepTimerMinutes.collectAsStateWithLifecycle()
     val sleepRemainingMs by playerViewModel.sleepRemainingMs.collectAsStateWithLifecycle()
     val sleepEndOfTrack by playerViewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
@@ -511,6 +514,92 @@ private fun MainScreen(
         }
         if (openDownloads) showDownloads = true
     }
+    // Default 100 (v3.67): the video a Default-list preview
+    // resolved to, so Download on that preview lands in Songs
+    // for certain. Cleared when the preview closes.
+    var default100PreviewVideoId by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    /**
+     * Resolve one Default 100 entry through the existing search
+     * engine. Only a certain title+artist match is accepted
+     * (Default100Policy.pickBestMatch); no match means nothing
+     * is previewed or downloaded on a guess. The download itself
+     * then rides the existing engine with category Songs, so
+     * quality, Wi-Fi, budget and schedule gates all apply.
+     */
+    suspend fun resolveDefault100(
+        entry: com.offerpk.musicdownloader.data.Default100Entry,
+    ): Pair<
+        com.offerpk.musicdownloader.search.SearchResult?,
+        Default100ActionResult,
+        > {
+        val results = app.searchEngine
+            .search(entry.searchQuery, 10)
+            .getOrElse {
+                return null to Default100ActionResult.FAILED
+            }
+        val picked = com.offerpk.musicdownloader.data
+            .Default100Policy.pickBestMatch(
+                entry,
+                results.map {
+                    com.offerpk.musicdownloader.data
+                        .Default100Candidate(
+                            it.videoId, it.title, it.artist,
+                        )
+                },
+            ) ?: return null to Default100ActionResult.NO_MATCH
+        val result = results.firstOrNull {
+            it.videoId == picked.videoId
+        } ?: return null to Default100ActionResult.NO_MATCH
+        return result to Default100ActionResult.STARTED
+    }
+
+    suspend fun default100Preview(
+        entry: com.offerpk.musicdownloader.data.Default100Entry,
+    ): Default100ActionResult {
+        val (result, outcome) = resolveDefault100(entry)
+        if (result == null) return outcome
+        default100PreviewVideoId = result.videoId
+        searchViewModel.preview(result)
+        return Default100ActionResult.STARTED
+    }
+
+    suspend fun default100Download(
+        entry: com.offerpk.musicdownloader.data.Default100Entry,
+    ): Default100ActionResult {
+        // Duplicate block first: already in the Library (Songs)
+        // means Play, never a second download.
+        val already = com.offerpk.musicdownloader.data
+            .Default100Policy.libraryMatch(entry, songs)
+        if (already != null) {
+            return Default100ActionResult.ALREADY
+        }
+        val (result, outcome) = resolveDefault100(entry)
+        if (result == null) return outcome
+        return when (
+            downloadViewModel.download(
+                result.watchUrl,
+                ContentCategory.SONGS,
+            )
+        ) {
+            ShareDownloadOutcome.QUEUED,
+            ShareDownloadOutcome.CHECKING_DUPLICATE,
+            -> Default100ActionResult.STARTED
+            ShareDownloadOutcome.WAITING_WIFI,
+            ShareDownloadOutcome.WAITING_BUDGET,
+            ShareDownloadOutcome.WAITING_SCHEDULE,
+            ShareDownloadOutcome.HELD_SAVED,
+            -> Default100ActionResult.WAITING
+            ShareDownloadOutcome.ALREADY_QUEUED ->
+                Default100ActionResult.ALREADY
+            ShareDownloadOutcome.PAUSED_NOT_SAVED,
+            ShareDownloadOutcome.NOT_STARTED,
+            -> Default100ActionResult.FAILED
+        }
+    }
+
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showLibraryHealth by rememberSaveable { mutableStateOf(false) }
     var showStorageAnalyzer by rememberSaveable { mutableStateOf(false) }
@@ -518,6 +607,10 @@ private fun MainScreen(
     // existing tools/settings; nothing moves or is removed.
     var showToolsHub by rememberSaveable { mutableStateOf(false) }
     var toolsNewTab by rememberSaveable { mutableStateOf<String?>(null) }
+    // Where Back from a Tools-new screen lands: the hub when it
+    // was opened from there, the tab underneath when the World
+    // Radio card (v3.67) opened it directly.
+    var toolsNewReturnToHub by rememberSaveable { mutableStateOf(true) }
     // Battery guide (v3.33, Gemini P6): shown exactly once,
     // only while the phone restricts the app. Either button
     // marks it seen forever; the Download-tab card remains.
@@ -658,6 +751,18 @@ private fun MainScreen(
                 request.track, request.startPositionMs,
             )
             searchViewModel.clearPreviewRequest()
+        }
+    }
+
+    // A preview stream that failed before any preview screen
+    // opened (e.g. from the Default 100 list in Library): say it
+    // plainly instead of leaving the tap silent. While a preview
+    // is open its own screen shows the error, so no toast then.
+    LaunchedEffect(previewError) {
+        val error = previewError
+        if (error != null && tab == Tab.LIBRARY && preview == null) {
+            Toast.makeText(app, error, Toast.LENGTH_LONG).show()
+            searchViewModel.clearPreviewError()
         }
     }
 
@@ -986,8 +1091,21 @@ private fun MainScreen(
                 downloadState = downloadState,
                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
                 onSeek = { playerViewModel.seekTo(it) },
-                onDownload = { downloadViewModel.download(track.watchUrl) },
+                onDownload = {
+                    // A Default 100 preview downloads into Songs
+                    // for certain; every other preview keeps the
+                    // existing auto-category behaviour.
+                    if (track.videoId == default100PreviewVideoId) {
+                        downloadViewModel.download(
+                            track.watchUrl,
+                            ContentCategory.SONGS,
+                        )
+                    } else {
+                        downloadViewModel.download(track.watchUrl)
+                    }
+                },
                 onBack = {
+                    default100PreviewVideoId = null
                     playerViewModel.stopPreview()
                     searchViewModel.clearPreviewSession()
                 },
@@ -1011,6 +1129,11 @@ private fun MainScreen(
         // (deleted tracks counted/skipped on each row).
         LaunchedEffect(songs) {
             playerViewModel.refreshQueueHistory(songs)
+        }
+        // 8D chip must never show a stale state (the toggle can
+        // also change from a song-row Audio FX dialog).
+        LaunchedEffect(Unit) {
+            playerViewModel.refreshSurround8d()
         }
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -1085,6 +1208,10 @@ private fun MainScreen(
                     libraryViewModel.addSongsToLibrary(
                         libraryId, queueSongs,
                     )
+                },
+                surround8dEnabled = surround8dEnabled,
+                onSetSurround8d = {
+                    playerViewModel.setSurround8d(it)
                 },
                 onBack = { showNowPlaying = false },
             )
@@ -1510,7 +1637,10 @@ private fun MainScreen(
                 settings = app.settings,
                 repository = app.repository,
                 playerViewModel = playerViewModel,
-                onBack = { toolsNewTab = null; showToolsHub = true },
+                onBack = {
+                    toolsNewTab = null
+                    showToolsHub = toolsNewReturnToHub
+                },
                 libraries = libraries,
                 libraryRepository = app.libraryRepository,
                 autoDjAnalysis = app.autoDjAnalysis,
@@ -1538,6 +1668,7 @@ private fun MainScreen(
                         // started, stopped or switched, so
                         // Songs / Naat / Qawwali stay isolated.
                         showToolsHub = false
+                        toolsNewReturnToHub = true
                         when (destination) {
                             ToolsDestination.EQUALIZER ->
                                 showEqualizer = true
@@ -1632,6 +1763,10 @@ private fun MainScreen(
                 onOpenDownloads = { showDownloads = true },
                 onOpenDiagnostics = { showDiagnostics = true },
                 onOpenToolsHub = { showToolsHub = true },
+                onOpenWorldRadio = {
+                    toolsNewReturnToHub = false
+                    toolsNewTab = ToolsNewTab.RADIO.name
+                },
                 backupManager = com.offerpk.musicdownloader.data.BackupManager(
                     app.repository, app.libraryRepository,
                     com.offerpk.musicdownloader.data.LyricsRepository(
@@ -1759,6 +1894,10 @@ private fun MainScreen(
                 },
                 onOpenCarMode = { showCarMode = true },
                 onOpenToolsHub = { showToolsHub = true },
+                onOpenWorldRadio = {
+                    toolsNewReturnToHub = false
+                    toolsNewTab = ToolsNewTab.RADIO.name
+                },
                 onAddImportedSong = { song ->
                     libraryViewModel.addImportedSong(song)
                 },
@@ -1803,6 +1942,12 @@ private fun MainScreen(
                 onVoiceResult = { handleVoiceResult(it) },
                 onVoiceListeningStart = onVoiceListeningStart,
                 onVoiceListeningEnd = onVoiceListeningEnd,
+                onDefault100Preview = { entry ->
+                    default100Preview(entry)
+                },
+                onDefault100Download = { entry ->
+                    default100Download(entry)
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

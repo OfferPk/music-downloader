@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.playback
 
 import org.json.JSONArray
 import org.json.JSONException
+import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -30,32 +31,164 @@ data class RadioStation(
     val votes: Int,
 )
 
-/** The quick-pick rows shown above the station list. */
+/** The quick-pick rows shown above the station list (v3.58). */
 enum class RadioChip { PAKISTAN, ISLAMIC, PUNJABI, LOFI, GLOBAL }
+
+/**
+ * A browsable country (v3.67). [code] is the ISO country code the
+ * directory filters on (`countrycode`), which is steadier than
+ * the country name — names vary ("United States" / "USA"), codes
+ * do not. [name] is a proper noun shown as-is in both languages.
+ */
+data class RadioCountry(val code: String, val name: String)
+
+/**
+ * Countries offered as browsing chips: Pakistan first (Chief's
+ * home), then the countries his listeners most likely want, in a
+ * fixed hand-picked order. Every other country is still reachable
+ * through search (the search box matches country names too), so
+ * this list stays short enough to scroll on a 360px phone.
+ */
+object RadioCountries {
+    val list: List<RadioCountry> = listOf(
+        RadioCountry("PK", "Pakistan"),
+        RadioCountry("IN", "India"),
+        RadioCountry("GB", "United Kingdom"),
+        RadioCountry("US", "United States"),
+        RadioCountry("AE", "UAE"),
+        RadioCountry("SA", "Saudi Arabia"),
+        RadioCountry("BD", "Bangladesh"),
+        RadioCountry("CA", "Canada"),
+        RadioCountry("AU", "Australia"),
+        RadioCountry("DE", "Germany"),
+        RadioCountry("FR", "France"),
+        RadioCountry("TR", "Türkiye"),
+        RadioCountry("QA", "Qatar"),
+        RadioCountry("KW", "Kuwait"),
+        RadioCountry("MY", "Malaysia"),
+        RadioCountry("ID", "Indonesia"),
+        RadioCountry("EG", "Egypt"),
+        RadioCountry("IR", "Iran"),
+        RadioCountry("AF", "Afghanistan"),
+        RadioCountry("NP", "Nepal"),
+        RadioCountry("LK", "Sri Lanka"),
+        RadioCountry("CN", "China"),
+        RadioCountry("JP", "Japan"),
+        RadioCountry("ZA", "South Africa"),
+        RadioCountry("NG", "Nigeria"),
+        RadioCountry("BR", "Brazil"),
+        RadioCountry("ES", "Spain"),
+        RadioCountry("IT", "Italy"),
+        RadioCountry("NL", "Netherlands"),
+        RadioCountry("RU", "Russia"),
+    )
+
+    fun byCode(code: String?): RadioCountry? =
+        list.firstOrNull { it.code.equals(code, ignoreCase = true) }
+}
+
+/**
+ * Browsing categories (v3.67), in chip order. Each maps to one or
+ * more directory filters (see [RadioBrowser.categoryFilters]):
+ * a language category also checks the tag field and the other
+ * way round, because stations are tagged inconsistently — an
+ * Urdu station may carry language "urdu", tag "urdu", or both.
+ */
+enum class RadioCategory {
+    ALL, NEWS, SPORTS, ISLAMIC, PUNJABI, URDU, HINDI,
+    LOFI, CLASSICAL, JAZZ, ROCK, POP,
+}
+
+/**
+ * One browsing state: a country (null = all countries), a
+ * category, free-text search, and the load-more offset. Search
+ * matches station name, country, tag and language (see
+ * [RadioBrowser.requestPlans]).
+ */
+data class RadioBrowseQuery(
+    val countryCode: String? = "PK",
+    val category: RadioCategory = RadioCategory.ALL,
+    val search: String = "",
+    val offset: Int = 0,
+) {
+    val trimmedSearch: String get() = search.trim()
+    val safeOffset: Int get() = offset.coerceAtLeast(0)
+
+    /** Stable identity of the first page, for the station cache. */
+    val cacheKey: String
+        get() = listOf(
+            countryCode?.uppercase() ?: "ALL",
+            category.name,
+            trimmedSearch.lowercase(),
+        ).joinToString("|")
+}
+
+/** One fetched page: stations, whether more may exist, next offset. */
+data class RadioPage(
+    val stations: List<RadioStation>,
+    val hasMore: Boolean,
+    val nextOffset: Int,
+)
+
+/** One cached station list, keyed by [RadioBrowseQuery.cacheKey]. */
+data class RadioCacheEntry(
+    val key: String,
+    val savedAtMs: Long,
+    val stations: List<RadioStation>,
+)
+
+/** One directory request inside a browse: params + local filtering. */
+data class RadioRequestPlan(
+    val params: List<Pair<String, String>>,
+    /** True when the category could not go into the request
+     *  itself and must be checked against each station locally. */
+    val localCategoryFilter: Boolean = false,
+)
 
 /**
  * Search + parse for Radio-Browser's station directory.
  *
  * Every search asks for working stations only (`hidebroken`),
- * most-voted first, capped at [LIMIT] rows so the list stays
- * light on a phone. A chip narrows the directory (Pakistan by
- * country, the rest by tag, Global unfiltered); a non-blank
- * [query] additionally matches station names inside that chip,
- * so the search box works the same on every row. Global with a
- * blank query is simply the world's top-voted stations.
+ * most-voted first, capped at [PAGE_SIZE] rows per request so
+ * the list stays light on a phone. Browsing (v3.67) filters by
+ * country code and/or category; free-text search matches name,
+ * country, tag and language by issuing one request per field
+ * and merging — the directory has no OR search of its own.
  *
- * [fetch] does blocking network I/O: call it off the main
- * thread. It throws on any failure (no network, timeout, HTTP
- * error) so the caller can show one honest message instead of
- * an empty list pretending there are no stations.
+ * The directory runs several public mirrors. [fetchPage] tries
+ * them in order (the original de1 first, so nothing changes
+ * while it is healthy), sticks to the first mirror that answers
+ * for the rest of that browse, and only fails when every mirror
+ * fails for every request. Each request has a bounded timeout.
+ * No account, no API key, no server of our own, and no new
+ * permission: INTERNET is already declared for downloads.
+ *
+ * [fetchPage] does blocking network I/O: call it off the main
+ * thread. It throws on total failure so the caller can show one
+ * honest message (or the cached list) instead of an empty list
+ * pretending there are no stations.
  */
 object RadioBrowser {
 
-    private const val BASE_URL =
-        "https://de1.api.radio-browser.info/json/stations/search"
-    private const val LIMIT = 60
-    private const val TIMEOUT_MS = 8_000
+    /** Stations requested per directory call (load-more step). */
+    const val PAGE_SIZE = 60
+
+    /** Public directory mirrors, healthiest-known first. */
+    val MIRRORS: List<String> = listOf(
+        "https://de1.api.radio-browser.info/json/stations/search",
+        "https://nl1.api.radio-browser.info/json/stations/search",
+        "https://de2.api.radio-browser.info/json/stations/search",
+    )
+
+    private const val CONNECT_TIMEOUT_MS = 6_000
+    private const val READ_TIMEOUT_MS = 8_000
     private const val USER_AGENT = "MusicDownloader (Android)"
+
+    /** Merged search results are capped so a broad word cannot
+     *  build a several-hundred-row list on a small phone. */
+    private const val MAX_MERGED = PAGE_SIZE * 2
+
+    // ---- Legacy v3.58 chip API (kept working, same URLs) ----
 
     /** The exact search URL for [chip] + [query], fully encoded. */
     fun searchUrl(chip: RadioChip, query: String): String {
@@ -72,12 +205,427 @@ object RadioBrowser {
         params += "hidebroken" to "true"
         params += "order" to "votes"
         params += "reverse" to "true"
-        params += "limit" to LIMIT.toString()
+        params += "limit" to PAGE_SIZE.toString()
+        return urlWith(MIRRORS.first(), params)
+    }
+
+    /** The browsing state a legacy [chip] + [query] stands for. */
+    fun browseQueryFor(chip: RadioChip, query: String): RadioBrowseQuery =
+        when (chip) {
+            RadioChip.PAKISTAN -> RadioBrowseQuery(
+                countryCode = "PK", search = query,
+            )
+            RadioChip.ISLAMIC -> RadioBrowseQuery(
+                countryCode = null,
+                category = RadioCategory.ISLAMIC,
+                search = query,
+            )
+            RadioChip.PUNJABI -> RadioBrowseQuery(
+                countryCode = null,
+                category = RadioCategory.PUNJABI,
+                search = query,
+            )
+            RadioChip.LOFI -> RadioBrowseQuery(
+                countryCode = null,
+                category = RadioCategory.LOFI,
+                search = query,
+            )
+            RadioChip.GLOBAL -> RadioBrowseQuery(
+                countryCode = null, search = query,
+            )
+        }
+
+    /**
+     * Fetches stations for a legacy [chip] + [query] through the
+     * browsing engine (so search now also matches country, tag
+     * and language, and a dead mirror no longer empties the
+     * list). Blocking: call off the main thread.
+     */
+    fun fetch(chip: RadioChip, query: String): List<RadioStation> =
+        fetchPage(browseQueryFor(chip, query)).stations
+
+    // ---- Browsing plans ----
+
+    /**
+     * Directory filters for a category: alternatives, any one of
+     * which qualifies a station. Language categories check both
+     * the language and the tag field; Islamic also accepts Naat
+     * stations, which are often tagged only "naat".
+     */
+    fun categoryFilters(
+        category: RadioCategory,
+    ): List<Pair<String, String>> = when (category) {
+        RadioCategory.ALL -> emptyList()
+        RadioCategory.NEWS -> listOf("tag" to "news")
+        RadioCategory.SPORTS -> listOf(
+            "tag" to "sports", "tag" to "sport",
+        )
+        RadioCategory.ISLAMIC -> listOf(
+            "tag" to "islamic", "tag" to "naat",
+        )
+        RadioCategory.PUNJABI -> listOf(
+            "tag" to "punjabi", "language" to "punjabi",
+        )
+        RadioCategory.URDU -> listOf(
+            "language" to "urdu", "tag" to "urdu",
+        )
+        RadioCategory.HINDI -> listOf(
+            "language" to "hindi", "tag" to "hindi",
+        )
+        RadioCategory.LOFI -> listOf(
+            "tag" to "lofi", "tag" to "chill",
+        )
+        RadioCategory.CLASSICAL -> listOf("tag" to "classical")
+        RadioCategory.JAZZ -> listOf("tag" to "jazz")
+        RadioCategory.ROCK -> listOf("tag" to "rock")
+        RadioCategory.POP -> listOf("tag" to "pop")
+    }
+
+    /**
+     * The directory requests one browse needs.
+     *
+     * No search text: one request per category alternative (one
+     * plain request for ALL), country filter included.
+     *
+     * With search text: one request per searchable field — name,
+     * country, tag, language — merged by the caller. The country
+     * field is only searched when no country chip is selected
+     * (a selected country is already a hard filter). A single
+     * category filter rides along in each request unless it
+     * would clash with the field being searched; a multi-filter
+     * category is checked locally instead
+     * ([RadioRequestPlan.localCategoryFilter]).
+     */
+    fun requestPlans(query: RadioBrowseQuery): List<RadioRequestPlan> {
+        val search = query.trimmedSearch
+        if (search.isEmpty()) {
+            val filters = categoryFilters(query.category)
+            if (filters.isEmpty()) {
+                return listOf(
+                    RadioRequestPlan(baseParams(query, emptyList())),
+                )
+            }
+            return filters.map { filter ->
+                RadioRequestPlan(baseParams(query, listOf(filter)))
+            }
+        }
+        val fields = mutableListOf("name")
+        if (query.countryCode == null) fields += "country"
+        fields += "tag"
+        fields += "language"
+        val filters = categoryFilters(query.category)
+        return fields.map { field ->
+            val extra = mutableListOf(field to search)
+            var localFilter = false
+            when {
+                filters.isEmpty() -> Unit
+                filters.size == 1 && filters.single().first != field ->
+                    extra += filters.single()
+                else -> localFilter = true
+            }
+            RadioRequestPlan(
+                params = baseParams(query, extra),
+                localCategoryFilter = localFilter,
+            )
+        }
+    }
+
+    /** Every request URL for [query] on one [mirror] base. */
+    fun browseUrls(
+        query: RadioBrowseQuery,
+        mirror: String = MIRRORS.first(),
+    ): List<String> = requestPlans(query).map { urlWith(mirror, it.params) }
+
+    private fun baseParams(
+        query: RadioBrowseQuery,
+        extra: List<Pair<String, String>>,
+    ): List<Pair<String, String>> {
+        val params = mutableListOf<Pair<String, String>>()
+        query.countryCode?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            params += "countrycode" to it.uppercase()
+        }
+        params += extra
+        params += "hidebroken" to "true"
+        params += "order" to "votes"
+        params += "reverse" to "true"
+        params += "limit" to PAGE_SIZE.toString()
+        if (query.safeOffset > 0) {
+            params += "offset" to query.safeOffset.toString()
+        }
+        return params
+    }
+
+    private fun urlWith(
+        mirror: String,
+        params: List<Pair<String, String>>,
+    ): String {
         val queryString = params.joinToString("&") { (key, value) ->
             "${enc(key)}=${enc(value)}"
         }
-        return "$BASE_URL?$queryString"
+        return "$mirror?$queryString"
     }
+
+    // ---- Local matching (search/category safety net) ----
+
+    /** True when [station] belongs to [category] by its own
+     *  tags/language, whatever the directory matched on. */
+    fun matchesCategory(
+        station: RadioStation,
+        category: RadioCategory,
+    ): Boolean {
+        if (category == RadioCategory.ALL) return true
+        val tokens = tagTokens(station.tags)
+        val languages = tagTokens(station.language)
+        fun tagged(vararg words: String) = words.any { it in tokens }
+        fun spoken(word: String) = word in languages
+        return when (category) {
+            RadioCategory.ALL -> true
+            RadioCategory.NEWS -> tagged("news")
+            RadioCategory.SPORTS -> tagged("sports", "sport")
+            RadioCategory.ISLAMIC ->
+                tagged("islamic", "naat", "quran")
+            RadioCategory.PUNJABI ->
+                tagged("punjabi") || spoken("punjabi")
+            RadioCategory.URDU -> spoken("urdu") || tagged("urdu")
+            RadioCategory.HINDI -> spoken("hindi") || tagged("hindi")
+            RadioCategory.LOFI -> tagged("lofi", "chill", "chillout") ||
+                station.tags.lowercase()
+                    .replace("-", "").replace(" ", "")
+                    .contains("lofi")
+            RadioCategory.CLASSICAL -> tagged("classical")
+            RadioCategory.JAZZ -> tagged("jazz")
+            RadioCategory.ROCK -> tagged("rock")
+            RadioCategory.POP -> tagged("pop")
+        }
+    }
+
+    /** True when [search] appears in the station's name, country,
+     *  tags or language (case-insensitive). Blank matches all. */
+    fun matchesSearch(station: RadioStation, search: String): Boolean {
+        val needle = search.trim().lowercase()
+        if (needle.isEmpty()) return true
+        return listOf(
+            station.name, station.country,
+            station.tags, station.language,
+        ).any { it.lowercase().contains(needle) }
+    }
+
+    private fun tagTokens(raw: String): Set<String> =
+        raw.lowercase()
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    // ---- Identity, merging, favourites ----
+
+    /**
+     * A station's stable identity: its directory uuid, or its
+     * stream URL when the directory gave no uuid. Favourites and
+     * de-duplication key on this, so a uuid-less station can
+     * still be favourited and un-favourited on its own (the old
+     * uuid-only toggle removed every uuid-less favourite at once).
+     */
+    fun identity(station: RadioStation): String =
+        station.uuid.ifBlank { station.streamUrl }
+
+    fun isFavourite(
+        favourites: List<RadioStation>,
+        station: RadioStation,
+    ): Boolean = favourites.any { identity(it) == identity(station) }
+
+    /** Adds [station] to favourites, or removes it if present. */
+    fun toggleFavourite(
+        favourites: List<RadioStation>,
+        station: RadioStation,
+    ): List<RadioStation> =
+        if (isFavourite(favourites, station)) {
+            favourites.filter { identity(it) != identity(station) }
+        } else {
+            favourites + station
+        }
+
+    /**
+     * [existing] followed by the [incoming] stations that are not
+     * already there (same uuid or same stream URL). Load-more
+     * pages and multi-field search results merge through here,
+     * so a station never appears twice.
+     */
+    fun mergeStations(
+        existing: List<RadioStation>,
+        incoming: List<RadioStation>,
+    ): List<RadioStation> {
+        val seenIds = existing.map { identity(it) }.toMutableSet()
+        val seenUrls = existing.map { it.streamUrl }.toMutableSet()
+        val merged = existing.toMutableList()
+        for (station in incoming) {
+            if (identity(station) in seenIds) continue
+            if (station.streamUrl in seenUrls) continue
+            seenIds += identity(station)
+            seenUrls += station.streamUrl
+            merged += station
+        }
+        return merged
+    }
+
+    /**
+     * The station after [current] in [stations] (wrapping to the
+     * first), for the "another station" action when one is off.
+     * Null when there is nothing else to play.
+     */
+    fun nextStation(
+        stations: List<RadioStation>,
+        current: RadioStation?,
+    ): RadioStation? {
+        if (stations.isEmpty()) return null
+        if (current == null) return stations.first()
+        val index = stations.indexOfFirst {
+            identity(it) == identity(current)
+        }
+        if (index < 0) return stations.firstOrNull {
+            identity(it) != identity(current)
+        }
+        if (stations.size == 1) return null
+        return stations[(index + 1) % stations.size]
+    }
+
+    // ---- Station list codec (favourites + cache share it) ----
+
+    /**
+     * Encodes stations as a JSON array. This is the exact format
+     * favourites have used since v3.58, so saved favourites and
+     * old backups keep reading unchanged.
+     */
+    fun encodeStations(stations: List<RadioStation>): String {
+        val arr = JSONArray()
+        stations.forEach { st -> arr.put(stationJson(st)) }
+        return arr.toString()
+    }
+
+    /**
+     * Decodes [encodeStations] output. Only https streams with a
+     * name survive, duplicates collapse to the first row, and
+     * malformed input yields an empty list rather than a crash.
+     */
+    fun decodeStations(raw: String): List<RadioStation> {
+        if (raw.isBlank()) return emptyList()
+        val arr = try {
+            JSONArray(raw)
+        } catch (_: JSONException) {
+            return emptyList()
+        }
+        val stations = mutableListOf<RadioStation>()
+        for (i in 0 until arr.length()) {
+            val row = arr.optJSONObject(i) ?: continue
+            val name = row.optString("name").trim()
+            val url = httpsUrl(row.optString("url")) ?: continue
+            if (name.isEmpty()) continue
+            stations += RadioStation(
+                uuid = row.optString("uuid").trim(),
+                name = name,
+                country = row.optString("country").trim(),
+                tags = row.optString("tags").trim(),
+                language = row.optString("language").trim(),
+                streamUrl = url,
+                favicon = httpsUrl(row.optString("favicon")),
+                bitrate = row.optInt("bitrate", 0).coerceAtLeast(0),
+                codec = row.optString("codec").trim(),
+                votes = row.optInt("votes", 0).coerceAtLeast(0),
+            )
+        }
+        return mergeStations(emptyList(), stations)
+    }
+
+    private fun stationJson(st: RadioStation): JSONObject =
+        JSONObject()
+            .put("uuid", st.uuid).put("name", st.name)
+            .put("country", st.country).put("tags", st.tags)
+            .put("language", st.language).put("url", st.streamUrl)
+            .put("favicon", st.favicon ?: "")
+            .put("bitrate", st.bitrate).put("codec", st.codec)
+            .put("votes", st.votes)
+
+    // ---- Offline cache codec ----
+
+    /** Encodes cache entries (newest first) as one JSON string. */
+    fun encodeCache(entries: List<RadioCacheEntry>): String {
+        val arr = JSONArray()
+        entries.forEach { entry ->
+            val stations = JSONArray()
+            entry.stations.forEach { stations.put(stationJson(it)) }
+            arr.put(
+                JSONObject()
+                    .put("key", entry.key)
+                    .put("savedAt", entry.savedAtMs)
+                    .put("stations", stations),
+            )
+        }
+        return arr.toString()
+    }
+
+    /** Decodes [encodeCache] output; malformed input is empty. */
+    fun decodeCache(raw: String): List<RadioCacheEntry> {
+        if (raw.isBlank()) return emptyList()
+        val arr = try {
+            JSONArray(raw)
+        } catch (_: JSONException) {
+            return emptyList()
+        }
+        val entries = mutableListOf<RadioCacheEntry>()
+        for (i in 0 until arr.length()) {
+            val row = arr.optJSONObject(i) ?: continue
+            val key = row.optString("key")
+            if (key.isBlank()) continue
+            val stations = decodeStations(
+                row.optJSONArray("stations")?.toString() ?: "[]",
+            )
+            if (stations.isEmpty()) continue
+            entries += RadioCacheEntry(
+                key = key,
+                savedAtMs = row.optLong("savedAt", 0L),
+                stations = stations,
+            )
+        }
+        return entries.sortedByDescending { it.savedAtMs }
+    }
+
+    /**
+     * Inserts/replaces [entry] in [entries], newest first,
+     * keeping at most [maxEntries] browses and [maxStations]
+     * stations per browse — the cache stays a small settings
+     * string, never a second library.
+     */
+    fun upsertCache(
+        entries: List<RadioCacheEntry>,
+        entry: RadioCacheEntry,
+        maxEntries: Int = 8,
+        maxStations: Int = PAGE_SIZE * 2,
+    ): List<RadioCacheEntry> {
+        val trimmed = entry.copy(
+            stations = mergeStations(emptyList(), entry.stations)
+                .take(maxStations.coerceAtLeast(0)),
+        )
+        if (trimmed.stations.isEmpty()) return entries
+        return (listOf(trimmed) + entries.filter { it.key != entry.key })
+            .sortedByDescending { it.savedAtMs }
+            .take(maxEntries.coerceAtLeast(0))
+    }
+
+    /** The cached stations for [query]'s first page, if any. */
+    fun cachedStations(
+        entries: List<RadioCacheEntry>,
+        query: RadioBrowseQuery,
+    ): List<RadioStation> =
+        entries.firstOrNull { it.key == query.cacheKey }
+            ?.stations ?: emptyList()
+
+    // ---- Directory response parsing ----
+
+    /** Parsed directory rows plus the raw row count (before the
+     *  https/name/dedupe filtering), which decides load-more. */
+    data class ParsedStations(
+        val stations: List<RadioStation>,
+        val rawCount: Int,
+    )
 
     /**
      * Parses a Radio-Browser JSON array into stations, keeping
@@ -92,11 +640,16 @@ object RadioBrowser {
      * different uuid) keep only their first, highest-voted row.
      * Malformed JSON yields an empty list rather than a crash.
      */
-    fun parse(json: String): List<RadioStation> {
+    fun parse(json: String): List<RadioStation> =
+        tryParse(json)?.stations ?: emptyList()
+
+    /** Like [parse], but null on malformed JSON — a mirror that
+     *  answers garbage counts as failed, not as "no stations". */
+    fun tryParse(json: String): ParsedStations? {
         val array = try {
             JSONArray(json)
         } catch (_: JSONException) {
-            return emptyList()
+            return null
         }
         val stations = mutableListOf<RadioStation>()
         val seenUuids = mutableSetOf<String>()
@@ -126,28 +679,106 @@ object RadioBrowser {
                 votes = row.optInt("votes", 0).coerceAtLeast(0),
             )
         }
-        return stations
+        return ParsedStations(stations, array.length())
     }
 
+    // ---- Fetching with mirror fallback ----
+
     /**
-     * Fetches and parses stations for [chip] + [query].
-     * Blocking: call off the main thread. Throws [IOException]
-     * on network failure, timeout, or a non-200 response.
+     * Fetches one browse page. Blocking: call off the main
+     * thread. [transport] is injectable for tests; the real one
+     * is a bounded-timeout https GET.
+     *
+     * Each request tries the mirrors in order, starting from
+     * the mirror that last answered in this browse. A request
+     * that fails on every mirror does not sink the browse when
+     * another request already brought stations (partial search
+     * results beat an error); the browse throws [IOException]
+     * only when nothing at all could be fetched.
      */
-    fun fetch(chip: RadioChip, query: String): List<RadioStation> {
-        val connection = URL(searchUrl(chip, query))
-            .openConnection() as HttpURLConnection
+    fun fetchPage(
+        query: RadioBrowseQuery,
+        transport: (String) -> String = ::httpGet,
+    ): RadioPage {
+        val plans = requestPlans(query)
+        var workingMirror = 0
+        var anySuccess = false
+        var hasMore = false
+        var merged: List<RadioStation> = emptyList()
+        var lastFailure: Exception? = null
+        for (plan in plans) {
+            var parsed: ParsedStations? = null
+            val order = (listOf(workingMirror) +
+                MIRRORS.indices.filter { it != workingMirror })
+            for (mirrorIndex in order) {
+                try {
+                    val body = transport(
+                        urlWith(MIRRORS[mirrorIndex], plan.params),
+                    )
+                    val result = tryParse(body)
+                        ?: throw IOException(
+                            "Radio-Browser mirror sent bad data",
+                        )
+                    parsed = result
+                    workingMirror = mirrorIndex
+                    break
+                } catch (e: Exception) {
+                    lastFailure = e
+                }
+            }
+            val page = parsed ?: continue
+            anySuccess = true
+            if (page.rawCount >= PAGE_SIZE) hasMore = true
+            val kept = if (plan.localCategoryFilter) {
+                page.stations.filter {
+                    matchesCategory(it, query.category)
+                }
+            } else {
+                page.stations
+            }
+            merged = mergeStations(merged, kept)
+        }
+        if (!anySuccess) {
+            throw IOException(
+                "Radio stations could not load", lastFailure,
+            )
+        }
+        // Multi-request browses (search, category alternatives)
+        // interleave by votes so the best station is first
+        // whichever field found it; a single request already
+        // arrives most-voted first and is left untouched.
+        val ordered = if (plans.size > 1) {
+            merged.sortedWith(
+                compareByDescending<RadioStation> { it.votes }
+                    .thenBy { it.name.lowercase() },
+            )
+        } else {
+            merged
+        }
+        return RadioPage(
+            stations = ordered.take(MAX_MERGED),
+            hasMore = hasMore,
+            nextOffset = query.safeOffset + PAGE_SIZE,
+        )
+    }
+
+    /** Bounded https GET of a directory URL. Throws on failure. */
+    private fun httpGet(url: String): String {
+        require(url.startsWith("https://", ignoreCase = true)) {
+            "Radio directory URL must be https"
+        }
+        val connection = URL(url).openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = TIMEOUT_MS
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
             connection.setRequestProperty("User-Agent", USER_AGENT)
             connection.setRequestProperty("Accept", "application/json")
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
                 throw IOException("Radio-Browser HTTP $code")
             }
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            return parse(body)
+            return connection.inputStream.bufferedReader()
+                .use { it.readText() }
         } finally {
             connection.disconnect()
         }
