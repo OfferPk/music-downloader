@@ -1828,6 +1828,28 @@
     <string name="ai_index_download">Download</string>
     <string name="ai_index_empty">Index list is empty here. It fills when internet is available, then works offline.</string>
 
+    <string name="ai_review_title">Review — category doubt</string>
+    <string name="ai_review_desc">These matched your taste but look like another category, so AI did not download them. Choose the right category or dismiss.</string>
+    <string name="ai_review_row">Looks like %1$s, searched for %2$s</string>
+    <string name="ai_review_dismiss">Dismiss</string>
+    <string name="ai_arc_title">Mini Radio Arc</string>
+    <string name="ai_arc_desc">Today's AI songs in arc order: warm-up, high-energy, classic, cool-down.</string>
+    <string name="ai_arc_play">Play arc</string>
+    <string name="ai_arc_warm">Warm-up</string>
+    <string name="ai_arc_high">High-energy</string>
+    <string name="ai_arc_classic">Classic</string>
+    <string name="ai_arc_cool">Cool-down</string>
+    <string name="ai_source_title">Source audit</string>
+    <string name="ai_source_row">%1$s • brought %2$d • liked %3$d • deleted %4$d • score %5$d</string>
+    <string name="ai_source_muted">Muted — 3 deleted from this source</string>
+    <string name="ai_source_unmute">Unmute</string>
+    <string name="ai_cleanup_title">14-day cleanup</string>
+    <string name="ai_cleanup_desc">%1$d AI songs never played in 14 days. Remove them from AI Downloads? Files stay unless you delete them in Library.</string>
+    <string name="ai_cleanup_button">Clean %1$d old AI songs</string>
+    <string name="ai_cleanup_confirm">Remove from AI</string>
+    <string name="ai_cleanup_cancel">Cancel</string>
+    <string name="ai_tombstone_count">Blocked forever (deleted): %1$d</string>
+
     <string name="default100_title">Default 100</string>
     <string name="default100_note">This list is in the app. The songs are not saved on your phone yet — a song comes only when you tap Preview or Download. Only download what you have the right to download. List picked %1$s.</string>
     <string name="default100_search_hint">Search this list</string>

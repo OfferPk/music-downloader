@@ -220,11 +220,13 @@ object PodcastAiPolicy {
         } else {
             0.0
         }
+        // Play % signals (v3.68): stopped before 20% is a
+        // clear dislike, 80%+ a clear like.
         return when {
-            item.played || ratio >= 0.85 -> 5.0
+            item.played || ratio >= 0.8 -> 5.0
             ratio >= 0.5 -> 3.0
             ratio >= 0.2 -> 1.5
-            item.positionMs > 0 -> 0.5
+            item.positionMs > 0 -> -2.0
             else -> 0.0
         }
     }

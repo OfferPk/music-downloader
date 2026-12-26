@@ -257,10 +257,24 @@ class PlaybackService : MediaLibraryService() {
 
     /** AI record (v3.64): previous library song for full/skip. */
     private var aiRecordSongId: Long? = null
+    /** When the AI-record song started (v3.68 play %). */
+    private var aiRecordStartedAtMs: Long = 0L
 
     private fun recordAiOutcome(songId: Long?, full: Boolean) {
-        val videoId = songId?.let { loudnessBySongId[it]?.videoId }
-            ?: return
+        val song = songId?.let { loudnessBySongId[it] } ?: return
+        val videoId = song.videoId
+        // Play percent (v3.68): elapsed against duration.
+        // Full end = 100; a manual skip before 20% is a
+        // clear dislike, 80%+ a clear like.
+        val percent = when {
+            full -> 100
+            song.durationSec > 0 && aiRecordStartedAtMs > 0 -> (
+                (System.currentTimeMillis() -
+                    aiRecordStartedAtMs) * 100 /
+                    (song.durationSec * 1000)
+                ).toInt().coerceIn(0, 100)
+            else -> -1
+        }
         serviceScope.launch(Dispatchers.IO) {
             runCatching {
                 val store = AiRecordStore(app)
@@ -268,6 +282,9 @@ class PlaybackService : MediaLibraryService() {
                     store.recordFullPlay(videoId)
                 } else {
                     store.recordSkip(videoId)
+                }
+                if (percent >= 0) {
+                    store.recordPlayPercent(videoId, percent)
                 }
             }
         }
@@ -2175,6 +2192,7 @@ class PlaybackService : MediaLibraryService() {
                     }
             }
             aiRecordSongId = newSongId
+            aiRecordStartedAtMs = System.currentTimeMillis()
             // New playback instance for the stats counter; it is
             // recorded only once it is really playing (below and
             // in onIsPlayingChanged / STATE_READY), so a paused

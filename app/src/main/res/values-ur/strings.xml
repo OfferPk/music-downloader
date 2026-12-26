@@ -1828,6 +1828,28 @@
     <string name="ai_index_download">ڈاؤن لوڈ</string>
     <string name="ai_index_empty">یہاں فہرست خالی ہے۔ نیٹ ملنے پر بھر جائے گی، پھر بغیر نیٹ بھی چلے گی۔</string>
 
+    <string name="ai_review_title">جائزہ — قسم میں شک</string>
+    <string name="ai_review_desc">یہ آپ کی پسند سے ملے مگر دوسری قسم لگتے ہیں، اس لیے AI نے ڈاؤن لوڈ نہیں کیے۔ درست قسم چنیں یا چھوڑ دیں۔</string>
+    <string name="ai_review_row">%1$s لگتا ہے، تلاش %2$s کے لیے تھی</string>
+    <string name="ai_review_dismiss">چھوڑ دیں</string>
+    <string name="ai_arc_title">منی ریڈیو آرک</string>
+    <string name="ai_arc_desc">آج کے AI گانے آرک ترتیب میں: وارم اپ، تیز، کلاسک، ٹھنڈا اختتام۔</string>
+    <string name="ai_arc_play">آرک چلائیں</string>
+    <string name="ai_arc_warm">وارم اپ</string>
+    <string name="ai_arc_high">تیز</string>
+    <string name="ai_arc_classic">کلاسک</string>
+    <string name="ai_arc_cool">ٹھنڈا اختتام</string>
+    <string name="ai_source_title">ذریعے کا حساب</string>
+    <string name="ai_source_row">%1$s • لائے %2$d • پسند %3$d • حذف %4$d • اسکور %5$d</string>
+    <string name="ai_source_muted">بند — اس ذریعے سے 3 حذف ہوئے</string>
+    <string name="ai_source_unmute">کھولیں</string>
+    <string name="ai_cleanup_title">14 دن کی صفائی</string>
+    <string name="ai_cleanup_desc">%1$d AI گانے 14 دن میں کبھی نہیں چلے۔ AI ڈاؤن لوڈز سے ہٹائیں؟ فائلیں رہیں گی جب تک آپ لائبریری سے حذف نہ کریں۔</string>
+    <string name="ai_cleanup_button">%1$d پرانے AI گانے صاف کریں</string>
+    <string name="ai_cleanup_confirm">AI سے ہٹائیں</string>
+    <string name="ai_cleanup_cancel">منسوخ</string>
+    <string name="ai_tombstone_count">ہمیشہ بند (حذف شدہ): %1$d</string>
+
     <string name="default100_title">Default 100</string>
     <string name="default100_note">یہ فہرست ایپ میں ہے۔ گانے ابھی آپ کے فون میں محفوظ نہیں ہیں — گانا صرف تب آئے گا جب آپ Preview یا Download دبائیں گے۔ صرف وہی ڈاؤن لوڈ کریں جس کا آپ کو حق ہو۔ فہرست %1$s میں چنی گئی۔</string>
     <string name="default100_search_hint">اس فہرست میں تلاش کریں</string>

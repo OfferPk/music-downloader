@@ -1,6 +1,6 @@
-- TikTok photo/short link se bhi gaana download hoga.
-- Library mein Default 100 fehrist: Sidhu, Gurinder, Urdu, Indian.
-- Now Playing mein 8D Bass toggle, asal file mehfooz.
-- World Radio saamnay card, mulk/category search, ek tap play.
-- Podcast Urdu: captions se machine tarjuma Urdu awaz mein.
+- AI shak wala gaana Review mein, khud download nahi hoga.
+- Delete kiya gaana dobara kabhi nahi, re-upload bhi nahi.
+- Har AI gaane par Kyun Chuna wajah, play % se seekhna.
+- Mini Radio Arc: warm-up, tez, classic, cool-down.
+- Source audit: 3 delete wala source band, 14 din safai.
 - Songs, Naat, Qawwali alag. Update oopar, uninstall na karein.
