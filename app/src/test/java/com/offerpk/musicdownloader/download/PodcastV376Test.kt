@@ -13,19 +13,21 @@ class PodcastV376Test {
         status: PodcastDownloadStatus,
         source: String = "",
         autoWifiOnly: Boolean = false,
+        autoQueued: Boolean = false,
     ) = PodcastEpisode(
         id = id, url = "https://www.youtube.com/watch?v=$id",
         title = id, status = status,
         sourceSubscriptionUrl = source,
         autoWifiOnly = autoWifiOnly,
+        autoQueued = autoQueued,
     )
 
     @Test
     fun unsubscribeDequeuesOnlyThatSourceQueuedWork() {
         val url = "https://www.youtube.com/@show/videos"
         val episodes = listOf(
-            ep("a", PodcastDownloadStatus.QUEUED, url),
-            ep("b", PodcastDownloadStatus.WAITING_WIFI, url),
+            ep("a", PodcastDownloadStatus.QUEUED, url, autoQueued = true),
+            ep("b", PodcastDownloadStatus.WAITING_WIFI, url, autoQueued = true),
             ep("c", PodcastDownloadStatus.DOWNLOADING, url),
             ep("d", PodcastDownloadStatus.DOWNLOADED, url),
             ep("e", PodcastDownloadStatus.QUEUED),
@@ -66,7 +68,7 @@ class PodcastV376Test {
     fun toggleOnRetroactiveAndQueuedUpgrade() {
         val url = "https://www.youtube.com/@show/videos"
         val episodes = listOf(
-            ep("a", PodcastDownloadStatus.QUEUED, url),
+            ep("a", PodcastDownloadStatus.QUEUED, url, autoQueued = true),
             ep("b", PodcastDownloadStatus.QUEUED),
         )
         val out = PodcastEpisodePlanner.applyAutoWifiOnly(

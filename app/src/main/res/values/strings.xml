@@ -967,7 +967,7 @@
     <string name="pc_subs_add">Subscribe</string>
     <string name="pc_subs_check_now">Check now</string>
     <string name="pc_subs_checking">Checking for new episodes…</string>
-    <string name="pc_subs_note">New episodes are found when you tap Check now, or in a background check roughly every 12 hours — Android picks the exact moment and battery saver can delay it, so this is not a live alert. The first check only notes what is already there; after that, genuinely new episodes join your episode list above.</string>
+    <string name="pc_subs_note">New episodes are found when you tap Check now, or in a background check roughly every 12 hours — Android picks the exact moment and battery saver can delay it, so this is not a live alert. The first check only notes what is already there; after that, genuinely new episodes join your episode list above. Each check looks at the newest 20; auto-download queues at most 3 per check and 10 in total, the rest stay listed for your tap.</string>
     <string name="pc_subs_empty">No subscriptions yet. Paste a channel or playlist link to follow a show.</string>
     <string name="pc_subs_bad_link">That is not a channel or playlist link. Paste a channel link, a playlist link, or an @handle.</string>
     <string name="pc_subs_auto_download">Auto-download new episodes</string>
@@ -1581,6 +1581,7 @@
     <string name="tools_search_clear">Clear search</string>
     <string name="tools_search_count">%1$d result(s)</string>
     <string name="tools_search_none">Nothing matches. Try another word, for example wifi, backup or bass.</string>
+    <string name="tools_play_song_first">Play a song first, then this opens in Now Playing.</string>
     <string name="tools_search_try">Try one of these:</string>
     <string name="tools_open">Open</string>
     <string name="tools_group_studio">Studio</string>
@@ -1960,7 +1961,7 @@
     <string name="pc_urdu_tts_missing">This phone has no Urdu voice installed, so Urdu is shown as text only and the original voice plays. Install Urdu voice data to hear it.</string>
     <string name="pc_urdu_tts_install">Install Urdu voice</string>
     <string name="pc_urdu_sentence_label">Urdu sentence</string>
-    <string name="ai_backup_note">App backup carries only the two AI daily switches. Privacy switches, your Gemini key, taste, blocked songs, seen podcasts and AI account stay on this phone only and never enter backup.</string>
+    <string name="ai_backup_note">App backup carries the AI daily and privacy switches only. Your Gemini key, taste, blocked songs, seen podcasts and AI record stay on this phone only and never enter backup.</string>
     <string name="ai_reset_confirm_title">Reset AI learning?</string>
     <string name="ai_reset_confirm_desc">Taste, blocked songs, muted sources and the AI account on this phone will be forgotten. Removed songs can return. Your library files and Gemini key stay.</string>
     <string name="ai_key_delete_confirm_title">Delete Gemini key?</string>

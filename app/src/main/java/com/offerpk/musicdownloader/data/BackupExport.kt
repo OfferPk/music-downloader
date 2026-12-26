@@ -1118,7 +1118,20 @@ object BackupFormat {
                 obj.opt(KEY_VIDEO_ID),
                 BackupImportPolicy.MAX_ID_CHARS,
             )
-            if (videoId.isEmpty() || !seenVideoIds.add(videoId)) continue
+            // Identity is (videoId, category) (v3.81): the
+            // same videoId in Songs and Naat is two songs.
+            val categoryName = BackupImportPolicy.strictString(
+                obj.opt(KEY_CATEGORY), 32,
+            ).takeIf { name ->
+                ContentCategory.entries.any { it.name == name }
+            }
+            if (videoId.isEmpty() ||
+                !seenVideoIds.add(
+                    videoId + "|" + (categoryName ?: ""),
+                )
+            ) {
+                continue
+            }
             songs += BackupSong(
                 videoId = videoId,
                 title = BackupImportPolicy.strictString(
@@ -1133,12 +1146,7 @@ object BackupFormat {
                 ),
                 // Unknown category names are ignored, not fatal: the
                 // rest of the backup is still worth restoring.
-                category = BackupImportPolicy.strictString(
-                    obj.opt(KEY_CATEGORY), 32,
-                )
-                    .takeIf { name ->
-                        ContentCategory.entries.any { it.name == name }
-                    },
+                category = categoryName,
                 favoritedAt = BackupImportPolicy
                     .boundedPositiveTimestamp(
                         obj.opt(KEY_FAVORITED_AT),
@@ -1329,6 +1337,10 @@ object BackupFormat {
                 obj.optLong(KEY_POSITION_MS, -1L), durationMs,
             )
             if (obj.optLong(KEY_POSITION_MS, -1L) < 0L) continue
+            // Unknown category never becomes Songs (v3.81).
+            val bookmarkCategory = ContentCategory.parseStrict(
+                obj.optString(KEY_CATEGORY).trim(),
+            ) ?: continue
             val candidate = BackupBookmark(
                 positionMs = position,
                 endPositionMs = BookmarkPolicy.sanitizeEnd(
@@ -1346,9 +1358,7 @@ object BackupFormat {
                 kind = BookmarkKind.fromName(
                     obj.optString(KEY_KIND).trim(),
                 ).name,
-                category = ContentCategory.fromName(
-                    obj.optString(KEY_CATEGORY).trim(),
-                ).name,
+                category = bookmarkCategory.name,
                 createdAt = BackupImportPolicy.boundedTimestamp(
                     obj.opt(KEY_CREATED_AT),
                 ),
@@ -1715,7 +1725,9 @@ class BackupManager(
                 title = song.title,
                 uploader = song.uploader,
                 isFavourite = song.isFavourite,
-                category = ContentCategory.fromName(song.category).name,
+                category = ContentCategory
+                    .parseStrict(song.category)?.name
+                    ?: song.category,
                 favoritedAt = song.favoritedAt,
                 durationSec = song.durationSec,
                 qualityLabel = song.qualityLabel,

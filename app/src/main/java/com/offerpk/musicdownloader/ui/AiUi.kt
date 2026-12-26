@@ -362,6 +362,9 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                                 PodcastAiStore(context).reset()
                                 AiSongsStore(context).resetLearning()
                                 AiRecordStore(context).reset()
+                                // Reset wording promises blocked
+                                // songs can return (v3.81).
+                                AiIndexStore(context).resetDeleted()
                                 statusRes = R.string.ai_reset_done
                                 confirmReset = false
                             },
@@ -1091,6 +1094,7 @@ fun AiDownloadsSection(
                                                     context,
                                                 ).removeReview(
                                                     item.videoId,
+                                                    item.wantedCategory,
                                                 )
                                                 gateStatusRes = null
                                             }
@@ -1104,7 +1108,10 @@ fun AiDownloadsSection(
                             OutlinedButton(
                                 onClick = {
                                     AiGeminiIdeasStore(context)
-                                        .dismissReview(item.videoId)
+                                        .dismissReview(
+                                            item.videoId,
+                                            item.wantedCategory,
+                                        )
                                     refresh++
                                 },
                             ) {
@@ -1118,13 +1125,11 @@ fun AiDownloadsSection(
                     }
                 }
             }
-            gateStatusRes?.let { res ->
-                Text(
-                    text = stringResource(res),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+            LiveStatusText(
+                text = gateStatusRes?.let { stringResource(it) }
+                    .orEmpty(),
+                assertive = gateStatusRes != null,
+            )
             // Mini Radio Arc (v3.68, Pure Flow v3.69).
             if (arcSongs.size >= 2) {
                 Text(

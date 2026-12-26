@@ -379,11 +379,21 @@ class DownloadSchedulerTest {
             scheduleBlocked = false, onlyId = "ep2",
         )
         assertEquals("ep2", next?.id)
-        assertTrue(
+        // Download Now Anyway (onlyId) beats the scheduler
+        // for that one episode only (v3.81 persisted too).
+        assertEquals(
+            "ep2",
             PodcastEpisodePlanner.nextToDownload(
                 listOf(first, second),
                 wifiOnly = false, metered = false,
                 scheduleBlocked = true, onlyId = "ep2",
+            )?.id,
+        )
+        assertTrue(
+            PodcastEpisodePlanner.nextToDownload(
+                listOf(first, second),
+                wifiOnly = false, metered = false,
+                scheduleBlocked = true,
             ) == null,
         )
     }

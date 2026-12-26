@@ -384,6 +384,19 @@ class AiIndexStore(private val context: Context) {
         }
     }
 
+    /**
+     * Explicit reset (v3.81): forget deleted-index keys so
+     * entries can return, as the reset wording promises.
+     * Only the user's own reset tap calls this.
+     */
+    fun resetDeleted(): AiVault.WriteResult = AiVault.locked {
+        AiVault.writeResult(
+            deletedFile,
+            AiIndexPolicy.deletedKeysJson(emptySet()),
+            AiIndexPolicy::isValidDeletedSchema,
+        )
+    }
+
     /** Delete from the index on this phone; never returns. */
     fun delete(entry: AiIndexEntry): AiVault.WriteResult =
         AiVault.locked {

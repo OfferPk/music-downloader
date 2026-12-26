@@ -134,6 +134,11 @@ fun DiagnosticsScreen(
     // reason when an install was refused, so one screenshot
     // settles why the version did or did not change.
     var refresh by rememberSaveable { mutableStateOf(0) }
+    // Snapshot time captured once per refresh (v3.81), never
+    // per recomposition, so Copy and Share agree.
+    val generatedAtMs = remember(refresh) {
+        System.currentTimeMillis()
+    }
     val lastInstallResult = remember(refresh) {
         runCatching { SettingsStore(context).lastInstallResult }
             .getOrDefault("")
@@ -432,6 +437,9 @@ fun DiagnosticsScreen(
                 snapshotRecoveryAtMs = snapshotRecovery?.second ?: 0L,
                 ai = aiCounts,
                 radio = radioCounts,
+                generatedAtMs = generatedAtMs,
+                generatedZoneId =
+                    java.util.TimeZone.getDefault().id,
             ),
         )
     }

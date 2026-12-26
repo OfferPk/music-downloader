@@ -757,6 +757,7 @@ fun SearchScreen(
                         ),
                         actionLabel = stringResource(R.string.search_retry),
                         onAction = { runSearch() },
+                        live = true,
                     )
                 }
             }

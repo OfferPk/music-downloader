@@ -297,7 +297,11 @@ object AiGeminiIdeasPolicy {
             .mapNotNull { result ->
                 if (result.videoId.isBlank() ||
                     result.videoId in excludedIds ||
+                    // Category-scoped dismiss (v3.81); a
+                    // legacy bare id still honours everywhere.
                     result.videoId in dismissedIds ||
+                    (result.videoId + "|" +
+                        profile.category.name) in dismissedIds ||
                     isTombstoned(
                         result.title, result.artist,
                         result.durationSec, tombstones,
@@ -946,41 +950,65 @@ class AiGeminiIdeasStore(context: Context) {
         if (items.isEmpty()) return
         AiVault.locked {
             val state = load()
-            val known = state.review.map { it.videoId }.toSet() +
-                state.dismissedReviewIds.toSet()
+            val known = state.review.map {
+                it.videoId + "|" + it.wantedCategory.name
+            }.toSet()
+            val dismissed = state.dismissedReviewIds.toSet()
             save(
                 state.copy(
-                    review = state.review +
-                        items.filter { it.videoId !in known },
-                ),
-            )
-        }
-    }
-
-    fun removeReview(videoId: String) {
-        AiVault.locked {
-            val state = load()
-            save(
-                state.copy(
-                    review = state.review.filter {
-                        it.videoId != videoId
+                    review = state.review + items.filter {
+                        val key = it.videoId + "|" +
+                            it.wantedCategory.name
+                        key !in known && key !in dismissed &&
+                            it.videoId !in dismissed
                     },
                 ),
             )
         }
     }
 
-    /** Dismiss = remembered exclusion, never re-offered. */
-    fun dismissReview(videoId: String) {
+    fun removeReview(
+        videoId: String,
+        category: ContentCategory? = null,
+    ) {
         AiVault.locked {
             val state = load()
             save(
                 state.copy(
                     review = state.review.filter {
-                        it.videoId != videoId
+                        it.videoId != videoId ||
+                            (category != null &&
+                                it.wantedCategory != category)
+                    },
+                ),
+            )
+        }
+    }
+
+    /**
+     * Dismiss = remembered exclusion for that category
+     * only (v3.81); other sections may still offer it.
+     */
+    fun dismissReview(
+        videoId: String,
+        category: ContentCategory? = null,
+    ) {
+        AiVault.locked {
+            val state = load()
+            val key = if (category == null) {
+                videoId
+            } else {
+                videoId + "|" + category.name
+            }
+            save(
+                state.copy(
+                    review = state.review.filter {
+                        it.videoId != videoId ||
+                            (category != null &&
+                                it.wantedCategory != category)
                     },
                     dismissedReviewIds =
-                    (state.dismissedReviewIds + videoId).distinct(),
+                    (state.dismissedReviewIds + key).distinct(),
                 ),
             )
         }

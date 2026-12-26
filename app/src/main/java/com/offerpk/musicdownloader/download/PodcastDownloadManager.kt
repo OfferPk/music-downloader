@@ -176,6 +176,27 @@ object PodcastDownloadManager {
         pauseActiveIfMetered()
     }
 
+    /** Wi-Fi rule off (v3.81): waiting episodes may start now. */
+    fun clearAutoWifiOnly(sourceSubscriptionUrl: String) {
+        saveEpisodes(
+            PodcastEpisodePlanner.clearAutoWifiOnly(
+                _episodes.value, sourceSubscriptionUrl,
+            ),
+            commit = true,
+        )
+        refreshEpisodeQueue()
+    }
+
+    /** Auto-download off (v3.81): only auto-queued work leaves. */
+    fun dequeueAutoQueued(sourceSubscriptionUrl: String) {
+        saveEpisodes(
+            PodcastEpisodePlanner.dequeueAutoQueued(
+                _episodes.value, sourceSubscriptionUrl,
+            ),
+            commit = true,
+        )
+    }
+
     /**
      * Wi-Fi dropped mid-download (v3.76): a gated episode
      * pauses as WAITING_WIFI with its partial kept; a manual
@@ -248,6 +269,7 @@ object PodcastDownloadManager {
         id: String,
         manualOverride: Boolean = false,
         forceWifiOnly: Boolean = false,
+        autoQueued: Boolean = false,
     ) {
         val eng = engine ?: return
         // Data saver: WARN toasts and starts; PAUSE waits as
@@ -278,6 +300,8 @@ object PodcastDownloadManager {
                 // episode stays Wi-Fi-only and waits honestly
                 // instead of starting on metered data.
                 keepAutoWifiOnly = manualOverride,
+                scheduleOverride = manualOverride,
+                autoQueued = autoQueued,
             ),
         )
         if (scheduleBlocked) {
@@ -324,9 +348,8 @@ object PodcastDownloadManager {
             metered = eng.isMetered(),
             budgetPaused = eng.budgetStatus().decision ==
                 BudgetDecision.PAUSE,
-            scheduleBlocked = manualOverrideId == null &&
-                eng.scheduleStatus(ScheduleKind.PODCAST)
-                    .decision == ScheduleDecision.WAIT,
+            scheduleBlocked = eng.scheduleStatus(ScheduleKind.PODCAST)
+                .decision == ScheduleDecision.WAIT,
             onlyId = manualOverrideId,
         )
         if (next == null) {
@@ -513,7 +536,10 @@ object PodcastDownloadManager {
             connectivity.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        scope.launch { refreshEpisodeQueue() }
+                        scope.launch {
+                            pauseActiveIfMetered()
+                            refreshEpisodeQueue()
+                        }
                     }
 
                     override fun onLost(network: Network) {

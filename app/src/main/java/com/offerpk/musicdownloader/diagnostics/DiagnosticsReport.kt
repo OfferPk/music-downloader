@@ -149,6 +149,10 @@ object DiagnosticsReport {
         val ai: AiCounts? = null,
         /** Radio counts (v3.76); numbers/flags/code only. */
         val radio: RadioCounts? = null,
+        /** When this snapshot was taken (v3.81); 0 = unknown. */
+        val generatedAtMs: Long = 0L,
+        /** IANA zone id for generatedAtMs; blank = phone zone. */
+        val generatedZoneId: String = "",
     )
 
     const val MAX_ERRORS = 5
@@ -411,7 +415,10 @@ object DiagnosticsReport {
      * Repeats of the same error merge into one entry whose count
      * sums them and whose time is the latest occurrence.
      */
-    fun cleanErrors(errors: List<ErrorEntry>): List<ErrorEntry> {
+    fun cleanErrors(
+        errors: List<ErrorEntry>,
+        nowMs: Long = Long.MAX_VALUE,
+    ): List<ErrorEntry> {
         val merged = LinkedHashMap<String, ErrorEntry>()
         errors.map {
             ErrorEntry(
@@ -419,7 +426,11 @@ object DiagnosticsReport {
                 message = sanitize(it.message),
                 details = it.details?.let { d -> sanitize(d) }
                     ?.ifBlank { null },
-                timestampMs = it.timestampMs.coerceAtLeast(0L),
+                // Future stamps clamp to now (v3.81): a
+                // wrong phone clock must not print a report
+                // from tomorrow.
+                timestampMs = it.timestampMs
+                    .coerceIn(0L, nowMs.coerceAtLeast(0L)),
                 count = it.count.coerceIn(1, 999),
             )
         }.filter { it.message.isNotBlank() || it.details != null }
@@ -439,7 +450,9 @@ object DiagnosticsReport {
                     )
                 }
             }
-        return merged.values.take(MAX_ERRORS)
+        return merged.values
+            .sortedByDescending { it.timestampMs }
+            .take(MAX_ERRORS)
     }
 
     /** "2026-12-17 20:56" in the phone's timezone; "" when unknown. */
@@ -449,9 +462,28 @@ object DiagnosticsReport {
             .format(Date(timestampMs))
     }
 
+    /** "2026-12-26 22:28:13 Asia/Karachi" or "" when unknown. */
+    fun formatTimestamp(ms: Long, zoneId: String): String {
+        if (ms <= 0L) return ""
+        val zone = runCatching {
+            java.util.TimeZone.getTimeZone(zoneId)
+        }.getOrNull()?.takeIf { zoneId.isNotBlank() }
+            ?: java.util.TimeZone.getDefault()
+        val format = SimpleDateFormat(
+            "yyyy-MM-dd HH:mm:ss", Locale.US,
+        )
+        format.timeZone = zone
+        return format.format(Date(ms)) + " " + zone.id
+    }
+
     fun build(input: Input): String {
         val lines = mutableListOf<String>()
         lines += "Music Downloader diagnostics"
+        formatTimestamp(
+            input.generatedAtMs, input.generatedZoneId,
+        ).takeIf { it.isNotBlank() }?.let {
+            lines += "Generated: $it"
+        }
         val version = safeVersion(input.versionName) ?: "unknown"
         lines += "App: $version (${input.versionCode})"
         val release = safeVersion(input.androidRelease) ?: "unknown"
@@ -577,7 +609,14 @@ object DiagnosticsReport {
         }
         lines += ""
         lines += "Last errors:"
-        val errors = cleanErrors(input.errors)
+        val errors = cleanErrors(
+            input.errors,
+            nowMs = if (input.generatedAtMs > 0L) {
+                input.generatedAtMs
+            } else {
+                Long.MAX_VALUE
+            },
+        )
         if (errors.isEmpty()) {
             lines += "- none"
         } else {
