@@ -78,6 +78,7 @@ internal fun LazyListScope.smartPlaylistItems(
     onAddToQueue: (Song) -> Unit,
     onTrim: (Song) -> Unit,
     onMoveCategory: (Song, ContentCategory) -> Unit,
+    onCopyPublic: (Song) -> Unit = {},
     onCustomArtwork: (Song) -> Unit,
     onEditMetadata: (Song) -> Unit,
 ) {
@@ -197,6 +198,7 @@ internal fun LazyListScope.smartPlaylistItems(
                     onAddToQueue = onAddToQueue,
                     onTrim = onTrim,
                     onMoveCategory = onMoveCategory,
+                    onCopyPublic = onCopyPublic,
                     onCustomArtwork = onCustomArtwork,
                     onEditMetadata = onEditMetadata,
                     isAiDownload = AiTagPolicy.isAiDownload(

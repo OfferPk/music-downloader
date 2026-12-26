@@ -36,7 +36,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -967,9 +969,12 @@ fun AiDownloadsSection(
     val ideasState = remember(songs, section, refresh) {
         AiGeminiIdeasStore(context).load()
     }
-    val reviewItems = ideasState.review.filter {
-        it.wantedCategory == section
-    }
+    val reviewItems = com.offerpk.musicdownloader.ai
+        .aiReviewSorted(
+            ideasState.review.filter {
+                it.wantedCategory == section
+            },
+        )
     val arc = remember(playable, section) {
         AiGeminiIdeasPolicy.arcOrder(
             playable, section,
@@ -1142,6 +1147,66 @@ fun AiDownloadsSection(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        // Asal pill (v3.84): detected section
+                        // or unclear, plus source when known.
+                        // No invented confidence number.
+                        FlowRow(
+                            horizontalArrangement =
+                            Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = if (item.unknownCategory) {
+                                    stringResource(
+                                        R.string
+                                            .ai_review_unknown_pill,
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string
+                                            .ai_review_detected_pill,
+                                        localizedCategoryLabel(
+                                            item.detectedCategory,
+                                        ),
+                                    )
+                                },
+                                style = MaterialTheme.typography
+                                    .labelMedium,
+                                modifier = Modifier
+                                    .background(
+                                        MaterialTheme.colorScheme
+                                            .secondaryContainer,
+                                        RoundedCornerShape(50),
+                                    )
+                                    .padding(
+                                        horizontal = 10.dp,
+                                        vertical = 4.dp,
+                                    )
+                                    .semantics {
+                                        liveRegion =
+                                            LiveRegionMode.Polite
+                                    },
+                            )
+                            if (item.deferredAtMs > 0L) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.ai_review_defer,
+                                    ),
+                                    style = MaterialTheme
+                                        .typography.labelMedium,
+                                    modifier = Modifier
+                                        .background(
+                                            MaterialTheme
+                                                .colorScheme
+                                                .surfaceVariant,
+                                            RoundedCornerShape(50),
+                                        )
+                                        .padding(
+                                            horizontal = 10.dp,
+                                            vertical = 4.dp,
+                                        ),
+                                )
+                            }
+                        }
                         Text(
                             text = if (item.unknownCategory) {
                                 stringResource(
@@ -1308,6 +1373,28 @@ fun AiDownloadsSection(
                                         localizedCategoryLabel(cat),
                                     )
                                 }
+                            }
+                            OutlinedButton(
+                                enabled = reviewKey !in reviewBusy,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp),
+                                onClick = {
+                                    AiGeminiIdeasStore(context)
+                                        .deferReview(
+                                            item.videoId,
+                                            item.wantedCategory,
+                                        )
+                                    gateStatusRes =
+                                        R.string
+                                            .ai_review_deferred
+                                    refresh++
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.ai_review_defer,
+                                    ),
+                                )
                             }
                             OutlinedButton(
                                 enabled = reviewKey !in reviewBusy,

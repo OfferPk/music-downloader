@@ -82,6 +82,9 @@ object PodcastSubscriptionManager {
             prefs(app)?.getString(KEY_SUBSCRIPTIONS, null),
         )
         PodcastCheckWork.sync(app, _subscriptions.value.isNotEmpty())
+        PodcastDownloadManager.onAutoSlotFreed = {
+            promoteCapHeld()
+        }
     }
 
     private fun prefs(context: Context? = appContext) =
@@ -329,17 +332,10 @@ object PodcastSubscriptionManager {
             // v3.80 flood guard: at most 3 newest auto-queue
             // per check, 10 auto active in total; the rest
             // stay listed, manual tap never capped.
-            val autoActive = PodcastDownloadManager.episodes
-                .value.count {
-                    it.autoQueued &&
-                        it.status in setOf(
-                            PodcastDownloadStatus.QUEUED,
-                            PodcastDownloadStatus.WAITING_WIFI,
-                            PodcastDownloadStatus.WAITING_BUDGET,
-                            PodcastDownloadStatus.WAITING_SCHEDULE,
-                            PodcastDownloadStatus.DOWNLOADING,
-                        )
-                }
+            val autoActive = PodcastSubscriptionPlanner
+                .autoActiveCount(
+                    PodcastDownloadManager.episodes.value,
+                )
             val autoQueue = PodcastSubscriptionPlanner
                 .autoQueueIds(
                     newEntries.map { it.id }, autoActive,
@@ -379,8 +375,70 @@ object PodcastSubscriptionManager {
                         )
                 }
             }
+            // Cap-held (v3.84): auto wanted these but the
+            // flood cap held them; mark so a freed slot
+            // promotes them instead of forgetting them.
+            if (updated.autoDownload) {
+                PodcastDownloadManager.markCapHeld(
+                    newEntries.map { it.id }
+                        .filter { it !in autoQueue }
+                        .toSet(),
+                )
+            }
+            promoteCapHeld()
         }.onFailure { error ->
             recordFailure(sub, search.friendlyError(error))
+        }
+    }
+
+    /**
+     * Cap-held promotion (v3.84): a freed auto slot queues
+     * the newest cap-held episodes whose subscription still
+     * wants auto-download, under that subscription's Wi-Fi
+     * rule and every global gate. Stale markers (auto off,
+     * unsubscribed) are cleared, never queued.
+     */
+    fun promoteCapHeld() {
+        val engine = downloadEngine ?: return
+        val episodes = PodcastDownloadManager.episodes.value
+        val held = episodes.filter { it.capHeld }
+        if (held.isEmpty()) return
+        val subsByUrl = _subscriptions.value.associateBy { it.url }
+        val stale = held.filter { episode ->
+            val sub = subsByUrl[episode.sourceSubscriptionUrl]
+            sub == null || !sub.autoDownload
+        }.map { it.id }.toSet()
+        if (stale.isNotEmpty()) {
+            PodcastDownloadManager.clearCapHeld(stale)
+        }
+        val ids = PodcastSubscriptionPlanner
+            .capHeldPromotionIds(
+                PodcastDownloadManager.episodes.value,
+                PodcastSubscriptionPlanner.autoActiveCount(
+                    PodcastDownloadManager.episodes.value,
+                ),
+            )
+        for (id in ids) {
+            val episode = PodcastDownloadManager.episodes.value
+                .firstOrNull { it.id == id } ?: continue
+            val sub = subsByUrl[episode.sourceSubscriptionUrl]
+                ?: continue
+            when (
+                PodcastSubscriptionPlanner.autoDownloadDecision(
+                    sub, metered = engine.isMetered(),
+                )
+            ) {
+                PodcastAutoDownload.OFF -> Unit
+                PodcastAutoDownload.QUEUE ->
+                    PodcastDownloadManager.queueEpisodeDownload(
+                        id, autoQueued = true,
+                    )
+                PodcastAutoDownload.QUEUE_WIFI_ONLY ->
+                    PodcastDownloadManager.queueEpisodeDownload(
+                        id, forceWifiOnly = true,
+                        autoQueued = true,
+                    )
+            }
         }
     }
 

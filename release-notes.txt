@@ -1,6 +1,6 @@
-# version: 3.83
-- Backup har section ki copy alag pehchanta hai; restore galat section mein nahi jayega, playlist sahi copy se judegi.
-- AI Review: shak wala gaana saaf dikhayega, double-tap se do sections mein download nahi hoga.
-- Podcast nayi qistain background mein milti rahengi; schedule par ruki qist par Download Now Anyway.
-- Urdu jumla aur podcast button theek; Tools search "podcast auto download" chalega.
+# version: 3.84
+- Library mein section badalna ab wapas bhi ho sakta hai: Undo last move.
+- Gaane ke menu se public folder mein copy; asal file aur library mehfooz.
+- Tools se setting seedha usi card par khulegi; Back se Tools par wapas.
+- Podcast cap par ruki qist jagah khulne par khud queue hogi.
 - Update oopar, uninstall na karein.

@@ -321,14 +321,14 @@ class AccessibilityStringsTest {
         val identical = en.keys.filter { en[it] == ur[it] }
         assertTrue(
             "new identical EN/UR strings: $identical",
-            identical.size <= 188,
+            identical.size <= 183,
         )
         val longIdentical = identical.count {
             en[it].orEmpty().split(Regex("\\s+")).size >= 4
         }
         assertTrue(
             "new long identical EN/UR strings",
-            longIdentical <= 15,
+            longIdentical <= 14,
         )
     }
 
@@ -352,9 +352,9 @@ class AccessibilityStringsTest {
             identicalTools,
         )
         val urduScript = Regex("[\u0600-\u06FF]")
+        // v3.84: every tools_* string, chrome included.
         val titlesWithoutUrdu = ur.keys.filter {
             it.startsWith("tools_") &&
-                (it.endsWith("_title") || it.endsWith("_sub")) &&
                 !urduScript.containsMatchIn(ur[it].orEmpty())
         }
         assertEquals(

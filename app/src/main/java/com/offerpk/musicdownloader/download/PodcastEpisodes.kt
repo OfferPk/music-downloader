@@ -64,6 +64,14 @@ data class PodcastEpisode(
     val scheduleOverride: Boolean = false,
     /** Queued by subscription auto-download, not a manual tap (v3.81). */
     val autoQueued: Boolean = false,
+    /**
+     * Held only by the auto-queue flood cap (v3.84): the
+     * subscription wanted it auto-downloaded, but the
+     * 3-per-check / 10-global cap was full. When a slot
+     * opens it promotes itself; a manual tap, unsubscribe
+     * or auto-download off clears it. Never a delete.
+     */
+    val capHeld: Boolean = false,
 )
 
 object PodcastEpisodePlanner {
@@ -138,6 +146,7 @@ object PodcastEpisodePlanner {
                 // status and partial file stay untouched.
                 PodcastDownloadStatus.QUEUED,
                 -> episode.copy(
+                    capHeld = false,
                     autoWifiOnly = episode.autoWifiOnly || forceWifiOnly,
                     scheduleOverride = episode.scheduleOverride ||
                         scheduleOverride,
@@ -166,6 +175,7 @@ object PodcastEpisodePlanner {
                         (keepAutoWifiOnly && episode.autoWifiOnly),
                     scheduleOverride = scheduleOverride,
                     autoQueued = autoQueued,
+                    capHeld = false,
                 )
             }
         }
@@ -240,6 +250,7 @@ object PodcastEpisodePlanner {
                     progressPercent = -1,
                     autoQueued = false,
                     scheduleOverride = false,
+                    capHeld = false,
                 )
             } else {
                 episode
@@ -723,6 +734,7 @@ object PodcastEpisodeStoreCodec {
                 episode.sourceSubscriptionUrl,
                 episode.scheduleOverride.toString(),
                 episode.autoQueued.toString(),
+                episode.capHeld.toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -767,6 +779,9 @@ object PodcastEpisodeStoreCodec {
                         fields.getOrNull(13)?.toBoolean() ?: false,
                     autoQueued =
                         fields.getOrNull(14)?.toBoolean() ?: false,
+                    // Field 16 arrived in v3.84 (cap-held).
+                    capHeld =
+                        fields.getOrNull(15)?.toBoolean() ?: false,
                 )
             }.getOrNull()
         }
@@ -818,6 +833,9 @@ internal fun sanitizeDecodedEpisode(
             0L
         },
         progressPercent = -1,
+        capHeld = episode.capHeld &&
+            episode.status ==
+            PodcastDownloadStatus.NOT_DOWNLOADED,
         addedAtMs = episode.addedAtMs.coerceAtLeast(0L),
     )
 }

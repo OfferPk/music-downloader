@@ -77,6 +77,12 @@ data class AiReviewItem(
      * row must read as "unknown", never as Songs.
      */
     val unknownCategory: Boolean = false,
+    /**
+     * Deferred by the user (v3.84): row stays in Review,
+     * sorted last, never auto-downloaded or dismissed.
+     * 0 = not deferred.
+     */
+    val deferredAtMs: Long = 0L,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("videoId", videoId)
@@ -88,6 +94,7 @@ data class AiReviewItem(
         .put("sourceQuery", sourceQuery)
         .put("atMs", atMs)
         .put("unknownCategory", unknownCategory)
+        .put("deferredAtMs", deferredAtMs)
 
     companion object {
         fun fromJson(obj: JSONObject): AiReviewItem? {
@@ -113,10 +120,20 @@ data class AiReviewItem(
                 atMs = obj.optLong("atMs"),
                 unknownCategory =
                 obj.optBoolean("unknownCategory", false),
+                deferredAtMs = obj.optLong("deferredAtMs", 0L)
+                    .coerceAtLeast(0L),
             )
         }
     }
 }
+
+/** Review order (v3.84): fresh rows first, deferred last. */
+fun aiReviewSorted(
+    items: List<AiReviewItem>,
+): List<AiReviewItem> = items.sortedWith(
+    compareBy<AiReviewItem> { it.deferredAtMs > 0L }
+        .thenByDescending { it.atMs },
+)
 
 data class AiMutedSource(
     val sourceKey: String,
@@ -1009,6 +1026,34 @@ class AiGeminiIdeasStore(context: Context) {
                     },
                     dismissedReviewIds =
                     (state.dismissedReviewIds + key).distinct(),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Defer (v3.84): keep the row, mark it deferred so it
+     * sorts last. Not a dismiss — no exclusion is learned
+     * and the user can still pick a section any time.
+     */
+    fun deferReview(
+        videoId: String,
+        category: ContentCategory,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        AiVault.locked {
+            val state = load()
+            save(
+                state.copy(
+                    review = state.review.map { item ->
+                        if (item.videoId == videoId &&
+                            item.wantedCategory == category
+                        ) {
+                            item.copy(deferredAtMs = nowMs)
+                        } else {
+                            item
+                        }
+                    },
                 ),
             )
         }

@@ -4,12 +4,15 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.ConnectivityManager
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -76,13 +79,20 @@ import kotlinx.coroutines.withContext
  * Smart network controls + playlist backup/restore (SAF, no extra
  * storage permission). Import merges, never overwrites.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun NetworkBackupSection(
     settings: SettingsStore,
     backupManager: BackupManager?,
     modifier: Modifier = Modifier,
+    /** Exact-landing anchors from DownloadScreen (v3.84). */
+    anchors: Map<DownloadAnchor, BringIntoViewRequester> =
+        emptyMap(),
 ) {
+    fun anchorModifier(anchor: DownloadAnchor): Modifier =
+        anchors[anchor]?.let {
+            Modifier.bringIntoViewRequester(it)
+        } ?: Modifier
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var wifiOnly by remember { mutableStateOf(settings.wifiOnlyDownloads) }
@@ -416,7 +426,8 @@ fun NetworkBackupSection(
         Text(
             stringResource(R.string.network_backup_title),
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() },
+            modifier = anchorModifier(DownloadAnchor.WIFI)
+                .semantics { heading() },
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -486,7 +497,8 @@ fun NetworkBackupSection(
         Text(
             stringResource(R.string.data_saver_title),
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() },
+            modifier = anchorModifier(DownloadAnchor.DATA_SAVER)
+                .semantics { heading() },
         )
         Text(
             stringResource(R.string.data_saver_desc),
@@ -703,7 +715,8 @@ fun NetworkBackupSection(
         Text(
             stringResource(R.string.scheduler_title),
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() },
+            modifier = anchorModifier(DownloadAnchor.SCHEDULE)
+                .semantics { heading() },
         )
         Text(
             stringResource(R.string.scheduler_desc),
@@ -977,7 +990,8 @@ fun NetworkBackupSection(
         Text(
             stringResource(R.string.backup_title),
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() },
+            modifier = anchorModifier(DownloadAnchor.BACKUP)
+                .semantics { heading() },
         )
         Text(
             stringResource(R.string.backup_note),
@@ -988,6 +1002,9 @@ fun NetworkBackupSection(
             OutlinedButton(
                 enabled = backupManager != null,
                 onClick = { showExportDialog = true },
+                modifier = anchorModifier(
+                    DownloadAnchor.ENCRYPTED_BACKUP,
+                ),
             ) { Text(stringResource(R.string.backup_export)) }
             OutlinedButton(
                 enabled = backupManager != null,
@@ -1004,7 +1021,8 @@ fun NetworkBackupSection(
         Text(
             stringResource(R.string.auto_backup_title),
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.semantics { heading() },
+            modifier = anchorModifier(DownloadAnchor.AUTO_BACKUP)
+                .semantics { heading() },
         )
         Text(
             stringResource(R.string.auto_backup_desc),
