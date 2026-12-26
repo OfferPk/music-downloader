@@ -247,6 +247,9 @@ fun NetworkBackupSection(
     // Automatic backup below therefore stays plain — Settings says
     // so plainly instead of pretending otherwise.
     var showExportDialog by remember { mutableStateOf(false) }
+    // Export busy guard (v3.87): picker launch through
+    // serialization/write, a second export cannot start.
+    var exportBusy by remember { mutableStateOf(false) }
     var pendingExportPassword by remember {
         mutableStateOf<CharArray?>(null)
     }
@@ -404,10 +407,12 @@ fun NetworkBackupSection(
                     )
                 } finally {
                     password?.fill('\u0000')
+                    exportBusy = false
                 }
             }
         } else {
             password?.fill('\u0000')
+            exportBusy = false
         }
     }
     val importLauncher = rememberLauncherForActivityResult(
@@ -1060,13 +1065,23 @@ fun NetworkBackupSection(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
-                enabled = backupManager != null,
+                enabled = backupManager != null && !exportBusy,
                 onClick = { showExportDialog = true },
                 modifier = anchorModifier(
                     DownloadAnchor.ENCRYPTED_BACKUP,
                     focusable = false,
                 ),
-            ) { Text(stringResource(R.string.backup_export)) }
+            ) {
+                Text(
+                    stringResource(
+                        if (exportBusy) {
+                            R.string.backup_exporting
+                        } else {
+                            R.string.backup_export
+                        },
+                    ),
+                )
+            }
             OutlinedButton(
                 enabled = backupManager != null,
                 onClick = {
@@ -1105,7 +1120,13 @@ fun NetworkBackupSection(
                     },
                 )
             }
+            val dismissDesc = stringResource(
+                R.string.backup_restore_dismiss_desc,
+            )
             TextButton(
+                modifier = Modifier.semantics {
+                    contentDescription = dismissDesc
+                },
                 onClick = {
                     interruptedRestore = null
                     snapshotRecovery = null
@@ -1343,6 +1364,7 @@ fun NetworkBackupSection(
                         )
                     }
                     Button(
+                        enabled = !exportBusy,
                         onClick = {
                             when {
                                 password.length <
@@ -1365,6 +1387,7 @@ fun NetworkBackupSection(
                                     password = ""
                                     confirm = ""
                                     showExportDialog = false
+                                    exportBusy = true
                                     exportLauncher.launch(
                                         "music-downloader-backup" +
                                             "-encrypted.json",
@@ -1381,12 +1404,14 @@ fun NetworkBackupSection(
                         )
                     }
                     OutlinedButton(
+                        enabled = !exportBusy,
                         onClick = {
                             pendingExportPassword?.fill('\u0000')
                             pendingExportPassword = null
                             password = ""
                             confirm = ""
                             showExportDialog = false
+                            exportBusy = true
                             exportLauncher.launch(
                                 "music-downloader-backup.json",
                             )

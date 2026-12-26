@@ -158,9 +158,86 @@ class LibraryViewModel(
      * inside the move lock before the first mutation.
      * False = do not start moving.
      */
+    /**
+     * Interrupted category-move banner (v3.87): counts
+     * text while an unacknowledged IN_PROGRESS move
+     * snapshot exists; null when none. Acknowledge is
+     * the only way past it — a new move never silently
+     * overwrites the evidence.
+     */
+    private val _moveSnapshotBanner =
+        MutableStateFlow<String?>(null)
+    val moveSnapshotBanner: StateFlow<String?> =
+        _moveSnapshotBanner.asStateFlow()
+
+    fun refreshMoveSnapshotBanner() {
+        viewModelScope.launch {
+            _moveSnapshotBanner.value =
+                withContext(Dispatchers.IO) {
+                    val snapshot = snapshotStore().read(
+                        JournalSnapshotKind.CATEGORY_MOVE,
+                    )
+                    if (snapshot == null ||
+                        snapshot.state !=
+                        JournalSnapshotState.IN_PROGRESS
+                    ) {
+                        null
+                    } else {
+                        val recovery =
+                            JournalSnapshotPolicy.classify(
+                                snapshot,
+                                repository.getAllSongsOnce(),
+                                snapshot.entries.associate {
+                                    it.songId to
+                                        JournalSnapshotPolicy
+                                            .probe(it.fromPath)
+                                },
+                            )
+                        context.getString(
+                            R.string.move_snapshot_interrupted,
+                            recovery.total,
+                            recovery.alreadyTarget,
+                            recovery.stillSource,
+                            recovery.changed,
+                            recovery.missing,
+                        )
+                    }
+                }
+        }
+    }
+
+    /** Acknowledge only hides after the write lands. */
+    fun acknowledgeMoveSnapshot() {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                snapshotStore().acknowledge(
+                    JournalSnapshotKind.CATEGORY_MOVE,
+                )
+            }
+            if (ok) _moveSnapshotBanner.value = null
+            refreshMoveSnapshotBanner()
+        }
+    }
+
     private suspend fun writeMoveSnapshot(
         entries: List<JournalSnapshotEntry>,
     ): Boolean = withContext(Dispatchers.IO) {
+        // Overwrite guard (v3.87): an unacknowledged
+        // interrupted move snapshot is evidence; a new
+        // move refuses until the user acknowledges it in
+        // the Library banner. Completed/acknowledged
+        // snapshots may be replaced as before.
+        val existing = snapshotStore().read(
+            JournalSnapshotKind.CATEGORY_MOVE,
+        )
+        if (existing != null &&
+            existing.state ==
+            JournalSnapshotState.IN_PROGRESS
+        ) {
+            refreshMoveSnapshotBanner()
+            return@withContext false
+        }
+        lastPublicSyncFailed = false
         val now = System.currentTimeMillis()
         snapshotStore().write(
             JournalSnapshot(
@@ -182,10 +259,12 @@ class LibraryViewModel(
                 )
             }
         }
+        refreshMoveSnapshotBanner()
     }
 
     /** Move a track to another section + its folder, safely. */
     fun moveCategory(song: Song, category: ContentCategory) {
+        lastPublicSyncFailed = false
         viewModelScope.launch {
             val from = ContentCategory.parseStrict(song.category)
             val outcome = CategoryMoveGate.withMoveLock {
@@ -213,9 +292,12 @@ class LibraryViewModel(
                         song, category,
                     )
                     if (result != MoveOutcome.FAILED &&
-                        !lastMoveJournalFailed
+                        !lastMoveJournalFailed &&
+                        !lastPublicSyncFailed
                     ) {
                         completeMoveSnapshot()
+                    } else if (lastPublicSyncFailed) {
+                        refreshMoveSnapshotBanner()
                     }
                     result
                 }
@@ -329,16 +411,23 @@ class LibraryViewModel(
      * Copy only: the library row and file stay exactly as
      * they are; the toast states the real outcome.
      */
-    /** Per-song public-copy in-flight guard (v3.86). */
-    private val publicCopyInFlight =
-        java.util.Collections.synchronizedSet(
-            mutableSetOf<Long>(),
-        )
+    /**
+     * Per-song public-copy in-flight state (v3.87):
+     * exposed so the menu item disables itself with a
+     * "Copying…" label instead of silently ignoring the
+     * second tap.
+     */
+    private val _publicCopyRunning =
+        MutableStateFlow<Set<Long>>(emptySet())
+    val publicCopyRunning: StateFlow<Set<Long>> =
+        _publicCopyRunning.asStateFlow()
 
     fun copyToPublic(song: Song) {
         // Double-tap guard: a second tap while this song's
         // copy runs must not start a duplicate export.
-        if (!publicCopyInFlight.add(song.id)) return
+        if (song.id in _publicCopyRunning.value) return
+        _publicCopyRunning.value =
+            _publicCopyRunning.value + song.id
         viewModelScope.launch {
           try {
             val category = ContentCategory.parseStrict(
@@ -378,7 +467,8 @@ class LibraryViewModel(
                 android.widget.Toast.LENGTH_LONG,
             ).show()
           } finally {
-            publicCopyInFlight.remove(song.id)
+            _publicCopyRunning.value =
+                _publicCopyRunning.value - song.id
           }
         }
     }
@@ -469,11 +559,58 @@ class LibraryViewModel(
                         }
                     }
                 }
+                // Undo verification (v3.87): batch leaves
+                // the journal only when every restored
+                // entry is proven back (row category +
+                // file size/header hash) and every
+                // recorded quarantined copy is restored
+                // or proven identical at its origin.
+                if (failed == 0 && snapshotOk) {
+                    for (entry in undoable) {
+                        val now = repository
+                            .getSongById(entry.songId)
+                        val probe = withContext(
+                            Dispatchers.IO,
+                        ) {
+                            now?.let {
+                                JournalSnapshotPolicy
+                                    .probe(it.filePath)
+                            }
+                        }
+                        val verified =
+                            com.offerpk.musicdownloader.data
+                                .MoveJournalPolicy
+                                .verifyRestored(
+                                    entry, now, probe,
+                                )
+                        val copiesOk = withContext(
+                            Dispatchers.IO,
+                        ) {
+                            entry.quarantined.all { record ->
+                                MediaStorePublisher
+                                    .restoreQuarantinedCopy(
+                                        context, record,
+                                    )
+                            }
+                        }
+                        if (!verified || !copiesOk) {
+                            failed++
+                            outcomes[entry.songId] =
+                                com.offerpk.musicdownloader.data
+                                    .MoveUndoEntryOutcome
+                                    .FAILED
+                        }
+                    }
+                }
                 if (failed == 0) {
                     val removed = withContext(Dispatchers.IO) {
                         store.removeBatch(batch.batchId)
                     }
-                    if (removed) completeMoveSnapshot()
+                    if (removed && !lastPublicSyncFailed) {
+                        completeMoveSnapshot()
+                    }
+                } else {
+                    refreshMoveSnapshotBanner()
                 }
                 }
                 val breakdown = MoveJournalPolicy.breakdown(
@@ -552,8 +689,12 @@ class LibraryViewModel(
                 val recorded = withContext(Dispatchers.IO) {
                     MoveJournalStore(context).record(journal)
                 }
-                if (recorded && snapshotOk) {
+                if (recorded && snapshotOk &&
+                    !lastPublicSyncFailed
+                ) {
                     completeMoveSnapshot()
+                } else if (lastPublicSyncFailed) {
+                    refreshMoveSnapshotBanner()
                 }
                 }
                 refreshMoveUndo()
@@ -631,6 +772,15 @@ class LibraryViewModel(
     /** Set under the move lock when a lone journal write fails. */
     private var lastMoveJournalFailed = false
 
+    /**
+     * Set under the move lock when a public/private stale
+     * copy could not be relocated (v3.87). The move still
+     * counts, but the write-ahead snapshot stays
+     * IN_PROGRESS and the banner tells the truth instead
+     * of claiming a clean finish.
+     */
+    private var lastPublicSyncFailed = false
+
     private suspend fun moveCategorySafely(
         song: Song,
         category: ContentCategory,
@@ -682,14 +832,31 @@ class LibraryViewModel(
                 // guard moves proven copies to
                 // MovedDuplicates, never deletes, and never
                 // touches the file the library points at.
+                val quarantinedRecords =
+                    mutableListOf<com.offerpk
+                        .musicdownloader.data
+                        .QuarantinedCopyRecord>()
                 withContext(Dispatchers.IO) {
                     runCatching {
                         val keepPath = fresh?.filePath
                             ?: current.filePath
                         val ext = java.io.File(keepPath)
                             .extension.lowercase()
-                        MediaStorePublisher
-                            .relocateStaleCategoryCopies(
+                        val privateRootsEarly = listOfNotNull(
+                            context.filesDir.absolutePath,
+                            context.getExternalFilesDir(null)
+                                ?.absolutePath,
+                        )
+                        // Library file private: the first
+                        // proven public stale copy follows
+                        // the category (v3.87 target
+                        // relocation); a private-only song
+                        // is never newly published.
+                        val promote = privateRootsEarly.any {
+                            keepPath.startsWith(it)
+                        }
+                        val publicResult = MediaStorePublisher
+                            .relocateStaleCategoryCopiesRecorded(
                                 context = context,
                                 isVideo = ext in setOf(
                                     "mp4", "mkv", "webm", "mov",
@@ -701,7 +868,13 @@ class LibraryViewModel(
                                     ContentCategory.entries
                                         .map { it.folder },
                                 keepPath = keepPath,
+                                promoteFirstToCorrect = promote,
                             )
+                        quarantinedRecords +=
+                            publicResult.records
+                        if (publicResult.failed) {
+                            lastPublicSyncFailed = true
+                        }
                         val parent = java.io.File(
                             current.filePath,
                         ).parentFile
@@ -723,8 +896,9 @@ class LibraryViewModel(
                                 root.absolutePath.startsWith(it)
                             }
                         ) {
-                            CategoryCopyGuard
-                                .relocatePrivateCopies(
+                            val (privateRecords, privateFailed) =
+                                CategoryCopyGuard
+                                    .relocatePrivateCopiesRecorded(
                                     categoryDirs =
                                         ContentCategory.entries
                                             .map {
@@ -744,7 +918,13 @@ class LibraryViewModel(
                                     idToken = current.videoId,
                                     keepPath = keepPath,
                                 )
+                            quarantinedRecords += privateRecords
+                            if (privateFailed) {
+                                lastPublicSyncFailed = true
+                            }
                         }
+                    }.onFailure {
+                        lastPublicSyncFailed = true
                     }
                 }
                 // Journal (v3.84): batch collectors record
@@ -753,6 +933,9 @@ class LibraryViewModel(
                 // never undoes the user's move, but the
                 // write-ahead snapshot then stays in progress
                 // instead of claiming a clean finish.
+                val movedFile = java.io.File(
+                    fresh?.filePath ?: current.filePath,
+                )
                 val entry = MoveJournalEntry(
                     songId = current.id,
                     videoId = current.videoId,
@@ -761,6 +944,16 @@ class LibraryViewModel(
                     fromPath = current.filePath,
                     toPath = fresh?.filePath
                         ?: current.filePath,
+                    quarantined = quarantinedRecords.toList(),
+                    headerHash = withContext(Dispatchers.IO) {
+                        JournalSnapshotPolicy
+                            .headerHashOf(movedFile)
+                    },
+                    sizeBytes = if (movedFile.isFile) {
+                        movedFile.length()
+                    } else {
+                        0L
+                    },
                 )
                 if (journal != null) {
                     journal += entry
@@ -1937,8 +2130,12 @@ class LibraryViewModel(
                 val recorded = withContext(Dispatchers.IO) {
                     MoveJournalStore(context).record(journal)
                 }
-                if (recorded && snapshotOk) {
+                if (recorded && snapshotOk &&
+                    !lastPublicSyncFailed
+                ) {
                     completeMoveSnapshot()
+                } else if (lastPublicSyncFailed) {
+                    refreshMoveSnapshotBanner()
                 }
                 }
                 refreshMoveUndo()

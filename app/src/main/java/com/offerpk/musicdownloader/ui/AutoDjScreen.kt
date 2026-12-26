@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -442,13 +443,21 @@ fun AutoDjSection(
         }
     }
 
+    val context = LocalContext.current
     if (mixSongs.isNotEmpty()) {
         Button(
             onClick = {
-                playerViewModel.playAutoDj(
-                    mixSongs, crossfade,
-                    category = plan.category,
-                )
+                if (!playerViewModel.playAutoDj(
+                        mixSongs, crossfade,
+                        category = plan.category,
+                    )
+                ) {
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.queue_category_mismatch,
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
             },
             modifier = Modifier.fillMaxWidth(),
         ) {

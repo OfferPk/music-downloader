@@ -127,13 +127,19 @@ fun LibraryDetailScreen(
     }
     val shareLabel = stringResource(R.string.playlist_share_list)
     val scope = rememberCoroutineScope()
+    // M3U busy guard (v3.87): export/share double-tap
+    // cannot start a second write or chooser.
+    var m3uBusy by remember { mutableStateOf(false) }
     // M3U export: the user picks where the .m3u file goes (SAF, no
     // storage permission). Tracks are written in the order shown.
     val m3uExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("audio/x-mpegurl"),
     ) { uri ->
-        if (uri != null) {
+        if (uri == null) {
+            m3uBusy = false
+        } else {
             scope.launch {
+                try {
                 val saved = withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use {
@@ -153,6 +159,9 @@ fun LibraryDetailScreen(
                     },
                     Toast.LENGTH_SHORT,
                 ).show()
+                } finally {
+                    m3uBusy = false
+                }
             }
         }
     }
@@ -387,11 +396,12 @@ fun LibraryDetailScreen(
             ) {
                 OutlinedButton(
                     onClick = {
+                        m3uBusy = true
                         m3uExportLauncher.launch(
                             PlaylistM3u.exportFileName(library.name),
                         )
                     },
-                    enabled = songs.isNotEmpty(),
+                    enabled = songs.isNotEmpty() && !m3uBusy,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
@@ -402,7 +412,9 @@ fun LibraryDetailScreen(
                 }
                 OutlinedButton(
                     onClick = {
+                        m3uBusy = true
                         scope.launch {
+                            try {
                             val shared = withContext(Dispatchers.IO) {
                                 runCatching {
                                     val dir = File(
@@ -480,9 +492,12 @@ fun LibraryDetailScreen(
                                     ).show()
                                 }
                             }
+                            } finally {
+                                m3uBusy = false
+                            }
                         }
                     },
-                    enabled = songs.isNotEmpty(),
+                    enabled = songs.isNotEmpty() && !m3uBusy,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(

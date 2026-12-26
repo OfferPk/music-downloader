@@ -2444,8 +2444,18 @@ private fun MainScreen(
                     showNowPlaying = true
                 },
                 onPlayAiQueue = { queue ->
-                    playerViewModel.playAiQueue(queue)
-                    showNowPlaying = true
+                    // Refusal is never silent (v3.87): a
+                    // mixed/unknown queue shows why and
+                    // Now Playing does not open on nothing.
+                    if (playerViewModel.playAiQueue(queue)) {
+                        showNowPlaying = true
+                    } else {
+                        Toast.makeText(
+                            app,
+                            R.string.queue_category_mismatch,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 },
                 onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
                 onDelete = { libraryViewModel.deleteSong(it) },
@@ -2488,6 +2498,15 @@ private fun MainScreen(
                 onCopyPublic = { song ->
                     libraryViewModel.copyToPublic(song)
                 },
+                publicCopyRunning = libraryViewModel
+                    .publicCopyRunning
+                    .collectAsStateWithLifecycle().value,
+                moveSnapshotBanner = libraryViewModel
+                    .moveSnapshotBanner
+                    .collectAsStateWithLifecycle().value,
+                onAcknowledgeMoveSnapshot = {
+                    libraryViewModel.acknowledgeMoveSnapshot()
+                },
                 repeatBadge = repeatBadge,
                 onRepeatTarget = { playerViewModel.setRepeatTarget(it) },
                 onAutoSortExisting = {
@@ -2513,6 +2532,8 @@ private fun MainScreen(
                 onUndoMove = { libraryViewModel.undoLastMove() },
                 onRefreshMoveUndo = {
                     libraryViewModel.refreshMoveUndo()
+                    libraryViewModel
+                        .refreshMoveSnapshotBanner()
                 },
                 playlistMessage = playlistMessage,
                 onOpenLibraryHealth = {
