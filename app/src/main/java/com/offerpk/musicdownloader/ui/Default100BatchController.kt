@@ -64,6 +64,16 @@ data class Default100BulkProgress(
     val outcomeSum: Int
         get() = started + waiting + already + noMatch + failed
 
+    /**
+     * Flat saveable form (v3.74) so the finished summary
+     * survives rotation / process recreation via
+     * rememberSaveable; counts only, no entry data.
+     */
+    fun toSavedList(): List<Int> = listOf(
+        total, done, started, waiting, already, noMatch,
+        failed, if (cancelled) 1 else 0,
+    )
+
     internal fun record(result: Default100ActionResult):
         Default100BulkProgress = copy(
         done = done + 1,
@@ -81,6 +91,35 @@ data class Default100BulkProgress(
 }
 
 object Default100BatchController {
+
+    /**
+     * Restore a summary saved by
+     * [Default100BulkProgress.toSavedList]. Anything
+     * malformed or internally inconsistent (negative,
+     * outcomes past done, done past total) reads as no
+     * summary instead of showing invented counts.
+     */
+    fun progressFromSavedList(
+        saved: List<Int>?,
+    ): Default100BulkProgress? {
+        if (saved == null || saved.size != 8) return null
+        val progress = Default100BulkProgress(
+            total = saved[0],
+            done = saved[1],
+            started = saved[2],
+            waiting = saved[3],
+            already = saved[4],
+            noMatch = saved[5],
+            failed = saved[6],
+            cancelled = saved[7] != 0,
+        )
+        val counts = saved.take(7)
+        if (counts.any { it < 0 }) return null
+        if (progress.done > progress.total) return null
+        if (progress.outcomeSum != progress.done) return null
+        if (!progress.finished) return null
+        return progress
+    }
 
     /**
      * Entries a bulk run may act on: shown entries with no
@@ -130,9 +169,47 @@ object Default100BatchController {
             } catch (error: Exception) {
                 Default100ActionResult.FAILED
             }
-            progress = progress.record(result)
+            // Stop pressed while this entry was resolving
+            // (v3.74): an outcome that already reached the
+            // queue (started/waiting/already) is counted
+            // honestly and keeps its queue life; a no-match
+            // or failure produced by the stop itself was
+            // never really checked, so it stays in
+            // notChecked instead of inflating failed.
+            val stopped = try {
+                currentCoroutineContext().ensureActive()
+                false
+            } catch (cancelled: CancellationException) {
+                true
+            }
+            progress = when {
+                !stopped -> progress.record(result)
+                result == Default100ActionResult.NO_MATCH ||
+                    result == Default100ActionResult.FAILED ->
+                    progress.copy(cancelled = true)
+                else -> progress.record(result)
+                    .copy(cancelled = true)
+            }
             onProgress(progress)
+            if (stopped) return progress
         }
         return progress
+    }
+}
+
+/**
+ * TalkBack progress throttle (v3.74): bulk progress is a polite
+ * live region, but announcing every entry (up to 100) drowns
+ * the screen reader. Announce in buckets of five, plus the
+ * first and the finished count; the visible text always shows
+ * the exact count.
+ */
+object Default100ProgressAnnounce {
+    const val BUCKET = 5
+
+    fun announcedDone(done: Int, total: Int): Int {
+        if (total <= 0 || done <= 0) return 0
+        if (done >= total) return total
+        return (done / BUCKET) * BUCKET
     }
 }

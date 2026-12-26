@@ -594,6 +594,47 @@ fun mergeLyrics(existing: BackupLyrics?, backup: BackupLyrics?): LyricsMerge {
     )
 }
 
+/**
+ * Import bounds (v3.74): a hand-edited or hostile backup cannot
+ * make import walk unbounded rows/text or smuggle wrong-typed
+ * values through org.json coercion ("true" the string is not a
+ * boolean, 123 the number is not a title). Caps sit far above
+ * any real library this app exports, so old backups parse
+ * exactly as before; only impossible rows drop, never fatal
+ * except a document past the total size cap.
+ */
+object BackupImportPolicy {
+    const val MAX_JSON_CHARS = 32 * 1024 * 1024
+    const val MAX_SONGS = 20_000
+    const val MAX_LIBRARIES = 2_000
+    const val MAX_IDS_PER_LIBRARY = 20_000
+    const val MAX_ID_CHARS = 128
+    const val MAX_TITLE_CHARS = 512
+    const val MAX_NAME_CHARS = 200
+    /** 2100-01-01: timestamps past this are hand-edited nonsense. */
+    const val MAX_TIMESTAMP_MS = 4_102_444_800_000L
+
+    fun strictString(value: Any?, maxChars: Int): String =
+        (value as? String)?.trim()
+            ?.takeIf { it.length <= maxChars && '\u0000' !in it }
+            ?: ""
+
+    fun strictBoolean(value: Any?, default: Boolean): Boolean =
+        value as? Boolean ?: default
+
+    fun strictLong(value: Any?, default: Long = 0L): Long =
+        (value as? Number)?.let {
+            val d = it.toDouble()
+            if (d.isFinite()) it.toLong() else default
+        } ?: default
+
+    fun boundedTimestamp(value: Any?): Long =
+        strictLong(value).coerceIn(0L, MAX_TIMESTAMP_MS)
+
+    fun boundedPositiveTimestamp(value: Any?): Long? =
+        boundedTimestamp(value).takeIf { it > 0L }
+}
+
 object BackupFormat {
     /** Current format. v1 documents remain readable (see file header). */
     const val VERSION = 2
@@ -966,12 +1007,17 @@ object BackupFormat {
      * was written by a newer format version.
      */
     fun parse(json: String): BackupData {
+        if (json.length > BackupImportPolicy.MAX_JSON_CHARS) {
+            throw IllegalArgumentException("Backup file is too large")
+        }
         val root = try {
             JSONObject(json)
         } catch (e: JSONException) {
             throw IllegalArgumentException("Not a valid backup file", e)
         }
-        val version = root.optInt(KEY_VERSION, 0)
+        val version = BackupImportPolicy.strictLong(
+            root.opt(KEY_VERSION), 0L,
+        ).toInt()
         if (version <= 0) {
             throw IllegalArgumentException("Not a valid backup file")
         }
@@ -984,31 +1030,54 @@ object BackupFormat {
         val songs = mutableListOf<BackupSong>()
         val seenVideoIds = mutableSetOf<String>()
         val songsArray = root.optJSONArray(KEY_SONGS) ?: JSONArray()
-        for (i in 0 until songsArray.length()) {
+        for (i in 0 until minOf(
+            songsArray.length(), BackupImportPolicy.MAX_SONGS,
+        )) {
             val obj = songsArray.optJSONObject(i) ?: continue
-            val videoId = obj.optString(KEY_VIDEO_ID).trim()
+            val videoId = BackupImportPolicy.strictString(
+                obj.opt(KEY_VIDEO_ID),
+                BackupImportPolicy.MAX_ID_CHARS,
+            )
             if (videoId.isEmpty() || !seenVideoIds.add(videoId)) continue
             songs += BackupSong(
                 videoId = videoId,
-                title = obj.optString(KEY_TITLE).trim(),
-                uploader = obj.optString(KEY_UPLOADER).trim(),
-                isFavourite = obj.optBoolean(KEY_FAVOURITE, false),
+                title = BackupImportPolicy.strictString(
+                    obj.opt(KEY_TITLE),
+                    BackupImportPolicy.MAX_TITLE_CHARS,
+                ),
+                uploader = BackupImportPolicy.strictString(
+                    obj.opt(KEY_UPLOADER), 256,
+                ),
+                isFavourite = BackupImportPolicy.strictBoolean(
+                    obj.opt(KEY_FAVOURITE), false,
+                ),
                 // Unknown category names are ignored, not fatal: the
                 // rest of the backup is still worth restoring.
-                category = obj.optString(KEY_CATEGORY).trim()
+                category = BackupImportPolicy.strictString(
+                    obj.opt(KEY_CATEGORY), 32,
+                )
                     .takeIf { name ->
                         ContentCategory.entries.any { it.name == name }
                     },
-                favoritedAt = obj.optLong(KEY_FAVORITED_AT, 0L)
-                    .takeIf { it > 0L },
-                durationSec = obj.optLong(KEY_DURATION_SEC, 0L)
-                    .coerceAtLeast(0L),
-                qualityLabel = obj.optString(KEY_QUALITY_LABEL).trim()
+                favoritedAt = BackupImportPolicy
+                    .boundedPositiveTimestamp(
+                        obj.opt(KEY_FAVORITED_AT),
+                    ),
+                durationSec = BackupImportPolicy.strictLong(
+                    obj.opt(KEY_DURATION_SEC),
+                ).coerceIn(0L, 7L * 24 * 3600),
+                qualityLabel = BackupImportPolicy.strictString(
+                    obj.opt(KEY_QUALITY_LABEL), 64,
+                )
                     .takeIf { it.isNotEmpty() },
                 lyrics = parseLyrics(obj.optJSONObject(KEY_LYRICS)),
-                playCount = obj.optInt(KEY_PLAY_COUNT, 0).coerceAtLeast(0),
-                lastPlayedAt = obj.optLong(KEY_LAST_PLAYED_AT, 0L)
-                    .takeIf { it > 0L },
+                playCount = BackupImportPolicy.strictLong(
+                    obj.opt(KEY_PLAY_COUNT),
+                ).coerceIn(0L, 1_000_000L).toInt(),
+                lastPlayedAt = BackupImportPolicy
+                    .boundedPositiveTimestamp(
+                        obj.opt(KEY_LAST_PLAYED_AT),
+                    ),
                 customArtworkFileName = CustomArtwork.sanitizedBackupFileName(
                     obj.optString(KEY_CUSTOM_ARTWORK_FILE),
                     CustomArtwork.Owner.SONG,
@@ -1016,7 +1085,10 @@ object BackupFormat {
                 // Hand-edited values are validated like editor
                 // input: over-long/control-char text and impossible
                 // years are dropped, never stored.
-                album = obj.optString(KEY_ALBUM).trim()
+                album = BackupImportPolicy.strictString(
+                    obj.opt(KEY_ALBUM),
+                    MetadataEditor.MAX_TEXT_LENGTH,
+                )
                     .takeIf {
                         it.isNotEmpty() &&
                             it.length <= MetadataEditor.MAX_TEXT_LENGTH
@@ -1025,7 +1097,10 @@ object BackupFormat {
                     .takeIf {
                         it in MetadataEditor.MIN_YEAR..MetadataEditor.MAX_YEAR
                     },
-                genre = obj.optString(KEY_GENRE).trim()
+                genre = BackupImportPolicy.strictString(
+                    obj.opt(KEY_GENRE),
+                    MetadataEditor.MAX_TEXT_LENGTH,
+                )
                     .takeIf {
                         it.isNotEmpty() &&
                             it.length <= MetadataEditor.MAX_TEXT_LENGTH
@@ -1051,15 +1126,27 @@ object BackupFormat {
         val libraries = mutableListOf<BackupLibrary>()
         val seenNames = mutableSetOf<String>()
         val librariesArray = root.optJSONArray(KEY_LIBRARIES) ?: JSONArray()
-        for (i in 0 until librariesArray.length()) {
+        for (i in 0 until minOf(
+            librariesArray.length(),
+            BackupImportPolicy.MAX_LIBRARIES,
+        )) {
             val obj = librariesArray.optJSONObject(i) ?: continue
-            val name = obj.optString(KEY_NAME).trim()
+            val name = BackupImportPolicy.strictString(
+                obj.opt(KEY_NAME),
+                BackupImportPolicy.MAX_NAME_CHARS,
+            )
             if (name.isEmpty() || !seenNames.add(name.lowercase())) continue
             val idsArray = obj.optJSONArray(KEY_SONG_VIDEO_IDS) ?: JSONArray()
             val ids = mutableListOf<String>()
             val seenIds = mutableSetOf<String>()
-            for (j in 0 until idsArray.length()) {
-                val videoId = idsArray.optString(j).trim()
+            for (j in 0 until minOf(
+                idsArray.length(),
+                BackupImportPolicy.MAX_IDS_PER_LIBRARY,
+            )) {
+                val videoId = BackupImportPolicy.strictString(
+                    idsArray.opt(j),
+                    BackupImportPolicy.MAX_ID_CHARS,
+                )
                 if (videoId.isNotEmpty() && seenIds.add(videoId)) ids += videoId
             }
             libraries += BackupLibrary(
@@ -1074,7 +1161,9 @@ object BackupFormat {
 
         return BackupData(
             version = version,
-            exportedAt = root.optLong(KEY_EXPORTED_AT, 0L),
+            exportedAt = BackupImportPolicy.boundedTimestamp(
+                root.opt(KEY_EXPORTED_AT),
+            ),
             songs = songs,
             libraries = libraries,
             settings = root.optJSONObject(KEY_SETTINGS)?.let { parseSettings(it) },
@@ -1101,11 +1190,18 @@ object BackupFormat {
         for (i in 0 until minOf(array.length(), 5000)) {
             val obj = array.optJSONObject(i) ?: continue
             rows += BackupPodcastSubscription(
-                url = obj.optString(KEY_URL).trim(),
-                autoDownload = obj.optBoolean(KEY_AUTO_DOWNLOAD, false),
-                autoWifiOnly = obj.optBoolean(KEY_AUTO_WIFI_ONLY, true),
-                addedAtMs = obj.optLong(KEY_ADDED_AT_MS, 0L)
-                    .coerceAtLeast(0L),
+                url = BackupImportPolicy.strictString(
+                    obj.opt(KEY_URL), 2048,
+                ),
+                autoDownload = BackupImportPolicy.strictBoolean(
+                    obj.opt(KEY_AUTO_DOWNLOAD), false,
+                ),
+                autoWifiOnly = BackupImportPolicy.strictBoolean(
+                    obj.opt(KEY_AUTO_WIFI_ONLY), true,
+                ),
+                addedAtMs = BackupImportPolicy.boundedTimestamp(
+                    obj.opt(KEY_ADDED_AT_MS),
+                ),
             )
         }
         return podcastSubscriptionsToAdd(emptySet(), rows)
@@ -1876,6 +1972,18 @@ class BackupManager(
                         ?.invoke()?.map { it.url }?.toSet()
                         ?: emptySet()
                     podcastSubscriptionsToAdd(existing, carried).size
+                } ?: 0,
+            // Disclosure (v3.74): how many of those would
+            // auto-download new episodes after restore, so the
+            // preview never hides a download the user did not
+            // ask for on this phone.
+            podcastAutoDownloadToAdd =
+                backup.podcastSubscriptions?.let { carried ->
+                    val existing = podcastSubscriptionsProvider
+                        ?.invoke()?.map { it.url }?.toSet()
+                        ?: emptySet()
+                    podcastSubscriptionsToAdd(existing, carried)
+                        .count { it.autoDownload }
                 } ?: 0,
         )
     }

@@ -1547,6 +1547,15 @@ fun NetworkBackupSection(
                             preview.podcastSubscriptionsToAdd,
                         ),
                     )
+                    if (preview.podcastAutoDownloadToAdd > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_podcast_auto_download,
+                                preview.podcastAutoDownloadToAdd,
+                            ),
+                        )
+                    }
                     Text(
                         stringResource(
                             R.string.backup_preview_playlists,

@@ -64,6 +64,8 @@ data class BackupPreview(
     val settingsThatWillChange: Int,
     /** Podcast subscriptions this backup would add (v3.72). */
     val podcastSubscriptionsToAdd: Int = 0,
+    /** Of those, how many carry auto-download on (v3.74). */
+    val podcastAutoDownloadToAdd: Int = 0,
 ) {
     /** True when confirming would change nothing on this phone. */
     val changesNothing: Boolean

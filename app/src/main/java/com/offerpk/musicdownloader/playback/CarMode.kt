@@ -137,6 +137,9 @@ fun carQueueSongs(
  */
 object CarControlSizes {
     const val MIN_TOUCH_DP = 72
+
+    /** Full-width repeat button under the transport (v3.74). */
+    const val REPEAT_BUTTON_HEIGHT_DP = 72
     const val SECTION_TAB_HEIGHT_DP = 76
     const val LIST_TAB_HEIGHT_DP = 72
     const val TRACK_ROW_MIN_HEIGHT_DP = 76
@@ -243,6 +246,22 @@ object CarLabels {
         "Auto-play when the car connects",
         "Gaari connect ho to khud chalao",
     )
+
+    /**
+     * Repeat button state (v3.74): the same off / all /
+     * one cycle as Now Playing, named in full so a glance
+     * (or TalkBack) reads the state the tap will leave,
+     * never just "Repeat". Unknown mode values read as
+     * off, matching the Now Playing button. Modes are
+     * plain ints (see [RepeatCounter]).
+     */
+    fun repeat(repeatMode: Int): CarLabel = when (repeatMode) {
+        RepeatCounter.MODE_ALL ->
+            CarLabel("Repeat all", "Saaray dohrao")
+        RepeatCounter.MODE_ONE ->
+            CarLabel("Repeat one", "Ek hi dohrao")
+        else -> CarLabel("Repeat off", "Dohraana band hai")
+    }
 
     fun sectionName(section: ContentCategory): CarLabel =
         when (section) {

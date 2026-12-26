@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.WarningAmber
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.Player
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Song
@@ -91,6 +94,15 @@ fun CarModeScreen(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onExit: () -> Unit,
+    /**
+     * Repeat state + cycle (v3.74): the exact Now Playing
+     * semantics — off -> all -> one -> off, persisted,
+     * and a running counted repeat only has its fallback
+     * changed. The caller owns that logic; this screen
+     * only shows the state on one big button.
+     */
+    repeatMode: Int = Player.REPEAT_MODE_OFF,
+    onCycleRepeat: () -> Unit = {},
     /** One-tap Auto-DJ for the shown section (v3.60). */
     onAutoDj: (List<Song>) -> Unit = {},
     /** Voice control (v2.86): result, ducking start and end. */
@@ -316,7 +328,11 @@ fun CarModeScreen(
                         )
                         .semantics {
                             this.selected = selected
-                            contentDescription = label.english
+                            // Count inside the merged name
+                            // (v3.74): TalkBack hears section
+                            // and how many tracks, one stop.
+                            contentDescription =
+                                label.english + ", " + count
                         }
                     val tabContent: @Composable () -> Unit = {
                         Column(
@@ -370,7 +386,8 @@ fun CarModeScreen(
                         .height(CarControlSizes.LIST_TAB_HEIGHT_DP.dp)
                         .semantics {
                             this.selected = selected
-                            contentDescription = label.english
+                            contentDescription = label.english +
+                                ", " + counts.countFor(kind)
                         }
                     val tabContent: @Composable () -> Unit = {
                         Column(
@@ -426,6 +443,8 @@ fun CarModeScreen(
                 onTogglePlayPause = onTogglePlayPause,
                 onNext = onNext,
                 onPrevious = onPrevious,
+                repeatMode = repeatMode,
+                onCycleRepeat = onCycleRepeat,
             )
         }
 
@@ -588,6 +607,8 @@ private fun CarNowPlayingCard(
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    repeatMode: Int = Player.REPEAT_MODE_OFF,
+    onCycleRepeat: () -> Unit = {},
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -731,6 +752,72 @@ private fun CarNowPlayingCard(
                         )
                     }
                 }
+            }
+            // Repeat (v3.74): one full-width 72dp button
+            // under the transport — Car Mode had no repeat
+            // control at all, so the driver had to leave
+            // this screen to change it. Same cycle as Now
+            // Playing (off -> all -> one -> off) through
+            // the caller's existing handler, state named
+            // in full, filled while a repeat is active.
+            // Shown even with nothing playing: repeat is a
+            // standing choice the next queue inherits.
+            val repeatLabel = CarLabels.repeat(repeatMode)
+            val repeatText = stringResource(
+                when (repeatMode) {
+                    Player.REPEAT_MODE_ONE ->
+                        R.string.now_playing_repeat_one
+                    Player.REPEAT_MODE_ALL ->
+                        R.string.now_playing_repeat_all
+                    else -> R.string.now_playing_repeat_off
+                },
+            )
+            val repeatModifier = Modifier
+                .fillMaxWidth()
+                .height(
+                    CarControlSizes.REPEAT_BUTTON_HEIGHT_DP.dp,
+                )
+                .semantics {
+                    contentDescription = repeatLabel.english
+                    selected =
+                        repeatMode != Player.REPEAT_MODE_OFF
+                }
+            val repeatContent: @Composable () -> Unit = {
+                Icon(
+                    imageVector = if (
+                        repeatMode == Player.REPEAT_MODE_ONE
+                    ) {
+                        Icons.Filled.RepeatOne
+                    } else {
+                        Icons.Filled.Repeat
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(36.dp),
+                )
+                Column(
+                    modifier = Modifier.padding(start = 12.dp),
+                ) {
+                    Text(
+                        text = repeatText,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = repeatLabel.romanUrdu,
+                        fontSize = 15.sp,
+                    )
+                }
+            }
+            if (repeatMode != Player.REPEAT_MODE_OFF) {
+                Button(
+                    onClick = onCycleRepeat,
+                    modifier = repeatModifier,
+                ) { repeatContent() }
+            } else {
+                OutlinedButton(
+                    onClick = onCycleRepeat,
+                    modifier = repeatModifier,
+                ) { repeatContent() }
             }
         }
     }

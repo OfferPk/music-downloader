@@ -391,15 +391,27 @@ object CrossfadePolicy {
         currentNormalizationGain: Float = 1f,
         nextNormalizationGain: Float = 1f,
         sleepFactor: Float = 1f,
+        /**
+         * Audio-focus duck factor (v3.74): scales BOTH
+         * players on every tick while a duck is in force,
+         * so a duck taken mid-fade survives the next tick
+         * (the tick used to rewrite full-volume gains over
+         * it within 50 ms, and the incoming player was
+         * never ducked at all). The fade shape and the
+         * outgoing/incoming ratio are untouched; restoring
+         * is the same gains with factor 1.
+         */
+        duckFactor: Float = 1f,
     ): CrossfadeGains {
         val p = sanitizeUnit(progress)
         val base = sanitizeUnit(baseVolume)
         val sleep = sanitizeUnit(sleepFactor)
+        val duck = sanitizeUnit(duckFactor)
         val angle = p * (Math.PI / 2.0)
-        val outgoing = base * sleep *
+        val outgoing = base * sleep * duck *
             sanitizeAttenuation(currentNormalizationGain) *
             cos(angle).toFloat()
-        val incoming = base * sleep *
+        val incoming = base * sleep * duck *
             sanitizeAttenuation(nextNormalizationGain) *
             sin(angle).toFloat()
         return CrossfadeGains(
@@ -455,6 +467,27 @@ object CrossfadePolicy {
             MAX_PROGRESS_STEP_FACTOR
         return minOf(goal, from + maxAdvance)
     }
+
+    /**
+     * Speed the overlap (secondary) player must run at
+     * (v3.74): an exact mirror of the main player's speed,
+     * at fade start and on every mid-fade speed change —
+     * the overlap used to keep the speed from fade start,
+     * so a user speed change mid-fade left the incoming
+     * track at the old speed and the hand-over seek landed
+     * at a position played at the wrong rate. Mirrored
+     * exactly (no clamp: whatever rate the main player
+     * really runs at, the overlap must match it or the
+     * two drift apart). Null = not a usable speed
+     * (NaN / infinite / non-positive): leave the overlap
+     * at its current speed rather than stopping it.
+     */
+    fun secondarySpeed(mainSpeed: Float): Float? =
+        if (mainSpeed.isFinite() && mainSpeed > 0f) {
+            mainSpeed
+        } else {
+            null
+        }
 
     private fun sanitizeSpeed(speed: Float): Float =
         if (speed.isNaN() || speed <= 0f) 1f else speed.coerceIn(0.5f, 2f)
