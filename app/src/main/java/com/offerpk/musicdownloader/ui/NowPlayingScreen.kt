@@ -103,6 +103,7 @@ import com.offerpk.musicdownloader.playback.QueueHistoryEntry
 import com.offerpk.musicdownloader.playback.QueuePlaylistPlanner
 import com.offerpk.musicdownloader.playback.SeekSkipPolicy
 import com.offerpk.musicdownloader.playback.QueueHistorySummary
+import com.offerpk.musicdownloader.playback.QueueDropTickPolicy
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
 
@@ -1003,6 +1004,13 @@ fun NowPlayingScreen(
             var dragStartQueueIndex by remember {
                 mutableStateOf<Int?>(null)
             }
+            // Last haptic tick this drag (start or swap), so
+            // a drop landing within the duplicate window of
+            // the final swap does not buzz twice (v3.74,
+            // QueueDropTickPolicy).
+            var lastQueueTickAtMs by remember {
+                mutableStateOf<Long?>(null)
+            }
             val queueListState = rememberLazyListState()
             var dragOffsetY by remember { mutableFloatStateOf(0f) }
             var queueRowHeightPx by remember { mutableIntStateOf(0) }
@@ -1053,6 +1061,7 @@ fun NowPlayingScreen(
                         // track that is no longer Up Next.
                         draggingQueueIndex = null
                         dragStartQueueIndex = null
+                        lastQueueTickAtMs = null
                         dragOffsetY = 0f
                         break
                     }
@@ -1088,6 +1097,8 @@ fun NowPlayingScreen(
                         haptics.performHapticFeedback(
                             HapticFeedbackType.TextHandleMove,
                         )
+                        lastQueueTickAtMs =
+                            android.os.SystemClock.elapsedRealtime()
                     }
                     draggingQueueIndex = step.newIndex
                     dragOffsetY = step.remainingOffsetPx
@@ -1275,10 +1286,29 @@ fun NowPlayingScreen(
                                             haptics.performHapticFeedback(
                                                 HapticFeedbackType.LongPress,
                                             )
+                                            lastQueueTickAtMs =
+                                                android.os.SystemClock
+                                                    .elapsedRealtime()
                                         },
                                         onDragEnd = {
-                                            if (draggingQueueIndex !=
-                                                dragStartQueueIndex
+                                            // Drop confirms a move
+                                            // (v3.72) unless the
+                                            // final swap ticked
+                                            // within the duplicate
+                                            // window (v3.74).
+                                            if (QueueDropTickPolicy
+                                                    .shouldTickOnDrop(
+                                                        startIndex =
+                                                        dragStartQueueIndex,
+                                                        endIndex =
+                                                        draggingQueueIndex,
+                                                        lastTickAtMs =
+                                                        lastQueueTickAtMs,
+                                                        nowMs =
+                                                        android.os
+                                                            .SystemClock
+                                                            .elapsedRealtime(),
+                                                    )
                                             ) {
                                                 haptics
                                                     .performHapticFeedback(
@@ -1288,11 +1318,13 @@ fun NowPlayingScreen(
                                             }
                                             draggingQueueIndex = null
                                             dragStartQueueIndex = null
+                                            lastQueueTickAtMs = null
                                             dragOffsetY = 0f
                                         },
                                         onDragCancel = {
                                             draggingQueueIndex = null
                                             dragStartQueueIndex = null
+                                            lastQueueTickAtMs = null
                                             dragOffsetY = 0f
                                         },
                                         onVerticalDrag = { change, dragAmount ->
@@ -1316,6 +1348,9 @@ fun NowPlayingScreen(
                                                 haptics.performHapticFeedback(
                                                     HapticFeedbackType.TextHandleMove,
                                                 )
+                                                lastQueueTickAtMs =
+                                                    android.os.SystemClock
+                                                        .elapsedRealtime()
                                             }
                                             draggingQueueIndex = step.newIndex
                                             dragOffsetY = step.remainingOffsetPx

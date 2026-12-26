@@ -493,6 +493,8 @@
     <string name="backup_preview_lyrics">Lyrics wapas aayenge: %1$d (aapke wale rakhe jayenge: %2$d)</string>
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes judenge: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">Podcast subscriptions judengi: %1$d</string>
+    <string name="backup_preview_podcast_auto_download">Un mein se %1$d restore ke baad nayi episodes khud download karengi.</string>
+    <string name="default100_card_action">%1$s: %2$s, %3$s</string>
     <string name="backup_preview_playlists">Backup mein playlists: %1$d (nayi: %2$d, gaane judenge: %3$d)</string>
     <string name="backup_preview_settings">Backup mein settings: %1$d (badlengi: %2$d)</string>
     <string name="backup_preview_nothing">Ye backup is phone par kuch nahi badlega — is mein jo hai, woh pehle se yahan hai.</string>
@@ -1899,6 +1901,7 @@
     <string name="default100_bulk_not_now">ابھی نہیں</string>
     <string name="default100_bulk_progress">فہرست ڈاؤن لوڈ ہو رہی ہے: %2$d میں سے %1$d ہو گئے</string>
     <string name="default100_bulk_stop">روکیں — قطار والے ڈاؤن لوڈ رہیں گے</string>
+    <string name="default100_bulk_stopping">روکا جا رہا ہے… قطار والے ڈاؤن لوڈ رہیں گے</string>
     <string name="default100_bulk_done">اجتماعی ڈاؤن لوڈ مکمل: %2$d میں سے %1$d جانچے گئے۔ شروع %3$d، انتظار میں %4$d، پہلے سے موجود %5$d، پکا میل نہیں ملا %6$d، ناکام %7$d۔</string>
     <string name="default100_bulk_cancelled">اجتماعی ڈاؤن لوڈ روک دیا گیا: %2$d میں سے %1$d جانچے گئے۔ شروع %3$d، انتظار میں %4$d، پہلے سے موجود %5$d، پکا میل نہیں ملا %6$d، ناکام %7$d، جانچے نہیں گئے %8$d۔ قطار والے ڈاؤن لوڈ رہیں گے۔</string>
     <string name="default100_meta">%1$s • %2$s</string>

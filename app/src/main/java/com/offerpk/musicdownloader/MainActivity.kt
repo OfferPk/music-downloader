@@ -110,7 +110,9 @@ import com.offerpk.musicdownloader.playback.VoiceRefusal
 import com.offerpk.musicdownloader.ui.UpdateDialog
 import com.offerpk.musicdownloader.update.UpdateState
 import com.offerpk.musicdownloader.update.UpdateViewModel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -662,6 +664,14 @@ private fun MainScreen(
         }
         val (result, outcome) = resolveDefault100(entry)
         if (result == null) return outcome
+        // Bulk Stop race (v3.74): resolving is the slow part
+        // and enqueueing is instant, so a Stop tapped while
+        // the search ran must land HERE, before anything is
+        // queued — never queue a song after the user stopped
+        // the run. CancellationException reaches the batch
+        // controller, which counts this entry not-checked;
+        // downloads queued before Stop are untouched.
+        currentCoroutineContext().ensureActive()
         return when (
             downloadViewModel.download(
                 result.watchUrl,
@@ -1225,6 +1235,13 @@ private fun MainScreen(
                 onExit = {
                     showCarMode = false
                     returnToHubIfNeeded()
+                },
+                // Car repeat (v3.74): same state and cycle
+                // as Now Playing — persisted, counted-repeat
+                // fallback handled inside cycleRepeatMode.
+                repeatMode = repeatMode,
+                onCycleRepeat = {
+                    playerViewModel.cycleRepeatMode()
                 },
                 onAutoDj = { pool ->
                     playerViewModel.startAutoDjFromPool(pool)

@@ -86,6 +86,75 @@ object AudioFocusPolicy {
         return if (abs(currentVolume - ducked) < 0.01f) before else null
     }
 
+    /**
+     * Crossfade duck factor (v3.74): while a duck is in
+     * force BOTH crossfade players scale by this factor on
+     * every fade tick, so the tick can never overwrite the
+     * duck back to full volume and the incoming track is
+     * ducked exactly like the outgoing one. 1 = no duck.
+     */
+    fun duckFactor(state: State): Float =
+        if (state.duckedVolume != null) DUCK_FACTOR else 1f
+
+    /**
+     * The listening (unducked) volume a crossfade starting
+     * now must capture as its base (v3.74). If a duck began
+     * before the fade, the player is sitting at the ducked
+     * level; capturing that as the base and then applying
+     * [duckFactor] on the tick would duck twice, and a
+     * focus gain mid-fade could never restore past it.
+     * The remembered pre-duck level is the true base; the
+     * tick's duck factor reproduces the ducked level.
+     */
+    fun crossfadeBaseVolume(
+        state: State,
+        playerVolume: Float,
+    ): Float {
+        val base = if (state.duckedVolume != null) {
+            state.volumeBeforeDuck ?: playerVolume
+        } else {
+            playerVolume
+        }
+        return if (base.isNaN()) 0f else base.coerceIn(0f, 1f)
+    }
+
+    /**
+     * The single-player volume a crossfade hands back on
+     * completion or cancel (v3.74): the base, still ducked
+     * while a duck is in force. That is exactly
+     * [State.duckedVolume] for a duck taken against this
+     * base, so the later focus gain restores the base
+     * through [restoreVolumeFor] instead of finding the
+     * player somewhere else and leaving it ducked (or
+     * blasting full volume under the prompt).
+     */
+    fun volumeAfterCrossfade(
+        state: State,
+        baseVolume: Float,
+    ): Float {
+        val base = if (baseVolume.isNaN()) {
+            0f
+        } else {
+            baseVolume.coerceIn(0f, 1f)
+        }
+        return (base * duckFactor(state)).coerceIn(0f, 1f)
+    }
+
+    /**
+     * The conceptual single-player level focus decisions
+     * must reason about while a crossfade owns the real
+     * player volumes (v3.74): the ducked level while
+     * ducked, else the fade base. The outgoing player's
+     * momentary fade gain is neither — ducking from it
+     * would remember a mid-fade level as the listening
+     * volume, and a gain could never match it to restore.
+     */
+    fun crossfadeEffectiveVolume(
+        state: State,
+        baseVolume: Float,
+    ): Float = state.duckedVolume
+        ?: volumeAfterCrossfade(state, baseVolume)
+
     fun onChange(
         state: State,
         change: Change,

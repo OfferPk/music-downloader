@@ -1,7 +1,7 @@
-# version: 3.73
-- AutoDJ ab pichli baar ke aakhri artist ko yaad rakhta hai, thandi shuruaat par wohi lagataar nahi.
-- Default 100 Stop par saaf hisaab: kitnay check huay, kitnay reh gaye; queue walay rehtay hain.
-- Podcast feed fail ho to amber nishaan aur waqfa saaf dikhta hai.
-- Pause ya tez skip par awaz sahi level par rukti hai, lock nahi hoti.
-- Diagnostics report Share bhi hoti hai; cache aur database ki haalat shamil, zaati maloomat nahi.
+# version: 3.74
+- Crossfade ke dauran call/notification par dono gaane halke, speed bhi dono par.
+- Car Mode mein bara Repeat button neeche.
+- Default 100 Stop pakka, summary rotation par bhi, TalkBack naam saaf.
+- Podcast background check sirf due feed par, backoff ki pabandi.
+- Backup preview auto-download walay podcast gin kar batata hai.
 - Update oopar, uninstall na karein.

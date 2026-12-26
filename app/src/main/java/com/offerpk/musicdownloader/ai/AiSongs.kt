@@ -483,12 +483,31 @@ object AiSongsPolicy {
         // negative daily count. Category stays its own.
         val safeTotal = total.coerceAtLeast(0)
         if (safeTotal == 0) return emptyMap()
+        // Scale before merging/summing (v3.74): finite
+        // weights at the 1e308 scale (e.g. 1.2e308 vs
+        // 0.8e308, a true 3:2 split) overflowed the raw
+        // sum to Infinity and fell back to Songs-only,
+        // and duplicate 1e308 entries merged to Infinity
+        // and vanished. Dividing every weight by the
+        // largest one first keeps every scaled weight in
+        // (0, 1], so merges and the sum can never
+        // overflow, at any input scale; ratios — the only
+        // thing allocation reads — are unchanged. Tiny
+        // weights scale up the same way instead of
+        // underflowing against a huge neighbour.
+        val usable = profiles.filter {
+            it.weight.isFinite() && it.weight > 0.0
+        }
+        if (usable.isEmpty()) {
+            return mapOf(ContentCategory.SONGS to safeTotal)
+        }
+        val scale = usable.maxOf { it.weight }
         val merged = LinkedHashMap<ContentCategory, Double>()
-        profiles.forEach { profile ->
-            val weight = profile.weight
-            if (weight.isFinite() && weight > 0.0) {
+        usable.forEach { profile ->
+            val scaled = profile.weight / scale
+            if (scaled.isFinite() && scaled > 0.0) {
                 merged[profile.category] =
-                    (merged[profile.category] ?: 0.0) + weight
+                    (merged[profile.category] ?: 0.0) + scaled
             }
         }
         val active = merged.entries
@@ -500,8 +519,11 @@ object AiSongsPolicy {
         if (!sum.isFinite() || sum <= 0.0) {
             return mapOf(ContentCategory.SONGS to safeTotal)
         }
+        // Share first, then scale by the total: the share
+        // is in (0, 1], so this product cannot overflow
+        // the way total * rawWeight could.
         val exact = active.map {
-            it.key to safeTotal * it.value / sum
+            it.key to safeTotal * (it.value / sum)
         }
         val result = exact.associate {
             it.first to it.second.toInt()

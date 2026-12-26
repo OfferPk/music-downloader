@@ -137,13 +137,56 @@ object PodcastSubscriptionManager {
     }
 
     /**
-     * Check every subscription once, in order. Safe to call from
-     * the UI (manual) and from the background worker; a second
-     * call while one runs is a no-op. Failures are recorded per
-     * subscription in plain words and never lose the baseline.
+     * Manual "Check now" (v3.74): the user's own tap checks
+     * every subscription once, in order, even one inside
+     * its backoff — the user asked. A second call while one
+     * runs is a no-op. Failures are recorded per
+     * subscription in plain words and never lose the
+     * baseline.
      */
     suspend fun checkNow() {
         checkUrls(_subscriptions.value.map { it.url })
+    }
+
+    /**
+     * Background check (v3.74): only subscriptions whose
+     * honest next-check time has arrived. A healthy feed
+     * inside its 12h cadence and a failed feed inside its
+     * backed-off retry window are NOT checked, so the
+     * worker enforces backoff instead of defeating it.
+     * When nothing is due but a failed feed is still
+     * backing off, the retry wake is re-armed here: with
+     * KEEP an earlier wake can fire before the (later)
+     * backed-off time, and the chain must not drop until
+     * the next periodic run.
+     */
+    suspend fun checkDueNow() {
+        val now = System.currentTimeMillis()
+        val due = PodcastSubscriptionPlanner.dueForBackground(
+            _subscriptions.value, now,
+        )
+        if (due.isEmpty()) {
+            scheduleFailedRetry()
+            return
+        }
+        checkUrls(due.map { it.url })
+    }
+
+    /**
+     * Re-arm the one bounded retry wake for the earliest
+     * failed feed (v3.74), if any. KEEP means repeated
+     * calls never stack wake-ups; calling this on every
+     * check exit (manual, background, nothing-due) is what
+     * keeps the chain alive across KEEP-kept early wakes.
+     */
+    private fun scheduleFailedRetry() {
+        val context = appContext ?: return
+        val delayMs = PodcastSubscriptionPlanner
+            .failedRetryDelayMs(
+                _subscriptions.value,
+                System.currentTimeMillis(),
+            ) ?: return
+        PodcastCheckWork.scheduleRetry(context, delayMs)
     }
 
     /** Check exactly one subscription (its own card button). */
@@ -152,8 +195,14 @@ object PodcastSubscriptionManager {
     }
 
     private suspend fun checkUrls(urls: List<String>) {
-        val search = searchEngine ?: return
-        val engine = downloadEngine ?: return
+        val search = searchEngine
+        val engine = downloadEngine
+        if (search == null || engine == null) {
+            // Not initialised: still keep the retry chain
+            // armed for any failed feed on record (v3.74).
+            scheduleFailedRetry()
+            return
+        }
         val wanted = urls.distinct()
         if (wanted.isEmpty()) return
         // Atomic guard (v3.15): manual tap + background worker
@@ -188,33 +237,12 @@ object PodcastSubscriptionManager {
             _checkProgress.value = null
             _checking.value = false
             checkGuard.set(false)
-            // A failure gets one bounded background retry after
-            // an hour (network required), instead of silently
-            // waiting for the next 12-hour periodic run.
-            appContext?.let { context ->
-                val now = System.currentTimeMillis()
-                val summary = PodcastSubscriptionPlanner
-                    .checkSummary(_subscriptions.value, now)
-                if (summary.failed > 0) {
-                    // Wake for the earliest backed-off retry,
-                    // not a flat hour (v3.72): a feed that keeps
-                    // failing backs off 1h/2h/4h/8h/12h.
-                    val earliestRetry = _subscriptions.value
-                        .filter { !it.lastError.isNullOrBlank() }
-                        .minOfOrNull {
-                            PodcastSubscriptionPlanner
-                                .nextCheckMs(it, now)
-                        } ?: now
-                    val delayMs = (earliestRetry - now)
-                        .coerceIn(
-                            60L * 1000L,
-                            PodcastSubscriptionPlanner
-                                .FAILURE_BACKOFF_MAX_HOURS *
-                                60L * 60L * 1000L,
-                        )
-                    PodcastCheckWork.scheduleRetry(context, delayMs)
-                }
-            }
+            // A failure gets one bounded background retry at
+            // its backed-off time (network required), instead
+            // of silently waiting for the next 12-hour
+            // periodic run. Runs on every check exit so the
+            // KEEP retry chain never drops (v3.74).
+            scheduleFailedRetry()
         }
     }
 
@@ -408,7 +436,12 @@ class PodcastCheckWorker(
         // yet, ask WorkManager to retry rather than recording a
         // false failure against every subscription.
         if (!app.downloadEngine.engineReady.value) return Result.retry()
-        runCatching { PodcastSubscriptionManager.checkNow() }
+        // Due only (v3.74): background work enforces the
+        // cadence/backoff; checking everything here used to
+        // re-hit healthy feeds early and burn a failing
+        // feed's streak faster than its backoff allows.
+        // Manual Check now still checks all, on the tap.
+        runCatching { PodcastSubscriptionManager.checkDueNow() }
         return Result.success()
     }
 }
@@ -421,7 +454,10 @@ object PodcastCheckWork {
     /**
      * One bounded retry after a failed check, at the backed-off
      * delay the planner computed (v3.72), network required.
-     * KEEP: repeated failures never stack wake-ups.
+     * KEEP: repeated failures never stack wake-ups. A
+     * KEEP-kept wake may fire before a later backed-off
+     * retry time; that run checks only what is due and
+     * re-arms this wake, so the chain never drops.
      */
     fun scheduleRetry(
         context: Context,

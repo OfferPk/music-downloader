@@ -76,6 +76,47 @@ fun queueDragStep(
  * track and played history can never be crossed, and at either end
  * of the queue the scroll simply runs out.
  */
+/**
+ * Drop-tick policy for a queue drag (v3.74).
+ *
+ * Drag start and every swap already tick; the drop ticks
+ * too when the row lands in a new place (v3.72). But a
+ * fast drag's final swap can land a few milliseconds
+ * before the finger lifts, and then swap-tick + drop-tick
+ * arrive as one doubled buzz that reads as a glitch, not
+ * as two events. The drop tick is therefore suppressed
+ * when the last tick (start or swap) is younger than
+ * [DUPLICATE_TICK_WINDOW_MS]; a drop at or past the
+ * window still confirms exactly as before. A drop back
+ * at the start index never ticks, and a cancel never
+ * reaches this policy.
+ */
+object QueueDropTickPolicy {
+
+    /** Ticks closer than this read as one duplicated buzz. */
+    const val DUPLICATE_TICK_WINDOW_MS: Long = 120L
+
+    /**
+     * True when dropping at [endIndex] (drag began at
+     * [startIndex]) should tick, given the last tick at
+     * [lastTickAtMs] (null = none this drag) and now
+     * [nowMs], both on the same monotonic clock. A clock
+     * reading before the last tick is treated as inside
+     * the window (suppress), never as a long gap.
+     */
+    fun shouldTickOnDrop(
+        startIndex: Int?,
+        endIndex: Int?,
+        lastTickAtMs: Long?,
+        nowMs: Long,
+    ): Boolean {
+        if (startIndex == null || endIndex == null) return false
+        if (endIndex == startIndex) return false
+        if (lastTickAtMs == null) return true
+        return nowMs - lastTickAtMs >= DUPLICATE_TICK_WINDOW_MS
+    }
+}
+
 fun queueAutoScrollSpeedPxPerFrame(
     draggedCentreYPx: Float,
     viewportStartPx: Int,

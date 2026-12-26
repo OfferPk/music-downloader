@@ -395,6 +395,54 @@ object PodcastSubscriptionPlanner {
         playedCleanupCandidates(episodes)
             .sumOf { it.sizeBytes.coerceAtLeast(0L) }
 
+    /**
+     * Background due-ness (v3.74): the worker may check a
+     * subscription only when its honest next-check time has
+     * arrived — a healthy feed inside its 12h cadence and a
+     * failed feed inside its 1h/2h/4h/8h/12h backoff are
+     * both left alone. Manual Check now is the user's own
+     * tap and stays allowed any time; this gate is only
+     * for background work, so backoff is enforced, not
+     * just displayed.
+     */
+    fun isDueForBackground(
+        subscription: PodcastSubscription,
+        nowMs: Long,
+    ): Boolean = nextCheckMs(subscription, nowMs) <= nowMs
+
+    /** Subscriptions a background run may check, in order. */
+    fun dueForBackground(
+        subscriptions: List<PodcastSubscription>,
+        nowMs: Long,
+    ): List<PodcastSubscription> = subscriptions
+        .filter { it.url.isNotBlank() }
+        .distinctBy { it.url }
+        .filter { isDueForBackground(it, nowMs) }
+
+    /**
+     * Delay until the earliest failed feed's backed-off
+     * retry (v3.74), or null when nothing has failed.
+     * Bounded 1 minute..12 hours: a retry already due
+     * (e.g. the wake was kept by KEEP while a manual check
+     * pushed the failure later, then it came due during
+     * another check) still gets a near wake instead of
+     * dropping the chain until the periodic run, and a
+     * far-future clock never parks it past the cadence.
+     */
+    fun failedRetryDelayMs(
+        subscriptions: List<PodcastSubscription>,
+        nowMs: Long,
+    ): Long? {
+        val earliest = subscriptions
+            .filter { !it.lastError.isNullOrBlank() }
+            .minOfOrNull { nextCheckMs(it, nowMs) }
+            ?: return null
+        return (earliest - nowMs).coerceIn(
+            60L * 1000L,
+            FAILURE_BACKOFF_MAX_HOURS * 60L * 60L * 1000L,
+        )
+    }
+
     /** True when a background check is due (honest cadence). */
     fun checkDue(lastCheckedMs: Long, nowMs: Long): Boolean =
         lastCheckedMs == 0L || lastCheckedMs > nowMs ||

@@ -718,11 +718,45 @@ class PlaybackService : MediaLibraryService() {
         }
 
     /**
-     * The level volume logic must reason about: a running
-     * glide's target, else the player's volume (v3.72).
+     * The level volume logic must reason about: during a
+     * crossfade the fade base / ducked level (v3.74 — the
+     * outgoing player's momentary fade gain is neither the
+     * listening volume nor the ducked level, so a duck
+     * taken from it, or a restore matched against it, was
+     * always wrong), else a running glide's target, else
+     * the player's volume (v3.72).
      */
-    private fun effectivePlayerVolume(): Float =
-        volumeRampTarget ?: player.volume
+    private fun effectivePlayerVolume(): Float {
+        crossfadeState?.let { state ->
+            return AudioFocusPolicy.crossfadeEffectiveVolume(
+                focusState, state.baseVolume,
+            )
+        }
+        return volumeRampTarget ?: player.volume
+    }
+
+    /**
+     * Write the current fade gains to BOTH players at the
+     * state's last progress, scaled by the duck factor in
+     * force right now (v3.74). The 50 ms tick calls this
+     * every step, and a focus duck/gain mid-fade calls it
+     * at once, so neither player ever sits at full volume
+     * under a prompt waiting for the next tick — and the
+     * tick can never overwrite a duck, because the duck
+     * lives in the factor, not in a one-off volume write.
+     */
+    private fun applyCrossfadeVolumes(
+        state: CrossfadeState,
+        secondary: ExoPlayer?,
+    ) {
+        val gains = CrossfadePolicy.gains(
+            progress = state.lastProgress,
+            baseVolume = state.baseVolume,
+            duckFactor = AudioFocusPolicy.duckFactor(focusState),
+        )
+        player.volume = gains.outgoing
+        secondary?.volume = gains.incoming
+    }
 
     /**
      * Glide the player volume to [target] (v3.72) instead
@@ -736,7 +770,23 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun rampPlayerVolume(target: Float) {
         val end = target.coerceIn(0f, 1f)
-        if (crossfadeState != null || sleepTimerArmed) {
+        val fade = crossfadeState
+        if (fade != null) {
+            // Mid-fade (v3.74): [target] is the conceptual
+            // ducked/restored listening level, already
+            // recorded in focusState — writing it to the
+            // outgoing player alone would blast it past its
+            // fade gain and leave the incoming player
+            // unducked. Re-apply both fade gains with the
+            // duck factor now in force instead; the tick
+            // keeps applying that factor every step.
+            volumeRampJob?.cancel()
+            volumeRampJob = null
+            volumeRampTarget = null
+            applyCrossfadeVolumes(fade, crossfadePlayer)
+            return
+        }
+        if (sleepTimerArmed) {
             volumeRampJob?.cancel()
             volumeRampJob = null
             volumeRampTarget = null
@@ -788,7 +838,16 @@ class PlaybackService : MediaLibraryService() {
         decision: AudioFocusPolicy.Decision,
     ) {
         focusState = decision.state
-        decision.setVolume?.let { rampPlayerVolume(it) }
+        // Mid-crossfade duck/gain: rampPlayerVolume
+        // re-applies both fade gains with the new duck
+        // factor (v3.74). But a decision that abandons
+        // focus (user pause / permanent loss) is about to
+        // cancel the fade, and that cancel restores the
+        // exact base — re-applying full gains first would
+        // flash both players unducked while pausing.
+        if (!(decision.abandonFocus && crossfadeState != null)) {
+            decision.setVolume?.let { rampPlayerVolume(it) }
+        }
         if (decision.pause &&
             (player.isPlaying || player.playWhenReady)
         ) {
@@ -880,13 +939,19 @@ class PlaybackService : MediaLibraryService() {
     private fun refreshAudioFocusMode() {
         if (!::player.isInitialized) return
         if (focusModeApplied == app.settings.focusDuckMode) return
-        AudioFocusPolicy.restoreVolumeFor(
+        val restore = AudioFocusPolicy.restoreVolumeFor(
             focusState, effectivePlayerVolume(),
-        )?.let { rampPlayerVolume(it) }
+        )
+        // Clear the duck BEFORE applying the restore
+        // (v3.74): mid-crossfade the restore is applied by
+        // re-writing both fade gains with the duck factor,
+        // which must already read "no duck" or both players
+        // stay ducked until the next tick.
         focusState = focusState.copy(
             duckedVolume = null,
             volumeBeforeDuck = null,
         )
+        restore?.let { rampPlayerVolume(it) }
         abandonAudioFocus()
         if (player.playWhenReady || focusState.resumeOnGain) {
             requestAudioFocus()
@@ -1304,7 +1369,15 @@ class PlaybackService : MediaLibraryService() {
         // restore to, and the glide ends there at once so
         // the fade owns the volume from its first step.
         finishVolumeRamp()
-        val baseVolume = player.volume.coerceIn(0f, 1f)
+        // Base is the unducked listening volume (v3.74):
+        // if a duck began before this fade the player sits
+        // at the ducked level, and the tick's duck factor
+        // reproduces that level on both players. Capturing
+        // the ducked level as base would double-duck and
+        // strand the volume there after a mid-fade gain.
+        val baseVolume = AudioFocusPolicy.crossfadeBaseVolume(
+            focusState, player.volume,
+        )
         // The overlap player carries the next track's own
         // measured gain from its first sample; the volume fade
         // below only shapes the hand-over, it never re-applies
@@ -1359,7 +1432,11 @@ class PlaybackService : MediaLibraryService() {
         secondary.repeatMode = Player.REPEAT_MODE_OFF
         // Same section (the planner guarantees it), so the
         // current speed is the next track's speed too.
-        secondary.setPlaybackSpeed(player.playbackParameters.speed)
+        // Mid-fade changes mirror through
+        // onPlaybackParametersChanged (v3.74).
+        CrossfadePolicy.secondarySpeed(
+            player.playbackParameters.speed,
+        )?.let { secondary.setPlaybackSpeed(it) }
         secondary.addListener(object : Player.Listener {
             override fun onPlayerError(
                 error: androidx.media3.common.PlaybackException,
@@ -1449,12 +1526,11 @@ class PlaybackService : MediaLibraryService() {
                 // track on the overlap), so the fade maths here
                 // deliberately carries no normalisation factor:
                 // applying it again in volume would double it.
-                val gains = CrossfadePolicy.gains(
-                    progress = progress,
-                    baseVolume = state.baseVolume,
-                )
-                player.volume = gains.outgoing
-                secondary.volume = gains.incoming
+                // The duck factor DOES belong here (v3.74):
+                // both players scale by it on every tick, so
+                // a mid-fade audio-focus duck is never
+                // overwritten back to full volume.
+                applyCrossfadeVolumes(state, secondary)
                 if (remaining <= 150L || progress >= 1f) {
                     if (secondary.playbackState ==
                         Player.STATE_READY
@@ -1507,7 +1583,13 @@ class PlaybackService : MediaLibraryService() {
             state.toId.toLongOrNull(),
         )
         player.seekTo(state.toIndex, targetPosition)
-        player.volume = state.baseVolume
+        // Still ducked if a duck is in force (v3.74): the
+        // hand-over must not blast full volume under the
+        // prompt, and the ducked level left here is what
+        // the later focus gain matches to restore the base.
+        player.volume = AudioFocusPolicy.volumeAfterCrossfade(
+            focusState, state.baseVolume,
+        )
     }
 
     /**
@@ -1542,8 +1624,18 @@ class PlaybackService : MediaLibraryService() {
         crossfadePlayer = null
         if (blockRetry) crossfadeBlockedForId = state.fromId
         if (restoreVolume && ::player.isInitialized) {
+            // Restore target is still ducked while a duck
+            // is in force (v3.74), exactly as on completion:
+            // cancelling a fade must not un-duck under a
+            // prompt, and the focus gain later restores the
+            // base from this ducked level. (A user pause
+            // that already cleared the duck restores full.)
+            val restoreTarget =
+                AudioFocusPolicy.volumeAfterCrossfade(
+                    focusState, state.baseVolume,
+                )
             val snapTarget = VolumeRampPolicy.interruptTarget(
-                crossfadeBaseVolume = state.baseVolume,
+                crossfadeBaseVolume = restoreTarget,
                 rampTarget = volumeRampTarget,
                 snap = snapVolume,
             )
@@ -1562,7 +1654,7 @@ class PlaybackService : MediaLibraryService() {
                 // armed sleep timer rampPlayerVolume writes
                 // instantly, so the sleep fade captures the
                 // exact base.
-                rampPlayerVolume(state.baseVolume)
+                rampPlayerVolume(restoreTarget)
             }
         }
     }
@@ -2535,6 +2627,29 @@ class PlaybackService : MediaLibraryService() {
     private inner class PlayerListener : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             applyEqualizer()
+        }
+
+        override fun onPlaybackParametersChanged(
+            playbackParameters: androidx.media3.common
+                .PlaybackParameters,
+        ) {
+            // Speed change mid-crossfade (v3.74): mirror it
+            // to the overlap player at once, whoever set it
+            // (Now Playing speed chip, category speed, car /
+            // external controller). The overlap used to keep
+            // the fade-start speed, so the incoming track
+            // played at the old rate and the hand-over seek
+            // landed at a wrong-rate position. Same section
+            // on both players (planner guarantee), so the
+            // main speed is always the overlap's speed too;
+            // no crossfade running = nothing to mirror.
+            val secondary = crossfadePlayer ?: return
+            val speed = CrossfadePolicy.secondarySpeed(
+                playbackParameters.speed,
+            ) ?: return
+            if (secondary.playbackParameters.speed != speed) {
+                secondary.setPlaybackSpeed(speed)
+            }
         }
 
         override fun onPlayWhenReadyChanged(

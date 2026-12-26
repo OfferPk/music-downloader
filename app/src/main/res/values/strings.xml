@@ -493,6 +493,8 @@
     <string name="backup_preview_lyrics">Lyrics to restore: %1$d (yours kept: %2$d)</string>
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes to add: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">Podcast subscriptions to add: %1$d</string>
+    <string name="backup_preview_podcast_auto_download">Of those, %1$d will auto-download new episodes after restore.</string>
+    <string name="default100_card_action">%1$s: %2$s by %3$s</string>
     <string name="backup_preview_playlists">Playlists in backup: %1$d (new: %2$d, songs to link: %3$d)</string>
     <string name="backup_preview_settings">Settings in backup: %1$d (will change: %2$d)</string>
     <string name="backup_preview_nothing">This backup would change nothing on this phone — everything in it is already here.</string>
@@ -1899,6 +1901,7 @@
     <string name="default100_bulk_not_now">Not now</string>
     <string name="default100_bulk_progress">Downloading list: %1$d of %2$d done</string>
     <string name="default100_bulk_stop">Stop — queued downloads stay</string>
+    <string name="default100_bulk_stopping">Stopping… queued downloads stay</string>
     <string name="default100_bulk_done">Bulk download finished: %1$d of %2$d checked. Started %3$d, waiting %4$d, already there %5$d, no certain match %6$d, failed %7$d.</string>
     <string name="default100_bulk_cancelled">Bulk download stopped: %1$d of %2$d checked. Started %3$d, waiting %4$d, already there %5$d, no certain match %6$d, failed %7$d, not checked %8$d. Queued downloads stay queued.</string>
     <string name="default100_meta">%1$s • %2$s</string>

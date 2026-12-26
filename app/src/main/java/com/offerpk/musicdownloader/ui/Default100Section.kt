@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -130,7 +132,29 @@ fun Default100Section(
     }
     var bulkJob by remember { mutableStateOf<Job?>(null) }
     var bulkConfirm by remember { mutableStateOf(false) }
-    val bulkRunning = bulkProgress?.let { !it.finished } == true
+    // Stopping (v3.74): Stop tapped, current entry still
+    // resolving — the button says so and cannot be re-tapped
+    // while the run winds down. Queued downloads stay.
+    var bulkStopping by remember { mutableStateOf(false) }
+    // Finished summary (v3.74) in rememberSaveable: rotation
+    // or process recreation used to wipe the exact counts.
+    // Counts only; the words are formatted at composition,
+    // so a language switch re-words the same numbers.
+    var bulkSummary by rememberSaveable(
+        stateSaver = listSaver<Default100BulkProgress?, Int>(
+            save = { it?.toSavedList() ?: emptyList() },
+            restore = {
+                Default100BatchController
+                    .progressFromSavedList(it)
+            },
+        ),
+    ) { mutableStateOf<Default100BulkProgress?>(null) }
+    // The job is assigned synchronously on Start while the
+    // first progress emission is still queued, so running
+    // must include the live job or a fast second tap could
+    // start a second run over the same entries (v3.74).
+    val bulkRunning = bulkJob?.isActive == true ||
+        bulkProgress?.let { !it.finished } == true
     val scope = rememberCoroutineScope()
 
     fun persistHidden(updated: Set<String>) {
@@ -145,6 +169,7 @@ fun Default100Section(
         if (busyEntryId != null || bulkRunning) return
         busyEntryId = entry.id
         message = null
+        bulkSummary = null
         scope.launch {
             val result = runCatching {
                 if (isPreview) onPreview(entry) else onDownload(entry)
@@ -190,41 +215,36 @@ fun Default100Section(
     }
 
     fun startBulk() {
-        if (bulkRunning || busyEntryId != null) return
+        // Double-start guard (v3.74): the live job and the
+        // stopping wind-down both refuse a second run, even
+        // before the first progress emission lands.
+        if (bulkRunning || bulkStopping ||
+            busyEntryId != null
+        ) {
+            return
+        }
         val entries = bulkEligible
         if (entries.isEmpty()) return
         message = null
+        bulkSummary = null
         lastHidden = null
+        // Synchronous first progress: the running UI (and
+        // its Stop button) is truthful from this tap, with
+        // no window where Start still looks available.
+        bulkProgress = Default100BulkProgress(
+            total = entries.size,
+        )
         bulkJob = scope.launch {
-            val final = Default100BatchController.run(
-                entries = entries,
-                action = { entry -> onDownload(entry) },
-                onProgress = { bulkProgress = it },
-            )
-            bulkProgress = final
-            message = if (final.cancelled) {
-                context.getString(
-                    R.string.default100_bulk_cancelled,
-                    final.done,
-                    final.total,
-                    final.started,
-                    final.waiting,
-                    final.already,
-                    final.noMatch,
-                    final.failed,
-                    final.notChecked,
+            try {
+                val final = Default100BatchController.run(
+                    entries = entries,
+                    action = { entry -> onDownload(entry) },
+                    onProgress = { bulkProgress = it },
                 )
-            } else {
-                context.getString(
-                    R.string.default100_bulk_done,
-                    final.done,
-                    final.total,
-                    final.started,
-                    final.waiting,
-                    final.already,
-                    final.noMatch,
-                    final.failed,
-                )
+                bulkProgress = final
+                bulkSummary = final
+            } finally {
+                bulkStopping = false
             }
         }
     }
@@ -434,6 +454,46 @@ fun Default100Section(
                 }
             }
         }
+        if (!bulkRunning) {
+            bulkSummary?.let { summary ->
+                Text(
+                    text = if (summary.cancelled) {
+                        stringResource(
+                            R.string.default100_bulk_cancelled,
+                            summary.done,
+                            summary.total,
+                            summary.started,
+                            summary.waiting,
+                            summary.already,
+                            summary.noMatch,
+                            summary.failed,
+                            summary.notChecked,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.default100_bulk_done,
+                            summary.done,
+                            summary.total,
+                            summary.started,
+                            summary.waiting,
+                            summary.already,
+                            summary.noMatch,
+                            summary.failed,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(
+                            start = 16.dp, end = 16.dp, top = 4.dp,
+                        )
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                )
+            }
+        }
         Text(
             text = stringResource(
                 R.string.default100_showing, visible.size,
@@ -461,9 +521,6 @@ fun Default100Section(
                             progress.total,
                         ),
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.semantics {
-                            liveRegion = LiveRegionMode.Polite
-                        },
                     )
                     LinearProgressIndicator(
                         progress = { progress.fraction },
@@ -471,20 +528,41 @@ fun Default100Section(
                             .fillMaxWidth()
                             .padding(top = 6.dp)
                             .semantics {
+                                // Throttled (v3.74): TalkBack
+                                // hears buckets of five, not
+                                // every one of up to 100.
+                                liveRegion = LiveRegionMode.Polite
                                 contentDescription =
-                                    progress.done.toString() +
+                                    Default100ProgressAnnounce
+                                        .announcedDone(
+                                            progress.done,
+                                            progress.total,
+                                        ).toString() +
                                     "/" + progress.total
                             },
                     )
                     TextButton(
-                        onClick = { bulkJob?.cancel() },
+                        onClick = {
+                            // One tap only (v3.74): show the
+                            // stopping state until the current
+                            // entry winds down; nothing queued
+                            // is cancelled or deleted.
+                            bulkStopping = true
+                            bulkJob?.cancel()
+                        },
+                        enabled = !bulkStopping,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp),
                     ) {
                         Text(
                             stringResource(
-                                R.string.default100_bulk_stop,
+                                if (bulkStopping) {
+                                    R.string
+                                        .default100_bulk_stopping
+                                } else {
+                                    R.string.default100_bulk_stop
+                                },
                             ),
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -496,7 +574,7 @@ fun Default100Section(
         } else if (bulkEligible.size >= 2) {
             OutlinedButton(
                 onClick = { bulkConfirm = true },
-                enabled = busyEntryId == null,
+                enabled = busyEntryId == null && !bulkStopping,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp)
@@ -591,6 +669,18 @@ private fun Default100Card(
     onPlay: (Song) -> Unit,
     onRemove: () -> Unit,
 ) {
+    val previewLabel = stringResource(
+        R.string.default100_card_action,
+        stringResource(R.string.default100_preview),
+        entry.title,
+        entry.artist,
+    )
+    val downloadLabel = stringResource(
+        R.string.default100_card_action,
+        stringResource(R.string.default100_download),
+        entry.title,
+        entry.artist,
+    )
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -603,6 +693,7 @@ private fun Default100Card(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .clearAndSetSemantics { }
                         .size(40.dp)
                         .background(
                             color = MaterialTheme.colorScheme
@@ -624,6 +715,7 @@ private fun Default100Card(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .clearAndSetSemantics { }
                         .padding(start = 8.dp)
                         .size(48.dp)
                         .background(
@@ -647,6 +739,9 @@ private fun Default100Card(
                 ) {
                     Text(
                         text = entry.title,
+                        modifier = Modifier.semantics {
+                            heading()
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                         maxLines = 2,
@@ -748,7 +843,10 @@ private fun Default100Card(
                         enabled = actionsEnabled,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = previewLabel
+                            },
                     ) {
                         if (busy) {
                             CircularProgressIndicator(
@@ -785,7 +883,10 @@ private fun Default100Card(
                         enabled = actionsEnabled,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = downloadLabel
+                            },
                     ) {
                         if (busy) {
                             CircularProgressIndicator(
