@@ -133,18 +133,18 @@ fun DiagnosticsScreen(
     // Last update-install outcome (v3.49): the exact system
     // reason when an install was refused, so one screenshot
     // settles why the version did or did not change.
-    val lastInstallResult = remember {
+    var refresh by rememberSaveable { mutableStateOf(0) }
+    val lastInstallResult = remember(refresh) {
         runCatching { SettingsStore(context).lastInstallResult }
             .getOrDefault("")
     }
     // Last save rescue / publish failure (R1): engine,
     // folder kind, free MB, time — never a path or title.
-    val lastSaveRecord = remember {
+    val lastSaveRecord = remember(refresh) {
         runCatching { SettingsStore(context).lastSaveRecord }
             .getOrDefault("")
     }
 
-    var refresh by rememberSaveable { mutableStateOf(0) }
     var copied by rememberSaveable { mutableStateOf(false) }
     var shareFailed by rememberSaveable { mutableStateOf(false) }
     // AI / radio saved counts (v3.76): numbers, flags and
@@ -165,7 +165,7 @@ fun DiagnosticsScreen(
         mutableStateOf(DownloadHealth.NetworkState.UNKNOWN)
     }
     var dbIntegrity by remember { mutableStateOf("unknown") }
-    val snapshotRecovery = remember {
+    val snapshotRecovery = remember(refresh) {
         runCatching { SettingsStore(context).lastSnapshotRecovery }
             .getOrNull()
     }

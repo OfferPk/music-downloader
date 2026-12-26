@@ -28,7 +28,7 @@ class PodcastSubscriptionBackupV372Test {
     @Test fun roundTripKeepsUrlAndToggles() {
         val subs = listOf(
             BackupPodcastSubscription(
-                url = "https://www.youtube.com/@SomeShow/videos",
+                url = "https://www.youtube.com/@someshow/videos",
                 autoDownload = true,
                 autoWifiOnly = false,
                 addedAtMs = 123L,
@@ -79,7 +79,7 @@ class PodcastSubscriptionBackupV372Test {
         assertFalse(json.contains("seen"))
         assertTrue(
             json.contains(
-                "https://www.youtube.com/@SomeShow/videos",
+                "https://www.youtube.com/@someshow/videos",
             ),
         )
     }
@@ -91,7 +91,7 @@ class PodcastSubscriptionBackupV372Test {
                {"url":"https://www.youtube.com/@SomeShow",
                 "autoDownload":true,"title":"Private Show",
                 "seenIds":["ep1","ep2"]},
-               {"url":"https://www.youtube.com/@SomeShow/videos"},
+               {"url":"https://www.youtube.com/@someshow/videos"},
                {"url":"https://example.com/feed.xml"},
                {"url":"not a url"},
                {"autoDownload":true}
@@ -101,7 +101,7 @@ class PodcastSubscriptionBackupV372Test {
         assertEquals(1, parsed.podcastSubscriptions?.size)
         val only = parsed.podcastSubscriptions!!.single()
         assertEquals(
-            "https://www.youtube.com/@SomeShow/videos",
+            "https://www.youtube.com/@someshow/videos",
             only.url,
         )
         assertTrue(only.autoDownload)
@@ -110,7 +110,7 @@ class PodcastSubscriptionBackupV372Test {
 
     @Test fun mergeIsAddOnlyAndIdempotent() {
         val existing = setOf(
-            "https://www.youtube.com/@SomeShow/videos",
+            "https://www.youtube.com/@someshow/videos",
         )
         val backup = listOf(
             // Already on the phone: never overwritten.
@@ -122,13 +122,13 @@ class PodcastSubscriptionBackupV372Test {
                 url = "https://www.youtube.com/@OtherShow",
             ),
             BackupPodcastSubscription(
-                url = "https://www.youtube.com/@OtherShow/videos",
+                url = "https://www.youtube.com/@othershow/videos",
             ),
         )
         val toAdd = podcastSubscriptionsToAdd(existing, backup)
         assertEquals(1, toAdd.size)
         assertEquals(
-            "https://www.youtube.com/@OtherShow/videos",
+            "https://www.youtube.com/@othershow/videos",
             toAdd.single().url,
         )
         // Re-importing the same backup adds zero.

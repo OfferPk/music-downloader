@@ -127,7 +127,15 @@ private fun RemixLabSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf<Song?>(null) }
-    var presetName by remember { mutableStateOf("Slowed + Reverb") }
+    // v3.80: preset identity is the enum, never the
+    // localized label (language switch kept selection).
+    var selectedPreset by remember {
+        mutableStateOf<RemixPreset?>(RemixPreset.SLOWED_REVERB)
+    }
+    var remixQuery by rememberSaveable { mutableStateOf("") }
+    var remixCategory by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
     var params by remember { mutableStateOf(RemixPreset.SLOWED_REVERB.params) }
     var progress by remember { mutableStateOf<Int?>(null) }
     var messageRes by remember { mutableStateOf<Int?>(null) }
@@ -137,7 +145,38 @@ private fun RemixLabSection(
 
     Text(stringResource(R.string.tools_remix_title))
     Text(stringResource(R.string.remix_pick_song))
-    songs.take(30).forEach { song ->
+    // v3.80: search + category chips; remix always saves
+    // in the song's own category (hard line).
+    OutlinedTextField(
+        value = remixQuery,
+        onValueChange = { remixQuery = it },
+        label = { Text(stringResource(R.string.remix_search_hint)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+    ) {
+        FilterChip(
+            selected = remixCategory == null,
+            onClick = { remixCategory = null },
+            label = { Text(stringResource(R.string.remix_all)) },
+        )
+        listOf("SONGS", "NAAT", "QAWWALI").forEach { cat ->
+            FilterChip(
+                selected = remixCategory == cat,
+                onClick = { remixCategory = cat },
+                label = { Text(cat.lowercase().replaceFirstChar { it.uppercase() }) },
+            )
+        }
+    }
+    songs.filter { song ->
+        (remixCategory == null || song.category == remixCategory) &&
+            (remixQuery.isBlank() ||
+                song.title.contains(remixQuery, ignoreCase = true) ||
+                song.uploader.contains(remixQuery, ignoreCase = true))
+    }.take(50).forEach { song ->
         Card(
             modifier = Modifier.fillMaxWidth()
                 .clickable { selected = song },
@@ -159,8 +198,8 @@ private fun RemixLabSection(
     presets.forEach { (preset, label) ->
         val name = stringResource(label)
         FilterChip(
-            selected = presetName == name,
-            onClick = { presetName = name; params = preset.params },
+            selected = selectedPreset == preset,
+            onClick = { selectedPreset = preset; params = preset.params },
             label = { Text(name) },
         )
     }
@@ -183,7 +222,7 @@ private fun RemixLabSection(
         valueRange = 0f..100f,
     )
     OutlinedButton(onClick = {
-        params = RemixParams(); presetName = ""
+        params = RemixParams(); selectedPreset = null
     }) { Text(stringResource(R.string.remix_reset)) }
 
     progress?.let { pct ->
@@ -206,7 +245,7 @@ private fun RemixLabSection(
                 val dir = source.parentFile ?: context.filesDir
                 val stem = song.title.replace(Regex("[^A-Za-z0-9 ]"), "")
                     .trim().ifBlank { "remix" } + " (" +
-                    presetName.ifBlank { "Remix" } + ")"
+                    (selectedPreset?.name ?: "Remix") + ")"
                 val output = AudioTrimmer.uniqueClipFile(
                     if (previewOnly) context.cacheDir else dir,
                     if (previewOnly) "$stem preview" else stem,
@@ -240,7 +279,7 @@ private fun RemixLabSection(
                             videoId = song.videoId + "-remix-" +
                                 System.currentTimeMillis(),
                             title = song.title + " (" +
-                                presetName.ifBlank { "Remix" } + ")",
+                                (selectedPreset?.name ?: "Remix") + ")",
                             filePath = outFile.absolutePath,
                             durationSec = (song.durationSec /
                                 params.sanitized().speed).toLong(),

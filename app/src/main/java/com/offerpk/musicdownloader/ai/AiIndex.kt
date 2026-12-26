@@ -35,12 +35,34 @@ data class AiIndexEntry(
     val key: String get() = keyOf(name, artist, category)
 
     companion object {
+        /**
+         * Normalized identity (v3.80): punctuation, extra
+         * spaces and feat./ft. variants of the same song
+         * share one tombstone, so a deleted entry cannot
+         * return wearing slightly different spelling.
+         */
         fun keyOf(
+            name: String,
+            artist: String,
+            category: ContentCategory,
+        ): String = "${category.name}|${normalize(name)}|" +
+            normalize(artist)
+
+        /** Pre-v3.80 key, still honoured for old tombstones. */
+        fun legacyKeyOf(
             name: String,
             artist: String,
             category: ContentCategory,
         ): String = "${category.name}|${name.trim().lowercase()}|" +
             artist.trim().lowercase()
+
+        internal fun normalize(raw: String): String =
+            java.text.Normalizer.normalize(
+                raw, java.text.Normalizer.Form.NFKC,
+            ).lowercase()
+                .replace(Regex("\\b(feat|ft|featuring)\\b.*$"), "")
+                .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+                .trim().replace(Regex("\\s+"), " ")
     }
 }
 
@@ -55,7 +77,8 @@ object AiIndexPolicy {
             ?: return emptyList()
         val array = root.optJSONArray("entries") ?: JSONArray()
         return buildList {
-            for (i in 0 until array.length()) {
+            // v3.80 scan cap: hostile/huge index stops here.
+            for (i in 0 until minOf(array.length(), 2000)) {
                 val obj = array.optJSONObject(i) ?: continue
                 val name = obj.optString("name").trim()
                 val artist = obj.optString("artist").trim()
@@ -141,9 +164,18 @@ object AiIndexPolicy {
         category: ContentCategory,
         deletedKeys: Set<String>,
     ): List<AiIndexEntry> = entries.filter {
-        it.category == category && it.key !in deletedKeys &&
+        it.category == category && !isDeleted(it, deletedKeys) &&
             statedCategoryConfirmed(it)
     }
+
+    /** New normalized or legacy tombstone both block (v3.80). */
+    fun isDeleted(
+        entry: AiIndexEntry,
+        deletedKeys: Set<String>,
+    ): Boolean = entry.key in deletedKeys ||
+        AiIndexEntry.legacyKeyOf(
+            entry.name, entry.artist, entry.category,
+        ) in deletedKeys
 
     /**
      * Index rows for [category] held for Review (v3.71):
@@ -156,7 +188,7 @@ object AiIndexPolicy {
         category: ContentCategory,
         deletedKeys: Set<String>,
     ): List<AiIndexEntry> = entries.filter {
-        it.category == category && it.key !in deletedKeys &&
+        it.category == category && !isDeleted(it, deletedKeys) &&
             !statedCategoryConfirmed(it)
     }
 }
@@ -420,9 +452,20 @@ class AiIndexStore(private val context: Context) {
                 if (connection.responseCode != 200) {
                     return@withContext cached()
                 }
-                val text = connection.inputStream
-                    .bufferedReader().use { it.readText() }
-                    .take(512 * 1024)
+                // v3.80 bounded read: cap during the read,
+                // never whole-response-then-truncate (which
+                // also produced broken JSON). Too large =
+                // keep the cache, crash nothing.
+                val text = try {
+                    connection.inputStream.use { stream ->
+                        com.offerpk.musicdownloader.data
+                            .BoundedTextReader.read(
+                                stream, 512L * 1024L,
+                            )
+                    }
+                } catch (_: Exception) {
+                    return@withContext cached()
+                }
                 val parsed = AiIndexPolicy.parse(text)
                 if (parsed.isEmpty()) return@withContext cached()
                 AiVault.writeResult(

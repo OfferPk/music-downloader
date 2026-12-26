@@ -31,18 +31,18 @@ class PodcastSubscriptionsTest {
     @Test
     fun normalizeAcceptsHandleChannelAndPlaylist() {
         assertEquals(
-            "https://www.youtube.com/@SomeShow/videos",
+            "https://www.youtube.com/@someshow/videos",
             PodcastSubscriptionPlanner
                 .normalizeSubscriptionUrl("@SomeShow"),
         )
         assertEquals(
-            "https://www.youtube.com/@SomeShow/videos",
+            "https://www.youtube.com/@someshow/videos",
             PodcastSubscriptionPlanner.normalizeSubscriptionUrl(
                 "https://www.youtube.com/@SomeShow",
             ),
         )
         assertEquals(
-            "https://www.youtube.com/@SomeShow/videos",
+            "https://www.youtube.com/@someshow/videos",
             PodcastSubscriptionPlanner.normalizeSubscriptionUrl(
                 "youtube.com/@SomeShow/videos?si=xyz",
             ),
@@ -99,7 +99,7 @@ class PodcastSubscriptionsTest {
 
     @Test
     fun subscribeTwiceKeepsOne() {
-        val url = "https://www.youtube.com/@SomeShow/videos"
+        val url = "https://www.youtube.com/@someshow/videos"
         val once = PodcastSubscriptionPlanner.subscribe(
             emptyList(), url, nowMs = 1L,
         )
@@ -116,7 +116,7 @@ class PodcastSubscriptionsTest {
     @Test
     fun firstCheckSeedsBaselineWithoutFlooding() {
         val sub = PodcastSubscription(
-            url = "https://www.youtube.com/@SomeShow/videos",
+            url = "https://www.youtube.com/@someshow/videos",
         )
         val (updated, newEntries) =
             PodcastSubscriptionPlanner.applyCheck(
@@ -135,7 +135,7 @@ class PodcastSubscriptionsTest {
     @Test
     fun laterCheckFindsOnlyGenuinelyNew() {
         val sub = PodcastSubscription(
-            url = "https://www.youtube.com/@SomeShow/videos",
+            url = "https://www.youtube.com/@someshow/videos",
             lastCheckedMs = 5_000L,
             seenIds = listOf("id2", "id1"),
         )
@@ -300,7 +300,7 @@ class PodcastSubscriptionsTest {
     @Test
     fun subscriptionCodecRoundTripsAndSkipsCorrupt() {
         val sub = PodcastSubscription(
-            url = "https://www.youtube.com/@SomeShow/videos",
+            url = "https://www.youtube.com/@someshow/videos",
             title = "Some\tShow",
             autoDownload = true,
             autoWifiOnly = false,

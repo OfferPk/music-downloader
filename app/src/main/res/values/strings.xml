@@ -334,6 +334,7 @@
     <string name="storage_leftovers">Leftovers: %1$d partial (%2$s) · %3$d quarantined (%4$s) · %5$d temp (%6$s). Partials and quarantined files auto-clean after 7 days, temps after 1 day. Songs and videos are never auto-deleted.</string>
     <string name="storage_scanning">Checking storage…</string>
     <string name="storage_clear_cache">Clear Cache</string>
+    <string name="storage_freed">Freed %1$s</string>
     <string name="storage_cleanup_broken">Clean Up Broken Entries</string>
     <string name="storage_cleanup_body">Library entries whose audio files were deleted outside the app will be removed. Downloaded files are never touched.</string>
     <string name="storage_cleanup_confirm">Clean Up</string>
@@ -343,7 +344,7 @@
     <string name="storage_clean_orphan_confirm">Delete Thumbnails</string>
 
     <!-- Accessibility + Urdu polish (v2.31) -->
-    <string name="common_back_arrow">← Back</string>
+    <string name="common_back_arrow">Back</string>
     <string name="content_clear_search">Clear search</string>
     <string name="content_seek">Seek position</string>
     <string name="content_sleep_timer">Sleep timer</string>
@@ -1662,6 +1663,8 @@
     <string name="tools_ambient_title">Ambient Mixer</string>
     <string name="tools_ambient_sub">Rain, thunder, wind, fire — offline</string>
     <string name="remix_pick_song">Pick a song</string>
+    <string name="remix_search_hint">Search your library</string>
+    <string name="remix_all">All</string>
     <string name="remix_preset_slowed">Slowed + Reverb</string>
     <string name="remix_preset_8d">8D Surround</string>
     <string name="remix_preset_bass">Car Extreme Bass</string>

@@ -210,7 +210,7 @@ class PodcastFixesTest {
 
     @Test fun customChannelNameIsValidated() {
         assertEquals(
-            "https://www.youtube.com/c/SomeShow/videos",
+            "https://www.youtube.com/c/someshow/videos",
             PodcastSubscriptionPlanner.normalizeSubscriptionUrl(
                 "youtube.com/c/SomeShow",
             ),

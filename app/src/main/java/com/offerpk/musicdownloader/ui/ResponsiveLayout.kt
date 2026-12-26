@@ -67,12 +67,14 @@ object ResponsiveLayout {
      * (see [showAllNavLabels]) rather than shrinking further.
      */
     fun navLabelSp(widthDp: Int, fontScale: Float, tabCount: Int = 7): Float {
-        if (widthDp <= 0 || tabCount <= 0) return 8f
+        if (widthDp <= 0 || tabCount <= 0) return 7f
         val scale = fontScale.coerceIn(0.5f, 3f)
         val itemWidthDp = (widthDp - 48f) / tabCount
         val labelWidthDp = (itemWidthDp - 8f).coerceAtLeast(0f)
         val fitSp = labelWidthDp / (4.44f * scale)
-        return fitSp.coerceIn(8f, 12f)
+        // v3.80: floor 7sp — at fontScale 1.15 the old 8sp
+        // floor physically overflowed and ellipsised.
+        return fitSp.coerceIn(7f, 12f)
     }
 
     /**
@@ -81,7 +83,7 @@ object ResponsiveLayout {
      * tab's label (TalkBack still announces every tab by name).
      */
     fun showAllNavLabels(widthDp: Int, fontScale: Float): Boolean =
-        !(widthDp < 600 && fontScale >= 1.3f)
+        !(widthDp < 600 && fontScale >= 1.1f)
 
     /** Now Playing artwork never grows past this (v3.56). */
     const val MAX_ARTWORK_DP = 260

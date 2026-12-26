@@ -173,6 +173,9 @@ object RadioBrowser {
     /** Stations requested per directory call (load-more step). */
     const val PAGE_SIZE = 60
 
+    /** Saved favourites cap (v3.80 sanitize). */
+    const val MAX_FAVOURITES = 200
+
     /** Public directory mirrors, healthiest-known first. */
     val MIRRORS: List<String> = listOf(
         "https://de1.api.radio-browser.info/json/stations/search",
@@ -519,20 +522,29 @@ object RadioBrowser {
             val name = row.optString("name").trim()
             val url = httpsUrl(row.optString("url")) ?: continue
             if (name.isEmpty()) continue
+            // v3.80 sanitize: a hand-edited backup/cache row
+            // cannot carry control chars, mega fields or
+            // absurd numbers into the UI or storage.
+            fun clean(raw: String, max: Int): String =
+                raw.filter { it.code >= 32 && it.code != 127 }
+                    .trim().take(max)
             stations += RadioStation(
-                uuid = row.optString("uuid").trim(),
-                name = name,
-                country = row.optString("country").trim(),
-                tags = row.optString("tags").trim(),
-                language = row.optString("language").trim(),
+                uuid = clean(row.optString("uuid"), 64),
+                name = clean(name, 120),
+                country = clean(row.optString("country"), 60),
+                tags = clean(row.optString("tags"), 200),
+                language = clean(row.optString("language"), 60),
                 streamUrl = url,
                 favicon = httpsUrl(row.optString("favicon")),
-                bitrate = row.optInt("bitrate", 0).coerceAtLeast(0),
-                codec = row.optString("codec").trim(),
-                votes = row.optInt("votes", 0).coerceAtLeast(0),
+                bitrate = row.optInt("bitrate", 0)
+                    .coerceIn(0, 1000),
+                codec = clean(row.optString("codec"), 30),
+                votes = row.optInt("votes", 0)
+                    .coerceIn(0, 10_000_000),
             )
         }
         return mergeStations(emptyList(), stations)
+            .take(MAX_FAVOURITES)
     }
 
     private fun stationJson(st: RadioStation): JSONObject =
@@ -811,8 +823,17 @@ object RadioBrowser {
     /** Trimmed [raw] when it is an https URL, else null. */
     private fun httpsUrl(raw: String): String? {
         val url = raw.trim()
-        return if (url.startsWith("https://", ignoreCase = true) &&
-            url.length > "https://".length
+        // v3.80: host required, no embedded credentials,
+        // no spaces/control chars, bounded length.
+        if (url.length > 2048 ||
+            url.any { it.code <= 32 || it.code == 127 }
+        ) {
+            return null
+        }
+        val uri = runCatching { java.net.URI(url) }.getOrNull()
+            ?: return null
+        return if (uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.host.isNullOrBlank() && uri.userInfo == null
         ) {
             url
         } else {

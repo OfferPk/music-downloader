@@ -133,38 +133,85 @@ object PodcastSubscriptionPlanner {
      * that is an episode, not a subscription.
      */
     fun normalizeSubscriptionUrl(raw: String): String? {
-        val text = raw.trim()
+        // v3.80 canonical: scheme/host/handle/custom-name
+        // case never creates a second subscription for the
+        // same show; playlist id case is never touched;
+        // fragments drop; RD radio-mix (ever-changing) and
+        // non-videos tabs refuse instead of silently
+        // becoming /videos.
+        val text = raw.trim().substringBefore('#')
         if (text.isEmpty()) return null
         if (HANDLE.matches(text)) {
-            return "https://www.youtube.com/$text/videos"
+            return "https://www.youtube.com/" +
+                "${text.lowercase()}/videos"
         }
-        val noScheme = text
-            .removePrefix("https://").removePrefix("http://")
-            .removePrefix("www.").removePrefix("m.")
-        if (!noScheme.startsWith("youtube.com/") &&
-            !noScheme.startsWith("music.youtube.com/")
+        val lower = text.lowercase()
+        val schemeLen = when {
+            lower.startsWith("https://") -> 8
+            lower.startsWith("http://") -> 7
+            else -> 0
+        }
+        var noScheme = text.drop(schemeLen)
+        val lowerRest = noScheme.lowercase()
+        noScheme = when {
+            lowerRest.startsWith("www.") -> noScheme.drop(4)
+            lowerRest.startsWith("m.") -> noScheme.drop(2)
+            else -> noScheme
+        }
+        val hostLower = noScheme.lowercase()
+        if (!hostLower.startsWith("youtube.com/") &&
+            !hostLower.startsWith("music.youtube.com/")
         ) {
             return null
         }
-        val rest = noScheme.substringAfter("youtube.com/")
+        val rest = noScheme.substringAfter('/')
         val path = rest.substringBefore('?').trim('/')
         val query = rest.substringAfter('?', "")
         val listId = query.split('&')
             .firstOrNull { it.startsWith("list=") }
             ?.removePrefix("list=")
-            ?.takeIf { PLAYLIST_ID.matches(it) }
+            ?.takeIf {
+                PLAYLIST_ID.matches(it) &&
+                    !it.startsWith("RD")
+            }
         val segments = path.split('/').filter { it.isNotBlank() }
+        // Tab position: @handle/<tab>, channel|id/<tab>,
+        // c|name/<tab>; playlist/watch carry no tab.
+        val first = segments.getOrNull(0)?.lowercase()
+        val tab = when {
+            first == null -> null
+            first.startsWith("@") ->
+                segments.getOrNull(1)?.lowercase()
+            first in setOf("channel", "c", "user") ->
+                segments.getOrNull(2)?.lowercase()
+            else -> null
+        }
+        if (tab != null && tab != "videos" &&
+            segments[0].lowercase() != "playlist"
+        ) {
+            // /podcasts, /shorts, /streams etc: refuse
+            // plainly rather than subscribing to /videos.
+            return listId?.let {
+                "https://www.youtube.com/playlist?list=$it"
+            }
+        }
         return when {
             segments.size >= 1 && HANDLE.matches(segments[0]) ->
-                "https://www.youtube.com/${segments[0]}/videos"
-            segments.size >= 2 && segments[0] == "channel" &&
-                CHANNEL_ID.matches(segments[1]) ->
-                "https://www.youtube.com/channel/${segments[1]}/videos"
+                "https://www.youtube.com/" +
+                    "${segments[0].lowercase()}/videos"
             segments.size >= 2 &&
-                (segments[0] == "c" || segments[0] == "user") &&
+                segments[0].equals("channel", true) &&
+                CHANNEL_ID.matches(segments[1]) ->
+                "https://www.youtube.com/channel/" +
+                    "${segments[1]}/videos"
+            segments.size >= 2 &&
+                (segments[0].equals("c", true) ||
+                    segments[0].equals("user", true)) &&
                 CUSTOM_NAME.matches(segments[1]) &&
                 segments[1] != "." && segments[1] != ".." ->
-                "https://www.youtube.com/${segments[0]}/${segments[1]}/videos"
+                "https://www.youtube.com/" +
+                    "${segments[0].lowercase()}/" +
+                    "${segments[1].lowercase()}/videos"
             listId != null ->
                 "https://www.youtube.com/playlist?list=$listId"
             else -> null
@@ -176,14 +223,19 @@ object PodcastSubscriptionPlanner {
         subscriptions: List<PodcastSubscription>,
         url: String,
         nowMs: Long,
-    ): List<PodcastSubscription> =
-        if (subscriptions.any { it.url == url }) {
+    ): List<PodcastSubscription> {
+        val canonical = normalizeSubscriptionUrl(url) ?: url
+        val existing = subscriptions.map {
+            normalizeSubscriptionUrl(it.url) ?: it.url
+        }.toSet()
+        return if (canonical in existing) {
             subscriptions
         } else {
             subscriptions + PodcastSubscription(
-                url = url, addedAtMs = nowMs,
+                url = canonical, addedAtMs = nowMs,
             )
         }
+    }
 
     fun unsubscribe(
         subscriptions: List<PodcastSubscription>,
@@ -377,6 +429,29 @@ object PodcastSubscriptionPlanner {
         subscription.autoWifiOnly && metered ->
             PodcastAutoDownload.QUEUE_WIFI_ONLY
         else -> PodcastAutoDownload.QUEUE
+    }
+
+    /** Auto-queue caps (v3.80 flood guard). */
+    const val AUTO_QUEUE_PER_CHECK = 3
+    const val AUTO_QUEUE_GLOBAL = 10
+
+    /**
+     * Which of this check's new episodes may auto-queue:
+     * newest first, at most [AUTO_QUEUE_PER_CHECK] per check
+     * and [AUTO_QUEUE_GLOBAL] auto episodes queued/waiting/
+     * downloading in total. The rest stay listed as
+     * NOT_DOWNLOADED — nothing is deleted or hidden, and a
+     * manual Download tap is never capped by this.
+     */
+    fun autoQueueIds(
+        newIdsNewestFirst: List<String>,
+        existingAutoActive: Int,
+    ): Set<String> {
+        val room = (AUTO_QUEUE_GLOBAL - existingAutoActive)
+            .coerceAtLeast(0)
+        return newIdsNewestFirst
+            .take(minOf(AUTO_QUEUE_PER_CHECK, room))
+            .toSet()
     }
 
     /**

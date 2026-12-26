@@ -76,13 +76,18 @@ class ResponsiveLayoutTest {
         assertEquals(12f, ResponsiveLayout.navLabelSp(840, 1f), 0.01f)
         assertEquals(12f, ResponsiveLayout.navLabelSp(1280, 1f), 0.01f)
         // Large font never pushes the size below the readable floor.
-        assertTrue(ResponsiveLayout.navLabelSp(360, 2f) >= 8f)
+        assertTrue(ResponsiveLayout.navLabelSp(360, 2f) >= 7f)
+        // v3.80 fit guarantee: physical width fits label box.
+        assertTrue(
+            ResponsiveLayout.navLabelSp(360, 1.15f) * 1.15f <= 8.6f,
+        )
         assertTrue(ResponsiveLayout.navLabelSp(840, 1.3f) <= 12f)
     }
 
     @Test
     fun largeFontOnPhoneShowsOnlySelectedNavLabel() {
         assertTrue(ResponsiveLayout.showAllNavLabels(360, 1f))
+        assertFalse(ResponsiveLayout.showAllNavLabels(360, 1.15f))
         assertFalse(ResponsiveLayout.showAllNavLabels(360, 1.3f))
         assertFalse(ResponsiveLayout.showAllNavLabels(360, 2f))
         // A tablet has room for every label even at large font.

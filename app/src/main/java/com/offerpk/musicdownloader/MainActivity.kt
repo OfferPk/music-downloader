@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader
 
+import androidx.activity.enableEdgeToEdge
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
@@ -164,6 +167,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v3.80 edge-to-edge: overlays pad safeDrawing.
+        enableEdgeToEdge()
         app = application as MusicApp
         factory = AppViewModelFactory(app)
         handleShareIntent(intent)
@@ -636,6 +641,7 @@ private fun MainScreen(
                     com.offerpk.musicdownloader.data
                         .Default100Candidate(
                             it.videoId, it.title, it.artist,
+                            it.durationSec,
                         )
                 },
             ) ?: return null to Default100ActionResult.NO_MATCH
@@ -1224,7 +1230,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             CarModeScreen(
                 songs = songs,
@@ -1485,7 +1493,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             LibraryDetailScreen(
             library = libraryForDetail,
@@ -1532,7 +1542,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
@@ -1551,7 +1563,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
@@ -1589,7 +1603,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
@@ -1724,7 +1740,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
@@ -1774,7 +1792,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
@@ -1876,7 +1896,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
@@ -1913,7 +1935,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             ToolsStudioNewScreen(
                 tab = ToolsNewTab.valueOf(tabName),
@@ -1946,7 +1970,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             Column(
                 modifier = Modifier.fillMaxSize()
@@ -2013,7 +2039,9 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
