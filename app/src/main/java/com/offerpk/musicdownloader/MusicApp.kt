@@ -118,6 +118,19 @@ class MusicApp : Application(), ImageLoaderFactory {
         PodcastSubscriptionManager.init(
             this, searchEngine, downloadEngine,
         )
+        // Cap-held boot promotion (v3.85): episodes the auto
+        // cap held in a previous process promote now if a
+        // slot is free, instead of waiting for the next
+        // download to finish or the next subscription check.
+        // Safe at boot: subscriptions and episodes are both
+        // loaded above, promotion re-checks each show's auto
+        // toggle / Wi-Fi rule and every global gate, stale
+        // markers clear instead of queueing, and queueing
+        // before the engine is ready only parks the episode
+        // in the podcast queue until it is.
+        runCatching {
+            PodcastSubscriptionManager.promoteCapHeld()
+        }
         // Sweep only week-old partials (plus week-old quarantined
         // corrupt files and day-old orphan auto-sort/trim temps)
         // from every download folder, category subfolders and the
@@ -156,6 +169,16 @@ class MusicApp : Application(), ImageLoaderFactory {
         // read fails the sweep is skipped entirely — cleanup
         // never runs against an unknown referenced set.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            // Move-journal boot prune (v3.85): old batches
+            // leave the journal file itself, not just the
+            // in-memory view. Persists only when pruning
+            // changed something; a corrupt journal is never
+            // overwritten. Entries only — no audio, no rows.
+            runCatching {
+                com.offerpk.musicdownloader.data
+                    .MoveJournalStore(this@MusicApp)
+                    .pruneOnBoot()
+            }
             // Pending public publishes (R1): one bounded
             // retry pass; success/missing clears only the
             // entry, nothing is ever deleted.

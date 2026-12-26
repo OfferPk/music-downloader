@@ -29,7 +29,9 @@ import org.json.JSONObject
  * add-only merge is run against the current rows).
  *
  * Undo is a journal of inverse changes recorded during the import,
- * persisted in settings so it survives closing the summary and
+ * persisted by [RestoreJournalStore] (atomic file in
+ * noBackupFilesDir since v3.85; a settings string before that,
+ * migrated on first read) so it survives closing the summary and
  * restarting the app. Every inverse is guarded: a field is only
  * put back while it still holds the value the restore applied, so
  * undo can never stomp a change the user made after the restore.
@@ -297,9 +299,10 @@ fun countSettingsPresent(backup: BackupSettings): Int =
     backupSettingsFields(backup).count { it.second != null }
 
 /**
- * Journal persistence (one JSON document in settings). Hand-edited
- * or corrupt journals decode to null — undo simply becomes
- * unavailable, nothing is applied from a document we cannot read.
+ * Journal encoding (one JSON document, stored by
+ * [RestoreJournalStore]). Hand-edited or corrupt journals
+ * decode to null — undo simply becomes unavailable, nothing
+ * is applied from a document we cannot read.
  */
 object RestoreUndoJournalCodec {
 

@@ -1,0 +1,223 @@
+package com.offerpk.musicdownloader.data
+
+import com.offerpk.musicdownloader.ai.AiVault
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Restore undo journal + in-progress marker on disk (v3.85).
+ *
+ * Until now the undo journal lived as one big string in
+ * SharedPreferences. A large restore (many songs, lyrics,
+ * settings) makes that string huge, prefs are rewritten whole
+ * on every settings change, and a torn write could leave a
+ * journal that looks present but cannot be decoded — the UI
+ * offered Undo from a non-blank string and then found nothing.
+ *
+ * The journal now lives in its own file under
+ * `noBackupFilesDir/backup/` (phone-only: never in a backup
+ * document, never in Android cloud backup), written through
+ * [AiVault] exactly like the AI stores: fsynced unique-temp
+ * rename, last-good `.bak` rotation, corrupt main quarantined
+ * aside (never deleted) with the `.bak` served instead.
+ *
+ * Migration: the first read that finds no journal file but a
+ * legacy pref string decodes it, writes the file, and only
+ * after that write lands clears the pref. A corrupt legacy
+ * string (or corrupt file with no valid `.bak`) decodes to
+ * null — Undo is simply not offered; nothing is applied from
+ * a document we cannot read, and the unreadable bytes are
+ * kept (quarantine / untouched pref), never wiped.
+ *
+ * In-progress marker: [BackupManager.importJson] persists a
+ * small marker before it touches anything and clears it only
+ * after the new journal is safely written. If the app dies
+ * mid-restore the marker survives, so the Backup section can
+ * say plainly that a restore was interrupted. The marker
+ * never triggers an automatic rollback or delete — what the
+ * partial restore already merged stays merged (the merge is
+ * add-only), and the user decides what to do next.
+ */
+class RestoreJournalStore(
+    private val dir: File,
+    /** Legacy pref journal (pre-v3.85), read for migration. */
+    private val legacyRead: () -> String = { "" },
+    /** Clears the legacy pref; called only after the file lands. */
+    private val legacyClear: () -> Unit = {},
+) {
+
+    /** A restore that started but never reported completion. */
+    data class InProgress(
+        /** Epoch ms the restore started; 0 when unreadable. */
+        val startedAtMs: Long,
+        /** Songs the backup carried; null when unreadable. */
+        val songsTotal: Int?,
+    )
+
+    /** Journal + marker in one read, for the Backup section. */
+    data class State(
+        val journal: RestoreUndoJournal?,
+        val inProgress: InProgress?,
+    ) {
+        /** Undo may be offered only for a journal that decodes. */
+        val undoAvailable: Boolean get() = journal != null
+    }
+
+    private val journalFile: File
+        get() = File(dir, JOURNAL_FILE_NAME)
+
+    private val markerFile: File
+        get() = File(dir, MARKER_FILE_NAME)
+
+    fun state(): State = State(readJournal(), inProgress())
+
+    /**
+     * The persisted undo journal, or null when there is none
+     * or it cannot be decoded. Migrates the legacy pref
+     * string into the file on first successful read.
+     */
+    fun readJournal(): RestoreUndoJournal? {
+        val fromFile = AiVault.read(journalFile) { text ->
+            RestoreUndoJournalCodec.decode(text) != null
+        }?.let { RestoreUndoJournalCodec.decode(it) }
+        if (fromFile != null) return fromFile
+        // No (valid) file yet: try the legacy pref string.
+        val legacy = runCatching { legacyRead() }.getOrDefault("")
+        if (legacy.isBlank()) return null
+        val migrated = RestoreUndoJournalCodec.decode(legacy)
+            ?: return null // corrupt: no undo offer, bytes kept
+        if (writeJournalFile(migrated)) {
+            // Pref is cleared only after the file has landed.
+            runCatching { legacyClear() }
+        }
+        return migrated
+    }
+
+    /**
+     * Replace the journal after a restore. A null/empty
+     * journal clears it (every import replaces the previous
+     * journal, v3.75). Returns false when the file write
+     * failed; the legacy pref is then left untouched so a
+     * later read can still migrate/retry.
+     */
+    fun writeJournal(journal: RestoreUndoJournal?): Boolean {
+        if (journal == null || journal.isEmpty) {
+            clearJournal()
+            return true
+        }
+        if (!writeJournalFile(journal)) return false
+        runCatching { legacyClear() }
+        return true
+    }
+
+    /** Undo done (or nothing to undo): journal file + pref go. */
+    fun clearJournal() {
+        AiVault.delete(journalFile)
+        runCatching { legacyClear() }
+    }
+
+    private fun writeJournalFile(
+        journal: RestoreUndoJournal,
+    ): Boolean = AiVault.write(
+        journalFile,
+        RestoreUndoJournalCodec.encode(journal),
+    ) { text -> RestoreUndoJournalCodec.decode(text) != null }
+
+    /**
+     * Persist the in-progress marker before a restore mutates
+     * anything. Atomic through [AiVault]; a failed write
+     * returns false and the restore still proceeds (the
+     * marker is a truth-telling aid, not a gate).
+     */
+    fun markInProgress(startedAtMs: Long, songsTotal: Int): Boolean {
+        val text = JSONObject()
+            .put("v", 1)
+            .put("startedAtMs", startedAtMs)
+            .put("songsTotal", songsTotal)
+            .toString()
+        return AiVault.write(markerFile, text) { parseMarker(it) != null }
+    }
+
+    /** Restore finished and journal written: marker goes. */
+    fun clearInProgress() {
+        AiVault.delete(markerFile)
+    }
+
+    /**
+     * The surviving marker, or null when no restore is
+     * outstanding. A marker file that exists but cannot be
+     * parsed still counts — a restore was interrupted even
+     * if its details are lost; the file is left in place
+     * until the user dismisses it or a restore completes.
+     */
+    fun inProgress(): InProgress? {
+        val file = markerFile
+        if (!file.isFile) return null
+        val text = runCatching { file.readText() }.getOrNull()
+        return text?.let { parseMarker(it) }
+            ?: InProgress(startedAtMs = 0L, songsTotal = null)
+    }
+
+    private fun parseMarker(text: String): InProgress? = try {
+        val root = JSONObject(text)
+        if (root.optInt("v", 0) != 1) {
+            null
+        } else {
+            InProgress(
+                startedAtMs = root.optLong("startedAtMs", 0L),
+                songsTotal = root.optInt("songsTotal", -1)
+                    .takeIf { it >= 0 },
+            )
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    companion object {
+        const val JOURNAL_FILE_NAME = "restore-undo-journal.json"
+        const val MARKER_FILE_NAME = "restore-in-progress.json"
+    }
+}
+
+/**
+ * One category move during restore / undo-restore (v3.85).
+ *
+ * When a [hook] is wired it owns the whole move — audio file
+ * into the target section folder plus the database label/path
+ * update — and must return true only when the track really
+ * is in [toCategory] afterwards; on false (or a throw) it
+ * must leave the track exactly as it was. The result is then
+ * verified against [verifyCategory] (the label now on the
+ * phone), so a hook that claims success without landing the
+ * label still counts as a failure: the category label is
+ * never reported as moved when it was not.
+ *
+ * With no hook, [fallbackSetCategory] runs — the pre-v3.85
+ * label-only behaviour, unchanged.
+ */
+suspend fun applyCategoryMove(
+    hook: (suspend (
+        songId: Long,
+        fromCategory: String,
+        toCategory: String,
+    ) -> Boolean)?,
+    songId: Long,
+    fromCategory: String,
+    toCategory: String,
+    fallbackSetCategory: suspend () -> Unit,
+    verifyCategory: suspend () -> String?,
+): Boolean {
+    if (hook == null) {
+        fallbackSetCategory()
+        return true
+    }
+    val moved = try {
+        hook(songId, fromCategory, toCategory)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
+    if (!moved) return false
+    return verifyCategory() == toCategory
+}

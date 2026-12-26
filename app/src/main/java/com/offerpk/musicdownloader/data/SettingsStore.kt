@@ -13,6 +13,7 @@ import com.offerpk.musicdownloader.download.DownloadDataSaver
 import com.offerpk.musicdownloader.download.DownloadScheduler
 import com.offerpk.musicdownloader.download.ScheduleConfig
 import com.offerpk.musicdownloader.download.UsageLedger
+import java.io.File
 import java.util.Calendar
 import com.offerpk.musicdownloader.playback.AutoDjMode
 import com.offerpk.musicdownloader.playback.AutoDjPolicy
@@ -27,6 +28,9 @@ import com.offerpk.musicdownloader.podcast.PodcastOriginalVolume
 class SettingsStore(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** Phone-only files root (v3.85 journal/marker); see below. */
+    private val noBackupDir: File = context.noBackupFilesDir
 
     /**
      * Start the music by itself when the car Bluetooth connects.
@@ -1216,6 +1220,11 @@ class SettingsStore(context: Context) {
      * Undo journal of the last backup restore (v3.08), encoded by
      * RestoreUndoJournalCodec. Empty = nothing to undo. On-device
      * only; never written into a backup document.
+     *
+     * Legacy home (pre-v3.85): the journal now lives in an
+     * atomic file owned by [restoreJournalStore]; this pref is
+     * only read once for migration and cleared after the file
+     * lands. Nothing new is written here.
      */
     var restoreUndoJournalRaw: String
         get() = prefs.getString(KEY_RESTORE_UNDO_JOURNAL, "") ?: ""
@@ -1223,6 +1232,19 @@ class SettingsStore(context: Context) {
             prefs.edit()
                 .putString(KEY_RESTORE_UNDO_JOURNAL, value).commit()
         }
+
+    /**
+     * Journal file + restore in-progress marker (v3.85), in
+     * noBackupFilesDir so neither Android cloud backup nor a
+     * backup document ever carries them off the phone.
+     */
+    val restoreJournalStore: RestoreJournalStore by lazy {
+        RestoreJournalStore(
+            dir = File(noBackupDir, "backup"),
+            legacyRead = { restoreUndoJournalRaw },
+            legacyClear = { restoreUndoJournalRaw = "" },
+        )
+    }
 
     var autoBackupLastStatus: String
         get() = prefs.getString(KEY_AUTO_BACKUP_LAST_STATUS, "NEVER")

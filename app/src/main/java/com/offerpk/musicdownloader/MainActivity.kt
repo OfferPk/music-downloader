@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.compose.foundation.layout.heightIn
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -762,6 +763,21 @@ private fun MainScreen(
     var tabReturnToHub by rememberSaveable {
         mutableStateOf(false)
     }
+    // Hoisted Tools hub state (v3.85): search + scroll
+    // survive hub close/reopen and overlay branches.
+    val toolsQueryState = rememberSaveable {
+        mutableStateOf("")
+    }
+    val toolsListState = rememberSaveable(
+        saver = androidx.compose.foundation.lazy
+            .LazyListState.Saver,
+    ) { androidx.compose.foundation.lazy.LazyListState() }
+    // One clear for every non-hub route (v3.85): flag AND
+    // pending anchor, so no ghost scroll / stale back door.
+    fun clearHubLanding() {
+        tabReturnToHub = false
+        downloadAnchorRequest = null
+    }
     BackHandler(
         enabled = tabReturnToHub && tab == Tab.DOWNLOAD &&
             !showToolsHub,
@@ -770,6 +786,7 @@ private fun MainScreen(
         showToolsHub = true
     }
     fun openGeminiSettings() {
+        clearHubLanding()
         showAiHome = false
         showToolsHub = false
         tab = Tab.DOWNLOAD
@@ -2077,8 +2094,11 @@ private fun MainScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 androidx.compose.material3.TextButton(
                     onClick = { showToolsHub = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 ToolsStudioScreen(
+                    hoistedQuery = toolsQueryState,
+                    hoistedListState = toolsListState,
                     aiStatusText = aiStatusText,
                     hasCurrentSong = currentSong != null,
                     onOpen = { entry ->
@@ -2228,7 +2248,8 @@ private fun MainScreen(
             MainBottomBar(
                 tab = tab,
                 onTabSelected = {
-                    tabReturnToHub = false
+                    // Same-tab re-tap is not leaving (v3.85).
+                    if (it != tab) clearHubLanding()
                     tab = it
                 },
                 currentSong = currentSong,
@@ -2292,6 +2313,14 @@ private fun MainScreen(
                         com.offerpk.musicdownloader.download
                             .PodcastSubscriptionManager
                             .restoreFromBackup(restored)
+                    },
+                    // Restore category moves use the safe
+                    // mover: file folder + AI sync (v3.85).
+                    categoryMoveHook = { songId, from, to ->
+                        libraryViewModel
+                            .moveCategoryForRestore(
+                                songId, from, to,
+                            )
                     },
                 ),
                 onBatchDownload = { intake ->
@@ -2433,6 +2462,9 @@ private fun MainScreen(
                 canUndoMove = canUndoMove,
                 moveUndoRunning = moveUndoRunning,
                 moveUndoMessage = moveUndoMessage,
+                moveUndoFocusNonce = libraryViewModel
+                    .moveUndoFocusNonce
+                    .collectAsStateWithLifecycle().value,
                 onUndoMove = { libraryViewModel.undoLastMove() },
                 onRefreshMoveUndo = {
                     libraryViewModel.refreshMoveUndo()

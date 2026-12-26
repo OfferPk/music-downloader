@@ -228,6 +228,16 @@ object PodcastEpisodePlanner {
      * waiting auto episodes leave the queue. Rows, partial
      * files, downloaded and manual episodes stay untouched;
      * a download already running is never interrupted here.
+     *
+     * Cap-held stale marker (v3.85): a cap-held episode was
+     * never queued (NOT_DOWNLOADED, autoQueued = false), so
+     * the queued-only rule above used to leave its marker
+     * behind forever after unsubscribe / auto-download off.
+     * That subscription's cap-held marker now clears in the
+     * same pass — the row itself stays listed exactly as
+     * before, only the stale auto promise goes. Other
+     * subscriptions' held episodes are untouched, so the
+     * caller can promote them into the freed slots.
      */
     fun dequeueSubscription(
         episodes: List<PodcastEpisode>,
@@ -235,9 +245,11 @@ object PodcastEpisodePlanner {
     ): List<PodcastEpisode> {
         if (sourceSubscriptionUrl.isBlank()) return episodes
         return episodes.map { episode ->
-            if (episode.autoQueued &&
-                episode.sourceSubscriptionUrl ==
-                sourceSubscriptionUrl &&
+            if (episode.sourceSubscriptionUrl !=
+                sourceSubscriptionUrl
+            ) {
+                episode
+            } else if (episode.autoQueued &&
                 episode.status in setOf(
                     PodcastDownloadStatus.QUEUED,
                     PodcastDownloadStatus.WAITING_WIFI,
@@ -252,11 +264,42 @@ object PodcastEpisodePlanner {
                     scheduleOverride = false,
                     capHeld = false,
                 )
+            } else if (episode.capHeld) {
+                episode.copy(capHeld = false)
             } else {
                 episode
             }
         }
     }
+
+    /**
+     * Cap-held label (v3.85): shown only while the episode
+     * really is held by the auto cap — marker set and still
+     * not downloaded. A stale marker on a queued /
+     * downloaded / failed row never shows the label.
+     */
+    fun showCapHeldLabel(episode: PodcastEpisode): Boolean =
+        episode.capHeld &&
+            episode.status ==
+            PodcastDownloadStatus.NOT_DOWNLOADED
+
+    /**
+     * Auto-queued cue (v3.85): shown only while auto work
+     * is actually in flight — queued, waiting (Wi-Fi /
+     * budget / schedule) or downloading. The autoQueued
+     * flag alone is not enough: it survives a failure, and
+     * a failed / downloaded / not-downloaded row must not
+     * claim it is auto-queued.
+     */
+    fun showAutoQueuedCue(episode: PodcastEpisode): Boolean =
+        episode.autoQueued &&
+            episode.status in setOf(
+                PodcastDownloadStatus.QUEUED,
+                PodcastDownloadStatus.WAITING_WIFI,
+                PodcastDownloadStatus.WAITING_BUDGET,
+                PodcastDownloadStatus.WAITING_SCHEDULE,
+                PodcastDownloadStatus.DOWNLOADING,
+            )
 
     /** Auto-download off (v3.81): only auto-queued work leaves. */
     fun dequeueAutoQueued(

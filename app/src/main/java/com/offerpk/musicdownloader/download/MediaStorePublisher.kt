@@ -110,27 +110,250 @@ object MediaStorePublisher {
     enum class PublicCopyOutcome { COPIED, ALREADY_THERE, FAILED }
 
     /**
-     * True when [path] already sits in this app's public
-     * category folder (v3.84). Pure so the same-file guard
-     * is unit-tested: exporting such a file through
-     * [publish] could delete its own byte-identical copy
-     * in deleteOwnedDuplicates, so export must no-op.
+     * True when [path] already sits directly in this app's
+     * public category folder (v3.84, tightened v3.85).
+     * Pure so the same-file guard is unit-tested: exporting
+     * such a file through [publish] could delete its own
+     * byte-identical copy in deleteOwnedDuplicates, so
+     * export must no-op.
+     *
+     * Directly means the last four path segments are
+     * exactly <Music|Movies>/MusicDownloader/<category>/
+     * <file>. A file nested deeper
+     * (.../<category>/sub/file) is NOT already in the
+     * category folder — the old contains() check claimed
+     * it was, so export wrongly no-opped and the copy
+     * never landed where other players look. A trailing
+     * slash (a folder path, not a file) is not public
+     * either.
      */
     fun isAlreadyPublic(
         path: String,
         category: ContentCategory,
         isVideo: Boolean = false,
     ): Boolean {
-        val normalized = path.replace('\\', '/')
+        val segments = path.replace('\\', '/')
+            .split('/')
+            .filter { it.isNotEmpty() }
+        if (segments.size < 4) return false
         val root = if (isVideo) "Movies" else "Music"
-        return normalized.contains(
-            "/$root/$FOLDER/${category.folder}/",
-        )
+        val tail = segments.takeLast(4)
+        return tail[0] == root &&
+            tail[1] == FOLDER &&
+            tail[2] == category.folder &&
+            tail[3].isNotBlank()
     }
 
     fun isVideoFile(name: String): Boolean =
         name.substringAfterLast('.', "").lowercase() in
             setOf("mp4", "mkv", "webm", "mov", "3gp")
+
+    /**
+     * One existing public-folder row, as the export
+     * preflight sees it (v3.85). [contentHash] is null
+     * until the row's bytes were actually read and hashed;
+     * metadata alone never proves a copy identical.
+     */
+    data class PublicCopyCandidate(
+        val displayName: String,
+        val relativePath: String?,
+        val sizeBytes: Long,
+        val isPending: Boolean,
+        val contentHash: String? = null,
+    )
+
+    private fun normalizeRelativePath(path: String?): String =
+        path.orEmpty().replace('\\', '/').trim().trimEnd('/')
+
+    /**
+     * Metadata half of the export preflight (v3.85), pure:
+     * same display name, exactly the target category
+     * folder (a nested subfolder never counts), same size,
+     * and not a pending half-written row. Passing this
+     * only earns a content hash comparison — it never by
+     * itself claims the copy is already there.
+     */
+    fun isPublicCopyCandidate(
+        candidate: PublicCopyCandidate,
+        expectedDisplayName: String,
+        expectedRelativePath: String,
+        sourceSizeBytes: Long,
+    ): Boolean =
+        sourceSizeBytes > 0L &&
+            !candidate.isPending &&
+            candidate.displayName == expectedDisplayName &&
+            candidate.sizeBytes == sourceSizeBytes &&
+            normalizeRelativePath(candidate.relativePath) ==
+            normalizeRelativePath(expectedRelativePath)
+
+    /**
+     * Full identical-copy proof (v3.85), pure: the metadata
+     * candidate rule plus a proven equal content hash.
+     * Any doubt — unread bytes, blank hash, different
+     * hash — is false, and export falls through to the
+     * normal publish path exactly as before.
+     */
+    fun isIdenticalPublicCopy(
+        candidate: PublicCopyCandidate,
+        expectedDisplayName: String,
+        expectedRelativePath: String,
+        sourceSizeBytes: Long,
+        sourceHash: String?,
+    ): Boolean =
+        isPublicCopyCandidate(
+            candidate, expectedDisplayName,
+            expectedRelativePath, sourceSizeBytes,
+        ) &&
+            !sourceHash.isNullOrBlank() &&
+            candidate.contentHash == sourceHash
+
+    /**
+     * Read-only export preflight (v3.85): true only when a
+     * byte-identical copy already sits in the target
+     * public category folder. This never deletes, moves
+     * or recreates anything — it only queries MediaStore
+     * and hashes the matching row — so [copyToPublic] can
+     * answer ALREADY_THERE instead of letting publish
+     * delete the identical copy and write it again. The
+     * download publish path does not call this and is
+     * unchanged. Any failure is false (publish proceeds
+     * as before); Android 8/9 keeps its existing
+     * identical-file guard inside the legacy publish.
+     */
+    private fun hasIdenticalPublicCopy(
+        context: Context,
+        source: File,
+        category: ContentCategory,
+        isVideo: Boolean,
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return false
+        }
+        return try {
+            val resolver =
+                context.applicationContext.contentResolver
+            val collection = if (isVideo) {
+                MediaStore.Video.Media.getContentUri(
+                    MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                )
+            } else {
+                MediaStore.Audio.Media.getContentUri(
+                    MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                )
+            }
+            val expectedRelativePath =
+                relativeBase(isVideo) + "/" + category.folder
+            // Collect candidate rows first and close the
+            // cursor before reading any bytes.
+            data class Row(
+                val id: Long,
+                val candidate: PublicCopyCandidate,
+            )
+            val rows = mutableListOf<Row>()
+            resolver.query(
+                collection,
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.IS_PENDING,
+                ),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
+                    "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ?)",
+                arrayOf(
+                    source.name,
+                    expectedRelativePath,
+                    "$expectedRelativePath/",
+                ),
+                null,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.MediaColumns._ID,
+                )
+                val nameCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                )
+                val pathCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                )
+                val sizeCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.SIZE,
+                )
+                val pendingCol = cursor.getColumnIndex(
+                    MediaStore.MediaColumns.IS_PENDING,
+                )
+                while (cursor.moveToNext()) {
+                    rows += Row(
+                        id = cursor.getLong(idCol),
+                        candidate = PublicCopyCandidate(
+                            displayName = if (nameCol >= 0) {
+                                cursor.getString(nameCol).orEmpty()
+                            } else {
+                                ""
+                            },
+                            relativePath = if (pathCol >= 0) {
+                                cursor.getString(pathCol)
+                            } else {
+                                null
+                            },
+                            sizeBytes = if (sizeCol >= 0) {
+                                cursor.getLong(sizeCol)
+                            } else {
+                                -1L
+                            },
+                            // Unknown pending state counts
+                            // as pending: when in doubt,
+                            // never claim already-there.
+                            isPending = pendingCol < 0 ||
+                                cursor.getInt(pendingCol) != 0,
+                        ),
+                    )
+                }
+            }
+            var sourceHash: String? = null
+            rows.any { row ->
+                if (!isPublicCopyCandidate(
+                        row.candidate, source.name,
+                        expectedRelativePath, source.length(),
+                    )
+                ) {
+                    false
+                } else {
+                    val uri = ContentUris.withAppendedId(
+                        collection, row.id,
+                    )
+                    val existingHash = try {
+                        resolver.openInputStream(uri)?.use {
+                            DuplicateSafety.sha256Hex(it)
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val hash = sourceHash ?: try {
+                        source.inputStream().use {
+                            DuplicateSafety.sha256Hex(it)
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }.also { sourceHash = it }
+                    isIdenticalPublicCopy(
+                        row.candidate.copy(
+                            contentHash = existingHash,
+                        ),
+                        source.name, expectedRelativePath,
+                        source.length(), hash,
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            // Preflight is an optimisation with a proof
+            // burden, never a gate: on any doubt the normal
+            // publish path runs exactly as before.
+            false
+        }
+    }
 
     /**
      * User-triggered public copy (v3.84): always a copy,
@@ -139,6 +362,11 @@ object MediaStorePublisher {
      * share paths and duplicate checks are scoped there;
      * no new top-level folder). The library row is not
      * touched by this call.
+     *
+     * v3.85 preflight: a proven byte-identical copy
+     * already in that folder answers ALREADY_THERE with
+     * zero delete/recreate, instead of publish removing
+     * the identical copy and writing it again.
      */
     fun copyToPublic(
         context: Context,
@@ -153,6 +381,12 @@ object MediaStorePublisher {
         val video = isVideoFile(source.name)
         if (isAlreadyPublic(
                 source.absolutePath, category, video,
+            )
+        ) {
+            return PublicCopyOutcome.ALREADY_THERE
+        }
+        if (hasIdenticalPublicCopy(
+                context, source, category, video,
             )
         ) {
             return PublicCopyOutcome.ALREADY_THERE

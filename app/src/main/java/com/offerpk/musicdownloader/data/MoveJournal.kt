@@ -36,6 +36,92 @@ data class MoveJournalBatch(
     val entries: List<MoveJournalEntry>,
 )
 
+/**
+ * What one undo attempt did to one journal entry (v3.85).
+ * The Library wiring records RESTORED_FILE / CATEGORY_ONLY /
+ * FAILED for the entries it actually attempts; the two
+ * SKIPPED values are derived by [MoveJournalPolicy.breakdown]
+ * from the pre-undo library snapshot and never need to be
+ * recorded by hand.
+ */
+enum class MoveUndoEntryOutcome {
+    /** File moved back to its old category folder. */
+    RESTORED_FILE,
+
+    /** Only the category label went back; file stayed put. */
+    CATEGORY_ONLY,
+
+    /** The library row is gone; nothing to move back. */
+    SKIPPED_MISSING,
+
+    /** Row exists but was changed since the journal entry. */
+    SKIPPED_CHANGED,
+
+    /** Attempted (or never proven) and did not go back. */
+    FAILED,
+}
+
+/**
+ * Exact undo accounting (v3.85): every journal entry lands
+ * in exactly one bucket, so [total] always equals the
+ * batch size — the message can never claim more (or
+ * fewer) songs than the batch held. Pure value, no I/O.
+ */
+data class MoveUndoBreakdown(
+    val restoredFile: Int = 0,
+    val categoryOnly: Int = 0,
+    val skippedMissing: Int = 0,
+    val skippedChanged: Int = 0,
+    val failed: Int = 0,
+) {
+    init {
+        require(
+            restoredFile >= 0 && categoryOnly >= 0 &&
+                skippedMissing >= 0 && skippedChanged >= 0 &&
+                failed >= 0,
+        ) { "MoveUndoBreakdown counts must not be negative" }
+    }
+
+    /** Invariant: sum of every bucket. */
+    val total: Int
+        get() = restoredFile + categoryOnly +
+            skippedMissing + skippedChanged + failed
+
+    /** Entries that went back, file or category-only. */
+    val restored: Int
+        get() = restoredFile + categoryOnly
+
+    /** Entries left exactly as they were, by the guard. */
+    val skipped: Int
+        get() = skippedMissing + skippedChanged
+
+    /** Everything that did not go back (skipped + failed). */
+    val leftAsIs: Int
+        get() = skipped + failed
+
+    operator fun plus(
+        other: MoveUndoBreakdown,
+    ): MoveUndoBreakdown = MoveUndoBreakdown(
+        restoredFile = restoredFile + other.restoredFile,
+        categoryOnly = categoryOnly + other.categoryOnly,
+        skippedMissing = skippedMissing + other.skippedMissing,
+        skippedChanged = skippedChanged + other.skippedChanged,
+        failed = failed + other.failed,
+    )
+}
+
+/**
+ * Boot-prune decision (v3.85): the batches to keep and
+ * whether persisting them would change anything. The
+ * store writes only when [shouldPersist] is true, so a
+ * healthy journal is never rewritten on boot and a
+ * corrupt one is never overwritten with an empty list.
+ */
+data class MoveJournalPruneDecision(
+    val batches: List<MoveJournalBatch>,
+    val shouldPersist: Boolean,
+)
+
 object MoveJournalPolicy {
 
     /** Journal entries older than this are pruned (entries only). */
@@ -83,6 +169,94 @@ object MoveJournalPolicy {
                 entry.toCategory &&
                 song.filePath == entry.toPath
         }
+    }
+
+    /**
+     * Exact breakdown of one undo (v3.85), pure.
+     *
+     * [current] MUST be the library snapshot from BEFORE
+     * the undo loop runs: restored rows leave the journal's
+     * after-state as they go back, so classifying against
+     * a post-undo snapshot would misread them as changed.
+     * [outcomes] is keyed by songId and only needs the
+     * entries the wiring attempted (RESTORED_FILE /
+     * CATEGORY_ONLY / FAILED); skipped entries are derived
+     * here — row absent is SKIPPED_MISSING, row present
+     * but no longer in the after-state (moved again,
+     * re-categorised, identity replaced) is
+     * SKIPPED_CHANGED. An undoable entry with no recorded
+     * outcome counts as FAILED: not proven restored is
+     * never claimed restored. The result's total always
+     * equals batch.entries.size.
+     */
+    fun breakdown(
+        batch: MoveJournalBatch,
+        current: List<Song>,
+        outcomes: Map<Long, MoveUndoEntryOutcome> = emptyMap(),
+    ): MoveUndoBreakdown {
+        val byId = current.associateBy { it.id }
+        var restoredFile = 0
+        var categoryOnly = 0
+        var skippedMissing = 0
+        var skippedChanged = 0
+        var failed = 0
+        for (entry in batch.entries) {
+            val song = byId[entry.songId]
+            when {
+                song == null -> skippedMissing++
+                song.videoId != entry.videoId ||
+                    ContentCategory.parseStrict(song.category) !=
+                    entry.toCategory ||
+                    song.filePath != entry.toPath ->
+                    skippedChanged++
+                else -> when (outcomes[entry.songId]) {
+                    MoveUndoEntryOutcome.RESTORED_FILE ->
+                        restoredFile++
+                    MoveUndoEntryOutcome.CATEGORY_ONLY ->
+                        categoryOnly++
+                    // FAILED, a skipped value recorded by
+                    // mistake, or no outcome at all: the
+                    // entry was undoable but is not proven
+                    // back, so it is honestly failed.
+                    else -> failed++
+                }
+            }
+        }
+        return MoveUndoBreakdown(
+            restoredFile = restoredFile,
+            categoryOnly = categoryOnly,
+            skippedMissing = skippedMissing,
+            skippedChanged = skippedChanged,
+            failed = failed,
+        )
+    }
+
+    /**
+     * Boot prune (v3.85), pure decision: persist only when
+     * pruning actually changes the decoded journal.
+     * Blank/absent raw persists nothing; corrupt raw
+     * (unparseable, wrong version) persists nothing either
+     * — it is never overwritten with an empty journal, so
+     * the last-good backup / quarantine path stays in
+     * charge of recovery. A valid journal whose batches
+     * are all fresh is left byte-for-byte alone.
+     */
+    fun pruneOnBoot(
+        raw: String?,
+        nowMs: Long,
+    ): MoveJournalPruneDecision {
+        if (raw.isNullOrBlank() || !isValid(raw)) {
+            return MoveJournalPruneDecision(
+                batches = emptyList(),
+                shouldPersist = false,
+            )
+        }
+        val decoded = decode(raw)
+        val pruned = prune(decoded, nowMs)
+        return MoveJournalPruneDecision(
+            batches = pruned,
+            shouldPersist = pruned != decoded,
+        )
     }
 
     fun encode(batches: List<MoveJournalBatch>): String {
@@ -187,6 +361,33 @@ class MoveJournalStore(context: Context) {
     fun lastBatch(
         nowMs: Long = System.currentTimeMillis(),
     ): MoveJournalBatch? = load(nowMs).lastOrNull()
+
+    /**
+     * Boot prune (v3.85): persist the pruned journal only
+     * when pruning changed it. A healthy journal is not
+     * rewritten, and a corrupt file is never overwritten
+     * with an empty one — [AiVault.read] quarantines a
+     * corrupt main file and hands back the last-good
+     * backup, and only that valid text can reach the
+     * decision. Journal entries only; audio and library
+     * rows are never touched. Returns true only when a
+     * pruned journal was actually written. Call off the
+     * main thread.
+     */
+    fun pruneOnBoot(
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val decision = MoveJournalPolicy.pruneOnBoot(
+            AiVault.read(file, MoveJournalPolicy::isValid),
+            nowMs,
+        )
+        if (!decision.shouldPersist) return false
+        return AiVault.write(
+            file,
+            MoveJournalPolicy.encode(decision.batches),
+            MoveJournalPolicy::isValid,
+        )
+    }
 
     /** Append one batch; returns false if the write failed. */
     fun record(

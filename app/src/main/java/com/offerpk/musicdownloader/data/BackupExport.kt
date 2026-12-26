@@ -477,6 +477,13 @@ data class ImportResult(
     val missingSongs: List<BackupSong>,
     /** Default-SONGS tracks that took the backup's NAAT/QAWWALI. */
     val categoriesRestored: Int = 0,
+    /**
+     * Tracks whose category move was attempted through the
+     * category-move hook and did not land (v3.85): the label
+     * stayed exactly as it was, counted here so the summary
+     * never claims a move that did not happen.
+     */
+    val categoryMoveFailures: Int = 0,
     /** Tracks whose on-phone category differed and was kept as-is. */
     val categoryConflictsKept: Int = 0,
     /** Tracks whose missing lyrics (or missing half) were filled in. */
@@ -1793,7 +1800,50 @@ class BackupManager(
         (() -> List<BackupPodcastSubscription>)? = null,
     private val podcastSubscriptionsRestorer:
         ((List<BackupPodcastSubscription>) -> Int)? = null,
+    /**
+     * Category move owner (v3.85), wired by MainActivity to
+     * the same move the Library uses (audio file into the
+     * target section folder + label/path update). Signature:
+     * `(songId, fromCategory, toCategory) -> Boolean` —
+     * return true only when the track really is in
+     * [toCategory] afterwards; on false/throw leave it
+     * exactly as it was. Used by restore's category lift and
+     * by undo-restore's category put-back. Absent = the old
+     * label-only `setCategory` behaviour, unchanged.
+     */
+    private val categoryMoveHook: (suspend (
+        songId: Long,
+        fromCategory: String,
+        toCategory: String,
+    ) -> Boolean)? = null,
+    /**
+     * Journal/marker file store (v3.85). Absent = taken from
+     * [settings] (noBackupFilesDir); tests may inject one
+     * rooted in a temp folder.
+     */
+    private val restoreJournalStore: RestoreJournalStore? = null,
 ) {
+    private val journalStore: RestoreJournalStore?
+        get() = restoreJournalStore ?: settings?.restoreJournalStore
+
+    /** Move one track's category, hook first (see above). */
+    private suspend fun moveCategory(
+        songId: Long,
+        fromCategory: String,
+        toCategory: String,
+    ): Boolean = applyCategoryMove(
+        hook = categoryMoveHook,
+        songId = songId,
+        fromCategory = fromCategory,
+        toCategory = toCategory,
+        fallbackSetCategory = {
+            songRepository.setCategory(songId, toCategory)
+        },
+        verifyCategory = {
+            songRepository.getSongById(songId)?.category
+        },
+    )
+
     /** Builds the backup JSON for everything currently in the database. */
     suspend fun exportJson(): String {
         val lyricsBySongId = lyricsRepository?.all()
@@ -2303,6 +2353,15 @@ class BackupManager(
 
     suspend fun importJson(json: String): ImportResult {
         val backup = BackupFormat.parse(json)
+        // In-progress marker (v3.85): persisted before anything
+        // is mutated, cleared only after the new undo journal
+        // is safely on disk at the end. If the app dies
+        // mid-restore the marker survives and the Backup
+        // section says so plainly — no automatic rollback, no
+        // delete; the add-only merge that already landed stays.
+        journalStore?.markInProgress(
+            System.currentTimeMillis(), backup.songs.size,
+        )
         // Undo journal (v3.08): record the before-state of every
         // song this restore touches, plus each added bookmark,
         // playlist, link and the settings snapshot, so the whole
@@ -2330,6 +2389,7 @@ class BackupManager(
         val missingByKey = linkedMapOf<String, BackupSong>()
         var favouritesRestored = 0
         var categoriesRestored = 0
+        var categoryMoveFailures = 0
         var categoryConflictsKept = 0
         var lyricsRestored = 0
         var lyricsKeptExisting = 0
@@ -2375,10 +2435,23 @@ class BackupManager(
                 metadataRestored++
             }
 
+            // Category lift (v3.85): through the move hook when
+            // wired (file + label together), else label-only as
+            // before. A failed move leaves the label untouched
+            // and is counted as a failure, never as restored.
+            var categoryLifted = false
             when (categoryMerge(existing.category, backupSong.category)) {
                 CategoryMerge.APPLY -> {
-                    songRepository.setCategory(existing.id, backupSong.category!!)
-                    categoriesRestored++
+                    categoryLifted = moveCategory(
+                        existing.id,
+                        existing.category,
+                        backupSong.category!!,
+                    )
+                    if (categoryLifted) {
+                        categoriesRestored++
+                    } else {
+                        categoryMoveFailures++
+                    }
                 }
                 CategoryMerge.KEEP_EXISTING -> categoryConflictsKept++
                 CategoryMerge.NO_CHANGE -> Unit
@@ -2558,12 +2631,11 @@ class BackupManager(
                 if (repo != null) {
                     // A category this same import just restored counts:
                     // the in-memory row still says SONGS, but the
-                    // track's section is now the backup's.
-                    val effectiveSong = if (
-                        categoryMerge(
-                            existing.category, backupSong.category,
-                        ) == CategoryMerge.APPLY
-                    ) {
+                    // track's section is now the backup's. Only when
+                    // the move actually landed (v3.85): a failed
+                    // hook move keeps the old section, so its
+                    // bookmarks are judged against that section.
+                    val effectiveSong = if (categoryLifted) {
                         existing.copy(category = backupSong.category!!)
                     } else {
                         existing
@@ -2718,10 +2790,19 @@ class BackupManager(
         // only podcast subscriptions, which are never in
         // the journal) clears the previous restore's journal
         // instead of leaving it to undo the wrong restore.
-        settings?.restoreUndoJournalRaw = if (journal != null) {
-            RestoreUndoJournalCodec.encode(journal)
+        // The journal lands in its atomic file (v3.85); only
+        // then is the in-progress marker cleared, so a crash
+        // in between still tells the truth in the UI.
+        val store = journalStore
+        if (store != null) {
+            store.writeJournal(journal)
+            store.clearInProgress()
         } else {
-            ""
+            settings?.restoreUndoJournalRaw = if (journal != null) {
+                RestoreUndoJournalCodec.encode(journal)
+            } else {
+                ""
+            }
         }
 
         return ImportResult(
@@ -2730,6 +2811,7 @@ class BackupManager(
             songsLinkedToLibraries = songsLinked,
             missingSongs = missingByKey.values.toList(),
             categoriesRestored = categoriesRestored,
+            categoryMoveFailures = categoryMoveFailures,
             categoryConflictsKept = categoryConflictsKept,
             lyricsRestored = lyricsRestored,
             lyricsKeptExisting = lyricsKeptExisting,
@@ -2744,11 +2826,32 @@ class BackupManager(
         )
     }
 
-    /** The persisted undo journal of the last restore, if any. */
+    /**
+     * The persisted undo journal of the last restore, if any.
+     * Decode-valid only (v3.85): a corrupt journal file/pref
+     * yields null, so Undo is never offered for a journal we
+     * cannot read. First read migrates the legacy pref.
+     */
     fun pendingUndoJournal(): RestoreUndoJournal? =
-        settings?.let {
-            RestoreUndoJournalCodec.decode(it.restoreUndoJournalRaw)
-        }
+        journalStore?.readJournal()
+            ?: settings?.let {
+                RestoreUndoJournalCodec.decode(it.restoreUndoJournalRaw)
+            }
+
+    /**
+     * Journal + interrupted-restore marker in one read, for
+     * the Backup section banner/undo button (v3.85).
+     */
+    fun restoreJournalState(): RestoreJournalStore.State? =
+        journalStore?.state()
+
+    /**
+     * User acknowledged the interrupted-restore banner: only
+     * the marker goes. Nothing is rolled back or deleted.
+     */
+    fun clearInterruptedRestore() {
+        journalStore?.clearInProgress()
+    }
 
     /**
      * Put back the last restore (v3.08), guarded field by field:
@@ -2799,8 +2902,18 @@ class BackupManager(
                     now.category == after.category,
                 )
             ) {
-                songRepository.setCategory(before.songId, before.category)
-                restored = true
+                // Put-back through the same move hook as the
+                // restore lift (v3.85), so file and label travel
+                // together. A failed move is counted as kept,
+                // never as restored.
+                if (moveCategory(
+                        before.songId, after.category, before.category,
+                    )
+                ) {
+                    restored = true
+                } else {
+                    kept++
+                }
             }
             if (guard(
                     before.durationSec != after.durationSec,
@@ -3009,7 +3122,12 @@ class BackupManager(
         if (settingsApplied?.carAutoPlaylistName != null) {
             resolveCarAutoPlaylistId()
         }
-        settings?.restoreUndoJournalRaw = ""
+        val store = journalStore
+        if (store != null) {
+            store.clearJournal()
+        } else {
+            settings?.restoreUndoJournalRaw = ""
+        }
         return UndoResult(
             songsRestored = songsRestored,
             lyricsRestored = lyricsRestored,

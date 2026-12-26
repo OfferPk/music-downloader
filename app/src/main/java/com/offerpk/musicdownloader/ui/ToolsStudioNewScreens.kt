@@ -46,7 +46,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -995,6 +997,30 @@ private fun stationSubtitle(station: RadioStation): String =
         if (station.bitrate > 0) "${station.bitrate} kbps" else "",
     ).filter { it.isNotBlank() }.joinToString(" • ")
 
+/**
+ * Combined screen-reader label for one radio station
+ * (v3.85), pure so it is unit-tested: the play action
+ * (which already names the station), then the subtitle,
+ * then the playback state when there is one. Blank and
+ * exact-duplicate parts drop out, so the station is never
+ * read twice and no empty pause is announced. The
+ * favourite action is NOT part of this label — it stays
+ * its own separate button beside the info column.
+ */
+internal fun radioStationCombinedLabel(
+    stationName: String,
+    subtitle: String,
+    stateLabel: String?,
+    playLabel: String,
+): String = listOf(
+    playLabel.ifBlank { stationName },
+    subtitle,
+    stateLabel.orEmpty(),
+).map { it.trim() }
+    .filter { it.isNotBlank() }
+    .distinct()
+    .joinToString(". ") { it.trimEnd('.') }
+
 @Composable
 private fun StationRow(
     station: RadioStation,
@@ -1014,26 +1040,62 @@ private fun StationRow(
         },
         station.name,
     )
+    val subtitle = stationSubtitle(station)
+    // Tap feedback at once (v3.82): Connecting while
+    // buffering, Playing only when sound is really on,
+    // Failed with retry above. The words are computed once
+    // and shared by the visible badge and the combined
+    // screen-reader label, so the two can never disagree.
+    val stateLabel = if (!isPlaying) {
+        null
+    } else {
+        when (playbackState) {
+            RadioPlaybackUiState.LOADING ->
+                stringResource(R.string.radio_connecting)
+            RadioPlaybackUiState.FAILED ->
+                stringResource(R.string.radio_station_off)
+            else -> stringResource(R.string.radio_playing_badge)
+        }
+    }
+    val combinedLabel = radioStationCombinedLabel(
+        stationName = station.name,
+        subtitle = subtitle,
+        stateLabel = stateLabel,
+        playLabel = playLabel,
+    )
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clickable { onPlay() }
-            .semantics { contentDescription = playLabel },
+            .heightIn(min = 64.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // Info column is the play button (v3.85): one
+            // merged semantics node with Role.Button and the
+            // combined label, instead of a clickable card
+            // whose texts a screen reader walked separately
+            // from the play action. The favourite button
+            // below stays a separate node with its own label.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = combinedLabel
+                        role = Role.Button
+                    }
+                    .clickable(role = Role.Button) { onPlay() },
+                verticalArrangement = Arrangement.Center,
+            ) {
                 Text(
                     text = station.name,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = stationSubtitle(station)
                 if (subtitle.isNotBlank()) {
                     Text(
                         text = subtitle,
@@ -1042,23 +1104,14 @@ private fun StationRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (isPlaying) {
-                    // Tap feedback at once (v3.82): Connecting
-                    // while buffering, Playing only when sound
-                    // is really on, Failed with retry above.
+                if (stateLabel != null) {
                     Text(
                         text = when (playbackState) {
                             RadioPlaybackUiState.LOADING ->
-                                "… " + stringResource(
-                                    R.string.radio_connecting,
-                                )
+                                "… " + stateLabel
                             RadioPlaybackUiState.FAILED ->
-                                "! " + stringResource(
-                                    R.string.radio_station_off,
-                                )
-                            else -> "▶ " + stringResource(
-                                R.string.radio_playing_badge,
-                            )
+                                "! " + stateLabel
+                            else -> "▶ " + stateLabel
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = if (

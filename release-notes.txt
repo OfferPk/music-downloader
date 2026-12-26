@@ -1,6 +1,6 @@
-# version: 3.84
-- Library mein section badalna ab wapas bhi ho sakta hai: Undo last move.
-- Gaane ke menu se public folder mein copy; asal file aur library mehfooz.
-- Tools se setting seedha usi card par khulegi; Back se Tools par wapas.
-- Podcast cap par ruki qist jagah khulne par khud queue hogi.
+# version: 3.85
+- Backup restore ab file aur AI nishan bhi saath le jata hai; ruk jaye to saaf khabar.
+- Podcast cap par ruki qist par nishan; jagah khulne par khud queue.
+- Radio card TalkBack par ek saaf naam; public copy dobara tap par pehle se mojood.
+- Tools search/scroll yaad rehta hai; setting par focus bhi jata hai.
 - Update oopar, uninstall na karein.

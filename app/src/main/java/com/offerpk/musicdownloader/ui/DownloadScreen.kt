@@ -6,7 +6,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
@@ -142,8 +145,14 @@ fun DownloadScreen(
             BringIntoViewRequester()
         }
     }
+    val anchorFocus = remember {
+        DownloadAnchor.entries.associateWith { FocusRequester() }
+    }
     fun anchorModifier(anchor: DownloadAnchor): Modifier =
-        Modifier.bringIntoViewRequester(downloadAnchors.getValue(anchor))
+        Modifier
+            .bringIntoViewRequester(downloadAnchors.getValue(anchor))
+            .focusRequester(anchorFocus.getValue(anchor))
+            .focusable()
     LaunchedEffect(downloadAnchorRequest) {
         val request = downloadAnchorRequest
         if (request != null) {
@@ -151,6 +160,12 @@ fun DownloadScreen(
             runCatching {
                 downloadAnchors.getValue(request.first)
                     .bringIntoView()
+            }
+            // TalkBack focus lands on the section too (v3.85);
+            // encrypted anchor focuses its Export button only,
+            // the password dialog never auto-opens.
+            runCatching {
+                anchorFocus.getValue(request.first).requestFocus()
             }
             onDownloadAnchorConsumed()
         }

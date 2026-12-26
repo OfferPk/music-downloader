@@ -519,6 +519,9 @@
     <string name="backup_undo_confirm">Undo It</string>
     <string name="backup_undo_summary">Undo done — songs put back: %1$d, lyrics: %2$d, bookmarks removed: %3$d, playlists removed: %4$d, links removed: %5$d, settings put back: %6$d. Your newer changes kept: %7$d.</string>
     <string name="backup_encrypted_unlock_preview">Unlock and Preview</string>
+    <string name="backup_summary_category_move_failed">Category moves that could not be done: %1$d (those songs stayed where they were)</string>
+    <string name="backup_restore_interrupted">A restore was interrupted before it finished. What it had already merged is still here — nothing was rolled back or deleted. You can restore the same backup again to finish it.</string>
+    <string name="backup_restore_interrupted_dismiss">Got it</string>
     <string name="trash_move_title">Move to trash?</string>
     <string name="trash_move_body">This song goes to the 30-day trash (Library Health). It can be restored exactly — favourite, playlists and bookmarks included. Permanent deletion only happens from trash, with your confirmation. Nothing is auto-deleted after 30 days.</string>
     <string name="trash_move_confirm">Move to Trash</string>
@@ -2077,4 +2080,7 @@
     <string name="ai_review_unknown_pill">Section unclear</string>
     <string name="tools_back_to_hub">Back to Tools &amp; Studio</string>
     <string name="podcast_cap_held">Waiting for a free auto-download slot</string>
+    <string name="podcast_auto_queued">Auto-queued by subscription</string>
+    <string name="move_undo_breakdown">%1$d files moved back, %2$d category only, %3$d missing, %4$d changed since, %5$d failed.</string>
+    <string name="move_done_undo_available">Moved to %1$s. Undo last move is available.</string>
 </resources>
