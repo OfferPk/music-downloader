@@ -1141,6 +1141,16 @@ class PlayerViewModel(
 
     /** Cycle repeat: off -> all -> one -> off. */
     fun cycleRepeatMode() {
+        // Stream guard (v3.79): podcast/radio/preview are
+        // repeat-off by design; a Car Mode/Now Playing
+        // repeat tap during a stream must not arm
+        // repeat-one/all underneath it.
+        if (controller.podcast.value != null ||
+            controller.radio.value != null ||
+            controller.preview.value != null
+        ) {
+            return
+        }
         _repeatMode.value = when (_repeatMode.value) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE

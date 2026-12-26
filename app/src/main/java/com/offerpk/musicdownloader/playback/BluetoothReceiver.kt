@@ -143,11 +143,31 @@ class BluetoothReceiver : BroadcastReceiver() {
             val audioManager =
                 context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                     ?: return false
+            val settings = SettingsStore(context)
             return audioManager
                 .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                 .any { device ->
                     device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
-                        isCar(deviceClass = null, name = device.productName?.toString())
+                        carLaunchMatches(
+                            chosenAddress = settings.carDeviceAddress,
+                            chosenName = settings.carDeviceName,
+                            deviceAddress = if (
+                                Build.VERSION.SDK_INT >=
+                                Build.VERSION_CODES.P
+                            ) {
+                                runCatching { device.address }
+                                    .getOrNull()
+                            } else {
+                                null
+                            },
+                            deviceName = device.productName
+                                ?.toString(),
+                            nameLooksCar = isCar(
+                                deviceClass = null,
+                                name = device.productName
+                                    ?.toString(),
+                            ),
+                        )
                 }
         }
 
@@ -199,4 +219,33 @@ class BluetoothReceiver : BroadcastReceiver() {
             "perodua", "daihatsu", "isuzu", "haval", "byd", "chery",
         )
     }
+}
+
+
+/**
+ * Launch-time car recognition (v3.79): when the user
+ * chose a specific car, only that device counts — by
+ * address where Android exposes it, else by the chosen
+ * name — so another car-like device cannot open Car
+ * Mode/auto-play, and a chosen car whose name carries
+ * no car hint is still recognised. With no choice, the
+ * old name/class guess stands exactly as before.
+ */
+fun carLaunchMatches(
+    chosenAddress: String,
+    chosenName: String,
+    deviceAddress: String?,
+    deviceName: String?,
+    nameLooksCar: Boolean,
+): Boolean {
+    if (chosenAddress.isBlank() && chosenName.isBlank()) {
+        return nameLooksCar
+    }
+    if (!deviceAddress.isNullOrBlank() &&
+        chosenAddress.isNotBlank()
+    ) {
+        return chosenAddress.equals(deviceAddress, true)
+    }
+    return chosenName.isNotBlank() &&
+        chosenName.equals(deviceName?.trim(), true)
 }

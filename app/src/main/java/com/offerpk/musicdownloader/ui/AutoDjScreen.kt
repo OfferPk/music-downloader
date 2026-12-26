@@ -56,6 +56,18 @@ fun Song.toAutoDjTrack(
 ): AutoDjTrack? {
     val parsed = ContentCategory.parseStrict(category)
         ?: return null
+    // Fingerprint (v3.79): replaced file = unknown tempo.
+    if (!com.offerpk.musicdownloader.playback.DjFingerprint
+            .matches(this)
+    ) {
+        return AutoDjPolicy.sanitizeTrack(
+            AutoDjTrack(
+                id = id, category = parsed, bpm = null,
+                energy = null, confidence = null,
+                isFavourite = isFavourite, artist = uploader,
+            ),
+        )
+    }
     // v3.72: a stale measurement (30+ days, or legacy row
     // with no timestamp) reads as unknown tempo until the
     // scan re-measures it. Nothing is deleted; the stored

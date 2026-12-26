@@ -848,8 +848,23 @@ class PlayerController(
         // setQueue already filters them, insert must too, or
         // playback error-skips at that row with no reason.
         if (!repository.audioFileExists(song)) return false
-        if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
+        if (_queue.value.isEmpty() || _preview.value != null ||
+            _podcast.value != null || _radio.value != null
+        ) {
             return playQueue(listOf(song))
+        }
+        // Stale-identity guard (v3.79): insert only into
+        // the queue still live in the player.
+        if (!QueueEditGuardPolicy.canInsert(
+                liveMediaItemCount = c.mediaItemCount,
+                liveIds = liveQueueIds(c),
+                shownQueueIds = _queue.value.map { it.id },
+                liveCurrentIndex = c.currentMediaItemIndex,
+                shownCurrentIndex = _currentIndex.value,
+            )
+        ) {
+            scheduleQueueSyncFromTimeline(c)
+            return false
         }
         val decision = QueueEditPolicy.decide(
             _queueTag.value,
@@ -875,8 +890,23 @@ class PlayerController(
     fun addToQueue(song: Song): Boolean {
         val c = controller ?: return false
         if (!repository.audioFileExists(song)) return false
-        if (_queue.value.isEmpty() || _preview.value != null || _podcast.value != null) {
+        if (_queue.value.isEmpty() || _preview.value != null ||
+            _podcast.value != null || _radio.value != null
+        ) {
             return playQueue(listOf(song))
+        }
+        // Stale-identity guard (v3.79): insert only into
+        // the queue still live in the player.
+        if (!QueueEditGuardPolicy.canInsert(
+                liveMediaItemCount = c.mediaItemCount,
+                liveIds = liveQueueIds(c),
+                shownQueueIds = _queue.value.map { it.id },
+                liveCurrentIndex = c.currentMediaItemIndex,
+                shownCurrentIndex = _currentIndex.value,
+            )
+        ) {
+            scheduleQueueSyncFromTimeline(c)
+            return false
         }
         val decision = QueueEditPolicy.decide(
             _queueTag.value,
@@ -1007,8 +1037,21 @@ class PlayerController(
      */
     fun clearUpcoming(): Boolean {
         val c = controller ?: return false
-        val keep = _currentIndex.value + 1
-        if (_queue.value.size <= keep) return false
+        // Stale guard (v3.79): never clear by a shown index
+        // the live player has moved past — that could drop
+        // the track actually playing.
+        if (!QueueEditGuardPolicy.canClearUpcoming(
+                liveMediaItemCount = c.mediaItemCount,
+                liveIds = liveQueueIds(c),
+                shownQueueIds = _queue.value.map { it.id },
+                liveCurrentIndex = c.currentMediaItemIndex,
+                shownCurrentIndex = _currentIndex.value,
+            )
+        ) {
+            scheduleQueueSyncFromTimeline(c)
+            return false
+        }
+        val keep = c.currentMediaItemIndex + 1
         if (QueueEditPolicy.decide(
                 _queueTag.value, QueueEditKind.CLEAR_UPCOMING,
             ) == QueueEditDecision.EXIT_TAG_THEN_EDIT &&
@@ -1028,7 +1071,18 @@ class PlayerController(
      */
     fun jumpToQueueIndex(index: Int) {
         val c = controller ?: return
-        if (index !in _queue.value.indices) return
+        // Stale guard (v3.79): seek only when the live
+        // queue is still the shown queue.
+        if (!QueueEditGuardPolicy.canJump(
+                liveMediaItemCount = c.mediaItemCount,
+                liveIds = liveQueueIds(c),
+                shownQueueIds = _queue.value.map { it.id },
+                index = index,
+            )
+        ) {
+            scheduleQueueSyncFromTimeline(c)
+            return
+        }
         c.seekTo(index, 0L)
         c.play()
     }
@@ -1404,6 +1458,9 @@ class PlayerController(
 
     /** No queue, no current song — the mini-player hides itself. */
     private fun clearQueueState() {
+        // Radio too (v3.79): an external stop must not
+        // leave a stale station face in the UI.
+        _radio.value = null
         _queue.value = emptyList()
         _queueTag.value = null
         _currentSong.value = null
@@ -1717,6 +1774,7 @@ class PlayerController(
                 if (c.mediaItemCount == 0) {
                     _podcast.value = null
                     _preview.value = null
+                    _radio.value = null
                     clearQueueState()
                 }
                 return

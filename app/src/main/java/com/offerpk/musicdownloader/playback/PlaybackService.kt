@@ -3745,6 +3745,12 @@ class PlaybackService : MediaLibraryService() {
                     args.getBoolean(ARG_SLEEP_TIMER_ARMED, false)
                 // Sleep wins: stop any overlap and restore the
                 // listening volume before its fade captures it.
+                if (!sleepTimerArmed) {
+                    // Disarm (v3.79): a block left by arming
+                    // must not silently kill this track's
+                    // crossfade after the timer is removed.
+                    crossfadeBlockedForId = null
+                }
                 if (sleepTimerArmed) {
                     cancelCrossfade(blockRetry = true)
                     // Any duck/restore glide ends at its exact
@@ -3877,6 +3883,19 @@ class PlaybackService : MediaLibraryService() {
                             .claimedLibraryId(currentSources) !=
                         null
                 if (protectedQueue) {
+                    future.set(emptyList())
+                    return@launch
+                }
+                // Stream/unknown boundary (v3.79): podcast,
+                // radio or preview playing means no library
+                // song may be queued behind it — categories
+                // would mix. Empty queue may still receive.
+                val liveIds = (0 until player.mediaItemCount)
+                    .map { player.getMediaItemAt(it).mediaId }
+                if (!ExternalAddPolicy.mayAddBehind(
+                        liveIds, byId.keys,
+                    )
+                ) {
                     future.set(emptyList())
                     return@launch
                 }

@@ -300,6 +300,33 @@ data class AutoDjScanState(
  * same, and a failed file is remembered for this process
  * instead of being retried in a loop. Audio is only read.
  */
+/**
+ * Measurement fingerprint truth (v3.79): a stored
+ * BPM/energy speaks only for the exact file it was
+ * measured on. When the file on disk differs in size
+ * or modified time, the measurement is unknown until
+ * re-measured — never dressed as the new file's tempo.
+ * Reference (content://) rows and rows with no stored
+ * fingerprint keep their previous reading (zero
+ * regression); nothing is deleted.
+ */
+object DjFingerprint {
+    fun matches(song: Song): Boolean {
+        val size = song.djFileSize ?: return true
+        val modified = song.djFileModifiedAt ?: return true
+        if (com.offerpk.musicdownloader.data
+                .LibraryImportPlanner
+                .isReferencePath(song.filePath)
+        ) {
+            return true
+        }
+        val file = File(song.filePath)
+        if (!file.isFile) return false
+        return size == file.length() &&
+            modified == file.lastModified()
+    }
+}
+
 class AutoDjAnalysisManager(
     private val repository: SongRepository,
 ) {

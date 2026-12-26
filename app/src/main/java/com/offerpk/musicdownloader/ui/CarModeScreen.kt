@@ -115,6 +115,20 @@ fun CarModeScreen(
         .VoiceParseResult?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    // Playable-only (v3.79): missing-file tracks are not
+    // shown or counted, and one-tap Auto-DJ plans only
+    // tracks that can really play — same truth as
+    // Android Auto. Reference imports stay playable.
+    val songs = remember(songs) {
+        songs.filter { song ->
+            com.offerpk.musicdownloader.data
+                .LibraryImportPlanner
+                .isReferencePath(song.filePath) ||
+                java.io.File(song.filePath).let {
+                    it.isFile && it.length() > 0L
+                }
+        }
+    }
     var sectionName by rememberSaveable {
         mutableStateOf(
             initialCarState(songs, currentSong?.category).section.name,

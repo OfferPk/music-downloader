@@ -691,6 +691,12 @@ object AiGeminiIdeasPolicy {
         song: Song,
         nowMs: Long = System.currentTimeMillis(),
     ): Double? {
+        // Fingerprint (v3.79): a replaced file's old
+        // measurement must not label the new file; mood
+        // words below may still speak honestly.
+        val fingerprintOk = com.offerpk.musicdownloader
+            .playback.DjFingerprint.matches(song)
+        if (fingerprintOk) {
         // Freshness/range truth (v3.75): a timestamped
         // measurement reads through AutoDJ freshness —
         // stale or out-of-range (60..180) is unknown here
@@ -720,6 +726,7 @@ object AiGeminiIdeasPolicy {
                 return ((it - 60f) / 120f)
                     .coerceIn(0f, 1f).toDouble()
             }
+        }
         val moods = AiSongsPolicy.moodsIn(song.title)
         return when {
             "party" in moods || "workout" in moods -> 0.85
