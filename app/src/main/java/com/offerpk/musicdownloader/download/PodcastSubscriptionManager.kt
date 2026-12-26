@@ -187,9 +187,15 @@ object PodcastSubscriptionManager {
         // failure, so backoff streak does not grow. Manual
         // Check now is the user's tap and stays exempt.
         val eng = downloadEngine
-        val allowed = if (eng != null && eng.isMetered()) {
-            due.filterNot {
-                eng.wifiOnlyEnabled() || it.autoWifiOnly
+        val allowed = if (eng != null) {
+            due.filter {
+                PodcastSubscriptionPlanner
+                    .backgroundCheckAllowed(
+                        autoDownload = it.autoDownload,
+                        autoWifiOnly = it.autoWifiOnly,
+                        metered = eng.isMetered(),
+                        globalWifiOnly = eng.wifiOnlyEnabled(),
+                    )
             }
         } else {
             due

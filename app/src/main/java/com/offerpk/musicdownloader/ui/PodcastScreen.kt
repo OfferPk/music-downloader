@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +69,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.PodcastDownloadStatus
@@ -1142,7 +1142,16 @@ private fun PodcastUrduStatus(
                 ) {
                     Text(
                         text = text,
-                        style = MaterialTheme.typography.titleMedium,
+                        // Urdu joining breaks under Latin
+                        // letter-spacing (v3.83): dedicated
+                        // style even in English UI.
+                        style = MaterialTheme.typography
+                            .titleMedium.copy(
+                                letterSpacing = 0.sp,
+                                lineHeight = MaterialTheme
+                                    .typography.titleMedium
+                                    .fontSize * 1.9f,
+                            ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1219,17 +1228,32 @@ private fun PodcastNowPlayingCard(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                AssistChip(
-                    onClick = { },
-                    label = { Text(stringResource(R.string.pc_streaming_chip)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Cloud,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                // Label only, not a dead button (v3.83).
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                    Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .background(
+                            MaterialTheme.colorScheme
+                                .secondaryContainer,
+                            RoundedCornerShape(50),
                         )
-                    },
-                )
+                        .padding(
+                            horizontal = 10.dp, vertical = 4.dp,
+                        ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Cloud,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        stringResource(R.string.pc_streaming_chip),
+                        style = MaterialTheme.typography
+                            .labelMedium,
+                    )
+                }
             }
 
             RemoteArtwork(

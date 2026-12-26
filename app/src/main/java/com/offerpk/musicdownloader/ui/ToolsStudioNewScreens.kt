@@ -39,6 +39,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -175,7 +177,14 @@ private fun RemixLabSection(
             FilterChip(
                 selected = remixCategory == cat,
                 onClick = { remixCategory = cat },
-                label = { Text(cat.lowercase().replaceFirstChar { it.uppercase() }) },
+                label = {
+                    Text(
+                        localizedCategoryLabel(
+                            com.offerpk.musicdownloader.data
+                                .ContentCategory.fromName(cat),
+                        ),
+                    )
+                },
             )
         }
     }
@@ -191,7 +200,13 @@ private fun RemixLabSection(
         ) {
             Text(
                 text = (if (selected?.id == song.id) "● " else "○ ") +
-                    song.title + " — " + song.category,
+                    song.title + " — " + (
+                        com.offerpk.musicdownloader.data
+                            .ContentCategory
+                            .parseStrict(song.category)
+                            ?.let { localizedCategoryLabel(it) }
+                            ?: song.category
+                        ),
                 modifier = Modifier.padding(12.dp),
             )
         }
@@ -372,7 +387,7 @@ fun WorldRadioEntryCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -382,7 +397,17 @@ fun WorldRadioEntryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(text = "›", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = if (
+                    LocalLayoutDirection.current ==
+                    LayoutDirection.Rtl
+                ) {
+                    "‹"
+                } else {
+                    "›"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+            )
         }
     }
 }
@@ -786,6 +811,17 @@ private fun LiveRadioSection(
                         onClick = { playerViewModel.stopRadio() },
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text(stringResource(R.string.radio_stop)) }
+                    val favouriteLabel = stringResource(
+                        if (RadioListLogic.isFavourite(
+                                favourites, current,
+                            )
+                        ) {
+                            R.string.radio_favourite_remove
+                        } else {
+                            R.string.radio_favourite_add
+                        },
+                        current.name,
+                    )
                     TextButton(
                         onClick = {
                             saveFavourites(
@@ -794,7 +830,10 @@ private fun LiveRadioSection(
                                 ),
                             )
                         },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = favouriteLabel
+                            },
                     ) {
                         Text(
                             if (RadioListLogic.isFavourite(favourites, current)) {

@@ -639,10 +639,10 @@ object PodcastForegroundPolicy {
         val active = episodes.firstOrNull {
             it.status == PodcastDownloadStatus.DOWNLOADING
         }
+        // Only Wi-Fi-held rows may be labelled waiting for
+        // Wi-Fi (v3.83); budget/schedule waits are not.
         val waiting = episodes.filter {
-            it.status == PodcastDownloadStatus.WAITING_WIFI ||
-                it.status == PodcastDownloadStatus.WAITING_BUDGET ||
-                it.status == PodcastDownloadStatus.WAITING_SCHEDULE
+            it.status == PodcastDownloadStatus.WAITING_WIFI
         }
         // Startable work: an active download always keeps the
         // service (the Wi-Fi gate applies before an episode

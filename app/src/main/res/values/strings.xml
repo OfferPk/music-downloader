@@ -1983,6 +1983,8 @@
     <string name="ai_auto_network_wifi_desc">Recommended: automatic podcast and index traffic never uses mobile data. Your own tap is always allowed.</string>
     <string name="ai_daily_last_status">Last AI run: %1$s</string>
     <string name="ai_review_unknown">Category not clear, searched for %1$s</string>
+    <string name="ai_review_already">Already in the download queue, so it stays here for your decision.</string>
+    <string name="ai_review_checking">Still checking for a duplicate, so it stays here for your decision.</string>
     <string name="pc_ai_cap_reached">Skip limit reached for today — a fresh podcast will come tomorrow.</string>
     <string name="pc_ai_offline_pick">Offline pick from this phone</string>
     <string name="ai_empty_cta">Nothing here yet. Tap Try download more, or turn on AI daily songs in Settings — songs come in this category only.</string>

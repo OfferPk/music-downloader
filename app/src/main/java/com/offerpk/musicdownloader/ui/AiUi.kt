@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,7 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -463,6 +466,21 @@ fun GeminiSettingsSection(settings: SettingsStore) {
     }
 }
 
+/** Localized section name (v3.83); enum label is English-only. */
+@Composable
+fun localizedCategoryLabel(
+    category: com.offerpk.musicdownloader.data.ContentCategory,
+): String = stringResource(
+    when (category) {
+        com.offerpk.musicdownloader.data.ContentCategory.SONGS ->
+            R.string.auto_section_songs
+        com.offerpk.musicdownloader.data.ContentCategory.NAAT ->
+            R.string.auto_section_naat
+        com.offerpk.musicdownloader.data.ContentCategory.QAWWALI ->
+            R.string.auto_section_qawwali
+    },
+)
+
 @Composable
 private fun AiSwitchRow(
     title: String,
@@ -471,7 +489,13 @@ private fun AiSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth()
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -483,7 +507,7 @@ private fun AiSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -676,9 +700,19 @@ fun PodcastAiCard(
                     modifier = Modifier.weight(1f)
                         .semantics { heading() },
                 )
-                AssistChip(
-                    onClick = { },
-                    label = { Text(stringResource(R.string.ai_badge)) },
+                // Label only, not a dead button (v3.83).
+                Text(
+                    text = stringResource(R.string.ai_badge),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .background(
+                            MaterialTheme.colorScheme
+                                .secondaryContainer,
+                            RoundedCornerShape(50),
+                        )
+                        .padding(
+                            horizontal = 10.dp, vertical = 4.dp,
+                        ),
                 )
             }
             Text(
@@ -956,6 +990,11 @@ fun AiDownloadsSection(
     }
     var cleanupConfirm by remember { mutableStateOf(false) }
     var gateStatusRes by remember { mutableStateOf<Int?>(null) }
+    // Review double-tap guard (v3.83): one in-flight decision
+    // per row, so Songs+Naat cannot both be tapped.
+    var reviewBusy by remember {
+        mutableStateOf<Set<String>>(emptySet())
+    }
     var tombstoneClearConfirm by remember { mutableStateOf(false) }
     var indexDeleteItem by remember {
         mutableStateOf<AiIndexEntry?>(null)
@@ -988,9 +1027,19 @@ fun AiDownloadsSection(
                     modifier = Modifier.weight(1f)
                         .semantics { heading() },
                 )
-                AssistChip(
-                    onClick = { },
-                    label = { Text(stringResource(R.string.ai_badge)) },
+                // Label only, not a dead button (v3.83).
+                Text(
+                    text = stringResource(R.string.ai_badge),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .background(
+                            MaterialTheme.colorScheme
+                                .secondaryContainer,
+                            RoundedCornerShape(50),
+                        )
+                        .padding(
+                            horizontal = 10.dp, vertical = 4.dp,
+                        ),
                 )
             }
             Text(
@@ -1068,12 +1117,50 @@ fun AiDownloadsSection(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val reviewMeta = listOf(
+                            item.artist,
+                            item.durationSec.takeIf { it > 0 }
+                                ?.let {
+                                    "%d:%02d".format(
+                                        it / 60, it % 60,
+                                    )
+                                },
+                            item.sourceQuery.takeIf {
+                                it.isNotBlank()
+                            },
+                        ).filterNotNull()
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                        if (reviewMeta.isNotBlank()) {
+                            Text(
+                                text = reviewMeta,
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            text = stringResource(
-                                R.string.ai_review_row,
-                                item.detectedCategory.label,
-                                item.wantedCategory.label,
-                            ),
+                            text = if (item.unknownCategory) {
+                                stringResource(
+                                    R.string.ai_review_unknown,
+                                    localizedCategoryLabel(
+                                        item.wantedCategory,
+                                    ),
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.ai_review_row,
+                                    localizedCategoryLabel(
+                                        item.detectedCategory,
+                                    ),
+                                    localizedCategoryLabel(
+                                        item.wantedCategory,
+                                    ),
+                                )
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
@@ -1084,10 +1171,22 @@ fun AiDownloadsSection(
                             verticalArrangement =
                             Arrangement.spacedBy(4.dp),
                         ) {
+                            val reviewKey = item.videoId + "|" +
+                                item.wantedCategory.name
                             ContentCategory.entries.forEach { cat ->
                                 OutlinedButton(
+                                    enabled = reviewKey !in
+                                        reviewBusy,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp),
                                     onClick = {
+                                        if (reviewKey in reviewBusy) {
+                                            return@OutlinedButton
+                                        }
+                                        reviewBusy = reviewBusy +
+                                            reviewKey
                                         scope.launch {
+                                          try {
                                             val app = context
                                                 .applicationContext
                                                 as? MusicApp
@@ -1147,37 +1246,73 @@ fun AiDownloadsSection(
                                                     "https://www.youtube.com/watch?v=${item.videoId}",
                                                     category = cat,
                                                 )
-                                            if (outcome ==
-                                                ShareDownloadOutcome
-                                                    .NOT_STARTED
+                                            // Outcome truth
+                                            // (v3.83): only a queued
+                                            // or gate-waiting
+                                            // download removes the
+                                            // row. Already/checking/
+                                            // not-added keep it with
+                                            // a truthful status.
+                                            when (
+                                                AiSongsPolicy
+                                                    .queueTruth(outcome)
                                             ) {
-                                                // Outcome-aware: the
-                                                // review row stays.
-                                                store.setStatus(
-                                                    item.videoId,
-                                                    AiSongStatus.FAILED,
-                                                    cat,
-                                                )
-                                                gateStatusRes =
+                                                AiSongsPolicy
+                                                    .QueueTruth.QUEUED,
+                                                AiSongsPolicy
+                                                    .QueueTruth.WAITING,
+                                                -> {
+                                                    AiGeminiIdeasStore(
+                                                        context,
+                                                    ).removeReview(
+                                                        item.videoId,
+                                                        item
+                                                            .wantedCategory,
+                                                    )
+                                                    gateStatusRes = null
+                                                }
+                                                AiSongsPolicy
+                                                    .QueueTruth.ALREADY,
+                                                -> gateStatusRes =
                                                     R.string
-                                                        .ai_download_failed_stay
-                                            } else {
-                                                AiGeminiIdeasStore(
-                                                    context,
-                                                ).removeReview(
-                                                    item.videoId,
-                                                    item.wantedCategory,
-                                                )
-                                                gateStatusRes = null
+                                                        .ai_review_already
+                                                AiSongsPolicy
+                                                    .QueueTruth.CHECKING,
+                                                -> gateStatusRes =
+                                                    R.string
+                                                        .ai_review_checking
+                                                AiSongsPolicy
+                                                    .QueueTruth
+                                                    .NOT_ADDED,
+                                                -> {
+                                                    store.setStatus(
+                                                        item.videoId,
+                                                        AiSongStatus
+                                                            .FAILED,
+                                                        cat,
+                                                    )
+                                                    gateStatusRes =
+                                                        R.string
+                                                            .ai_download_failed_stay
+                                                }
                                             }
                                             refresh++
+                                          } finally {
+                                            reviewBusy =
+                                                reviewBusy - reviewKey
+                                          }
                                         }
                                     },
                                 ) {
-                                    Text(cat.label)
+                                    Text(
+                                        localizedCategoryLabel(cat),
+                                    )
                                 }
                             }
                             OutlinedButton(
+                                enabled = reviewKey !in reviewBusy,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp),
                                 onClick = {
                                     AiGeminiIdeasStore(context)
                                         .dismissReview(
@@ -1226,7 +1361,15 @@ fun AiDownloadsSection(
                         stringResource(R.string.ai_arc_cool),
                 )
                 Text(
-                    text = arc.joinToString(" → ") { (song, slot) ->
+                    text = arc.joinToString(
+                        if (LocalLayoutDirection.current ==
+                            LayoutDirection.Rtl
+                        ) {
+                            " ← "
+                        } else {
+                            " → "
+                        },
+                    ) { (song, slot) ->
                         (arcLabels[slot] ?: "") + ": " + song.title
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -1312,7 +1455,8 @@ fun AiDownloadsSection(
                 .tombstoneCounts(ideasState.tombstones, section)
             if (tombstoneCounts.blocking > 0) {
                 Text(
-                    text = section.label + ": " + stringResource(
+                    text = localizedCategoryLabel(section) + ": " +
+                        stringResource(
                         R.string.ai_tombstone_count,
                         tombstoneCounts.scoped,
                     ),

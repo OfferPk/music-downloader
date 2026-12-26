@@ -324,7 +324,7 @@ object ToolsCatalog {
         ToolsEntry(
             "podcast", ToolsGroup.TOOLS,
             ToolsDestination.PODCAST_PLAIN,
-            "podcast episode episodes subscription subscriptions listen پوڈکاسٹ قسط",
+            "podcast episode episodes subscription subscriptions listen auto download wifi wi-fi cap queue schedule خودکار ڈاؤن لوڈ وائی فائی قطار پوڈکاسٹ قسط",
         ),
     )
 

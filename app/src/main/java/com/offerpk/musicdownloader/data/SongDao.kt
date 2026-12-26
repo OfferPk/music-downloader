@@ -84,6 +84,13 @@ interface SongDao {
     )
     suspend fun getSongByVideoId(videoId: String): Song?
 
+    /** Every live copy of one videoId, one per category (v3.83). */
+    @Query(
+        "SELECT * FROM songs WHERE videoId = :videoId " +
+            "AND trashedAt IS NULL",
+    )
+    suspend fun getSongsByVideoId(videoId: String): List<Song>
+
     /**
      * New rows only (id 0). Never REPLACE: SQLite deletes the
      * conflicting row first, and the ON DELETE CASCADE foreign

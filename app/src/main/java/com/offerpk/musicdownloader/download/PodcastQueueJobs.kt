@@ -82,6 +82,7 @@ object PodcastQueueJobs {
 
     fun fromEpisodes(
         episodes: List<PodcastEpisode>,
+        scheduleBlocked: Boolean = false,
     ): List<Job> {
         val seen = HashSet<String>()
         var nextPosition = 0
@@ -89,7 +90,19 @@ object PodcastQueueJobs {
             val kind = when (episode.status) {
                 PodcastDownloadStatus.DOWNLOADING ->
                     Kind.DOWNLOADING
-                PodcastDownloadStatus.QUEUED -> Kind.QUEUED
+                // Queued before the window closed (v3.83):
+                // it is schedule-held now, so it shows as
+                // waiting with the override, not plain queued
+                // with cancel only. Wi-Fi/budget-held rows
+                // keep their own gate label.
+                PodcastDownloadStatus.QUEUED ->
+                    if (scheduleBlocked &&
+                        !episode.scheduleOverride
+                    ) {
+                        Kind.WAITING_SCHEDULE
+                    } else {
+                        Kind.QUEUED
+                    }
                 PodcastDownloadStatus.WAITING_WIFI ->
                     Kind.WAITING_WIFI
                 PodcastDownloadStatus.WAITING_BUDGET ->
