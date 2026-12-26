@@ -52,6 +52,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -79,9 +80,11 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
@@ -104,6 +107,7 @@ import com.offerpk.musicdownloader.playback.QueuePlaylistPlanner
 import com.offerpk.musicdownloader.playback.SeekSkipPolicy
 import com.offerpk.musicdownloader.playback.QueueHistorySummary
 import com.offerpk.musicdownloader.playback.QueueDropTickPolicy
+import com.offerpk.musicdownloader.playback.QueueSyncPolicy
 import com.offerpk.musicdownloader.playback.queueAutoScrollSpeedPxPerFrame
 import com.offerpk.musicdownloader.playback.queueDragStep
 
@@ -149,6 +153,18 @@ private fun SecondaryToggleButton(
         }
     }
 }
+
+/**
+ * A successful Up Next reorder waiting to be shown and
+ * announced (v3.76): the moved track's title and its new
+ * 1-based position of the Up Next total, from
+ * [QueueSyncPolicy.moveAnnouncement].
+ */
+private data class QueueMovedAnnouncement(
+    val title: String,
+    val position: Int,
+    val total: Int,
+)
 
 /**
  * Big controls for the car: artwork, seek bar, huge play/pause, and the
@@ -232,6 +248,14 @@ fun NowPlayingScreen(
     // sites inert with the chip showing off.
     surround8dEnabled: Boolean = false,
     onSetSurround8d: (Boolean) -> Unit = {},
+    // Queue sync (v3.76): true while the shown queue is
+    // rebuilding from the live timeline; the Up Next header
+    // shows its progress line from this. Defaults keep older
+    // call sites inert (no indicator, normal speed).
+    queueUpdating: Boolean = false,
+    // Current playback speed, for the queue-remaining header
+    // (time left is divided by it).
+    playbackSpeed: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     // v2.66: artwork/spacers follow the window so landscape and
@@ -370,7 +394,44 @@ fun NowPlayingScreen(
         var showSkipBoost by remember { mutableStateOf(false) }
         var showSaveQueue by remember { mutableStateOf(false) }
         // Queue edit refused (v3.75): shown, never silent.
-        var queueEditRefused by remember { mutableStateOf(false) }
+        // Keyed by song so a refusal/announcement for one
+        // track never lingers over the next (v3.76).
+        var queueEditRefused by remember(song.id) {
+            mutableStateOf(false)
+        }
+        // Successful reorder announcement (v3.76): visible
+        // text in a polite live region, so TalkBack speaks
+        // the new Up Next position for drag, arrows and the
+        // drag handle's custom actions alike. A refused or
+        // no-move attempt clears it (the refused line speaks
+        // instead); QueueSyncPolicy decides.
+        var queueMovedAnnouncement by remember(song.id) {
+            mutableStateOf<QueueMovedAnnouncement?>(null)
+        }
+        fun announceQueueMove(
+            title: String,
+            success: Boolean,
+            fromQueueIndex: Int,
+            toQueueIndex: Int,
+            moveCurrentIndex: Int,
+            moveUpcomingSize: Int,
+        ) {
+            queueMovedAnnouncement = QueueSyncPolicy
+                .moveAnnouncement(
+                    success = success,
+                    fromQueueIndex = fromQueueIndex,
+                    toQueueIndex = toQueueIndex,
+                    currentIndex = moveCurrentIndex,
+                    upcomingSize = moveUpcomingSize,
+                )
+                ?.let { announcement ->
+                    QueueMovedAnnouncement(
+                        title = title,
+                        position = announcement.position,
+                        total = announcement.total,
+                    )
+                }
+        }
         var newPlaylistName by remember { mutableStateOf("") }
 
         // Seek bar. Drag state is keyed by song (v3.51) so a
@@ -814,15 +875,64 @@ fun NowPlayingScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         // Up next (the lazy queue keeps going on its own).
+        // Shown while a queue sync is still running even if
+        // nothing is upcoming yet, so the updating line is
+        // never hidden behind an empty list (v3.76).
         val upcoming = queue.drop(currentIndex + 1)
-        if (upcoming.isNotEmpty()) {
+        if (upcoming.isNotEmpty() || queueUpdating) {
             Text(
                 text = stringResource(R.string.now_playing_up_next),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            // Time left in the queue at the current speed
+            // (v3.76): current track's remainder plus the
+            // upcoming durations, "~" when any duration is
+            // unknown, hidden under repeat-one.
+            QueueSyncPolicy.remaining(
+                currentPositionMs = positionMs,
+                currentDurationMs = durationMs,
+                upcomingDurationSec =
+                    upcoming.map { it.durationSec },
+                playbackSpeed = playbackSpeed,
+                repeatOne =
+                    repeatMode == Player.REPEAT_MODE_ONE,
+            )?.let { remaining ->
+                Text(
+                    text = stringResource(
+                        if (remaining.approximate) {
+                            R.string.queue_remaining_approx
+                        } else {
+                            R.string.queue_remaining
+                        },
+                        formatTotalDuration(remaining.totalSeconds),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color =
+                        MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            if (queueUpdating) {
+                Text(
+                    text = stringResource(R.string.queue_updating),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (upcoming.isNotEmpty()) Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = stringResource(R.string.queue_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -848,7 +958,11 @@ fun NowPlayingScreen(
                     Text(stringResource(R.string.autodj_one_tap))
                 }
                 androidx.compose.material3.TextButton(
-                    onClick = { queueEditRefused = !onClearUpcoming() },
+                    onClick = {
+                        val cleared = onClearUpcoming()
+                        queueEditRefused = !cleared
+                        if (cleared) queueMovedAnnouncement = null
+                    },
                 ) {
                     Text(stringResource(R.string.queue_clear))
                 }
@@ -860,7 +974,11 @@ fun NowPlayingScreen(
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
             }
             playlistMessage?.let { message ->
@@ -868,7 +986,28 @@ fun NowPlayingScreen(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                )
+            }
+            queueMovedAnnouncement?.let { announcement ->
+                Text(
+                    text = stringResource(
+                        R.string.queue_moved_position,
+                        announcement.title,
+                        announcement.position,
+                        announcement.total,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
             }
             if (showSaveQueue) {
@@ -1035,6 +1174,34 @@ fun NowPlayingScreen(
             val latestCurrentIndex by rememberUpdatedState(currentIndex)
             val latestUpcomingSize by rememberUpdatedState(upcoming.size)
             val latestOnMoveQueueItem by rememberUpdatedState(onMoveQueueItem)
+            // Latest queue for the drop announcement's title:
+            // the drag gesture outlives recompositions, so the
+            // row's own song would be stale by drop time.
+            val latestQueue by rememberUpdatedState(queue)
+            // Announce a finished drag once, at its final
+            // position (v3.76) — never per swap, which would
+            // spam the live region. Start == end (dragged
+            // away and back, or refused throughout) announces
+            // nothing through the policy. A cancelled drag
+            // keeps the swaps already applied, so it
+            // announces the same final position.
+            fun announceDragDrop() {
+                val start = dragStartQueueIndex ?: return
+                val end = draggingQueueIndex ?: return
+                val title = latestQueue.getOrNull(end)?.title
+                if (title == null) {
+                    queueMovedAnnouncement = null
+                    return
+                }
+                announceQueueMove(
+                    title = title,
+                    success = true,
+                    fromQueueIndex = start,
+                    toQueueIndex = end,
+                    moveCurrentIndex = latestCurrentIndex,
+                    moveUpcomingSize = latestUpcomingSize,
+                )
+            }
             // Stable row identity across reorders (occurrence number
             // keeps duplicate queue entries unique), so neighbours
             // animate into the vacated slot instead of jumping.
@@ -1234,11 +1401,22 @@ fun NowPlayingScreen(
                             ) {
                                 IconButton(
                                     onClick = {
-                                        queueEditRefused =
-                                            !onMoveQueueItem(
-                                                queueIndex,
+                                        val moved = onMoveQueueItem(
+                                            queueIndex,
+                                            queueIndex - 1,
+                                        )
+                                        queueEditRefused = !moved
+                                        announceQueueMove(
+                                            title = nextSong.title,
+                                            success = moved,
+                                            fromQueueIndex = queueIndex,
+                                            toQueueIndex =
                                                 queueIndex - 1,
-                                            )
+                                            moveCurrentIndex =
+                                                currentIndex,
+                                            moveUpcomingSize =
+                                                upcoming.size,
+                                        )
                                     },
                                     enabled = index > 0,
                                     modifier = Modifier.size(48.dp),
@@ -1256,11 +1434,22 @@ fun NowPlayingScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        queueEditRefused =
-                                            !onMoveQueueItem(
-                                                queueIndex,
+                                        val moved = onMoveQueueItem(
+                                            queueIndex,
+                                            queueIndex + 1,
+                                        )
+                                        queueEditRefused = !moved
+                                        announceQueueMove(
+                                            title = nextSong.title,
+                                            success = moved,
+                                            fromQueueIndex = queueIndex,
+                                            toQueueIndex =
                                                 queueIndex + 1,
-                                            )
+                                            moveCurrentIndex =
+                                                currentIndex,
+                                            moveUpcomingSize =
+                                                upcoming.size,
+                                        )
                                     },
                                     enabled = index < upcoming.lastIndex,
                                     modifier = Modifier.size(48.dp),
@@ -1278,8 +1467,15 @@ fun NowPlayingScreen(
                                 }
                                 androidx.compose.material3.TextButton(
                                     onClick = {
-                                        queueEditRefused =
-                                            !onRemoveQueueItem(queueIndex)
+                                        val removed =
+                                            onRemoveQueueItem(queueIndex)
+                                        queueEditRefused = !removed
+                                        // Positions shifted: an old
+                                        // move announcement would
+                                        // now state a wrong total.
+                                        if (removed) {
+                                            queueMovedAnnouncement = null
+                                        }
                                     },
                                 ) { Text(stringResource(R.string.queue_remove)) }
                             }
@@ -1292,22 +1488,54 @@ fun NowPlayingScreen(
                                     contentDescription = dragLabel
                                     customActions = listOf(
                                         CustomAccessibilityAction(moveUpLabel) {
-                                            if (index > 0) {
+                                            val moved = if (index > 0) {
                                                 onMoveQueueItem(
                                                     queueIndex, queueIndex - 1,
                                                 )
                                             } else {
                                                 false
                                             }
+                                            queueEditRefused = !moved
+                                            announceQueueMove(
+                                                title = nextSong.title,
+                                                success = moved,
+                                                fromQueueIndex =
+                                                    queueIndex,
+                                                toQueueIndex =
+                                                    queueIndex - 1,
+                                                moveCurrentIndex =
+                                                    currentIndex,
+                                                moveUpcomingSize =
+                                                    upcoming.size,
+                                            )
+                                            moved
                                         },
                                         CustomAccessibilityAction(moveDownLabel) {
-                                            if (index < upcoming.lastIndex) {
-                                                onMoveQueueItem(
-                                                    queueIndex, queueIndex + 1,
-                                                )
-                                            } else {
-                                                false
-                                            }
+                                            val moved =
+                                                if (index <
+                                                    upcoming.lastIndex
+                                                ) {
+                                                    onMoveQueueItem(
+                                                        queueIndex,
+                                                        queueIndex + 1,
+                                                    )
+                                                } else {
+                                                    false
+                                                }
+                                            queueEditRefused = !moved
+                                            announceQueueMove(
+                                                title = nextSong.title,
+                                                success = moved,
+                                                fromQueueIndex =
+                                                    queueIndex,
+                                                toQueueIndex =
+                                                    queueIndex + 1,
+                                                moveCurrentIndex =
+                                                    currentIndex,
+                                                moveUpcomingSize =
+                                                    upcoming.size,
+                                            )
+                                            moved
                                         },
                                     )
                                 }
@@ -1352,12 +1580,14 @@ fun NowPlayingScreen(
                                                             .TextHandleMove,
                                                     )
                                             }
+                                            announceDragDrop()
                                             draggingQueueIndex = null
                                             dragStartQueueIndex = null
                                             lastQueueTickAtMs = null
                                             dragOffsetY = 0f
                                         },
                                         onDragCancel = {
+                                            announceDragDrop()
                                             draggingQueueIndex = null
                                             dragStartQueueIndex = null
                                             lastQueueTickAtMs = null

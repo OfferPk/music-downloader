@@ -1,17 +1,21 @@
 package com.offerpk.musicdownloader.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -30,11 +34,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
@@ -482,6 +489,11 @@ fun ToolsStudioScreen(
     aiStatusText: String? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    // Scroll position survives rotation / process death
+    // (v3.76), like the search text already did.
+    val listState = rememberSaveable(
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
     // Shown title/subtitle of every row, in the phone's
     // language, so search matches the words on the row too.
     val titleSubtitleById = ToolsCatalog.entries.associate { entry ->
@@ -491,150 +503,271 @@ fun ToolsStudioScreen(
     val groups = ToolsCatalog.grouped(query, titleSubtitleById)
     val matchCount = groups.sumOf { it.second.size }
     val clearLabel = stringResource(R.string.tools_search_clear)
+    val configuration = LocalConfiguration.current
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        Text(
-            text = stringResource(R.string.tools_hub_title),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            text = stringResource(R.string.tools_hub_sub),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text(stringResource(R.string.tools_search_hint)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                )
-            },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    IconButton(onClick = { query = "" }) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = clearLabel,
-                        )
-                    }
-                }
-            } else {
-                null
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (query.isNotBlank()) {
-            Text(
-                text = stringResource(
-                    R.string.tools_search_count, matchCount,
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(
+                    max = (
+                        ResponsiveLayout.contentMaxWidthDp(
+                            configuration.screenWidthDp,
+                        ) ?: Int.MAX_VALUE
+                        ).dp,
                 ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics {
-                    liveRegion = LiveRegionMode.Polite
-                },
-            )
-        }
-        if (groups.isEmpty()) {
-            Text(
-                text = stringResource(R.string.tools_search_none),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            // No dead end: clear the search, or tap a known
-            // word and land on that row at once.
-            OutlinedButton(onClick = { query = "" }) {
-                Text(clearLabel)
-            }
-            Text(
-                text = stringResource(R.string.tools_search_try),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf(
-                    "wifi" to R.string.tools_wifi_title,
-                    "ai" to R.string.tools_ai_title,
-                    "default 100" to R.string.tools_default100_title,
-                    "podcast urdu" to
-                        R.string.tools_podcast_urdu_title,
-                    "backup" to R.string.tools_backup_title,
-                    "naat" to R.string.tools_naat_title,
-                    "qawwali" to R.string.tools_qawwali_title,
-                    "favourites" to R.string.tools_favourites_title,
-                    "playlists" to R.string.tools_playlists_title,
-                    "8d" to R.string.tools_8d_title,
-                    "podcast" to R.string.tools_podcast_title,
-                ).forEach { (word, labelRes) ->
-                    AssistChip(
-                        onClick = { query = word },
-                        label = { Text(stringResource(labelRes)) },
+            contentPadding = androidx.compose.foundation.layout
+                .PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "header") {
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.tools_hub_title,
+                        ),
+                        style = MaterialTheme.typography
+                            .headlineSmall,
+                        modifier = Modifier.semantics {
+                            heading()
+                        },
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.tools_hub_sub,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.tools_search_hint,
+                                ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                            )
+                        },
+                        trailingIcon = if (query.isNotEmpty()) {
+                            {
+                                IconButton(
+                                    onClick = { query = "" },
+                                ) {
+                                    Icon(
+                                        imageVector =
+                                            Icons.Filled.Close,
+                                        contentDescription =
+                                            clearLabel,
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
-        }
-        groups.forEach { (group, groupEntries) ->
-            Text(
-                text = stringResource(groupTitleRes(group)),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
-            )
-            groupEntries.forEach { entry ->
-                val title = stringResource(titleRes(entry.id))
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable { onOpen(entry.destination) }
-                        .semantics { contentDescription = title },
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(16.dp),
+            // Always-present polite status node (v3.76): the
+            // result count (full hub included) or the empty
+            // message is announced on every search change.
+            item(key = "status") {
+                Text(
+                    text = if (groups.isEmpty()) {
+                        stringResource(
+                            R.string.tools_search_none,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.tools_search_count,
+                            matchCount,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            }
+            if (groups.isEmpty()) {
+                item(key = "empty") {
+                    Column(
+                        verticalArrangement =
+                            Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = stringResource(
-                                    subtitleRes(entry.id),
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme
-                                    .onSurfaceVariant,
-                            )
-                            if (entry.id == "ai" &&
-                                aiStatusText != null
-                            ) {
-                                Text(
-                                    text = aiStatusText,
-                                    style = MaterialTheme.typography
-                                        .bodySmall,
-                                    color = MaterialTheme.colorScheme
-                                        .primary,
+                        // No dead end: clear the search, or
+                        // tap a known word and land on that
+                        // row at once.
+                        OutlinedButton(
+                            onClick = { query = "" },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(clearLabel)
+                        }
+                        Text(
+                            text = stringResource(
+                                R.string.tools_search_try,
+                            ),
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            verticalArrangement =
+                                Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf(
+                                "wifi" to
+                                    R.string.tools_wifi_title,
+                                "ai" to R.string.tools_ai_title,
+                                "default 100" to
+                                    R.string
+                                        .tools_default100_title,
+                                "podcast urdu" to
+                                    R.string
+                                        .tools_podcast_urdu_title,
+                                "backup" to
+                                    R.string.tools_backup_title,
+                                "naat" to
+                                    R.string.tools_naat_title,
+                                "qawwali" to
+                                    R.string.tools_qawwali_title,
+                                "favourites" to
+                                    R.string
+                                        .tools_favourites_title,
+                                "playlists" to
+                                    R.string
+                                        .tools_playlists_title,
+                                "8d" to R.string.tools_8d_title,
+                                "podcast" to
+                                    R.string.tools_podcast_title,
+                            ).forEach { (word, labelRes) ->
+                                AssistChip(
+                                    onClick = { query = word },
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                labelRes,
+                                            ),
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp),
                                 )
                             }
                         }
-                        Text(
-                            text = stringResource(R.string.tools_open),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    }
+                }
+            }
+            groups.forEach { (group, groupEntries) ->
+                item(key = "group:${group.name}") {
+                    Text(
+                        text = stringResource(
+                            groupTitleRes(group),
+                        ),
+                        style = MaterialTheme.typography
+                            .titleMedium,
+                        modifier = Modifier.semantics {
+                            heading()
+                        },
+                    )
+                }
+                items(
+                    items = groupEntries,
+                    key = { entry -> "entry:${entry.id}" },
+                ) { entry ->
+                    val title = stringResource(
+                        titleRes(entry.id),
+                    )
+                    val subtitle = stringResource(
+                        subtitleRes(entry.id),
+                    )
+                    val aiStatus = aiStatusText
+                        ?.takeIf { entry.id == "ai" }
+                    // One TalkBack stop per card (v3.76):
+                    // title + subtitle + AI status together,
+                    // as a button; the visible texts merge
+                    // into it instead of three stops.
+                    val cardDescription = listOfNotNull(
+                        title, subtitle, aiStatus,
+                    ).joinToString(". ")
+                    Card(
+                        onClick = { onOpen(entry.destination) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription =
+                                    cardDescription
+                                role = Role.Button
+                            },
+                    ) {
+                        Row(
+                            verticalAlignment =
+                                Alignment.CenterVertically,
+                            modifier = Modifier.padding(16.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme
+                                        .typography.titleSmall,
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme
+                                        .typography.bodySmall,
+                                    color = MaterialTheme
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                )
+                                if (aiStatus != null) {
+                                    Text(
+                                        text = aiStatus,
+                                        style = MaterialTheme
+                                            .typography.bodySmall,
+                                        color = MaterialTheme
+                                            .colorScheme.primary,
+                                    )
+                                }
+                            }
+                            Spacer(
+                                modifier = Modifier.width(12.dp),
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.tools_open,
+                                ),
+                                style = MaterialTheme.typography
+                                    .labelLarge,
+                                color = MaterialTheme.colorScheme
+                                    .primary,
+                            )
+                        }
                     }
                 }
             }

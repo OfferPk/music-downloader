@@ -52,6 +52,69 @@ object DiagnosticsReport {
         val count: Int = 1,
     )
 
+    /**
+     * Last AI daily-run status as an allowlist code (v3.76).
+     * The stored status string itself never enters the
+     * report: [aiLastStatusCode] maps it to one of these,
+     * anything unrecognised is [OTHER], blank is [NONE].
+     */
+    enum class AiLastStatusCode {
+        NONE, OFF, WAITING_WIFI, LOW_STORAGE,
+        ENGINE_NOT_READY, DONE_TODAY, ALREADY_QUEUED,
+        SEARCH_FAILED, NO_CANDIDATES, ADDED, WAITING,
+        CHECKING, MIXED, OTHER,
+    }
+
+    /**
+     * AI counts (v3.76), type-level only: Int / Boolean /
+     * enum, no String field exists that could carry a key,
+     * title, query or reason into the report.
+     */
+    data class AiCounts(
+        val dailyEnabled: Boolean = false,
+        /** Key saved on the phone — the key itself never. */
+        val keySaved: Boolean = false,
+        val todayCount: Int = 0,
+        val todayRemaining: Int = 0,
+        val queued: Int = 0,
+        val downloaded: Int = 0,
+        val removed: Int = 0,
+        val failed: Int = 0,
+        val indexCacheEntries: Int = 0,
+        val lastStatus: AiLastStatusCode = AiLastStatusCode.NONE,
+    )
+
+    /** Player state for radio, from the raw state number. */
+    enum class RadioPlaybackState {
+        IDLE, BUFFERING, READY, ENDED, UNKNOWN,
+    }
+
+    /** Declared stream codec, allowlist only (v3.76). */
+    enum class RadioCodec {
+        MP3, AAC, AAC_PLUS, OGG, OPUS, FLAC, HLS, UNKNOWN,
+    }
+
+    /**
+     * Radio counts (v3.76), type-level only: Int / Boolean /
+     * enum. No station name, url, uuid, tags or cache key
+     * field exists; the declared bitrate is clamped to
+     * 0..1024 kbps when the line is built.
+     */
+    data class RadioCounts(
+        val active: Boolean = false,
+        val state: RadioPlaybackState =
+            RadioPlaybackState.UNKNOWN,
+        val declaredBitrateKbps: Int = 0,
+        val codec: RadioCodec = RadioCodec.UNKNOWN,
+        /** Player error code number, null = no error. */
+        val errorCode: Int? = null,
+        val favourites: Int = 0,
+        val cacheEntries: Int = 0,
+        val cacheStations: Int = 0,
+        /** Newest cache age in days; -1 = unknown. */
+        val cacheAgeDays: Int = -1,
+    )
+
     data class Input(
         val versionName: String,
         val versionCode: Long,
@@ -82,6 +145,10 @@ object DiagnosticsReport {
         /** Snapshot recovery code + time; no ids/titles. */
         val snapshotRecoveryCode: String? = null,
         val snapshotRecoveryAtMs: Long = 0L,
+        /** AI counts (v3.76); numbers/flags/code only. */
+        val ai: AiCounts? = null,
+        /** Radio counts (v3.76); numbers/flags/code only. */
+        val radio: RadioCounts? = null,
     )
 
     const val MAX_ERRORS = 5
@@ -145,6 +212,85 @@ object DiagnosticsReport {
     fun safeOwner(owner: String): String =
         owner.trim().lowercase(Locale.US)
             .takeIf { it in KNOWN_OWNERS } ?: "other"
+
+    /**
+     * Map a stored AI last-status to its allowlist code.
+     * Known shapes: the plain gate words, the batch words
+     * (added_<n> / waiting_<n> / checking_<n> /
+     * mixed_q<q>_w<w>_c<c>), each optionally suffixed with
+     * a section (_SONGS / _NAAT / _QAWWALI). Anything else —
+     * including poisoned text — is [AiLastStatusCode.OTHER]
+     * and the raw text is dropped here, never reported.
+     */
+    fun aiLastStatusCode(raw: String?): AiLastStatusCode {
+        var code = raw.orEmpty().trim().lowercase(Locale.US)
+        if (code.isBlank()) return AiLastStatusCode.NONE
+        for (suffix in listOf("_songs", "_naat", "_qawwali")) {
+            if (code.endsWith(suffix)) {
+                code = code.dropLast(suffix.length)
+                break
+            }
+        }
+        return when {
+            code == "off" -> AiLastStatusCode.OFF
+            code == "waiting_wifi" ->
+                AiLastStatusCode.WAITING_WIFI
+            code == "low_storage" ->
+                AiLastStatusCode.LOW_STORAGE
+            code == "engine_not_ready" ->
+                AiLastStatusCode.ENGINE_NOT_READY
+            code == "done_today" ->
+                AiLastStatusCode.DONE_TODAY
+            code == "already_queued" ->
+                AiLastStatusCode.ALREADY_QUEUED
+            code == "search_failed" ->
+                AiLastStatusCode.SEARCH_FAILED
+            code == "no_candidates" ->
+                AiLastStatusCode.NO_CANDIDATES
+            Regex("""added_\d{1,3}""").matches(code) ->
+                AiLastStatusCode.ADDED
+            Regex("""waiting_\d{1,3}""").matches(code) ->
+                AiLastStatusCode.WAITING
+            Regex("""checking_\d{1,3}""").matches(code) ->
+                AiLastStatusCode.CHECKING
+            Regex("""mixed_q\d{1,3}_w\d{1,3}_c\d{1,3}""")
+                .matches(code) -> AiLastStatusCode.MIXED
+            else -> AiLastStatusCode.OTHER
+        }
+    }
+
+    /**
+     * Raw player state number to its code: 1 idle,
+     * 2 buffering, 3 ready, 4 ended (Player.STATE_*);
+     * anything else is UNKNOWN.
+     */
+    fun radioPlaybackState(
+        playerState: Int,
+    ): RadioPlaybackState = when (playerState) {
+        1 -> RadioPlaybackState.IDLE
+        2 -> RadioPlaybackState.BUFFERING
+        3 -> RadioPlaybackState.READY
+        4 -> RadioPlaybackState.ENDED
+        else -> RadioPlaybackState.UNKNOWN
+    }
+
+    /**
+     * Declared codec to the allowlist. Directory spellings
+     * only; anything else — including poisoned text — is
+     * UNKNOWN and the raw text is dropped here.
+     */
+    fun radioCodec(raw: String?): RadioCodec =
+        when (raw.orEmpty().trim().lowercase(Locale.US)) {
+            "mp3" -> RadioCodec.MP3
+            "aac" -> RadioCodec.AAC
+            "aac+", "aacp", "he-aac", "heaac" ->
+                RadioCodec.AAC_PLUS
+            "ogg", "vorbis" -> RadioCodec.OGG
+            "opus" -> RadioCodec.OPUS
+            "flac" -> RadioCodec.FLAC
+            "hls" -> RadioCodec.HLS
+            else -> RadioCodec.UNKNOWN
+        }
 
     /**
      * Scrub error text for the clipboard: links, emails, file paths,
@@ -354,6 +500,45 @@ object DiagnosticsReport {
         val owners = input.activeOwners.map { safeOwner(it) }.distinct()
         lines += "Active engines: " +
             if (owners.isEmpty()) "none" else owners.joinToString(", ")
+        input.ai?.let { ai ->
+            fun n(value: Int) = value.coerceIn(0, 100_000)
+            lines += ""
+            lines += "AI daily songs: " +
+                (if (ai.dailyEnabled) "on" else "off") +
+                "; key saved: " +
+                (if (ai.keySaved) "yes" else "no") +
+                "; today ${n(ai.todayCount)}, remaining " +
+                "${n(ai.todayRemaining)}"
+            lines += "AI entries: queued ${n(ai.queued)}, " +
+                "downloaded ${n(ai.downloaded)}, removed " +
+                "${n(ai.removed)}, failed ${n(ai.failed)}; " +
+                "index cache ${n(ai.indexCacheEntries)}; " +
+                "last status " +
+                ai.lastStatus.name.lowercase(Locale.US)
+        }
+        input.radio?.let { radio ->
+            fun n(value: Int) = value.coerceIn(0, 100_000)
+            val age = radio.cacheAgeDays
+            lines += ""
+            lines += "Radio: active " +
+                (if (radio.active) "yes" else "no") +
+                "; state " +
+                radio.state.name.lowercase(Locale.US) +
+                "; declared bitrate " +
+                "${radio.declaredBitrateKbps.coerceIn(0, 1024)}" +
+                " kbps; codec " + radio.codec.name +
+                "; error code " +
+                (radio.errorCode?.toString() ?: "none")
+            lines += "Radio saved: favourites " +
+                "${n(radio.favourites)}; cache entries " +
+                "${n(radio.cacheEntries)}, stations " +
+                "${n(radio.cacheStations)}, newest age " +
+                if (age >= 0) {
+                    "${age.coerceAtMost(100_000)} day(s)"
+                } else {
+                    "unknown"
+                }
+        }
         input.health?.let { health ->
             lines += ""
             lines += DownloadHealth.reportLines(health)

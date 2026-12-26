@@ -2,12 +2,12 @@ package com.offerpk.musicdownloader.ui
 
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,11 +33,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiIndexStore
+import com.offerpk.musicdownloader.ai.AiSongStatus
+import com.offerpk.musicdownloader.ai.AiSongsPolicy
+import com.offerpk.musicdownloader.ai.AiSongsStore
+import com.offerpk.musicdownloader.ai.GeminiKeyStore
+import com.offerpk.musicdownloader.ai.PodcastAiPolicy
+import com.offerpk.musicdownloader.data.MusicDatabase
+import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.diagnostics.DiagnosticsReport
 import com.offerpk.musicdownloader.diagnostics.DownloadHealth
 import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
@@ -46,9 +56,8 @@ import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.StorageSafety
 import com.offerpk.musicdownloader.download.YtdlpUpdatePolicy
-import com.offerpk.musicdownloader.data.MusicDatabase
-import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.playback.CacheHealthPolicy
+import com.offerpk.musicdownloader.playback.RadioBrowser
 import com.offerpk.musicdownloader.update.SignerIdentity
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
@@ -80,6 +89,18 @@ fun DiagnosticsScreen(
     podcastCounts: PodcastQueueJobs.Counts = PodcastQueueJobs.Counts(),
     subscriptionSummary: PodcastSubscriptionPlanner.CheckSummary =
         PodcastSubscriptionPlanner.CheckSummary(),
+    /**
+     * Live radio facts (v3.76), primitives only: whether a
+     * station is active, its declared bitrate/codec and the
+     * player error code. Station name/url/uuid/tags never
+     * reach this screen. [playbackState] is the read-only
+     * raw player state flow.
+     */
+    radioActive: Boolean = false,
+    radioDeclaredBitrateKbps: Int = 0,
+    radioCodec: String = "",
+    radioErrorCode: Int? = null,
+    playbackState: StateFlow<Int>? = null,
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -87,6 +108,11 @@ fun DiagnosticsScreen(
     val errorHistory by ErrorHistoryStore.entries.collectAsState()
     val ready by engineReady.collectAsState()
     val ytdlp by ytdlpVersion.collectAsState()
+    val fallbackState = remember {
+        kotlinx.coroutines.flow.MutableStateFlow(-1)
+    }
+    val playerState by (playbackState ?: fallbackState)
+        .collectAsState()
 
     val versionName = remember {
         runCatching { UpdateChecker.installedVersionName(context) }
@@ -120,6 +146,15 @@ fun DiagnosticsScreen(
 
     var refresh by rememberSaveable { mutableStateOf(0) }
     var copied by rememberSaveable { mutableStateOf(false) }
+    var shareFailed by rememberSaveable { mutableStateOf(false) }
+    // AI / radio saved counts (v3.76): numbers, flags and
+    // allowlist codes only, loaded off the main thread.
+    var aiCounts by remember {
+        mutableStateOf<DiagnosticsReport.AiCounts?>(null)
+    }
+    var radioSaved by remember {
+        mutableStateOf<DiagnosticsReport.RadioCounts?>(null)
+    }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     var summary by remember {
         mutableStateOf<StorageSafety.Summary?>(null)
@@ -137,7 +172,76 @@ fun DiagnosticsScreen(
 
     LaunchedEffect(refresh) {
         copied = false
+        shareFailed = false
         confirmClear = false
+        // AI + radio saved counts (v3.76): read-only loads,
+        // counts/flags/codes only — no key, title, station
+        // name/url/uuid/tags or cache key is ever read into
+        // state here, and no network probe is made.
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val settings = SettingsStore(context)
+                val aiState = AiSongsStore(context).load()
+                val today = PodcastAiPolicy.today()
+                val ai = DiagnosticsReport.AiCounts(
+                    dailyEnabled =
+                        settings.aiDailySongsEnabled,
+                    keySaved =
+                        GeminiKeyStore(context).hasKey(),
+                    todayCount = AiSongsPolicy.dailyCountToday(
+                        aiState.entries, today,
+                    ),
+                    todayRemaining =
+                        AiSongsPolicy.remainingToday(
+                            aiState.entries, today,
+                        ),
+                    queued = aiState.entries.count {
+                        it.status == AiSongStatus.QUEUED
+                    },
+                    downloaded = aiState.entries.count {
+                        it.status == AiSongStatus.DOWNLOADED
+                    },
+                    removed = aiState.entries.count {
+                        it.status == AiSongStatus.REMOVED
+                    },
+                    failed = aiState.entries.count {
+                        it.status == AiSongStatus.FAILED
+                    },
+                    indexCacheEntries =
+                        AiIndexStore(context).cached().size,
+                    lastStatus =
+                        DiagnosticsReport.aiLastStatusCode(
+                            aiState.lastStatus,
+                        ),
+                )
+                val favourites = RadioBrowser.decodeStations(
+                    settings.radioFavouritesRaw,
+                )
+                val cache = RadioBrowser.decodeCache(
+                    settings.radioCacheRaw,
+                )
+                val newestSavedAt = cache.maxOfOrNull {
+                    it.savedAtMs
+                } ?: 0L
+                val radio = DiagnosticsReport.RadioCounts(
+                    favourites = favourites.size,
+                    cacheEntries = cache.size,
+                    cacheStations = cache.sumOf {
+                        it.stations.size
+                    },
+                    cacheAgeDays = RadioBrowser.cacheAgeDays(
+                        newestSavedAt,
+                        System.currentTimeMillis(),
+                    )?.toInt() ?: -1,
+                )
+                ai to radio
+            }.getOrDefault(
+                DiagnosticsReport.AiCounts() to
+                    DiagnosticsReport.RadioCounts(),
+            )
+        }
+        aiCounts = loaded.first
+        radioSaved = loaded.second
         networkState = probeNetworkState(context)
         withContext(Dispatchers.IO) {
             runCatching { ErrorHistoryStore.load(context) }
@@ -277,7 +381,23 @@ fun DiagnosticsScreen(
             },
         ),
     )
-    val report = if (currentSummary == null) {
+    val radioCounts = radioSaved?.copy(
+        active = radioActive,
+        state = DiagnosticsReport.radioPlaybackState(
+            playerState ?: -1,
+        ),
+        declaredBitrateKbps =
+            if (radioActive) radioDeclaredBitrateKbps else 0,
+        codec = if (radioActive) {
+            DiagnosticsReport.radioCodec(radioCodec)
+        } else {
+            DiagnosticsReport.RadioCodec.UNKNOWN
+        },
+        errorCode = if (radioActive) radioErrorCode else null,
+    )
+    val report = if (currentSummary == null ||
+        aiCounts == null || radioCounts == null
+    ) {
         null
     } else {
         DiagnosticsReport.build(
@@ -310,6 +430,8 @@ fun DiagnosticsScreen(
                 dbIntegrity = dbIntegrity,
                 snapshotRecoveryCode = snapshotRecovery?.first,
                 snapshotRecoveryAtMs = snapshotRecovery?.second ?: 0L,
+                ai = aiCounts,
+                radio = radioCounts,
             ),
         )
     }
@@ -645,6 +767,104 @@ fun DiagnosticsScreen(
         }
 
         DiagnosticsCard(
+            title = stringResource(R.string.diagnostics_ai_title),
+        ) {
+            val ai = aiCounts
+            if (ai == null) {
+                Text(stringResource(R.string.diagnostics_loading))
+            } else {
+                Text(
+                    stringResource(
+                        R.string.diagnostics_ai_daily,
+                        stringResource(
+                            if (ai.dailyEnabled) {
+                                R.string.ai_home_on
+                            } else {
+                                R.string.ai_home_off
+                            },
+                        ),
+                        stringResource(
+                            if (ai.keySaved) {
+                                R.string.ai_home_key_saved
+                            } else {
+                                R.string.ai_home_key_none
+                            },
+                        ),
+                        ai.todayCount,
+                        ai.todayRemaining,
+                    ),
+                )
+                Text(
+                    stringResource(
+                        R.string.diagnostics_ai_entries,
+                        ai.queued,
+                        ai.downloaded,
+                        ai.removed,
+                        ai.failed,
+                        ai.indexCacheEntries,
+                    ),
+                )
+                Text(
+                    stringResource(
+                        R.string.diagnostics_ai_last_status,
+                        ai.lastStatus.name.lowercase(),
+                    ),
+                )
+            }
+        }
+
+        DiagnosticsCard(
+            title = stringResource(
+                R.string.diagnostics_radio_title,
+            ),
+        ) {
+            val radio = radioCounts
+            if (radio == null) {
+                Text(stringResource(R.string.diagnostics_loading))
+            } else {
+                Text(
+                    stringResource(
+                        R.string.diagnostics_radio_live,
+                        stringResource(
+                            if (radio.active) {
+                                R.string.diagnostics_radio_active
+                            } else {
+                                R.string.diagnostics_radio_inactive
+                            },
+                        ),
+                        radio.state.name.lowercase(),
+                        radio.declaredBitrateKbps
+                            .coerceIn(0, 1024),
+                        radio.codec.name,
+                        radio.errorCode?.toString()
+                            ?: stringResource(
+                                R.string.diagnostics_none,
+                            ),
+                    ),
+                )
+                Text(
+                    if (radio.cacheAgeDays >= 0) {
+                        stringResource(
+                            R.string.diagnostics_radio_saved,
+                            radio.favourites,
+                            radio.cacheEntries,
+                            radio.cacheStations,
+                            radio.cacheAgeDays,
+                        )
+                    } else {
+                        stringResource(
+                            R.string
+                                .diagnostics_radio_saved_unknown_age,
+                            radio.favourites,
+                            radio.cacheEntries,
+                            radio.cacheStations,
+                        )
+                    },
+                )
+            }
+        }
+
+        DiagnosticsCard(
             title = stringResource(R.string.diagnostics_last_errors),
         ) {
             Text(
@@ -723,6 +943,7 @@ fun DiagnosticsScreen(
                     report?.let {
                         clipboardManager.setText(AnnotatedString(it))
                         copied = true
+                        shareFailed = false
                     }
                 },
                 enabled = report != null,
@@ -756,6 +977,8 @@ fun DiagnosticsScreen(
                                 ),
                             )
                         }.onFailure {
+                            shareFailed = true
+                            copied = false
                             Toast.makeText(
                                 context,
                                 R.string.diagnostics_share_failed,
@@ -776,13 +999,29 @@ fun DiagnosticsScreen(
         ) {
             Text(stringResource(R.string.diagnostics_refresh))
         }
-        if (copied) {
-            Text(
-                text = stringResource(R.string.diagnostics_copied),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
+        // Always-present polite status node (v3.76): copy
+        // success and share failure are announced to
+        // TalkBack, not only shown / toasted.
+        Text(
+            text = when {
+                copied -> stringResource(
+                    R.string.diagnostics_copied,
+                )
+                shareFailed -> stringResource(
+                    R.string.diagnostics_share_failed,
+                )
+                else -> ""
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (shareFailed) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
     }
 }
 

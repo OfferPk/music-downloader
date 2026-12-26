@@ -149,6 +149,49 @@ object PodcastDownloadManager {
         }
     }
 
+    /** Unsubscribe: dequeue only that show's queued auto work. */
+    fun dequeueSubscription(sourceSubscriptionUrl: String) {
+        saveEpisodes(
+            PodcastEpisodePlanner.dequeueSubscription(
+                _episodes.value, sourceSubscriptionUrl,
+            ),
+        )
+    }
+
+    /** Wi-Fi-only toggle on: queued episodes take the rule now. */
+    fun applyAutoWifiOnly(sourceSubscriptionUrl: String) {
+        val eng = engine ?: return
+        saveEpisodes(
+            PodcastEpisodePlanner.applyAutoWifiOnly(
+                _episodes.value, sourceSubscriptionUrl,
+                metered = eng.isMetered(),
+            ),
+        )
+        pauseActiveIfMetered()
+    }
+
+    /**
+     * Wi-Fi dropped mid-download (v3.76): a gated episode
+     * pauses as WAITING_WIFI with its partial kept; a manual
+     * ungated download is never stopped.
+     */
+    fun pauseActiveIfMetered() {
+        val eng = engine ?: return
+        val activeId = downloadGate.active() ?: return
+        val active = _episodes.value.firstOrNull { it.id == activeId }
+        if (!PodcastEpisodePlanner.shouldPauseForMetered(
+                active, eng.wifiOnlyEnabled(), eng.isMetered(),
+            )
+        ) {
+            return
+        }
+        downloadGate.invalidate()
+        eng.cancelPodcastDownload()
+        saveEpisodes(
+            PodcastEpisodePlanner.pauseForWifi(_episodes.value, activeId),
+        )
+    }
+
     fun clearEpisodeError() {
         _episodeError.value = null
     }
@@ -453,7 +496,23 @@ object PodcastDownloadManager {
                     }
 
                     override fun onLost(network: Network) {
-                        scope.launch { publishStatus() }
+                        scope.launch {
+                            pauseActiveIfMetered()
+                            publishStatus()
+                        }
+                    }
+
+                    // Same network, metered flag flipped
+                    // (hotspot/VPN): re-check both ways.
+                    override fun onCapabilitiesChanged(
+                        network: Network,
+                        capabilities:
+                            android.net.NetworkCapabilities,
+                    ) {
+                        scope.launch {
+                            pauseActiveIfMetered()
+                            refreshEpisodeQueue()
+                        }
                     }
                 },
             )

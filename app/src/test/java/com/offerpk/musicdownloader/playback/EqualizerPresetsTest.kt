@@ -32,6 +32,27 @@ class EqualizerPresetsTest {
             EqualizerPresets.levelsFor("Custom", custom),
         )
     }
+    @Test fun classicalPresetExactCurveBeforeCustom() {
+        // v3.76: gentle smile, middle near natural; Custom
+        // stays last so the user's own curve keeps its place.
+        assertEquals(
+            listOf(400, 300, 100, 200, 400),
+            EqualizerPresets.PRESETS["Classical"],
+        )
+        assertEquals(
+            "Classical",
+            AudioFxPolicy.normalizePreset("Classical"),
+        )
+        assertEquals(
+            listOf(400, 300, 100, 200, 400),
+            EqualizerPresets.levelsFor(
+                "Classical", "100,200,300,400,500",
+            ),
+        )
+        val names = EqualizerPresets.PRESETS.keys.toList()
+        assertEquals("Custom", names.last())
+        assertEquals(names.lastIndex - 1, names.indexOf("Classical"))
+    }
     @Test fun damagedCustomCsvRepairedBandByBand() {
         assertEquals(
             listOf(100, 0, 300, 0, 0),

@@ -43,6 +43,166 @@ data class PreviewTrack(
 }
 
 /**
+ * Pure decisions behind queue synchronisation (v3.76), kept
+ * Android-free so unit tests can pin them down:
+ *  - when a timeline change really means the shown queue is
+ *    stale (an external controller edited it) versus our own
+ *    edit already reflected in the shown queue, or a stream
+ *    (preview/podcast/radio) that has no library queue;
+ *  - when an in-flight refresh result must be discarded as
+ *    stale and a fresh refresh started instead of applying
+ *    a queue the player no longer holds;
+ *  - the Up Next position a successful reorder announces;
+ *  - how much listening time is left in the queue.
+ * Categories are never mixed here: ids are only compared,
+ * never rebuilt into a different section's queue.
+ */
+object QueueSyncPolicy {
+
+    /** Library song ids in [mediaIds], in order, duplicates kept. */
+    fun numericIds(mediaIds: List<String>): List<Long> =
+        mediaIds.mapNotNull { it.toLongOrNull() }
+
+    /**
+     * True when the live timeline no longer matches the shown
+     * queue and a refresh should rebuild it. A stream-only
+     * timeline (preview/podcast/radio: no numeric ids) never
+     * refreshes — it has no library queue to sync and its own
+     * state must be left alone. An emptied timeline refreshes
+     * only while a queue is still shown, so the stale queue
+     * clears; already-empty stays quiet. The same ids in the
+     * same order (our own move/insert/remove, already applied
+     * to the shown queue) skip.
+     */
+    fun shouldRefreshOnTimeline(
+        liveMediaIds: List<String>,
+        shownQueueIds: List<Long>,
+    ): Boolean {
+        if (liveMediaIds.isEmpty()) return shownQueueIds.isNotEmpty()
+        val liveIds = numericIds(liveMediaIds)
+        if (liveIds.isEmpty()) return false
+        return liveIds != shownQueueIds
+    }
+
+    /** True when [capturedGeneration] is no longer the latest. */
+    fun isStaleGeneration(
+        capturedGeneration: Long,
+        currentGeneration: Long,
+    ): Boolean = capturedGeneration != currentGeneration
+
+    /**
+     * After discarding a stale/changed refresh result, true
+     * when a fresh refresh is still needed: the live numeric
+     * ids moved on from what the discarded refresh captured
+     * AND the shown queue does not already match the live
+     * timeline. When our own edit/new queue already updated
+     * the shown queue to match, no fresh refresh runs — the
+     * screen is already truthful.
+     */
+    fun needsFreshRefresh(
+        capturedIds: List<Long>,
+        liveMediaIds: List<String>,
+        shownQueueIds: List<Long>,
+    ): Boolean =
+        numericIds(liveMediaIds) != capturedIds &&
+            shouldRefreshOnTimeline(liveMediaIds, shownQueueIds)
+
+    /** 1-based Up Next position for the move announcement. */
+    data class MoveAnnouncement(val position: Int, val total: Int)
+
+    /**
+     * Position to announce after a reorder, or null when
+     * nothing should be announced: the move was refused, it
+     * landed where it started (no-move), or either end sits
+     * outside the Up Next range (the playing track and the
+     * played history never count). [fromQueueIndex] and
+     * [toQueueIndex] are whole-queue indices; the announced
+     * position counts only Up Next rows, 1-based, of
+     * [upcomingSize].
+     */
+    fun moveAnnouncement(
+        success: Boolean,
+        fromQueueIndex: Int,
+        toQueueIndex: Int,
+        currentIndex: Int,
+        upcomingSize: Int,
+    ): MoveAnnouncement? {
+        if (!success || fromQueueIndex == toQueueIndex) return null
+        if (currentIndex < 0 || upcomingSize <= 0) return null
+        val firstUpcoming = currentIndex + 1
+        val lastUpcoming = currentIndex + upcomingSize
+        if (fromQueueIndex !in firstUpcoming..lastUpcoming ||
+            toQueueIndex !in firstUpcoming..lastUpcoming
+        ) {
+            return null
+        }
+        return MoveAnnouncement(
+            position = toQueueIndex - currentIndex,
+            total = upcomingSize,
+        )
+    }
+
+    /** Listening time left in the queue; see [remaining]. */
+    data class Remaining(
+        val totalSeconds: Long,
+        val approximate: Boolean,
+    )
+
+    /**
+     * Time left until the queue ends at the current speed:
+     * the playing track's remaining time plus every upcoming
+     * track's [upcomingDurationSec], all divided by
+     * [playbackSpeed] (the upcoming tracks will play at that
+     * speed too). A duration the library does not know
+     * (current duration unknown, or an upcoming duration of
+     * 0/negative) is left out of the sum and marks the result
+     * [Remaining.approximate], so the header can show "~"
+     * instead of a false exact figure. Null — hide the
+     * header — under repeat-one (the queue never advances,
+     * so "left in queue" would lie) and when no known time
+     * remains at all. A corrupt speed reads as 1x; a real
+     * speed is clamped to the player's own range.
+     */
+    fun remaining(
+        currentPositionMs: Long,
+        currentDurationMs: Long,
+        upcomingDurationSec: List<Long>,
+        playbackSpeed: Float,
+        repeatOne: Boolean,
+    ): Remaining? {
+        if (repeatOne) return null
+        val speed = if (playbackSpeed.isNaN() ||
+            playbackSpeed.isInfinite() || playbackSpeed <= 0f
+        ) {
+            1f
+        } else {
+            playbackSpeed.coerceIn(0.25f, 4f)
+        }
+        val currentKnown = currentDurationMs > 0L
+        val currentRemainingMs = if (currentKnown) {
+            (currentDurationMs - currentPositionMs.coerceAtLeast(0L))
+                .coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        val approximate = !currentKnown ||
+            upcomingDurationSec.any { it <= 0L }
+        val knownUpcomingSec = upcomingDurationSec
+            .filter { it > 0L }
+            .sumOf { it.toDouble() }
+        val knownMs = currentRemainingMs.toDouble() +
+            knownUpcomingSec * 1000.0
+        if (knownMs <= 0.0) return null
+        // Ceil, never round down to a false "0s left" while
+        // known time remains.
+        val totalSeconds =
+            kotlin.math.ceil(knownMs / speed / 1000.0).toLong()
+        if (totalSeconds <= 0L) return null
+        return Remaining(totalSeconds, approximate)
+    }
+}
+
+/**
  * The UI side of playback: connects to [PlaybackService]'s MediaSession
  * with a MediaController and exposes plain StateFlows for Compose.
  * Transport (play/pause/next/previous/seek) and the queue are set through
@@ -85,6 +245,16 @@ class PlayerController(
      */
     private val _playbackEnded = MutableStateFlow(false)
     val playbackEnded: StateFlow<Boolean> = _playbackEnded.asStateFlow()
+
+    /**
+     * Raw player state (v3.76), read-only for diagnostics:
+     * Player.STATE_IDLE / BUFFERING / READY / ENDED as the
+     * player last reported it. Nothing here drives playback;
+     * consumers only read the number.
+     */
+    private val _playbackState =
+        MutableStateFlow(Player.STATE_IDLE)
+    val playbackState: StateFlow<Int> = _playbackState.asStateFlow()
 
     private val _positionMs = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
@@ -138,6 +308,32 @@ class PlayerController(
 
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
+
+    /**
+     * True while the shown queue is being rebuilt from the
+     * live player timeline (v3.76): on connect, and after an
+     * external controller (car, Bluetooth, another app
+     * surface) edits the queue. The Up Next header shows an
+     * indeterminate progress line while this is on, so a
+     * queue that is still syncing never looks final. Owned
+     * by the latest refresh generation — a stale refresh
+     * finishing late never flips it.
+     */
+    private val _queueUpdating = MutableStateFlow(false)
+    val queueUpdating: StateFlow<Boolean> =
+        _queueUpdating.asStateFlow()
+
+    /**
+     * Generation of the latest [refreshFromController] run.
+     * Each run captures its generation; a run that finishes
+     * after a newer one started discards its result instead
+     * of overwriting the newer queue. Main-thread only, like
+     * every other queue field here.
+     */
+    private var queueRefreshGeneration: Long = 0L
+
+    /** Pending debounced timeline refresh, if any. */
+    private var queueSyncDebounceJob: Job? = null
 
     /**
      * Tag on the live queue (v3.70 Boundary, v3.71 live
@@ -298,6 +494,13 @@ class PlayerController(
         pollingJob = null
         deleteWatcherJob?.cancel()
         deleteWatcherJob = null
+        // No queue sync outlives the connection: cancel the
+        // debounced refresh and invalidate any in-flight one
+        // so its late result can never land after disconnect.
+        queueSyncDebounceJob?.cancel()
+        queueSyncDebounceJob = null
+        queueRefreshGeneration++
+        _queueUpdating.value = false
         controller?.release()
         controller = null
         _isConnected.value = false
@@ -1183,10 +1386,29 @@ class PlayerController(
         }
     }
 
-    /** Rebuild the queue from the controller (e.g. Bluetooth auto-play started it). */
+    /**
+     * Rebuild the queue from the controller (e.g. Bluetooth
+     * auto-play started it, or an external controller edited
+     * it). Generation-guarded (v3.76): every run supersedes
+     * the one before, and a run whose captured ids no longer
+     * match the live timeline when its library lookup lands
+     * discards its result — starting a fresh refresh when
+     * the shown queue does not already match the live one —
+     * instead of overwriting a newer queue with a stale one.
+     * [queueUpdating] stays on for exactly the latest run.
+     */
     private fun refreshFromController() {
-        val c = controller ?: return
+        val generation = ++queueRefreshGeneration
+        // A direct refresh makes any debounced one redundant.
+        queueSyncDebounceJob?.cancel()
+        queueSyncDebounceJob = null
+        val c = controller
+        if (c == null) {
+            _queueUpdating.value = false
+            return
+        }
         _isPlaying.value = c.isPlaying
+        _playbackState.value = c.playbackState
         _playbackEnded.value =
             c.playbackState == Player.STATE_ENDED
         // The service may have kept counting while the UI was gone:
@@ -1210,6 +1432,7 @@ class PlayerController(
             _preview.value = null
             _podcast.value = null
             clearQueueState()
+            _queueUpdating.value = false
             return
         }
         val mediaIds = (0 until c.mediaItemCount)
@@ -1220,41 +1443,150 @@ class PlayerController(
         // items; derive it now, before the async rebuild, so
         // Auto-DJ active/shuffle never describe a stale queue.
         syncLiveQueueTag(c)
-        // A preview / podcast has a non-numeric id and no queue —
-        // leave its state alone.
-        if (mediaIds.all { StreamRecoveryPolicy.isStreamMediaId(it) }) return
-        if (mediaIds.none { it.toLongOrNull() != null }) return
+        // A preview / podcast / radio has a non-numeric id and
+        // no library queue — leave its state alone, and no
+        // queue sync is pending for it.
+        if (mediaIds.all { StreamRecoveryPolicy.isStreamMediaId(it) } ||
+            mediaIds.none { it.toLongOrNull() != null }
+        ) {
+            _queueUpdating.value = false
+            return
+        }
+        val capturedIds = QueueSyncPolicy.numericIds(mediaIds)
+        _queueUpdating.value = true
         scope.launch {
-            val songsById = mediaIds.mapNotNull { it.toLongOrNull() }
-                .distinct()
-                .mapNotNull { id ->
-                    repository.getSongById(id)?.let { id to it }
+            try {
+                val songsById = capturedIds.distinct()
+                    .mapNotNull { id ->
+                        repository.getSongById(id)?.let { id to it }
+                    }
+                    .toMap()
+                // Songs deleted from the library while this
+                // controller was not connected are still in
+                // the service queue — prune them the same way
+                // as a live delete. Pruning is part of this
+                // refresh, so the ids expected live afterwards
+                // are the captured ids minus the deleted ones;
+                // anything else changing means the timeline
+                // moved on while the lookup ran.
+                capturedIds.filter { it !in songsById }
+                    .distinct()
+                    .forEach { removeSongFromQueue(it) }
+                val expectedIds =
+                    capturedIds.filter { it in songsById }
+                val ctrl = controller
+                if (ctrl == null) {
+                    if (!QueueSyncPolicy.isStaleGeneration(
+                            generation, queueRefreshGeneration,
+                        )
+                    ) {
+                        _queueUpdating.value = false
+                    }
+                    return@launch
                 }
-                .toMap()
-            // Songs deleted from the library while this controller
-            // was not connected are still in the service queue —
-            // prune them the same way as a live delete.
-            mediaIds.mapNotNull { it.toLongOrNull() }
-                .filter { it !in songsById }
-                .distinct()
-                .forEach { removeSongFromQueue(it) }
+                val liveMediaIds = (0 until ctrl.mediaItemCount)
+                    .map { ctrl.getMediaItemAt(it).mediaId }
+                val stale = QueueSyncPolicy.isStaleGeneration(
+                    generation, queueRefreshGeneration,
+                )
+                if (stale ||
+                    QueueSyncPolicy.numericIds(liveMediaIds) !=
+                    expectedIds
+                ) {
+                    // Discard: a newer refresh owns the queue,
+                    // or the player no longer holds the queue
+                    // this result describes (our own edit/new
+                    // queue, an external edit, a stream). A
+                    // fresh refresh runs only when this run is
+                    // still the latest (no newer run exists —
+                    // that newer run IS the fresh refresh, and
+                    // spawning another here would let two
+                    // pending runs invalidate each other
+                    // forever) and the shown queue still does
+                    // not match the live timeline; when it
+                    // already matches, the screen is truthful
+                    // and sync is done.
+                    if (!stale &&
+                        QueueSyncPolicy.needsFreshRefresh(
+                            expectedIds,
+                            liveMediaIds,
+                            _queue.value.map { it.id },
+                        )
+                    ) {
+                        refreshFromController()
+                    } else if (!stale) {
+                        _queueUpdating.value = false
+                    }
+                    return@launch
+                }
+                if (ctrl.mediaItemCount == 0) {
+                    clearQueueState()
+                    _queueUpdating.value = false
+                    return@launch
+                }
+                val songs = expectedIds.mapNotNull { songsById[it] }
+                // Pruning deleted tracks may have changed the
+                // live items; the tag follows them exactly.
+                syncLiveQueueTag(ctrl)
+                if (songs.isNotEmpty()) {
+                    _queue.value = songs
+                    _currentIndex.value = ctrl.currentMediaItemIndex
+                        .coerceIn(0, songs.lastIndex)
+                    _currentSong.value =
+                        songs.getOrNull(_currentIndex.value)
+                }
+                _queueUpdating.value = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A failed library lookup must not strand the
+                // updating indicator or crash playback; the
+                // next timeline change/connect refreshes again.
+                if (!QueueSyncPolicy.isStaleGeneration(
+                        generation, queueRefreshGeneration,
+                    )
+                ) {
+                    _queueUpdating.value = false
+                }
+            }
+        }
+    }
+
+    /**
+     * Timeline changed (v3.76): when the live ids no longer
+     * match the shown queue — an external controller added,
+     * removed, reordered or replaced tracks — rebuild the
+     * shown queue from the player, debounced so a burst of
+     * timeline events (a queue being set item by item, a
+     * multi-remove) syncs once. Our own edits already match
+     * the shown queue and skip, a stream timeline skips, and
+     * a change back to the shown queue cancels the pending
+     * sync. The policy is re-checked when the debounce
+     * fires, against the timeline as it then stands.
+     */
+    private fun scheduleQueueSyncFromTimeline(c: MediaController) {
+        val liveMediaIds = (0 until c.mediaItemCount)
+            .map { c.getMediaItemAt(it).mediaId }
+        if (!QueueSyncPolicy.shouldRefreshOnTimeline(
+                liveMediaIds, _queue.value.map { it.id },
+            )
+        ) {
+            queueSyncDebounceJob?.cancel()
+            queueSyncDebounceJob = null
+            return
+        }
+        queueSyncDebounceJob?.cancel()
+        queueSyncDebounceJob = scope.launch {
+            delay(QUEUE_SYNC_DEBOUNCE_MS)
+            queueSyncDebounceJob = null
             val ctrl = controller ?: return@launch
-            if (ctrl.mediaItemCount == 0) {
-                clearQueueState()
-                return@launch
-            }
-            val songs = (0 until ctrl.mediaItemCount).mapNotNull { index ->
-                ctrl.getMediaItemAt(index).mediaId.toLongOrNull()
-                    ?.let { songsById[it] }
-            }
-            // Pruning deleted tracks may have changed the
-            // live items; the tag follows them exactly.
-            syncLiveQueueTag(ctrl)
-            if (songs.isNotEmpty()) {
-                _queue.value = songs
-                _currentIndex.value = ctrl.currentMediaItemIndex
-                    .coerceIn(0, songs.lastIndex)
-                _currentSong.value = songs.getOrNull(_currentIndex.value)
+            val liveNow = (0 until ctrl.mediaItemCount)
+                .map { ctrl.getMediaItemAt(it).mediaId }
+            if (QueueSyncPolicy.shouldRefreshOnTimeline(
+                    liveNow, _queue.value.map { it.id },
+                )
+            ) {
+                refreshFromController()
             }
         }
     }
@@ -1309,6 +1641,10 @@ class PlayerController(
             } else {
                 syncLiveQueueTag(c)
             }
+            // The shown queue itself follows the timeline too
+            // (v3.76): an external edit rebuilds it debounced,
+            // our own already-shown edit and streams skip.
+            scheduleQueueSyncFromTimeline(c)
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -1363,6 +1699,7 @@ class PlayerController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            _playbackState.value = playbackState
             _playbackEnded.value =
                 playbackState == Player.STATE_ENDED
             if (playbackState == Player.STATE_READY) {
@@ -1389,6 +1726,9 @@ class PlayerController(
 
     companion object {
         private const val POSITION_POLL_MS = 500L
+
+        /** Burst window for external timeline queue edits. */
+        private const val QUEUE_SYNC_DEBOUNCE_MS = 250L
         private const val MIN_SPEED = 0.25f
         private const val MAX_SPEED = 4f
     }

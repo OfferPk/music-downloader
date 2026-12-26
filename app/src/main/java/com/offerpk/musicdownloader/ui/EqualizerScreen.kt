@@ -625,6 +625,7 @@ private fun presetDescriptionRes(preset: String): Int = when (preset) {
     "Pop" -> R.string.eq_preset_pop
     "Rock" -> R.string.eq_preset_rock
     "Vocal" -> R.string.eq_preset_vocal
+    "Classical" -> R.string.eq_preset_classical
     "Custom" -> R.string.eq_preset_custom
     else -> R.string.eq_preset_normal
 }

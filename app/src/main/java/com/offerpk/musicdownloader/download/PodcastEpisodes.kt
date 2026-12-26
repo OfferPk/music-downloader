@@ -58,6 +58,8 @@ data class PodcastEpisode(
      * tap clears it — the user's explicit choice wins.
      */
     val autoWifiOnly: Boolean = false,
+    /** Subscription that brought this episode (v3.76); blank = manual. */
+    val sourceSubscriptionUrl: String = "",
 )
 
 object PodcastEpisodePlanner {
@@ -92,6 +94,10 @@ object PodcastEpisodePlanner {
                     } else {
                         episode.durationMs
                     },
+                    sourceSubscriptionUrl =
+                        incoming.sourceSubscriptionUrl.ifBlank {
+                            episode.sourceSubscriptionUrl
+                        },
                 )
             }
         }
@@ -119,9 +125,17 @@ object PodcastEpisodePlanner {
         } else {
             when (episode.status) {
                 PodcastDownloadStatus.DOWNLOADED,
-                PodcastDownloadStatus.QUEUED,
                 PodcastDownloadStatus.DOWNLOADING,
                 -> episode
+                // Already queued (v3.76): a later Wi-Fi-only
+                // rule still upgrades the flag in place; the
+                // status and partial file stay untouched.
+                PodcastDownloadStatus.QUEUED,
+                -> if (forceWifiOnly && !episode.autoWifiOnly) {
+                    episode.copy(autoWifiOnly = true)
+                } else {
+                    episode
+                }
                 else -> episode.copy(
                     status = when {
                         scheduleBlocked ->
@@ -184,6 +198,101 @@ object PodcastEpisodePlanner {
                 it.status == PodcastDownloadStatus.WAITING_WIFI ||
                 it.status == PodcastDownloadStatus.WAITING_BUDGET ||
                 it.status == PodcastDownloadStatus.WAITING_SCHEDULE)
+        }
+    }
+
+    /**
+     * Unsubscribe (v3.76): only that subscription's queued /
+     * waiting auto episodes leave the queue. Rows, partial
+     * files, downloaded and manual episodes stay untouched;
+     * a download already running is never interrupted here.
+     */
+    fun dequeueSubscription(
+        episodes: List<PodcastEpisode>,
+        sourceSubscriptionUrl: String,
+    ): List<PodcastEpisode> {
+        if (sourceSubscriptionUrl.isBlank()) return episodes
+        return episodes.map { episode ->
+            if (episode.sourceSubscriptionUrl ==
+                sourceSubscriptionUrl &&
+                episode.status in setOf(
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.WAITING_BUDGET,
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                )
+            ) {
+                episode.copy(
+                    status = PodcastDownloadStatus.NOT_DOWNLOADED,
+                    progressPercent = -1,
+                )
+            } else {
+                episode
+            }
+        }
+    }
+
+    /** Toggle-on retroactive Wi-Fi rule for one subscription. */
+    fun applyAutoWifiOnly(
+        episodes: List<PodcastEpisode>,
+        sourceSubscriptionUrl: String,
+        metered: Boolean,
+    ): List<PodcastEpisode> {
+        if (sourceSubscriptionUrl.isBlank()) return episodes
+        return episodes.map { episode ->
+            if (episode.sourceSubscriptionUrl !=
+                sourceSubscriptionUrl
+            ) {
+                episode
+            } else {
+                when (episode.status) {
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_BUDGET,
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                    -> episode.copy(
+                        autoWifiOnly = true,
+                        status = if (metered &&
+                            episode.status ==
+                            PodcastDownloadStatus.QUEUED
+                        ) {
+                            PodcastDownloadStatus.WAITING_WIFI
+                        } else {
+                            episode.status
+                        },
+                    )
+                    PodcastDownloadStatus.WAITING_WIFI ->
+                        episode.copy(autoWifiOnly = true)
+                    else -> episode
+                }
+            }
+        }
+    }
+
+    /**
+     * Mid-download Wi-Fi loss (v3.76): pause only a gated
+     * episode on metered data. A manual ungated download
+     * (global off, no auto rule) is never stopped.
+     */
+    fun shouldPauseForMetered(
+        episode: PodcastEpisode?,
+        globalWifiOnly: Boolean,
+        metered: Boolean,
+    ): Boolean = episode != null && metered &&
+        episode.status == PodcastDownloadStatus.DOWNLOADING &&
+        (globalWifiOnly || episode.autoWifiOnly)
+
+    /** Park a paused episode as WAITING_WIFI, partial kept. */
+    fun pauseForWifi(
+        episodes: List<PodcastEpisode>,
+        id: String,
+    ): List<PodcastEpisode> = update(episodes, id) {
+        if (it.status == PodcastDownloadStatus.DOWNLOADING) {
+            it.copy(
+                status = PodcastDownloadStatus.WAITING_WIFI,
+                progressPercent = -1,
+            )
+        } else {
+            it
         }
     }
 
@@ -558,6 +667,7 @@ object PodcastEpisodeStoreCodec {
                 episode.sizeBytes.toString(),
                 episode.addedAtMs.toString(),
                 episode.autoWifiOnly.toString(),
+                episode.sourceSubscriptionUrl,
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -593,6 +703,10 @@ object PodcastEpisodeStoreCodec {
                     // simply have no Wi-Fi-only auto rule.
                     autoWifiOnly = fields.getOrNull(11)?.toBoolean()
                         ?: false,
+                    // Field 13 arrived in v3.76; older saves
+                    // have no provenance (manual).
+                    sourceSubscriptionUrl =
+                        fields.getOrNull(12).orEmpty(),
                 )
             }.getOrNull()
         }

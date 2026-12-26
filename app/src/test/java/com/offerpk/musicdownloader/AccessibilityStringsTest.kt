@@ -308,10 +308,12 @@ class AccessibilityStringsTest {
 
     @Test
     fun identicalEnglishUrduRatchet() {
-        // 244 keys are legitimately identical today (brand,
-        // format labels, EN file itself Roman Urdu). The
-        // ratchet stops a NEW untranslated string landing
-        // silently: fix an old one or allowlist with reason.
+        // 210 keys are legitimately identical today (brand,
+        // format labels, EN file itself Roman Urdu; v3.76
+        // took the 34 identical tools_* titles to Urdu
+        // script). The ratchet stops a NEW untranslated
+        // string landing silently: fix an old one or
+        // allowlist with reason.
         val en = parse(stringsFile("src/main/res/values/strings.xml"))
         val ur = parse(
             stringsFile("src/main/res/values-ur/strings.xml"),
@@ -319,14 +321,45 @@ class AccessibilityStringsTest {
         val identical = en.keys.filter { en[it] == ur[it] }
         assertTrue(
             "new identical EN/UR strings: $identical",
-            identical.size <= 244,
+            identical.size <= 210,
         )
         val longIdentical = identical.count {
             en[it].orEmpty().split(Regex("\\s+")).size >= 4
         }
         assertTrue(
             "new long identical EN/UR strings",
-            longIdentical <= 32,
+            longIdentical <= 27,
+        )
+    }
+
+    @Test
+    fun toolsUrduTitlesAreUrduScriptNotIdentical() {
+        // v3.76: no tools_* string may be identical EN/UR,
+        // and every tools_*_title in values-ur carries
+        // Urdu script (brand words like Equalizer /
+        // Bluetooth / Remix / Radio / Auto-DJ /
+        // Default 100 / 8D may stay Latin beside it).
+        val en = parse(stringsFile("src/main/res/values/strings.xml"))
+        val ur = parse(
+            stringsFile("src/main/res/values-ur/strings.xml"),
+        )
+        val identicalTools = en.keys.filter {
+            it.startsWith("tools_") && en[it] == ur[it]
+        }
+        assertEquals(
+            "identical tools_* strings",
+            emptyList<String>(),
+            identicalTools,
+        )
+        val urduScript = Regex("[\u0600-\u06FF]")
+        val titlesWithoutUrdu = ur.keys.filter {
+            it.startsWith("tools_") && it.endsWith("_title") &&
+                !urduScript.containsMatchIn(ur[it].orEmpty())
+        }
+        assertEquals(
+            "tools titles without Urdu script",
+            emptyList<String>(),
+            titlesWithoutUrdu,
         )
     }
 

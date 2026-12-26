@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.playback
 
 import com.offerpk.musicdownloader.data.ContentCategory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AudioFxPolicyTest {
@@ -43,6 +44,38 @@ class AudioFxPolicyTest {
             "100,-200,0,0,0",
             AudioFxPolicy.encodeBands(listOf(100, -200)),
         )
+    }
+
+    @Test fun bassStrengthClampsToHardwareRange() {
+        // Direct clamp (v3.76): a saved/restored strength
+        // outside 0..1000 must never reach BassBoost as-is.
+        assertEquals(0, AudioFxPolicy.sanitizeBassStrength(-1))
+        assertEquals(0, AudioFxPolicy.sanitizeBassStrength(Int.MIN_VALUE))
+        assertEquals(0, AudioFxPolicy.sanitizeBassStrength(0))
+        assertEquals(500, AudioFxPolicy.sanitizeBassStrength(500))
+        assertEquals(
+            AudioFxPolicy.MAX_BASS_STRENGTH,
+            AudioFxPolicy.sanitizeBassStrength(1000),
+        )
+        assertEquals(
+            AudioFxPolicy.MAX_BASS_STRENGTH,
+            AudioFxPolicy.sanitizeBassStrength(1001),
+        )
+        assertEquals(
+            AudioFxPolicy.MAX_BASS_STRENGTH,
+            AudioFxPolicy.sanitizeBassStrength(Int.MAX_VALUE),
+        )
+    }
+
+    @Test fun secondaryPlayerSharesOnlyARealMainSession() {
+        // The crossfade overlap shares the main session so
+        // EQ/Bass shape it too (v3.76); no session (0) or a
+        // corrupt negative id shares nothing.
+        assertNull(AudioFxPolicy.secondaryEqSessionId(0))
+        assertNull(AudioFxPolicy.secondaryEqSessionId(-1))
+        assertNull(AudioFxPolicy.secondaryEqSessionId(Int.MIN_VALUE))
+        assertEquals(1, AudioFxPolicy.secondaryEqSessionId(1))
+        assertEquals(12345, AudioFxPolicy.secondaryEqSessionId(12345))
     }
 
     @Test fun deviceBandMappingSpreadsAcrossAllBands() {
