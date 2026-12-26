@@ -122,6 +122,14 @@ object PodcastSubscriptionManager {
      * Unsubscribe (v3.76): follow ends and that show's queued
      * auto episodes leave the queue; rows, partials and
      * downloaded episodes stay exactly as-is.
+     *
+     * v3.85: the dequeue also clears that show's stale
+     * cap-held markers, and the freed auto slots promote
+     * other subscriptions' cap-held episodes at once
+     * instead of waiting for the next download to finish.
+     * Promotion re-checks every subscription's auto toggle
+     * and Wi-Fi rule, so nothing from the removed show can
+     * queue here.
      */
     fun unsubscribe(url: String) {
         save(
@@ -130,13 +138,20 @@ object PodcastSubscriptionManager {
             ),
         )
         PodcastDownloadManager.dequeueSubscription(url)
+        promoteCapHeld()
     }
 
     fun setAutoDownload(url: String, enabled: Boolean) {
         save(_subscriptions.value.map { sub ->
             if (sub.url == url) sub.copy(autoDownload = enabled) else sub
         })
-        if (!enabled) PodcastDownloadManager.dequeueAutoQueued(url)
+        if (!enabled) {
+            // Auto off (v3.85): queued auto work leaves, its
+            // cap-held markers clear as stale, and other
+            // shows' held episodes promote into the room.
+            PodcastDownloadManager.dequeueAutoQueued(url)
+            promoteCapHeld()
+        }
     }
 
     fun setAutoWifiOnly(url: String, enabled: Boolean) {

@@ -128,9 +128,38 @@ class LibraryViewModel(
     /** Move a track to another section + its folder, safely. */
     fun moveCategory(song: Song, category: ContentCategory) {
         viewModelScope.launch {
-            moveCategorySafely(song, category)
+            val outcome = moveCategorySafely(song, category)
+            if (outcome != MoveOutcome.FAILED) {
+                _moveUndoMessage.value = context.getString(
+                    R.string.move_done_undo_available,
+                    category.label,
+                )
+                _moveUndoFocusNonce.value += 1
+            }
             refreshMoveUndo()
         }
+    }
+
+    /**
+     * Restore hook (v3.85): backup restore/undo moves go
+     * through the same safe mover (file folder + AI sync),
+     * never a bare label change. True only when the row
+     * really sits in [toCategory] afterwards.
+     */
+    suspend fun moveCategoryForRestore(
+        songId: Long,
+        fromCategory: String,
+        toCategory: String,
+    ): Boolean {
+        val song = repository.getSongById(songId) ?: return false
+        val to = ContentCategory.parseStrict(toCategory)
+            ?: return false
+        if (song.category == toCategory) return true
+        val discard = mutableListOf<MoveJournalEntry>()
+        val outcome = moveCategorySafely(song, to, discard)
+        if (outcome == MoveOutcome.FAILED) return false
+        return repository.getSongById(songId)?.category ==
+            toCategory
     }
 
     // ---- Move journal / Undo last move (v3.84) ----
@@ -139,6 +168,9 @@ class LibraryViewModel(
     private val _moveUndoMessage = MutableStateFlow<String?>(null)
     val moveUndoMessage: StateFlow<String?> =
         _moveUndoMessage.asStateFlow()
+    private val _moveUndoFocusNonce = MutableStateFlow(0)
+    val moveUndoFocusNonce: StateFlow<Int> =
+        _moveUndoFocusNonce.asStateFlow()
     private val _moveUndoRunning = MutableStateFlow(false)
     val moveUndoRunning: StateFlow<Boolean> =
         _moveUndoRunning.asStateFlow()
@@ -226,9 +258,13 @@ class LibraryViewModel(
                     batch, current,
                 )
                 val byId = current.associateBy { it.id }
-                var restored = 0
                 var failed = 0
                 val discard = mutableListOf<MoveJournalEntry>()
+                val outcomes = mutableMapOf<
+                    Long,
+                    com.offerpk.musicdownloader.data
+                        .MoveUndoEntryOutcome,
+                    >()
                 for (entry in undoable) {
                     val song = byId[entry.songId] ?: continue
                     when (
@@ -236,21 +272,37 @@ class LibraryViewModel(
                             song, entry.fromCategory, discard,
                         )
                     ) {
-                        MoveOutcome.MOVED,
-                        MoveOutcome.CATEGORY_ONLY,
-                        -> restored++
-                        MoveOutcome.FAILED -> failed++
+                        MoveOutcome.MOVED -> outcomes[entry.songId] =
+                            com.offerpk.musicdownloader.data
+                                .MoveUndoEntryOutcome.RESTORED_FILE
+                        MoveOutcome.CATEGORY_ONLY ->
+                            outcomes[entry.songId] =
+                                com.offerpk.musicdownloader.data
+                                    .MoveUndoEntryOutcome
+                                    .CATEGORY_ONLY
+                        MoveOutcome.FAILED -> {
+                            failed++
+                            outcomes[entry.songId] =
+                                com.offerpk.musicdownloader.data
+                                    .MoveUndoEntryOutcome.FAILED
+                        }
                     }
                 }
-                val skipped = batch.entries.size - undoable.size
                 if (failed == 0) {
                     withContext(Dispatchers.IO) {
                         store.removeBatch(batch.batchId)
                     }
                 }
+                val breakdown = MoveJournalPolicy.breakdown(
+                    batch, current, outcomes,
+                )
                 _moveUndoMessage.value = context.getString(
-                    R.string.move_undo_done,
-                    restored, skipped + failed,
+                    R.string.move_undo_breakdown,
+                    breakdown.restoredFile,
+                    breakdown.categoryOnly,
+                    breakdown.skippedMissing,
+                    breakdown.skippedChanged,
+                    breakdown.failed,
                 )
                 refreshMoveUndo()
             } catch (_: Exception) {

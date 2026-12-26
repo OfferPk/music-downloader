@@ -439,7 +439,7 @@
     <string name="lyrics_timing_earlier">Pehle</string>
     <string name="lyrics_timing_later">Baad mein</string>
     <string name="lyrics_timing_reset">Reset karo</string>
-    <string name="network_backup_title">Network aur Backup</string>
+    <string name="network_backup_title">نیٹ ورک اور بیک اپ</string>
     <string name="network_wifi_only">Sirf Wi-Fi Par Download</string>
     <string name="network_wifi_only_desc">Mobile data par pehle poocha jayega</string>
     <string name="network_auto_retry">Fail Downloads Khud Dobara Try Karo</string>
@@ -464,9 +464,9 @@
     <string name="data_saver_budget_warning">Mobile data budget takreeban khatam hai (80% ya zyada). Downloads abhi bhi shuru honge.</string>
     <string name="data_saver_budget_paused">Mobile data budget khatam — naye downloads rukay hue hain. Wi-Fi par, budget period reset hone par, ya Phir Bhi Abhi Download Karo se shuru honge.</string>
     <string name="data_saver_a11y_choice">Data saver choice: %1$s</string>
-    <string name="backup_title">Backup aur Restore</string>
+    <string name="backup_title">بیک اپ اور بحالی</string>
     <string name="backup_note">Playlists, favourites, categories, lyrics aur saari settings ek JSON file mein — saada, ya password se band. Restore se pehle preview aata hai, merge mehfooz hota hai aur undo bhi ho sakta hai — kuch overwrite ya delete nahi hota.</string>
-    <string name="backup_export">Backup Export Karo</string>
+    <string name="backup_export">بیک اپ ایکسپورٹ کریں</string>
     <string name="backup_import">Backup Import Karo</string>
     <string name="backup_restore_summary">Restore ki tafseel</string>
     <string name="trim_title">Trim / Ringtone</string>
@@ -519,6 +519,9 @@
     <string name="backup_undo_confirm">Undo Kar Do</string>
     <string name="backup_undo_summary">Undo ho gaya — gaane wapas: %1$d, lyrics: %2$d, bookmarks hataye: %3$d, playlists hatayi: %4$d, links hataye: %5$d, settings wapas: %6$d. Aapki nayi tabdeeliyan rakhi gayein: %7$d.</string>
     <string name="backup_encrypted_unlock_preview">Kholo aur Preview Dekho</string>
+    <string name="backup_summary_category_move_failed">Category moves jo nahi ho sakay: %1$d (woh gaane wahin rahe jahan thay)</string>
+    <string name="backup_restore_interrupted">Ek restore mukammal honay se pehle ruk gaya tha. Jo kuch woh pehle hi merge kar chuka tha, woh yahin hai — kuch wapas nahi liya gaya aur kuch delete nahi hua. Wohi backup dobara restore karke usay mukammal kar saktay hain.</string>
+    <string name="backup_restore_interrupted_dismiss">Samajh gaya</string>
     <string name="trash_move_title">Trash mein bhejein?</string>
     <string name="trash_move_body">Ye gaana 30 din walay trash (Library Health) mein jayega. Wahan se bilkul waisa hi wapas aa sakta hai — favourite, playlists aur bookmarks samait. Permanent delete sirf trash se hota hai, aapki tasdeeq ke saath. 30 din baad bhi kuch khud delete nahi hota.</string>
     <string name="trash_move_confirm">Trash Mein Bhejo</string>
@@ -1004,7 +1007,7 @@
     <string name="smart_empty_most_played">Is section mein abhi koi play count nahi hua. Koi track chalao, woh yahan nazar aayega.</string>
     <string name="smart_empty_never_played">Is section ka har track chal chuka hai.</string>
     <string name="smart_empty_recently_added">Is section mein abhi koi track nahi hai.</string>
-    <string name="auto_backup_title">Khud-Bakhud Backup</string>
+    <string name="auto_backup_title">خودکار بیک اپ</string>
     <string name="auto_backup_desc">Wohi backup file rozana ya haftay mein ek dafa khud save ho jaye, aapke chune hue folder mein. Sirf is app ke apne automatic backups saaf hote hain — aapke gaane aur manual backups kabhi delete nahi hote.</string>
     <string name="auto_backup_off">Band</string>
     <string name="auto_backup_daily">Rozana</string>
@@ -1646,7 +1649,7 @@
     <string name="battery_guide_open">Battery settings kholen</string>
     <string name="battery_guide_dismiss">Samajh gaya</string>
     <string name="battery_guide_open_failed">Battery settings nahi khul sakin. Phone ki Settings mein Apps, phir is app ki Battery setting dekhein.</string>
-    <string name="battery_card_title">Battery: downloads aur gaana band na hon</string>
+    <string name="battery_card_title">بیٹری: ڈاؤن لوڈ اور گانا بند نہ ہوں</string>
     <string name="battery_card_restricted">Phone abhi is app par battery pabandi laga raha hai; background downloads ya gaana ruk sakta hai. Settings mein is app ko unrestricted kar dein.</string>
     <string name="battery_card_unrestricted">Theek hai: phone is app ko baghair battery pabandi chalne de raha hai, downloads aur gaana band nahi honge.</string>
     <string name="trim_share_whatsapp">WhatsApp par clip bhejen</string>
@@ -2077,4 +2080,7 @@
     <string name="ai_review_unknown_pill">قسم واضح نہیں</string>
     <string name="tools_back_to_hub">اوزار اور اسٹوڈیو پر واپس</string>
     <string name="podcast_cap_held">خودکار ڈاؤن لوڈ کی خالی جگہ کا انتظار</string>
+    <string name="podcast_auto_queued">سبسکرپشن سے خودکار طور پر قطار میں لگا</string>
+    <string name="move_undo_breakdown">%1$d فائلیں واپس ہو گئیں، %2$d صرف قسم واپس ہوئی، %3$d نہیں ملے، %4$d بعد میں بدل گئے، %5$d ناکام ہوئے۔</string>
+    <string name="move_done_undo_available">%1$s میں بھیج دیا گیا۔ آخری تبدیلی واپس لینا موجود ہے۔</string>
 </resources>

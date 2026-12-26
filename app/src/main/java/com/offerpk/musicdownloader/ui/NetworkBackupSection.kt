@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,7 @@ import com.offerpk.musicdownloader.data.BackupManager
 import com.offerpk.musicdownloader.data.BoundedTextReader
 import com.offerpk.musicdownloader.data.BackupPreview
 import com.offerpk.musicdownloader.data.EncryptedBackupCrypto
+import com.offerpk.musicdownloader.data.RestoreJournalStore
 import com.offerpk.musicdownloader.data.RestoreUndoJournal
 import com.offerpk.musicdownloader.data.EncryptedBackupError
 import com.offerpk.musicdownloader.data.EncryptedBackupException
@@ -142,10 +144,27 @@ fun NetworkBackupSection(
     var summaryUndoJournal by remember {
         mutableStateOf<RestoreUndoJournal?>(null)
     }
-    var undoAvailable by remember {
-        mutableStateOf(settings.restoreUndoJournalRaw.isNotBlank())
+    // Decode-valid only (v3.85): Undo is offered when the
+    // journal file actually decodes, not when a string is
+    // merely non-blank; a surviving in-progress marker shows
+    // the interrupted-restore banner. Both are read off the
+    // UI thread (journal file IO + legacy migration).
+    var undoAvailable by remember { mutableStateOf(false) }
+    var interruptedRestore by remember {
+        mutableStateOf<RestoreJournalStore.InProgress?>(null)
     }
     var showUndoConfirm by remember { mutableStateOf(false) }
+    fun refreshJournalUi() {
+        val manager = backupManager ?: return
+        scope.launch {
+            val state = withContext(Dispatchers.IO) {
+                manager.restoreJournalState()
+            }
+            undoAvailable = state?.undoAvailable == true
+            interruptedRestore = state?.inProgress
+        }
+    }
+    LaunchedEffect(backupManager) { refreshJournalUi() }
     // Auto-backup (v2.59) state, refreshed from settings on change.
     var autoFrequency by remember {
         mutableStateOf(
@@ -240,7 +259,7 @@ fun NetworkBackupSection(
             settings.autoBackupFrequency,
         )
         autoKeep = settings.autoBackupKeep
-        undoAvailable = settings.restoreUndoJournalRaw.isNotBlank()
+        refreshJournalUi()
         runCatching { DownloadScheduleWork.sync(context) }
         runCatching { AutoBackupScheduler.sync(context) }
     }
@@ -267,7 +286,14 @@ fun NetworkBackupSection(
                 R.string.backup_summary_categories,
                 result.categoriesRestored,
                 result.categoryConflictsKept,
-            ),
+            ) + if (result.categoryMoveFailures > 0) {
+                "\n" + context.getString(
+                    R.string.backup_summary_category_move_failed,
+                    result.categoryMoveFailures,
+                )
+            } else {
+                ""
+            },
             context.getString(
                 R.string.backup_summary_lyrics,
                 result.lyricsRestored,
@@ -1012,6 +1038,36 @@ fun NetworkBackupSection(
                     importLauncher.launch(arrayOf("application/json", "*/*"))
                 },
             ) { Text(stringResource(R.string.backup_import)) }
+        }
+        if (interruptedRestore != null && backupManager != null) {
+            // Interrupted restore (v3.85): tell the truth, offer
+            // no automatic rollback/delete. Dismissing clears
+            // only the marker; re-importing the same backup
+            // finishes the merge safely.
+            Text(
+                stringResource(R.string.backup_restore_interrupted),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+            )
+            TextButton(
+                onClick = {
+                    interruptedRestore = null
+                    backupManager?.let { manager ->
+                        scope.launch(Dispatchers.IO) {
+                            manager.clearInterruptedRestore()
+                        }
+                    }
+                },
+            ) {
+                Text(
+                    stringResource(
+                        R.string.backup_restore_interrupted_dismiss,
+                    ),
+                )
+            }
         }
         if (undoAvailable && backupManager != null) {
             OutlinedButton(onClick = { showUndoConfirm = true }) {

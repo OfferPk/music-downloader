@@ -522,9 +522,17 @@ fun ToolsStudioScreen(
      * the hub opens. Null keeps the plain subtitle.
      */
     aiStatusText: String? = null,
+    /** Hoisted by caller (v3.85) so hub state survives. */
+    hoistedQuery: androidx.compose.runtime.MutableState<String>? =
+        null,
+    hoistedListState: LazyListState? = null,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var landingMessage by rememberSaveable {
+    val queryState = hoistedQuery
+        ?: rememberSaveable { mutableStateOf("") }
+    var query by queryState
+    // Transient: a stale assertive message must not replay
+    // after process-death restore (v3.85).
+    var landingMessage by androidx.compose.runtime.remember {
         mutableStateOf<String?>(null)
     }
     val playSongFirst = stringResource(
@@ -532,7 +540,7 @@ fun ToolsStudioScreen(
     )
     // Scroll position survives rotation / process death
     // (v3.76), like the search text already did.
-    val listState = rememberSaveable(
+    val listState = hoistedListState ?: rememberSaveable(
         saver = LazyListState.Saver,
     ) { LazyListState() }
     // Shown title/subtitle of every row, in the phone's

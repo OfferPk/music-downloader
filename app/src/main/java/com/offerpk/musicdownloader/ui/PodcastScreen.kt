@@ -1438,42 +1438,71 @@ private fun PodcastEpisodeCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val statusText = when (episode.status) {
-                PodcastDownloadStatus.NOT_DOWNLOADED ->
-                    stringResource(R.string.pc_status_not_downloaded)
-                PodcastDownloadStatus.QUEUED ->
-                    stringResource(R.string.pc_status_queued)
-                PodcastDownloadStatus.WAITING_WIFI ->
-                    stringResource(R.string.pc_status_waiting_wifi)
-                PodcastDownloadStatus.WAITING_BUDGET ->
-                    stringResource(R.string.pc_status_waiting_budget)
-                PodcastDownloadStatus.WAITING_SCHEDULE ->
-                    stringResource(
-                        R.string.pc_status_waiting_schedule,
-                    )
-                PodcastDownloadStatus.DOWNLOADING ->
-                    if (episode.progressPercent >= 0) {
+            // Cap-held (v3.85): the auto cap is holding this
+            // episode, so say that instead of a plain "not
+            // downloaded" — it will queue itself when a slot
+            // frees. The planner decides visibility, so a
+            // stale marker never shows the label.
+            val statusText = when {
+                PodcastEpisodePlanner.showCapHeldLabel(episode) ->
+                    stringResource(R.string.podcast_cap_held)
+                else -> when (episode.status) {
+                    PodcastDownloadStatus.NOT_DOWNLOADED ->
                         stringResource(
-                            R.string.pc_status_downloading,
-                            episode.progressPercent,
+                            R.string.pc_status_not_downloaded,
                         )
-                    } else {
+                    PodcastDownloadStatus.QUEUED ->
+                        stringResource(R.string.pc_status_queued)
+                    PodcastDownloadStatus.WAITING_WIFI ->
                         stringResource(
-                            R.string.pc_status_downloading_unknown,
+                            R.string.pc_status_waiting_wifi,
                         )
-                    }
-                PodcastDownloadStatus.DOWNLOADED ->
-                    stringResource(
-                        R.string.pc_status_downloaded,
-                        formatFileSize(episode.sizeBytes),
-                    )
-                PodcastDownloadStatus.FAILED ->
-                    stringResource(R.string.pc_status_failed)
+                    PodcastDownloadStatus.WAITING_BUDGET ->
+                        stringResource(
+                            R.string.pc_status_waiting_budget,
+                        )
+                    PodcastDownloadStatus.WAITING_SCHEDULE ->
+                        stringResource(
+                            R.string.pc_status_waiting_schedule,
+                        )
+                    PodcastDownloadStatus.DOWNLOADING ->
+                        if (episode.progressPercent >= 0) {
+                            stringResource(
+                                R.string.pc_status_downloading,
+                                episode.progressPercent,
+                            )
+                        } else {
+                            stringResource(
+                                R.string
+                                    .pc_status_downloading_unknown,
+                            )
+                        }
+                    PodcastDownloadStatus.DOWNLOADED ->
+                        stringResource(
+                            R.string.pc_status_downloaded,
+                            formatFileSize(episode.sizeBytes),
+                        )
+                    PodcastDownloadStatus.FAILED ->
+                        stringResource(R.string.pc_status_failed)
+                }
+            }
+            // Auto-queued cue (v3.85): only while auto work
+            // is queued / waiting / downloading — never on a
+            // failed, downloaded or not-downloaded row.
+            val autoQueuedCue = if (
+                PodcastEpisodePlanner.showAutoQueuedCue(episode)
+            ) {
+                " • " + stringResource(
+                    R.string.podcast_auto_queued,
+                )
+            } else {
+                ""
             }
             val resumeMs = PodcastEpisodePlanner
                 .resumePositionMs(episode)
             Text(
-                text = statusText + " • " + stringResource(
+                text = statusText + autoQueuedCue + " • " +
+                    stringResource(
                     if (episode.played) {
                         R.string.pc_played
                     } else {

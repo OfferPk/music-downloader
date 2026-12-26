@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -135,6 +136,7 @@ fun LibraryScreen(
     canUndoMove: Boolean = false,
     moveUndoRunning: Boolean = false,
     moveUndoMessage: String? = null,
+    moveUndoFocusNonce: Int = 0,
     onUndoMove: () -> Unit = {},
     onRefreshMoveUndo: () -> Unit = {},
     /** Last playlist add outcome (added / duplicate skipped). */
@@ -639,6 +641,14 @@ fun LibraryScreen(
             }
         }
         LaunchedEffect(Unit) { onRefreshMoveUndo() }
+        val undoFocus = androidx.compose.runtime.remember {
+            androidx.compose.ui.focus.FocusRequester()
+        }
+        LaunchedEffect(moveUndoFocusNonce) {
+            if (moveUndoFocusNonce > 0) {
+                runCatching { undoFocus.requestFocus() }
+            }
+        }
         if (canUndoMove || moveUndoMessage != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -660,7 +670,8 @@ fun LibraryScreen(
                     OutlinedButton(
                         onClick = onUndoMove,
                         enabled = !moveUndoRunning,
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .focusRequester(undoFocus),
                     ) {
                         Text(
                             stringResource(
