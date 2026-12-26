@@ -44,6 +44,7 @@ import com.offerpk.musicdownloader.widget.NowPlayingWidgetPolicy
 import com.offerpk.musicdownloader.widget.WidgetAction
 import com.offerpk.musicdownloader.widget.WidgetCommand
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -220,6 +221,9 @@ class PlaybackService : MediaLibraryService() {
 
     /** Track whose fade failed/was cancelled: do not retry it. */
     private var crossfadeBlockedForId: String? = null
+
+    /** Last Auto-DJ track instance recorded (v3.73). */
+    private var lastAutoDjRecordedKey: String? = null
     private var skipMonitorJob: Job? = null
     private var skipOverrideForId: String? = null
     private var suppressSkipSeekMark = false
@@ -1514,8 +1518,17 @@ class PlaybackService : MediaLibraryService() {
     private fun cancelCrossfade(
         restoreVolume: Boolean = true,
         blockRetry: Boolean = false,
+        snapVolume: Boolean = false,
     ) {
-        val state = crossfadeState ?: return
+        val state = crossfadeState
+        if (state == null) {
+            // v3.73 interrupt: no fade, but a duck/restore
+            // glide may still be writing. A manual pause or
+            // rapid skip ends it at its target at once, so
+            // no stale ramp reaches the next track.
+            if (snapVolume && restoreVolume) finishVolumeRamp()
+            return
+        }
         crossfadeState = null
         crossfadeSurroundProcessor = null
         crossfadeJob?.cancel()
@@ -1529,13 +1542,28 @@ class PlaybackService : MediaLibraryService() {
         crossfadePlayer = null
         if (blockRetry) crossfadeBlockedForId = state.fromId
         if (restoreVolume && ::player.isInitialized) {
-            // Glide back to the listening level (v3.72):
-            // a mid-fade cancel used to jump from the
-            // faded gain to full in one step. Under an
-            // armed sleep timer rampPlayerVolume writes
-            // instantly, so the sleep fade captures the
-            // exact base.
-            rampPlayerVolume(state.baseVolume)
+            val snapTarget = VolumeRampPolicy.interruptTarget(
+                crossfadeBaseVolume = state.baseVolume,
+                rampTarget = volumeRampTarget,
+                snap = snapVolume,
+            )
+            if (snapTarget != null) {
+                // Manual pause / rapid skip (v3.73): end at
+                // the exact listening level now; the ramp
+                // job is cancelled so nothing writes later.
+                volumeRampJob?.cancel()
+                volumeRampJob = null
+                volumeRampTarget = null
+                player.volume = snapTarget
+            } else {
+                // Glide back to the listening level (v3.72):
+                // a mid-fade cancel used to jump from the
+                // faded gain to full in one step. Under an
+                // armed sleep timer rampPlayerVolume writes
+                // instantly, so the sleep fade captures the
+                // exact base.
+                rampPlayerVolume(state.baseVolume)
+            }
         }
     }
 
@@ -1909,6 +1937,36 @@ class PlaybackService : MediaLibraryService() {
      * faces are dropped in the bridge, so this costs no periodic
      * wakeups and no launcher churn.
      */
+    /**
+     * Record the trailing Auto-DJ artist run (v3.73) from
+     * a track that is actually sounding, once per queue
+     * instance. Category from the item extra (strict),
+     * artist from metadata; phone-only store, no titles.
+     */
+    private fun recordAutoDjHistory() {
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem ?: return
+        val tag = item.mediaMetadata.extras
+            ?.getString(EXTRA_QUEUE_SOURCE)
+        if (AutoDjPolicy.crossfadeSecondsFromTag(tag) == null) {
+            return
+        }
+        val category = ContentCategory.parseStrict(
+            item.mediaMetadata.extras
+                ?.getString(EXTRA_CATEGORY),
+        ) ?: return
+        val key = item.mediaId + "@" +
+            player.currentMediaItemIndex
+        if (key == lastAutoDjRecordedKey) return
+        lastAutoDjRecordedKey = key
+        val artist = item.mediaMetadata.artist?.toString()
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                app.autoDjHistory.record(category, artist)
+            }
+        }
+    }
+
     private fun publishWidgetState() {
         if (!::player.isInitialized) {
             NowPlayingWidgetBridge.publish(this, null)
@@ -2017,6 +2075,10 @@ class PlaybackService : MediaLibraryService() {
         runCatching { unregisterReceiver(noisyReceiver) }
         saveResumePoint()
         savePlaybackSessionSync()
+        // v3.73: the whole service scope ends with the
+        // service (after the synchronous saves above), so
+        // no coroutine can keep a destroyed service alive.
+        serviceScope.cancel()
         mediaLibrarySession?.run {
             player.release()
             release()
@@ -2157,7 +2219,7 @@ class PlaybackService : MediaLibraryService() {
         withContext(Dispatchers.IO) {
             val all = app.repository.getAllSongsOnce()
             val plan = PlaybackSessionPolicy.planRestore(
-                raw = app.settings.playbackSessionRaw,
+                raw = app.settings.playbackSessionChoice().raw,
                 library = all,
                 isPlayable = { app.repository.audioFileExists(it) },
                 nowMs = System.currentTimeMillis(),
@@ -2505,7 +2567,7 @@ class PlaybackService : MediaLibraryService() {
             sampleAiSegments()
             // Pause/stop cancels a running crossfade at once:
             // the overlap must never keep playing on its own.
-            if (!isPlaying) cancelCrossfade()
+            if (!isPlaying) cancelCrossfade(snapVolume = true)
             // Save the resume point and the session snapshot
             // whenever playback pauses or stops, committed to disk:
             // the process may be killed next.
@@ -2514,7 +2576,10 @@ class PlaybackService : MediaLibraryService() {
                 savePlaybackSession(commit = true)
             }
             // A track that is actually sounding counts as played.
-            if (isPlaying) maybeRecordPlay()
+            if (isPlaying) {
+                maybeRecordPlay()
+                recordAutoDjHistory()
+            }
             // Listening-goal clock follows real playing only.
             if (isPlaying) {
                 startListeningClock()
@@ -2561,7 +2626,7 @@ class PlaybackService : MediaLibraryService() {
                 // A seek (in-track or Next/Previous) cancels the
                 // fade; our own completion seek already cleared
                 // the state, so this is a no-op for it.
-                cancelCrossfade()
+                cancelCrossfade(snapVolume = true)
                 if (suppressSkipSeekMark) {
                     // Our own internal seek (intro entry, outro
                     // advance): segment sampling's
@@ -2657,7 +2722,7 @@ class PlaybackService : MediaLibraryService() {
             // Any advance that was not our completion (natural
             // end, manual Next, new queue) abandons the overlap
             // and restores volume for the track now playing.
-            cancelCrossfade()
+            cancelCrossfade(snapVolume = true)
             crossfadeBlockedForId = null
             if (skipOverrideForId != mediaItem?.mediaId) skipOverrideForId = null
             // Intro skip on entry (resume inside the song wins).

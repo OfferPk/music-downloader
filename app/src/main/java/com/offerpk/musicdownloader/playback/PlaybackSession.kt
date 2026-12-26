@@ -252,20 +252,93 @@ object PlaybackSessionPolicy {
      * untouched: the older backup must never resurrect a
      * session the primary already aged out of.
      */
+    /** Which slot a restore read (v3.73 recovery record). */
+    enum class SnapshotSource { PRIMARY, BACKUP, NONE }
+
+    /** Why the primary slot was not trusted, code only. */
+    enum class SnapshotPrimaryState {
+        INTACT, LEGACY_INTACT, BLANK,
+        CHECKSUM_MISMATCH, UNDECODABLE,
+    }
+
+    /**
+     * Snapshot choice with its reason (v3.73): same raw
+     * result as [chooseSnapshotRaw], plus a privacy-safe
+     * outcome code for diagnostics. The code carries no
+     * queue ids, category, checksum or title.
+     */
+    data class SnapshotChoice(
+        val raw: String,
+        val source: SnapshotSource,
+        val primaryState: SnapshotPrimaryState,
+    ) {
+        /** Record code, or null when nothing recovered. */
+        val recoveryCode: String?
+            get() = when (source) {
+                SnapshotSource.PRIMARY -> null
+                SnapshotSource.BACKUP -> when (primaryState) {
+                    SnapshotPrimaryState.BLANK ->
+                        "backup_recovered_blank"
+                    SnapshotPrimaryState.CHECKSUM_MISMATCH ->
+                        "backup_recovered_checksum_mismatch"
+                    else -> "backup_recovered_undecodable"
+                }
+                SnapshotSource.NONE -> when (primaryState) {
+                    SnapshotPrimaryState.BLANK -> null
+                    SnapshotPrimaryState.CHECKSUM_MISMATCH ->
+                        "snapshot_unusable_checksum_mismatch"
+                    else -> "snapshot_unusable_undecodable"
+                }
+            }
+    }
+
+    private fun primaryState(
+        primary: String?,
+        primaryChecksum: String?,
+    ): SnapshotPrimaryState = when {
+        primary.isNullOrBlank() -> SnapshotPrimaryState.BLANK
+        !primaryChecksum.isNullOrBlank() &&
+            primaryChecksum != snapshotChecksum(primary) ->
+            SnapshotPrimaryState.CHECKSUM_MISMATCH
+        decode(primary) == null ->
+            SnapshotPrimaryState.UNDECODABLE
+        primaryChecksum.isNullOrBlank() ->
+            SnapshotPrimaryState.LEGACY_INTACT
+        else -> SnapshotPrimaryState.INTACT
+    }
+
+    fun chooseSnapshot(
+        primary: String?,
+        primaryChecksum: String?,
+        backup: String?,
+        backupChecksum: String?,
+    ): SnapshotChoice {
+        val state = primaryState(primary, primaryChecksum)
+        if (state == SnapshotPrimaryState.INTACT ||
+            state == SnapshotPrimaryState.LEGACY_INTACT
+        ) {
+            return SnapshotChoice(
+                primary!!, SnapshotSource.PRIMARY, state,
+            )
+        }
+        if (isIntactSnapshot(backup, backupChecksum)) {
+            return SnapshotChoice(
+                backup!!, SnapshotSource.BACKUP, state,
+            )
+        }
+        return SnapshotChoice(
+            primary ?: "", SnapshotSource.NONE, state,
+        )
+    }
+
     fun chooseSnapshotRaw(
         primary: String?,
         primaryChecksum: String?,
         backup: String?,
         backupChecksum: String?,
-    ): String {
-        if (isIntactSnapshot(primary, primaryChecksum)) {
-            return primary!!
-        }
-        if (isIntactSnapshot(backup, backupChecksum)) {
-            return backup!!
-        }
-        return primary ?: ""
-    }
+    ): String = chooseSnapshot(
+        primary, primaryChecksum, backup, backupChecksum,
+    ).raw
 
     /** Parse [encode] output; null on anything malformed. */
     fun decode(raw: String?): SavedPlaybackSession? {

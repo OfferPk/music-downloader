@@ -491,6 +491,26 @@ object VolumeRampPolicy {
      * to [to]. Empty when already there (within a hair), so
      * callers write nothing and the remembered level stands.
      */
+    /**
+     * Interrupt target (v3.73): a manual pause / rapid skip
+     * ends any glide deterministically at its target — the
+     * crossfade base when a fade was running, else the
+     * glide target — instead of leaving a stale ramp writing
+     * volume into the next track or a paused player. Null =
+     * nothing to snap (no fade, no glide) or not an
+     * interrupt, where the smooth glide stands.
+     */
+    fun interruptTarget(
+        crossfadeBaseVolume: Float?,
+        rampTarget: Float?,
+        snap: Boolean,
+    ): Float? {
+        if (!snap) return null
+        val target = crossfadeBaseVolume ?: rampTarget
+            ?: return null
+        return if (target.isNaN()) 0f else target.coerceIn(0f, 1f)
+    }
+
     fun steps(from: Float, to: Float): List<Float> {
         val start = if (from.isNaN()) 0f else from.coerceIn(0f, 1f)
         val end = if (to.isNaN()) 0f else to.coerceIn(0f, 1f)

@@ -475,25 +475,51 @@ object AiSongsPolicy {
         profiles: List<AiCategoryProfile>,
         total: Int = DAILY_LIMIT,
     ): Map<ContentCategory, Int> {
-        val active = profiles.filter { it.weight > 0 }
-        if (active.isEmpty()) {
-            return mapOf(ContentCategory.SONGS to total)
+        // v3.73 edge guard: a legacy/imported profile can
+        // carry a non-finite or duplicate-category weight.
+        // NaN/Infinity/negative weights never speak, duplicate
+        // categories merge (never overwrite), and a zero or
+        // negative total allocates nothing instead of a
+        // negative daily count. Category stays its own.
+        val safeTotal = total.coerceAtLeast(0)
+        if (safeTotal == 0) return emptyMap()
+        val merged = LinkedHashMap<ContentCategory, Double>()
+        profiles.forEach { profile ->
+            val weight = profile.weight
+            if (weight.isFinite() && weight > 0.0) {
+                merged[profile.category] =
+                    (merged[profile.category] ?: 0.0) + weight
+            }
         }
-        val sum = active.sumOf { it.weight }
+        val active = merged.entries
+            .filter { it.value.isFinite() && it.value > 0.0 }
+        if (active.isEmpty()) {
+            return mapOf(ContentCategory.SONGS to safeTotal)
+        }
+        val sum = active.sumOf { it.value }
+        if (!sum.isFinite() || sum <= 0.0) {
+            return mapOf(ContentCategory.SONGS to safeTotal)
+        }
         val exact = active.map {
-            it.category to total * it.weight / sum
+            it.key to safeTotal * it.value / sum
         }
         val result = exact.associate {
             it.first to it.second.toInt()
         }.toMutableMap()
-        var left = total - result.values.sum()
-        exact.sortedByDescending { it.second - it.second.toInt() }
-            .forEach { (category, _) ->
-                if (left > 0) {
-                    result[category] = (result[category] ?: 0) + 1
-                    left--
-                }
+        var left = safeTotal - result.values.sum()
+        // Deterministic largest remainder: fraction first,
+        // then category order, so equal weights never depend
+        // on input order.
+        exact.sortedWith(
+            compareByDescending<Pair<ContentCategory, Double>> {
+                it.second - it.second.toInt()
+            }.thenBy { it.first.ordinal },
+        ).forEach { (category, _) ->
+            if (left > 0) {
+                result[category] = (result[category] ?: 0) + 1
+                left--
             }
+        }
         return result.filterValues { it > 0 }
     }
 

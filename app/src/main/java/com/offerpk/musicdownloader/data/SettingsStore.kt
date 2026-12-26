@@ -820,6 +820,56 @@ class SettingsStore(context: Context) {
         )
 
     /**
+     * Snapshot choice + recovery record (v3.73): when the
+     * backup slot saved the queue, or both slots were
+     * unusable, persist only `code@time` so Diagnostics can
+     * say what happened. No ids, category, checksum or
+     * title; never in backup export; clearPlaybackSession
+     * deliberately keeps it (the evidence must survive the
+     * corrupt-session clear). Dedupe by code so a damaged
+     * primary does not rewrite on every launch.
+     */
+    fun playbackSessionChoice(
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlaybackSessionPolicy.SnapshotChoice {
+        val choice = PlaybackSessionPolicy.chooseSnapshot(
+            primary = prefs.getString(KEY_PLAYBACK_SESSION, ""),
+            primaryChecksum = prefs.getString(
+                KEY_PLAYBACK_SESSION_CHECKSUM, "",
+            ),
+            backup = prefs.getString(
+                KEY_PLAYBACK_SESSION_BACKUP, "",
+            ),
+            backupChecksum = prefs.getString(
+                KEY_PLAYBACK_SESSION_BACKUP_CHECKSUM, "",
+            ),
+        )
+        val code = choice.recoveryCode
+        if (code != null) {
+            val previous = lastSnapshotRecovery
+            if (previous?.first != code) {
+                prefs.edit().putString(
+                    KEY_SNAPSHOT_RECOVERY,
+                    code + "@" + nowMs.coerceAtLeast(0L),
+                ).apply()
+            }
+        }
+        return choice
+    }
+
+    /** Last recovery `code to timeMs`, or null. Code only. */
+    val lastSnapshotRecovery: Pair<String, Long>?
+        get() {
+            val raw = prefs.getString(
+                KEY_SNAPSHOT_RECOVERY, "",
+            ).orEmpty()
+            val code = raw.substringBefore("@")
+            val at = raw.substringAfter("@", "")
+                .toLongOrNull() ?: return null
+            return if (code.isBlank()) null else code to at
+        }
+
+    /**
      * Save [session] and the legacy last-song point in one edit,
      * so the two can never disagree about where playback left off.
      * [synchronous] commits to disk at once (pause / service
@@ -1438,6 +1488,7 @@ class SettingsStore(context: Context) {
             "playback_session_backup"
         const val KEY_PLAYBACK_SESSION_BACKUP_CHECKSUM =
             "playback_session_backup_checksum"
+        const val KEY_SNAPSHOT_RECOVERY = "snapshot_recovery_v1"
         const val KEY_QUEUE_HISTORY = "queue_history_v1"
         const val KEY_YTDLP_UPDATE = "last_ytdlp_update_check"
         const val KEY_YTDLP_UPDATE_FAILURE =

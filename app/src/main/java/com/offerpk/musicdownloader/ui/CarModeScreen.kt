@@ -223,6 +223,11 @@ fun CarModeScreen(
         item {
             // One-tap Auto-DJ for this section: big target, no
             // typing, the mix stays inside the section.
+            val autoDjLabel = stringResource(
+                R.string.autodj_one_tap,
+            ) + " — " + stringResource(
+                sectionStringRes(state.section),
+            )
             Button(
                 onClick = {
                     onAutoDj(
@@ -236,7 +241,10 @@ fun CarModeScreen(
                 modifier = Modifier.fillMaxWidth()
                     .heightIn(
                         min = CarControlSizes.MIN_TOUCH_DP.dp,
-                    ),
+                    )
+                    .semantics {
+                        contentDescription = autoDjLabel
+                    },
             ) {
                 Text(
                     text = stringResource(R.string.autodj_one_tap),
@@ -748,7 +756,9 @@ private fun CarSwitchRow(
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .semantics { contentDescription = title },
+            .semantics {
+                contentDescription = title + ". " + romanUrdu
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

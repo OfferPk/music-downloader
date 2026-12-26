@@ -209,7 +209,17 @@ fun podcastSubscriptionsToAdd(
     backup: List<BackupPodcastSubscription>,
 ): List<BackupPodcastSubscription> {
     val seen = existingUrls.toMutableSet()
-    return backup.mapNotNull { sub ->
+    return backup.asSequence().mapNotNull { sub ->
+        // Strict sanitizer (v3.73): control/NUL characters
+        // or an overlong URL in a hand-edited backup row
+        // reject that row outright — a real channel/playlist
+        // URL never carries them, and canonicalising around
+        // embedded junk could bless a different feed.
+        if (sub.url.length > 2048 ||
+            sub.url.any { it.code < 32 || it.code == 127 }
+        ) {
+            return@mapNotNull null
+        }
         val url = com.offerpk.musicdownloader.download
             .PodcastSubscriptionPlanner
             .normalizeSubscriptionUrl(sub.url) ?: return@mapNotNull null
@@ -218,7 +228,7 @@ fun podcastSubscriptionsToAdd(
             url = url,
             addedAtMs = sub.addedAtMs.coerceAtLeast(0L),
         )
-    }.take(MAX_BACKUP_PODCAST_SUBSCRIPTIONS)
+    }.take(MAX_BACKUP_PODCAST_SUBSCRIPTIONS).toList()
 }
 
 /**
@@ -1086,7 +1096,9 @@ object BackupFormat {
     ): List<BackupPodcastSubscription>? {
         if (array == null) return null
         val rows = mutableListOf<BackupPodcastSubscription>()
-        for (i in 0 until array.length()) {
+        // Bounded scan (v3.73): a hand-edited mega-array
+        // cannot make import walk unbounded rows.
+        for (i in 0 until minOf(array.length(), 5000)) {
             val obj = array.optJSONObject(i) ?: continue
             rows += BackupPodcastSubscription(
                 url = obj.optString(KEY_URL).trim(),

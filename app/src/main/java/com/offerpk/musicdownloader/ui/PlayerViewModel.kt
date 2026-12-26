@@ -27,6 +27,8 @@ import com.offerpk.musicdownloader.playback.buildOrderedSectionQueue
 import com.offerpk.musicdownloader.playback.sectionSongs
 import com.offerpk.musicdownloader.playback.seededShuffle
 import com.offerpk.musicdownloader.playback.smartShuffle
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Playback actions for the UI. The queue is the lazy queue: favourites
@@ -43,7 +46,11 @@ import kotlinx.coroutines.launch
  * user never has to pick the next song. With shuffle turned off the
  * same favourites-first queue is built in the library's own order.
  */
-class PlayerViewModel(app: MusicApp) : ViewModel() {
+class PlayerViewModel(
+    app: MusicApp,
+    private val ioDispatcher: CoroutineDispatcher =
+        Dispatchers.IO,
+) : ViewModel() {
     private val appRef = app
     private val settings = app.settings
     private val repository = app.repository
@@ -503,6 +510,9 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
         return started
     }
 
+    /** Cold-start artist run per category (v3.73). */
+    fun autoDjHistory() = appRef.autoDjHistory.load()
+
     fun playAutoDj(
         songs: List<Song>,
         crossfadeSeconds: Int,
@@ -555,45 +565,68 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * keeps one category even if the pool was mixed, and the
      * current track seeds Match Current Song.
      */
-    fun startAutoDjFromPool(pool: List<Song>): Boolean {
-        // Strict category parse (v3.70): unknown-category
-        // tracks drop out instead of reading as Songs.
-        val strictPool = pool.filter {
-            com.offerpk.musicdownloader.data.ContentCategory
-                .parseStrict(it.category) != null
+    private var autoDjPlanJob: Job? = null
+
+    fun startAutoDjFromPool(pool: List<Song>) {
+        if (autoDjPlanJob?.isActive == true) return
+        // Planning on Default (v3.73): diversity/order math
+        // over a whole pool stays off the UI thread; only
+        // starting the exact planned queue returns to Main.
+        autoDjPlanJob = viewModelScope.launch {
+            val planned = withContext(Dispatchers.Default) {
+                val strictPool = pool.filter {
+                    com.offerpk.musicdownloader.data
+                        .ContentCategory
+                        .parseStrict(it.category) != null
+                }
+                if (strictPool.isEmpty()) {
+                    null
+                } else {
+                    val categories = strictPool.map {
+                        com.offerpk.musicdownloader.data
+                            .ContentCategory
+                            .parseStrict(it.category)!!
+                    }.distinct()
+                    val source = if (categories.size == 1) {
+                        when (categories.first()) {
+                            com.offerpk.musicdownloader.data
+                                .ContentCategory.SONGS ->
+                                com.offerpk.musicdownloader
+                                    .playback.AutoDjSource.SONGS
+                            com.offerpk.musicdownloader.data
+                                .ContentCategory.NAAT ->
+                                com.offerpk.musicdownloader
+                                    .playback.AutoDjSource.NAAT
+                            com.offerpk.musicdownloader.data
+                                .ContentCategory.QAWWALI ->
+                                com.offerpk.musicdownloader
+                                    .playback.AutoDjSource.QAWWALI
+                        }
+                    } else {
+                        com.offerpk.musicdownloader.playback
+                            .AutoDjSource.PLAYLIST
+                    }
+                    val plan = com.offerpk.musicdownloader
+                        .playback.AutoDjPolicy.plan(
+                            pool = strictPool.mapNotNull {
+                                it.toAutoDjTrack()
+                            },
+                            source = source,
+                            mode = settings.autoDjMode,
+                            seedId = currentSong.value?.id,
+                            history = appRef.autoDjHistory.load(),
+                        )
+                    val byId = strictPool.associateBy { it.id }
+                    plan.tracks.mapNotNull { byId[it.id] } to
+                        plan.category
+                }
+            } ?: return@launch
+            playAutoDj(
+                planned.first,
+                settings.autoDjCrossfadeSeconds,
+                category = planned.second,
+            )
         }
-        if (strictPool.isEmpty()) return false
-        val categories = strictPool.map {
-            com.offerpk.musicdownloader.data.ContentCategory
-                .parseStrict(it.category)!!
-        }.distinct()
-        val source = if (categories.size == 1) {
-            when (categories.first()) {
-                com.offerpk.musicdownloader.data.ContentCategory.SONGS ->
-                    com.offerpk.musicdownloader.playback
-                        .AutoDjSource.SONGS
-                com.offerpk.musicdownloader.data.ContentCategory.NAAT ->
-                    com.offerpk.musicdownloader.playback
-                        .AutoDjSource.NAAT
-                com.offerpk.musicdownloader.data.ContentCategory.QAWWALI ->
-                    com.offerpk.musicdownloader.playback
-                        .AutoDjSource.QAWWALI
-            }
-        } else {
-            com.offerpk.musicdownloader.playback.AutoDjSource.PLAYLIST
-        }
-        val plan = com.offerpk.musicdownloader.playback.AutoDjPolicy.plan(
-            pool = strictPool.mapNotNull { it.toAutoDjTrack() },
-            source = source,
-            mode = settings.autoDjMode,
-            seedId = currentSong.value?.id,
-        )
-        val byId = strictPool.associateBy { it.id }
-        return playAutoDj(
-            plan.tracks.mapNotNull { byId[it.id] },
-            settings.autoDjCrossfadeSeconds,
-            category = plan.category,
-        )
     }
 
     /**
@@ -662,54 +695,71 @@ class PlayerViewModel(app: MusicApp) : ViewModel() {
      * (over a week old) or one whose tracks are all gone is
      * cleared instead of resurrecting an old queue. With no saved
      * session (upgrade from before v2.57) the legacy last-song
-     * resume below is used. Returns true when a queue was loaded.
+     * resume below is used.
      */
-    fun restoreSession(songs: List<Song>, autoPlay: Boolean): Boolean {
-        if (songs.isEmpty()) return false
-        val plan = PlaybackSessionPolicy.planRestore(
-            raw = settings.playbackSessionRaw,
-            library = songs,
-            isPlayable = { repository.audioFileExists(it) },
-            nowMs = System.currentTimeMillis(),
-        )
-        return when (plan.status) {
-            PlaybackRestoreStatus.RESTORED -> {
-                adoptRestoredModes(plan)
-                val loaded = controller.restoreQueue(
-                    plan.queue,
-                    plan.startIndex,
-                    plan.startPositionMs,
-                    autoPlay,
-                    queueSource = plan.queueTag,
+    private var restoreJob: Job? = null
+
+    fun restoreSession(songs: List<Song>, autoPlay: Boolean) {
+        if (songs.isEmpty() || restoreJob?.isActive == true) {
+            return
+        }
+        // v3.73 dispatcher isolation: planning checks every
+        // saved track's file (up to 5,000) — that runs on IO,
+        // never the Main thread. Applying the plan stays on
+        // Main, and only if the user has not already started
+        // something while planning ran.
+        restoreJob = viewModelScope.launch {
+            val plan = withContext(ioDispatcher) {
+                PlaybackSessionPolicy.planRestore(
+                    raw = settings.playbackSessionChoice().raw,
+                    library = songs,
+                    isPlayable = {
+                        repository.audioFileExists(it)
+                    },
+                    nowMs = System.currentTimeMillis(),
                 )
-                if (loaded) {
-                    // The restored exact order is what
-                    // shuffle-off returns to (v3.72).
-                    captureShuffleBaseline(plan.queue)
-                    applyModes()
+            }
+            if (isPlaying.value ||
+                currentSong.value != null ||
+                queue.value.isNotEmpty()
+            ) {
+                return@launch
+            }
+            when (plan.status) {
+                PlaybackRestoreStatus.RESTORED -> {
+                    adoptRestoredModes(plan)
+                    val loaded = controller.restoreQueue(
+                        plan.queue,
+                        plan.startIndex,
+                        plan.startPositionMs,
+                        autoPlay,
+                        queueSource = plan.queueTag,
+                    )
+                    if (loaded) {
+                        captureShuffleBaseline(plan.queue)
+                        applyModes()
+                    }
                 }
-                loaded
-            }
-            PlaybackRestoreStatus.EXPIRED,
-            PlaybackRestoreStatus.EMPTY -> {
-                settings.clearPlaybackSession()
-                false
-            }
-            PlaybackRestoreStatus.CORRUPT -> {
-                settings.clearPlaybackSession()
-                resumeLast(
+                PlaybackRestoreStatus.EXPIRED,
+                PlaybackRestoreStatus.EMPTY -> {
+                    settings.clearPlaybackSession()
+                }
+                PlaybackRestoreStatus.CORRUPT -> {
+                    settings.clearPlaybackSession()
+                    resumeLast(
+                        songs,
+                        settings.lastSongId,
+                        settings.lastPositionMs,
+                        autoPlay,
+                    )
+                }
+                PlaybackRestoreStatus.NO_SESSION -> resumeLast(
                     songs,
                     settings.lastSongId,
                     settings.lastPositionMs,
                     autoPlay,
                 )
             }
-            PlaybackRestoreStatus.NO_SESSION -> resumeLast(
-                songs,
-                settings.lastSongId,
-                settings.lastPositionMs,
-                autoPlay,
-            )
         }
     }
 

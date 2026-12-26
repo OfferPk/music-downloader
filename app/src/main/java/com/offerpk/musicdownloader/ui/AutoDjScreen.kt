@@ -35,10 +35,13 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.playback.AutoDjAnalysisManager
 import com.offerpk.musicdownloader.playback.AutoDjFreshness
 import com.offerpk.musicdownloader.playback.AutoDjMode
+import com.offerpk.musicdownloader.playback.AutoDjPlan
 import com.offerpk.musicdownloader.playback.AutoDjPolicy
 import com.offerpk.musicdownloader.playback.AutoDjSource
 import com.offerpk.musicdownloader.playback.AutoDjTrack
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Song row as the Auto-DJ planner sees it (v3.70
@@ -134,13 +137,24 @@ fun AutoDjSection(
     val poolTracks = remember(pool) {
         pool.mapNotNull { it.toAutoDjTrack() }
     }
-    val plan = remember(pool, source, mode, currentSong?.id) {
-        AutoDjPolicy.plan(
-            pool = poolTracks,
-            source = source,
-            mode = mode,
-            seedId = currentSong?.id,
-        )
+    // Planning on Default (v3.73): a whole-library pool
+    // must never jank the UI thread. The preview clears
+    // while a new plan computes, so Play can never start
+    // a stale mix from the previous source/mode.
+    var plan by remember {
+        mutableStateOf(AutoDjPlan(emptyList(), null, 0, 0))
+    }
+    LaunchedEffect(pool, source, mode, currentSong?.id) {
+        plan = AutoDjPlan(emptyList(), source.category, 0, 0)
+        plan = withContext(Dispatchers.Default) {
+            AutoDjPolicy.plan(
+                pool = poolTracks,
+                source = source,
+                mode = mode,
+                seedId = currentSong?.id,
+                history = playerViewModel.autoDjHistory(),
+            )
+        }
     }
     val byId = remember(pool) { pool.associateBy { it.id } }
     val mixSongs = plan.tracks.mapNotNull { byId[it.id] }
