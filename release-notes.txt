@@ -1,5 +1,5 @@
-# version: 3.86
-- Restore aur category move se pehle mehfooz snapshot; ruk jaye to exact hisaab.
-- Ek waqt mein ek hi move, taaza row check; purani public copy ghalat section mein nahi rehti.
-- Tools hub wapas aane par wohi card focus; TalkBack elaan source se destination tak.
+# version: 3.87
+- Section move ruk jaye to Library mein exact hisaab aur tasdeeq ka button; agli move saboot mitaye baghair nahi.
+- Undo ab file aur public copy dono ki jaanch karke wapas lata hai; kuch delete nahi hota.
+- Car Bluetooth list ke liye ijazat ka saaf button; export par busy nishan, dohra tap band.
 - Update oopar, uninstall na karein.

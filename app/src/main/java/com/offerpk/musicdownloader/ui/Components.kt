@@ -115,6 +115,8 @@ fun SongRow(
     onMoveCategory: ((Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit)? = null,
     /** When set, the menu offers a public-folder copy (v3.84). */
     onCopyPublic: ((Song) -> Unit)? = null,
+    /** Public copy for this song is running (v3.87). */
+    copyPublicRunning: Boolean = false,
     /** Multi-select: long-press handler; null disables long-press. */
     onLongPress: (() -> Unit)? = null,
     selectionMode: Boolean = false,
@@ -394,10 +396,15 @@ fun SongRow(
                         onClick = { showMenu = false; onTrim(song) },
                     )
                     if (onCopyPublic != null) DropdownMenuItem(
+                        enabled = !copyPublicRunning,
                         text = {
                             Text(
                                 stringResource(
-                                    R.string.menu_copy_public,
+                                    if (copyPublicRunning) {
+                                        R.string.copy_public_copying
+                                    } else {
+                                        R.string.menu_copy_public
+                                    },
                                 ),
                             )
                         },

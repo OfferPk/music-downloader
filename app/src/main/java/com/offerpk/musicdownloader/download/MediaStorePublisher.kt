@@ -12,7 +12,10 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.JournalSnapshotPolicy
 import com.offerpk.musicdownloader.data.OrphanFile
+import com.offerpk.musicdownloader.data.QuarantinedCopyRecord
+import java.security.MessageDigest
 import java.io.File
 
 /**
@@ -829,22 +832,260 @@ object MediaStorePublisher {
         correctSubfolder: String,
         categoryFolders: List<String>,
         keepPath: String?,
-    ): Int {
-        if (idToken.isBlank()) return 0
+    ): Int = relocateStaleCategoryCopiesRecorded(
+        context, isVideo, idToken, correctSubfolder,
+        categoryFolders, keepPath,
+    ).records.size
+
+    /** Recorded relocation outcome (v3.87). */
+    data class RelocateResult(
+        val records: List<QuarantinedCopyRecord> = emptyList(),
+        /** An eligible copy could not be moved. */
+        val failed: Boolean = false,
+    )
+
+    /**
+     * Recorded variant (v3.87): provenance for undo, a
+     * surfaced failure flag, and optional promotion of
+     * the first proven stale copy into the correct
+     * folder when the library file is private (so the
+     * public copy follows the category instead of only
+     * being quarantined). Private-only songs are never
+     * newly published by this — only an already-public
+     * stale copy moves.
+     */
+    fun relocateStaleCategoryCopiesRecorded(
+        context: Context,
+        isVideo: Boolean,
+        idToken: String,
+        correctSubfolder: String,
+        categoryFolders: List<String>,
+        keepPath: String?,
+        promoteFirstToCorrect: Boolean = false,
+    ): RelocateResult {
+        if (idToken.isBlank()) return RelocateResult()
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 relocateScoped(
                     context, isVideo, idToken, correctSubfolder,
                     categoryFolders, keepPath,
+                    promoteFirstToCorrect,
                 )
             } else {
-                relocateLegacy(
-                    isVideo, idToken, correctSubfolder,
-                    categoryFolders, keepPath,
-                )
+                val (records, failed) =
+                    CategoryCopyGuard
+                        .relocatePrivateCopiesRecorded(
+                            categoryDirs = categoryFolders.map {
+                                File(
+                                    File(
+                                        Environment
+                                            .getExternalStoragePublicDirectory(
+                                                if (isVideo) {
+                                                    Environment
+                                                        .DIRECTORY_MOVIES
+                                                } else {
+                                                    Environment
+                                                        .DIRECTORY_MUSIC
+                                                },
+                                            ),
+                                        FOLDER,
+                                    ),
+                                    it,
+                                )
+                            },
+                            correctDir = File(
+                                File(
+                                    Environment
+                                        .getExternalStoragePublicDirectory(
+                                            if (isVideo) {
+                                                Environment
+                                                    .DIRECTORY_MOVIES
+                                            } else {
+                                                Environment
+                                                    .DIRECTORY_MUSIC
+                                            },
+                                        ),
+                                    FOLDER,
+                                ),
+                                correctSubfolder,
+                            ),
+                            quarantineDir = File(
+                                File(
+                                    Environment
+                                        .getExternalStoragePublicDirectory(
+                                            if (isVideo) {
+                                                Environment
+                                                    .DIRECTORY_MOVIES
+                                            } else {
+                                                Environment
+                                                    .DIRECTORY_MUSIC
+                                            },
+                                        ),
+                                    FOLDER,
+                                ),
+                                CategoryCopyGuard
+                                    .QUARANTINE_FOLDER,
+                            ),
+                            idToken = idToken,
+                            keepPath = keepPath,
+                            promoteFirstToCorrect =
+                                promoteFirstToCorrect,
+                        )
+                RelocateResult(records, failed)
             }
         } catch (_: Exception) {
-            0
+            RelocateResult(failed = true)
+        }
+    }
+
+    /** Header hash of a MediaStore row's bytes (v3.87). */
+    private fun headerHashOfUri(
+        context: Context,
+        uri: Uri,
+    ): String {
+        return try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        context.contentResolver.openInputStream(uri)
+            ?.use { input ->
+                val buffer = ByteArray(8192)
+                var remaining =
+                    JournalSnapshotPolicy.HEADER_HASH_BYTES
+                while (remaining > 0) {
+                    val read = input.read(
+                        buffer, 0, minOf(buffer.size, remaining),
+                    )
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                    remaining -= read
+                }
+            } ?: return ""
+            digest.digest()
+                .joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * Restore one recorded quarantined MediaStore copy
+     * to its origin folder (v3.87 undo). Exact row only:
+     * owner, pending, current folder, name, size and
+     * header hash must still match the record. An
+     * identical copy already at the origin is a skip
+     * (success, no duplicate, no delete). Never
+     * overwrites; a free name is chosen.
+     */
+    fun restoreQuarantinedCopy(
+        context: Context,
+        record: QuarantinedCopyRecord,
+    ): Boolean {
+        if (record.kind == "PRIVATE") {
+            return CategoryCopyGuard.restorePrivateCopy(record)
+        }
+        if (record.kind != "MEDIASTORE" ||
+            record.mediaId <= 0L ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        ) {
+            return false
+        }
+        return try {
+            val resolver =
+                context.applicationContext.contentResolver
+            val collection = if (record.isVideo) {
+                MediaStore.Video.Media.getContentUri(
+                    MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                )
+            } else {
+                MediaStore.Audio.Media.getContentUri(
+                    MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                )
+            }
+            val uri = ContentUris.withAppendedId(
+                collection, record.mediaId,
+            )
+            var proven = false
+            resolver.query(
+                uri,
+                arrayOf(
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                    MediaStore.MediaColumns.IS_PENDING,
+                    MediaStore.MediaColumns.SIZE,
+                ),
+                null, null, null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val name = cursor.getString(0) ?: ""
+                    val path = cursor.getString(1)
+                        ?.trimEnd('/') ?: ""
+                    val owner = cursor.getString(2)
+                    val pending = cursor.getInt(3) != 0
+                    val size = cursor.getLong(4)
+                    proven = owner == context.packageName &&
+                        !pending &&
+                        name == record.quarantinedName &&
+                        path == record.quarantineFolder
+                            .trimEnd('/') &&
+                        (record.sizeBytes <= 0L ||
+                            size == record.sizeBytes) &&
+                        (record.headerHash.isBlank() ||
+                            headerHashOfUri(context, uri) ==
+                            record.headerHash)
+                }
+            }
+            if (!proven) return false
+            // Identical copy already at origin: skip.
+            val originNames = mutableListOf<String>()
+            var identical = false
+            resolver.query(
+                collection,
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE,
+                ),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? " +
+                    "OR ${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(
+                    record.originFolder,
+                    record.originFolder + "/",
+                ),
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val name = cursor.getString(1) ?: ""
+                    originNames += name
+                    if (id != record.mediaId &&
+                        record.sizeBytes > 0L &&
+                        cursor.getLong(2) == record.sizeBytes &&
+                        record.headerHash.isNotBlank() &&
+                        headerHashOfUri(
+                            context,
+                            ContentUris.withAppendedId(
+                                collection, id,
+                            ),
+                        ) == record.headerHash
+                    ) {
+                        identical = true
+                    }
+                }
+            }
+            if (identical) return true
+            val destName = DuplicateSafety.uniqueName(
+                record.quarantinedName, originNames,
+            )
+            val values = ContentValues().apply {
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    record.originFolder,
+                )
+                put(MediaStore.MediaColumns.DISPLAY_NAME, destName)
+            }
+            resolver.update(uri, values, null, null) > 0
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -862,7 +1103,8 @@ object MediaStorePublisher {
         correctSubfolder: String,
         categoryFolders: List<String>,
         keepPath: String?,
-    ): Int {
+        promoteFirstToCorrect: Boolean = false,
+    ): RelocateResult {
         val resolver = context.applicationContext.contentResolver
         val collection = if (isVideo) {
             MediaStore.Video.Media.getContentUri(
@@ -880,7 +1122,7 @@ object MediaStorePublisher {
         val otherPaths = categoryFolders
             .filter { it != correctSubfolder }
             .map { "$base/$it" }
-        if (otherPaths.isEmpty()) return 0
+        if (otherPaths.isEmpty()) return RelocateResult()
 
         // Collect candidates first; never mutate while iterating.
         data class Row(
@@ -890,6 +1132,7 @@ object MediaStorePublisher {
             val owner: String?,
             val isPending: Boolean,
             val dataPath: String?,
+            val sizeBytes: Long,
         )
         val rows = mutableListOf<Row>()
         val placeholders = otherPaths.joinToString(",") { "?" }
@@ -902,6 +1145,7 @@ object MediaStorePublisher {
                 MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
                 MediaStore.MediaColumns.IS_PENDING,
                 MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.SIZE,
             ),
             "${MediaStore.MediaColumns.RELATIVE_PATH} IN " +
                 "($placeholders)",
@@ -926,6 +1170,9 @@ object MediaStorePublisher {
             val dataCol = cursor.getColumnIndex(
                 MediaStore.MediaColumns.DATA,
             )
+            val sizeCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.SIZE,
+            )
             while (cursor.moveToNext()) {
                 rows += Row(
                     id = cursor.getLong(idCol),
@@ -948,6 +1195,11 @@ object MediaStorePublisher {
                     } else {
                         null
                     },
+                    sizeBytes = if (sizeCol >= 0) {
+                        cursor.getLong(sizeCol)
+                    } else {
+                        0L
+                    },
                 )
             }
         }
@@ -968,7 +1220,23 @@ object MediaStorePublisher {
             }
         }
 
-        var moved = 0
+        val correctNames = mutableListOf<String>()
+        resolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+            arrayOf(correctPath, "$correctPath/"),
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.let { correctNames += it }
+            }
+        }
+
+        val records = mutableListOf<QuarantinedCopyRecord>()
+        var failed = false
+        var promoted = false
         for (row in rows) {
             if (!CategoryCopyGuard.shouldRelocatePublic(
                     displayName = row.displayName,
@@ -986,63 +1254,54 @@ object MediaStorePublisher {
             ) {
                 continue
             }
+            val promote = promoteFirstToCorrect && !promoted
+            val destPath = if (promote) {
+                correctPath
+            } else {
+                quarantinePath
+            }
+            val destNames = if (promote) {
+                correctNames
+            } else {
+                quarantineNames
+            }
             val destName = DuplicateSafety.uniqueName(
-                row.displayName, quarantineNames,
+                row.displayName, destNames,
             )
+            val uri = ContentUris.withAppendedId(collection, row.id)
+            val hash = headerHashOfUri(context, uri)
             val values = ContentValues().apply {
                 put(
                     MediaStore.MediaColumns.RELATIVE_PATH,
-                    quarantinePath,
+                    destPath,
                 )
                 put(MediaStore.MediaColumns.DISPLAY_NAME, destName)
             }
-            val uri = ContentUris.withAppendedId(collection, row.id)
             val updated = try {
                 resolver.update(uri, values, null, null)
             } catch (_: Exception) {
                 0
             }
             if (updated > 0) {
-                quarantineNames += destName
-                moved++
+                destNames += destName
+                if (promote) promoted = true
+                records += QuarantinedCopyRecord(
+                    kind = "MEDIASTORE",
+                    mediaId = row.id,
+                    quarantinedName = destName,
+                    originFolder = row.relativePath
+                        ?.trimEnd('/') ?: "",
+                    quarantineFolder = destPath,
+                    sizeBytes = row.sizeBytes,
+                    headerHash = hash,
+                    isVideo = isVideo,
+                )
+            } else {
+                failed = true
             }
         }
-        return moved
+        return RelocateResult(records, failed)
     }
-
-    /** Android 8/9: plain file move in the public folders. */
-    private fun relocateLegacy(
-        isVideo: Boolean,
-        idToken: String,
-        correctSubfolder: String,
-        categoryFolders: List<String>,
-        keepPath: String?,
-    ): Int {
-        val publicRoot = File(
-            Environment.getExternalStoragePublicDirectory(
-                if (isVideo) {
-                    Environment.DIRECTORY_MOVIES
-                } else {
-                    Environment.DIRECTORY_MUSIC
-                },
-            ),
-            FOLDER,
-        )
-        val correctDir = File(publicRoot, correctSubfolder)
-        val categoryDirs = categoryFolders.map {
-            File(publicRoot, it)
-        }
-        return CategoryCopyGuard.relocatePrivateCopies(
-            categoryDirs = categoryDirs,
-            correctDir = correctDir,
-            quarantineDir = File(
-                publicRoot, CategoryCopyGuard.QUARANTINE_FOLDER,
-            ),
-            idToken = idToken,
-            keepPath = keepPath,
-        )
-    }
-
 
     /**
      * Public moved copies for the Library Health review
@@ -1360,6 +1619,7 @@ object MediaStorePublisher {
                 MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
                 MediaStore.MediaColumns.IS_PENDING,
                 MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.SIZE,
             ),
             "${MediaStore.MediaColumns.RELATIVE_PATH} IN " +
                 "($placeholders)",
@@ -1380,6 +1640,9 @@ object MediaStorePublisher {
             )
             val dataCol = cursor.getColumnIndex(
                 MediaStore.MediaColumns.DATA,
+            )
+            val sizeCol = cursor.getColumnIndex(
+                MediaStore.MediaColumns.SIZE,
             )
             while (cursor.moveToNext()) {
                 val owner = if (ownerCol >= 0) {
@@ -1523,6 +1786,7 @@ object MediaStorePublisher {
                 MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
                 MediaStore.MediaColumns.IS_PENDING,
                 MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.SIZE,
             ),
             null,
             null,
