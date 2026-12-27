@@ -89,7 +89,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -143,6 +145,11 @@ private fun SecondaryToggleButton(
         IconButton(
             onClick = onClick,
             modifier = Modifier
+                .semantics {
+                    selected = active
+                    stateDescription =
+                        if (active) "on" else "off"
+                }
                 .size(ResponsiveLayout.SECONDARY_BUTTON_DP.dp)
                 .then(
                     if (active) {
@@ -322,6 +329,7 @@ fun NowPlayingScreen(
             Spacer(modifier = Modifier.weight(1f))
             AssistChip(
                 onClick = { },
+                enabled = false,
                 label = { Text(stringResource(R.string.now_playing_offline)) },
                 leadingIcon = {
                     Icon(

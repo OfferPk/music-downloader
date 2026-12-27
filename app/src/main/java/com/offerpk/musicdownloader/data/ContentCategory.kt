@@ -1,9 +1,16 @@
 package com.offerpk.musicdownloader.data
 
-enum class ContentCategory(val folder: String, val label: String) {
-    SONGS("Songs", "Songs"),
-    NAAT("Naat", "Naat"),
-    QAWWALI("Qawwali", "Qawwali"),
+import androidx.annotation.StringRes
+import com.offerpk.musicdownloader.R
+
+enum class ContentCategory(
+    val folder: String,
+    val label: String,
+    @StringRes val labelRes: Int,
+) {
+    SONGS("Songs", "Songs", R.string.category_songs),
+    NAAT("Naat", "Naat", R.string.category_naat),
+    QAWWALI("Qawwali", "Qawwali", R.string.category_qawwali),
     ;
 
     companion object {

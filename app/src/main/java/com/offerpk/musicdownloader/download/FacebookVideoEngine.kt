@@ -1296,7 +1296,9 @@ message = context.getString(
         integrityDurationSec: Long,
     ): Throwable? {
         val facebookId = info.id?.takeIf { it.isNotBlank() }
-            ?: return null
+            ?: return IllegalStateException(
+                "facebook blank id: no library row",
+            )
         val libraryId =
             FacebookDownloadOptions.libraryVideoId(facebookId)
         val existing = repository.getSongByVideoId(libraryId)

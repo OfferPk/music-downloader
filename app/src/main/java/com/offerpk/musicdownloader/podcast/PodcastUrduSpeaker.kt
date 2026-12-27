@@ -41,6 +41,13 @@ class PodcastUrduSpeaker(context: Context) {
     private var tts: TextToSpeech? = null
     private var readyCallback: ((State) -> Unit)? = null
 
+    /** Called when the current sentence finishes/errors
+     * (v3.94) so the controller restores original volume
+     * instead of leaving it ducked between sentences. */
+    var onUtteranceDone: (() -> Unit)? = null
+    private var utteranceSeq = 0
+    @Volatile private var currentUtteranceId: String? = null
+
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             state = if (status != TextToSpeech.SUCCESS) {
@@ -55,15 +62,19 @@ class PodcastUrduSpeaker(context: Context) {
                 override fun onStart(utteranceId: String?) = Unit
 
                 override fun onDone(utteranceId: String?) {
-                    if (utteranceId == speakingIndex.toString()) {
+                    if (utteranceId == currentUtteranceId) {
                         speakingIndex = -1
+                        currentUtteranceId = null
+                        onUtteranceDone?.invoke()
                     }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    if (utteranceId == speakingIndex.toString()) {
+                    if (utteranceId == currentUtteranceId) {
                         speakingIndex = -1
+                        currentUtteranceId = null
+                        onUtteranceDone?.invoke()
                     }
                 }
             },
@@ -117,14 +128,17 @@ class PodcastUrduSpeaker(context: Context) {
         if (state != State.READY || text.isBlank()) return false
         engine.setSpeechRate(rate.coerceIn(0.5f, 2.5f))
         speakingIndex = index
+        val utteranceId = "urdu-${++utteranceSeq}-$index"
+        currentUtteranceId = utteranceId
         val result = engine.speak(
             text,
             TextToSpeech.QUEUE_FLUSH,
             null,
-            index.toString(),
+            utteranceId,
         )
         if (result != TextToSpeech.SUCCESS) {
             speakingIndex = -1
+            currentUtteranceId = null
             return false
         }
         return true
@@ -132,6 +146,7 @@ class PodcastUrduSpeaker(context: Context) {
 
     fun stop() {
         speakingIndex = -1
+        currentUtteranceId = null
         tts?.stop()
     }
 

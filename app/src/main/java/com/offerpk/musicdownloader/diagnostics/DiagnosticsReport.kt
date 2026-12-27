@@ -321,6 +321,17 @@ object DiagnosticsReport {
             .replace(out, "[path removed]")
         out = Regex("""(?i)\b(?:title|track|song)\s*[:=]\s*[^,;|]+""")
             .replace(out, "title=[removed]")
+        // More private shapes (v3.94): artist/album/channel/
+        // query/search/handle assignments, @handles, dotted
+        // phone numbers and a bare 11-char video id.
+        out = Regex(
+            """(?i)\b(?:artist|album|playlist|channel|query|""" +
+                """search|handle|uploader)\s*[:=]\s*[^,;|]+""",
+        ).replace(out, "detail=[removed]")
+        out = Regex("""(?<![\w.])@[A-Za-z0-9_.]{3,30}\b""")
+            .replace(out, "[handle removed]")
+        out = Regex("""(?<![0-9])\d{4}[.\- ]\d{3}[.\- ]\d{4}(?![0-9])""")
+            .replace(out, "[number removed]")
         out = Regex(
             """AIza[0-9A-Za-z_\-]{35}|AQ\.[0-9A-Za-z_\-]{10,}""" +
                 """|sk-(?:proj-)?[0-9A-Za-z_\-]{20,}""" +

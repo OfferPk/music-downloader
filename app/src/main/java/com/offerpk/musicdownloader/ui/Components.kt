@@ -418,7 +418,7 @@ fun SongRow(
                             .filter { it.name != song.category }
                             .forEach { cat ->
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.menu_move_to_category, cat.label)) },
+                                    text = { Text(stringResource(R.string.menu_move_to_category, stringResource(cat.labelRes))) },
                                     onClick = {
                                         showMenu = false
                                         onMoveCategory(song, cat)

@@ -405,7 +405,7 @@ fun SearchScreen(
                                     category.name
                                 }
                         },
-                        label = { Text(category.label) },
+                        label = { Text(stringResource(category.labelRes)) },
                     )
                 }
                 if (filters.isActive) {
@@ -987,7 +987,7 @@ private fun SaveSearchDialog(
                         FilterChip(
                             selected = categoryName == category.name,
                             onClick = { categoryName = category.name },
-                            label = { Text(category.label) },
+                            label = { Text(stringResource(category.labelRes)) },
                         )
                     }
                 }

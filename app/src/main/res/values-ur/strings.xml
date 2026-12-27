@@ -2106,4 +2106,10 @@
     <string name="ai_key_saved_success">چابی کامیابی سے محفوظ ہو گئی ہے — یہ صرف اسی فون میں خفیہ رہے گی۔</string>
     <string name="ai_key_popup_ok_title">ہو گیا</string>
     <string name="ai_key_popup_fail_title">نہیں ہوا</string>
+    <string name="ai_key_delete_failed">چابی حذف نہیں ہو سکی — وہ ابھی اسی فون میں ہے۔ دوبارہ کوشش کریں۔</string>
+    <string name="ai_key_unreadable">محفوظ چابی اس فون میں ہے لیکن پڑھی نہیں جا سکتی۔ چابی دوبارہ محفوظ کریں۔</string>
+    <string name="radio_favourites_full">پسندیدہ اسٹیشن بھر گئے ہیں (200)۔ پہلے ایک اسٹیشن ہٹائیں۔</string>
+    <string name="category_songs">گانے</string>
+    <string name="category_naat">نعت</string>
+    <string name="category_qawwali">قوالی</string>
 </resources>

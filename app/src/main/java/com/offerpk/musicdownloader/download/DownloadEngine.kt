@@ -861,6 +861,8 @@ class DownloadEngine(
                 job.category,
                 ignoreWifiGate = true,
                 options = job.options,
+                ignoreBudgetGate = true,
+                ignoreScheduleGate = true,
             )
         } else {
             download(
@@ -1105,6 +1107,8 @@ class DownloadEngine(
                     category,
                     ignoreWifiGate = true,
                     options = waitingOptions,
+                    ignoreBudgetGate = true,
+                    ignoreScheduleGate = true,
                 )
                 return
             }
@@ -1275,6 +1279,8 @@ class DownloadEngine(
                     waitingCategory,
                     ignoreWifiGate = true,
                     options = waitingOptions,
+                    ignoreBudgetGate = true,
+                    ignoreScheduleGate = true,
                 )
             } else download(
                 waitingUrl,
@@ -1326,6 +1332,8 @@ class DownloadEngine(
                     held.category,
                     ignoreWifiGate = true,
                     options = held.options,
+                    ignoreBudgetGate = true,
+                    ignoreScheduleGate = true,
                 )
             } else {
                 download(
@@ -1625,6 +1633,8 @@ class DownloadEngine(
         category: ContentCategory? = null,
         ignoreWifiGate: Boolean = false,
         options: String? = null,
+        ignoreBudgetGate: Boolean = false,
+        ignoreScheduleGate: Boolean = false,
     ): ShareDownloadOutcome {
         val snapshot = QueueDownloadOptions.decodeSnapshot(options)
             ?.takeIf {
@@ -1645,6 +1655,32 @@ class DownloadEngine(
         }
         if (DownloadQueue.isQueued(OWNER, url)) {
             return ShareDownloadOutcome.ALREADY_QUEUED
+        }
+        // Schedule gate (v3.94): shared links obey the same
+        // window/quiet rules as YouTube links; held, never
+        // dropped, release routes back here by URL.
+        val schedule = scheduleStatus(ScheduleKind.SONG)
+        if (!ignoreScheduleGate &&
+            schedule.decision == ScheduleDecision.WAIT) {
+            val held = !DownloadQueue.isBusy(OWNER) &&
+                !holdsOtherLink(url)
+            if (held) {
+                _state.value = DownloadState.QueuedForSchedule(
+                    url, category,
+                    schedule.reason
+                        ?: ScheduleWaitReason.OUTSIDE_WINDOW,
+                    encodedOptions,
+                )
+            } else {
+                saveHeldLink(OWNER, url, category, encodedOptions)
+            }
+            watchForUnmeteredNetwork()
+            runCatching { DownloadScheduleWork.sync(context) }
+            return if (held) {
+                ShareDownloadOutcome.WAITING_SCHEDULE
+            } else {
+                ShareDownloadOutcome.HELD_SAVED
+            }
         }
         // Wi-Fi Only (v2.97): Instagram/web links used to spend
         // mobile data even with Wi-Fi Only on. Hold exactly
@@ -1674,19 +1710,26 @@ class DownloadEngine(
                 ShareDownloadOutcome.HELD_SAVED
             }
         }
-        // Data saver budget pause. A shared link is not held in
-        // QueuedForBudget: that state restores through the YouTube
-        // download path, which would reject a non-YouTube link, so
-        // the honest answer here is a plain paused message and the
-        // user shares again on Wi-Fi / after the budget resets.
-        if (budgetDecisionOrWarn() == BudgetDecision.PAUSE) {
-            if (!DownloadQueue.isBusy(OWNER)) {
-                _state.value = DownloadState.Error(
-                    context.getString(R.string.data_saver_budget_paused),
+        // Data saver budget pause (v3.94): held like every
+        // other gate — release routes shared URLs back to
+        // this path, so the link is never lost.
+        if (!ignoreBudgetGate &&
+            budgetDecisionOrWarn() == BudgetDecision.PAUSE) {
+            val held = !DownloadQueue.isBusy(OWNER) &&
+                !holdsOtherLink(url)
+            if (held) {
+                _state.value = DownloadState.QueuedForBudget(
+                    url, category, encodedOptions,
                 )
+            } else {
+                saveHeldLink(OWNER, url, category, encodedOptions)
             }
-            // Truthful (v3.16): this link was NOT saved anywhere.
-            return ShareDownloadOutcome.PAUSED_NOT_SAVED
+            watchForUnmeteredNetwork()
+            return if (held) {
+                ShareDownloadOutcome.WAITING_BUDGET
+            } else {
+                ShareDownloadOutcome.HELD_SAVED
+            }
         }
         resetUsageTracker(OWNER)
         _state.value = DownloadState.Downloading(

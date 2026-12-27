@@ -252,7 +252,7 @@ fun EqualizerScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ContentCategory.entries.forEach { category ->
-                Text(category.label, style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(category.labelRes), style = MaterialTheme.typography.bodyLarge)
                 PresetChipRow(
                     selected = categoryPresets[category],
                     allowNone = true,
@@ -384,7 +384,7 @@ fun EqualizerScreen(
                 FilterChip(
                     selected = speedCategory == category,
                     onClick = { speedCategory = category },
-                    label = { Text(category.label) },
+                    label = { Text(stringResource(category.labelRes)) },
                 )
             }
         }

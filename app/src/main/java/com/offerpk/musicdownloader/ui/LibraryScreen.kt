@@ -502,7 +502,7 @@ fun LibraryScreen(
                         }
                     },
                     label = {
-                        Text("${cat.label} (${categoryCounts[cat.name] ?: 0})")
+                        Text("${stringResource(cat.labelRes)} (${categoryCounts[cat.name] ?: 0})")
                     },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor =
