@@ -2101,4 +2101,6 @@
     <string name="radio_paused">رکا ہوا ہے</string>
     <string name="ai_reason_unknown">آخری AI کوشش کی وجہ معلوم نہیں۔ ابھی 5 کے لیے دوبارہ آزمائیں دبائیں۔</string>
     <string name="backup_export_marker_failed">برآمد محفوظ طریقے سے شروع نہ ہو سکی، اس لیے کچھ نہیں لکھا گیا۔ دوبارہ کوشش کریں۔</string>
+    <string name="err_update_install_no_space">انسٹال کے لیے جگہ کم ہے: اینڈرائیڈ کو اپنی نقل کے لیے تقریباً %1$s خالی جگہ چاہیے، فون میں %2$s خالی ہے۔ ڈاؤن لوڈ شدہ اپڈیٹ محفوظ ہے — کچھ جگہ خالی کر کے دوبارہ کوشش کریں۔ کچھ حذف نہیں ہوا۔</string>
+    <string name="update_manual_install">ڈاؤن لوڈ شدہ فائل سے انسٹال کریں</string>
 </resources>

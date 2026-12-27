@@ -163,6 +163,9 @@ class UpdateViewModel(
         InstallHotfixPolicy.defaultRoute()
     @Volatile private var installFallbackUsed = false
     @Volatile private var installLaunchedAtMs = 0L
+    @Volatile private var foregroundSinceMs =
+        System.currentTimeMillis()
+    @Volatile private var installDefinitiveFailure = false
     private var installWatchdogJob: Job? = null
 
     private val installListener =
@@ -176,6 +179,7 @@ class UpdateViewModel(
             override fun onInstallFailure(
                 systemMessage: String,
             ) {
+                installDefinitiveFailure = true
                 // Receiver never auto-launches a second
                 // installer (v3.57 single-flight): honest
                 // Failed + Retry from the kept file.
@@ -371,6 +375,25 @@ class UpdateViewModel(
     fun retry() {
         val release = lastRelease
         val kept = keptInstallFile?.takeIf { it.exists() }
+        // Stacking guard (v3.92): a young attempt with
+        // no definitive failure may still be installing
+        // in Android — wait honestly, launch nothing.
+        if (kept != null &&
+            InstallHotfixPolicy.retryMustWait(
+                launchedAtMs = installLaunchedAtMs,
+                nowMs = System.currentTimeMillis(),
+                installerAppeared = installerAppeared,
+                definitiveFailure =
+                    installDefinitiveFailure,
+            )
+        ) {
+            _state.value = UpdateState.Installing(
+                kept,
+                release?.versionName.orEmpty(),
+            )
+            startInstallWatchdog()
+            return
+        }
         if (kept == null) keptInstallFile = null
         when (UpdateDownloadPolicy.retryAction(
             keptInstallFileExists = kept != null,
@@ -1120,6 +1143,25 @@ class UpdateViewModel(
                     )
                     return@launch
                 }
+                if (!InstallHotfixPolicy.installSpaceOk(
+                        availableBytes(context), file.length(),
+                    )
+                ) {
+                    keptInstallFile = file
+                    _state.value = UpdateState.Failed(
+                        context.getString(
+                            R.string.err_update_install_no_space,
+                            UpdateLogic.formatBytes(
+                                file.length(),
+                            ),
+                            UpdateLogic.formatBytes(
+                                availableBytes(context),
+                            ),
+                        ),
+                        canRetry = true,
+                    )
+                    return@launch
+                }
                 if (!context.packageManager.canRequestPackageInstalls()) {
                     keptInstallFile = file
                     _state.value =
@@ -1180,6 +1222,7 @@ class UpdateViewModel(
         abandonStaleOwnSessions(context)
         installRoute =
             InstallHotfixPolicy.InstallRoute.VIEW_INTENT
+        installDefinitiveFailure = false
         installFallbackUsed = false
         installerAppeared = false
         installLaunchedAtMs = System.currentTimeMillis()
@@ -1225,6 +1268,21 @@ class UpdateViewModel(
                 delay(2_000L)
                 val state = _state.value
                     as? UpdateState.Installing ?: break
+                // Landed while we waited (v3.92): the
+                // version on the phone is the truth.
+                val target = lastRelease?.versionCode ?: -1L
+                if (target > 0L &&
+                    UpdateChecker.installedVersionCode(
+                        getApplication(),
+                    ) >= target
+                ) {
+                    settings.lastInstallResult =
+                        "installed v" + state.versionName
+                    settings.clearInstallAttempt()
+                    keptInstallFile = null
+                    _state.value = UpdateState.UpToDate
+                    break
+                }
                 when (InstallHotfixPolicy.watchdogAction(
                     route = installRoute,
                     elapsedMs = System.currentTimeMillis() -
@@ -1232,6 +1290,13 @@ class UpdateViewModel(
                     appForeground = appForeground,
                     fallbackUsed = installFallbackUsed,
                     installerAppeared = installerAppeared,
+                    foregroundContinuousMs =
+                        if (appForeground) {
+                            System.currentTimeMillis() -
+                                foregroundSinceMs
+                        } else {
+                            0L
+                        },
                 )) {
                     InstallHotfixPolicy.WatchdogAction.WAIT ->
                         Unit
@@ -1269,6 +1334,7 @@ class UpdateViewModel(
     /** MainActivity lifecycle: installer on top = paused. */
     fun onAppPaused() {
         appForeground = false
+        foregroundSinceMs = 0L
         if (_state.value is UpdateState.Installing) {
             // Sticky per attempt (v3.57): an installer
             // has had the screen, so no second installer
@@ -1279,42 +1345,17 @@ class UpdateViewModel(
 
     fun onAppResumed() {
         appForeground = true
+        foregroundSinceMs = System.currentTimeMillis()
         onReturnedFromSettings()
-        val state = _state.value
-            as? UpdateState.Installing ?: return
-        if (!installerAppeared) return
-        if (System.currentTimeMillis() -
-            installLaunchedAtMs < 3_000L
-        ) {
-            return
-        }
-        // Back from the installer, still old version
-        // (a landed install replaces this process).
-        // Single-flight (v3.57): NEVER auto-launch
-        // another installer here — a brief resume
-        // between installer stages used to commit a
-        // session over the live view installer, and
-        // the two stacked installs stuck (Chief's
-        // v3.56 phone bug). Give a transient resume a
-        // grace window to be backgrounded again by the
-        // returning installer; only if we stay in the
-        // foreground does the attempt settle honestly
-        // to Failed + Retry from the kept file. The
-        // session receiver, when it reports, settles
-        // sooner through installFailed/success.
-        viewModelScope.launch(Dispatchers.IO) {
-            delay(6_000L)
-            if (!appForeground) return@launch
-            val current = _state.value
-                as? UpdateState.Installing ?: return@launch
-            if (current.file != state.file) return@launch
-            settings.lastInstallResult =
-                "returned without installing " +
-                    "(single-flight, no second launch)"
-            installFailed("installer did not finish")
-        }
+        // v3.92: returning to our app does NOT prove
+        // the install died — Android keeps installing
+        // in the background (Chief v3.80: Installing,
+        // then our false Failed + Retry stacked a
+        // second installer). The watchdog settles
+        // only on continuous-foreground bound,
+        // absolute bound, receiver result, or the
+        // landed-version poll. Nothing launches here.
     }
-
     /**
      * Fallback only (v3.53): PackageInstaller session.
      * The v3.50-proven ACTION_VIEW route above is the
@@ -1524,6 +1565,30 @@ class UpdateViewModel(
      * falling back to the app's system Settings page on devices where
      * that screen is unavailable.
      */
+    /**
+     * Manual one-tap route (v3.92): the kept, verified
+     * APK handed to Android again via the proven
+     * ACTION_VIEW route — no re-download. Only when
+     * no kept file exists does the browser open the
+     * published arm64 link.
+     */
+    fun manualInstall() {
+        val kept = keptInstallFile?.takeIf { it.exists() }
+        if (kept != null) {
+            installDefinitiveFailure = true
+            installUpdate(kept)
+            return
+        }
+        val url = lastRelease?.apkUrl.orEmpty()
+        if (url.isBlank()) return
+        runCatching {
+            getApplication<Application>().startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
     fun openUnknownSourcesSettings(context: Context) {
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
             data = Uri.parse("package:${context.packageName}")
@@ -1608,11 +1673,16 @@ class UpdateViewModel(
      * the updates_cache cache-path; the legacy filesDir
      * folder is only read for a kept APK/.part.
      */
+    // v3.92: kept APK lives in filesDir, never cache
+    // (Android may purge cache under storage pressure
+    // while the installer is reading it — one way the
+    // Installing screen died). Legacy cache folder is
+    // read-only fallback for already-kept files.
     private fun updatesDir(context: Context): File =
-        File(context.cacheDir, "updates").apply { mkdirs() }
+        File(context.filesDir, "updates").apply { mkdirs() }
 
     private fun legacyUpdatesDir(context: Context): File =
-        File(context.filesDir, "updates").apply { mkdirs() }
+        File(context.cacheDir, "updates").apply { mkdirs() }
 
     /** This variant's APK file, keyed by ABI + checksum. */
     private fun updateFile(
