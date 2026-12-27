@@ -134,7 +134,9 @@ class SearchRobustnessTest {
             result("a", title = "Naat Sharif"),
             result("b", title = "Plain Song"),
         )
-        val downloaded = mapOf("a" to ContentCategory.SONGS)
+        val downloaded = mapOf(
+            "a" to setOf(ContentCategory.SONGS),
+        )
         assertEquals(
             listOf("a"),
             SearchResultsPolicy.filter(

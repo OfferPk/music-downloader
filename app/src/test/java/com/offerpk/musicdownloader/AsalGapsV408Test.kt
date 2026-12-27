@@ -1,6 +1,6 @@
 package com.offerpk.musicdownloader
 
-import com.offerpk.musicdownloader.ai.AiGeminiIdeas
+import com.offerpk.musicdownloader.ai.AiGeminiIdeasPolicy
 import com.offerpk.musicdownloader.ai.AiSongsPolicy
 import com.offerpk.musicdownloader.ai.AiTombstone
 import com.offerpk.musicdownloader.data.BackupData
@@ -88,29 +88,29 @@ class AsalGapsV408Test {
     @Test fun unicodeTombstoneAndMuteBlock() {
         val title = "दिल का गाना"
         val artist = "ਗਾਇਕ"
-        val stone = AiGeminiIdeas.tombstoneFor(
+        val stone = AiGeminiIdeasPolicy.tombstoneFor(
             title, artist, 200, ContentCategory.SONGS,
         )
         assertTrue(stone.titleKey.isNotBlank())
         assertTrue(
-            AiGeminiIdeas.isTombstoned(
+            AiGeminiIdeasPolicy.isTombstoned(
                 title, artist, 201, listOf(stone),
                 ContentCategory.SONGS,
             ),
         )
         assertTrue(
-            AiGeminiIdeas.isMutedSource(
+            AiGeminiIdeasPolicy.isMutedSource(
                 artist, ContentCategory.SONGS,
-                setOf(AiGeminiIdeas.sourceKey(artist)),
+                setOf(AiGeminiIdeasPolicy.sourceKey(artist)),
             ),
         )
         val legacy = AiTombstone(
-            AiGeminiIdeas.legacyNormalizeKey("Dil Song"),
-            AiGeminiIdeas.legacyNormalizeKey("Artist"),
+            AiGeminiIdeasPolicy.legacyNormalizeKey("Dil Song"),
+            AiGeminiIdeasPolicy.legacyNormalizeKey("Artist"),
             200, category = ContentCategory.SONGS,
         )
         assertTrue(
-            AiGeminiIdeas.isTombstoned(
+            AiGeminiIdeasPolicy.isTombstoned(
                 "Dil Song", "Artist", 200, listOf(legacy),
                 ContentCategory.SONGS,
             ),
