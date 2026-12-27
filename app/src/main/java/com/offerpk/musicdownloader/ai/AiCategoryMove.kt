@@ -51,7 +51,6 @@ object AiCategoryMove {
         step {
             AiIndexStore(context).migrateDeletedCategory(
                 song.title, song.uploader, from, to,
-                    song.durationSec,
             )
         }
         return ok
