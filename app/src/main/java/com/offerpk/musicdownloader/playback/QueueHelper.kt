@@ -212,8 +212,31 @@ fun buildIntentionalListQueue(
  */
 fun canInsertIntoQueue(queue: List<Song>, song: Song): Boolean {
     if (queue.isEmpty()) return true
-    val categories = queue.map { it.category }.toSet()
-    return categories.size > 1 || song.category in categories
+    return canInsertCategory(
+        queue.map { it.category },
+        song.category,
+    )
+}
+
+/**
+ * Strict insert boundary (v3.95): only strict-parsed
+ * categories count. Two or more = the user's intentional
+ * mixed list, preserved. One = only that section. Zero
+ * (blank/PODCAST/corrupt only) refuses everything, so a
+ * corrupt row can never launder a queue into "mixed".
+ */
+fun canInsertCategory(
+    queueCategories: List<String?>,
+    songCategory: String?,
+): Boolean {
+    val categories = queueCategories.mapNotNull {
+        com.offerpk.musicdownloader.data.ContentCategory
+            .parseStrict(it)
+    }.toSet()
+    val wanted = com.offerpk.musicdownloader.data
+        .ContentCategory.parseStrict(songCategory)
+        ?: return false
+    return categories.size > 1 || wanted in categories
 }
 
 /**

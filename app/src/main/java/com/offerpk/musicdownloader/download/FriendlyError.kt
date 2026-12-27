@@ -375,7 +375,7 @@ internal fun buildErrorDetails(
     val head = listOfNotNull(
         header?.takeIf { it.isNotBlank() },
         evidence.takeIf { it.isNotBlank() },
-    ).joinToString("\n")
+    ).joinToString("\n").let { SecretScrub.scrub(it) }
     val body = raw
         ?.let { SecretScrub.scrub(it) }
         ?.let { summariseErrorDetails(it, maxChars) }

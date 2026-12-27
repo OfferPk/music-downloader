@@ -19,54 +19,74 @@ package com.offerpk.musicdownloader.diagnostics
  */
 object SecretScrub {
 
+    private val COOKIE_HEADER = Regex(
+        """(?im)^.*\b(?:set-cookie|cookie)\s*[:=].*$""",
+    )
+    private val COOKIES_ARG = Regex(
+        """(?i)--(?:cookies(?:-from-browser)?|password|""" +
+            """video-password|username)(?:\s+|=)\S+""",
+    )
+    private val QUERY_SECRET = Regex(
+        """(?i)([?&#](?:key|token|access_token|""" +
+            """api[_-]?key|secret|password|auth)=)""" +
+            """[^\s&#]+""",
+    )
+    private val USERINFO = Regex(
+        """(?i)(https?://)[^\s/@:]+:[^\s/@]+@""",
+    )
+    private val SESSION_ASSIGN = Regex(
+        """(?i)\b(?:SID|HSID|SSID|APISID|SAPISID|""" +
+            """LOGIN_INFO|__Secure-[\w-]+|c_user|xs|""" +
+            """sessionid|sessionid_ss|sid_tt|""" +
+            """passport_csrf_token)\s*=\s*[^\s;]+""",
+    )
+    private val QUOTED_SECRET = Regex(
+        """(?i)(["']?(?:refresh_token|access_token|""" +
+            """client_secret|session|sessionid|api[_-]?key|""" +
+            """password|secret)["']?\s*[:=]\s*)""" +
+            """(?:"[^"]*"|'[^']*'|[^\s,;}&]+)""",
+    )
+    private val AUTH_HEADER = Regex(
+        """(?im)^.*\bAuthorization\s*:.*$""",
+    )
+    private val BEARER = Regex(
+        """(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}""",
+    )
+    private val TOKEN_SHAPES = Regex(
+        """\b(?:AIza[\w-]{20,}|AQ\.[\w.-]{20,}|""" +
+            """sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|""" +
+            """eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}""" +
+            """\.[A-Za-z0-9_-]{5,})\b""",
+    )
+    private val NETSCAPE = Regex(
+        """(?m)^(?:#HttpOnly_)?\.?[\w.-]+\t""" +
+            """(?:TRUE|FALSE)\t\S*\t""" +
+            """(?:TRUE|FALSE)\t\d+\t[^\t]+\t\S+$""",
+    )
+
     fun scrub(text: String): String {
         var out = text
-        out = Regex(
-            """(?im)^.*\b(?:set-cookie|cookie)\s*[:=].*$""",
-        ).replace(out, "[cookies removed]")
-        // Equals forms (v3.91): --cookies=/path and
-        // --cookies-from-browser=chrome leaked past
-        // the space-only rule into the Details view.
-        out = Regex(
-            """(?i)--cookies(?:-from-browser)?(?:\s+|=)\S+""",
-        ).replace(out, "--cookies [removed]")
-        // Query-string secret params (v3.91): ?key=...
-        // in a bare URL the link rules did not catch.
-        out = Regex(
-            """(?i)([?&](?:key|token|access_token|""" +
-                """api[_-]?key|secret|password|auth)=)""" +
-                """[^\s&#]+""",
-        ).replace(out) { it.groupValues[1] + "[removed]" }
-        out = Regex(
-            """(?i)\b(?:SID|HSID|SSID|APISID|SAPISID|""" +
-                """LOGIN_INFO|__Secure-[\w-]+|c_user|xs|""" +
-                """sessionid|sessionid_ss|sid_tt|""" +
-                """passport_csrf_token)\s*=\s*[^\s;]+""",
-        ).replace(out) {
+        out = COOKIE_HEADER.replace(out, "[cookies removed]")
+        out = COOKIES_ARG.replace(out) {
+            it.value.substringBefore('=')
+                .substringBefore(' ') + " [removed]"
+        }
+        out = QUERY_SECRET.replace(out) {
+            it.groupValues[1] + "[removed]"
+        }
+        out = USERINFO.replace(out) {
+            it.groupValues[1] + "[removed]@"
+        }
+        out = SESSION_ASSIGN.replace(out) {
             "${it.value.substringBefore('=')}=[removed]"
         }
-        // Quoted JSON / assignment secrets and Basic auth
-        // (v3.90): a refresh_token in a JSON error body or
-        // an Authorization: Basic header must not survive
-        // just because it is quoted or not Bearer.
-        out = Regex(
-            """(?i)(["']?(?:refresh_token|access_token|""" +
-                """client_secret|session|sessionid|api[_-]?key|""" +
-                """password|secret)["']?\s*[:=]\s*)""" +
-                """(?:"[^"]*"|'[^']*'|[^\s,;}&]+)""",
-        ).replace(out) { it.groupValues[1] + "[removed]" }
-        // Every Authorization scheme (v3.91): Digest
-        // carries username/response pairs, not only
-        // Basic/Bearer tokens.
-        out = Regex(
-            """(?im)^.*\bAuthorization\s*:.*$""",
-        ).replace(out, "Authorization: [removed]")
-        // A Netscape cookies.txt line: domain, flag, path,
-        // secure, expiry, name, value (tab-separated).
-        out = Regex(
-            """(?m)^\.?[\w.-]+\t(?:TRUE|FALSE)\t\S*\t""" +
-                """(?:TRUE|FALSE)\t\d+\t[^\t]+\t\S+$""",
-        ).replace(out, "[cookies removed]")
+        out = QUOTED_SECRET.replace(out) {
+            it.groupValues[1] + "[removed]"
+        }
+        out = AUTH_HEADER.replace(out, "Authorization: [removed]")
+        out = BEARER.replace(out, "Bearer [removed]")
+        out = TOKEN_SHAPES.replace(out, "[removed]")
+        out = NETSCAPE.replace(out, "[cookies removed]")
         return out
     }
 }

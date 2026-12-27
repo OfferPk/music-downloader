@@ -800,6 +800,7 @@ object BackupFormat {
     const val VERSION = 2
 
     private const val KEY_VERSION = "version"
+    private const val KEY_INTEGRITY = "integritySha256"
     private const val KEY_EXPORTED_AT = "exportedAt"
     private const val KEY_SONGS = "songs"
     private const val KEY_LIBRARIES = "libraries"
@@ -1009,7 +1010,46 @@ object BackupFormat {
                 }
             root.put(KEY_PODCAST_SUBSCRIPTIONS, array)
         }
+        // Integrity (v3.95): plain/auto backup carries a
+        // SHA-256 over canonical JSON (sorted keys, this
+        // field excluded). Corruption detection only —
+        // tamper-proof remains the encrypted backup.
+        root.put(KEY_INTEGRITY, integrityHash(root))
         return root.toString(2)
+    }
+
+    internal fun integrityHash(root: JSONObject): String {
+        val copy = JSONObject(root.toString())
+        copy.remove(KEY_INTEGRITY)
+        val canonical = canonicalJson(copy)
+        return java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    private fun canonicalJson(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> "null"
+        is JSONObject -> value.keys().asSequence().toList()
+            .sorted().joinToString(",", "{", "}") { key ->
+                JSONObject.quote(key) + ":" +
+                    canonicalJson(value.opt(key))
+            }
+        is JSONArray -> (0 until value.length())
+            .joinToString(",", "[", "]") {
+                canonicalJson(value.opt(it))
+            }
+        is String -> JSONObject.quote(value)
+        is Boolean -> value.toString()
+        is Number -> {
+            val d = value.toDouble()
+            if (d.isFinite() && d == d.toLong().toDouble()) {
+                d.toLong().toString()
+            } else {
+                d.toString()
+            }
+        }
+        else -> JSONObject.quote(value.toString())
     }
 
     internal fun settingsToJson(settings: BackupSettings): JSONObject {
@@ -1200,6 +1240,19 @@ object BackupFormat {
             throw IllegalArgumentException(
                 "Backup was made by a newer app version (format $version)",
             )
+        }
+        // Integrity (v3.95): present-but-wrong/malformed
+        // checksum rejects the whole file before preview
+        // or import; absent = legacy backup, accepted.
+        if (root.has(KEY_INTEGRITY)) {
+            val claimed = root.optString(KEY_INTEGRITY)
+            if (!claimed.matches(Regex("[0-9a-f]{64}")) ||
+                claimed != integrityHash(root)
+            ) {
+                throw IllegalArgumentException(
+                    "Backup file is corrupt (integrity check failed)",
+                )
+            }
         }
 
         val songs = mutableListOf<BackupSong>()

@@ -72,6 +72,8 @@ data class AutoDjTrack(
      * orders the mix and is never saved or sent anywhere.
      */
     val artist: String = "",
+    /** Phone-only taste signal, bounded -1..1 (v3.95). */
+    val tasteScore: Float = 0f,
 ) {
     val known: Boolean
         get() = bpm != null && bpm.isFinite() &&
@@ -147,6 +149,9 @@ object AutoDjPolicy {
                 ?.coerceIn(0f, 1f),
             confidence = track.confidence
                 ?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
+            tasteScore = track.tasteScore
+                .takeIf { it.isFinite() }
+                ?.coerceIn(-1f, 1f) ?: 0f,
         )
 
     /** Tracks with a real measured tempo, honestly counted. */
@@ -180,7 +185,10 @@ object AutoDjPolicy {
         val excluded = distinct.size - inCategory.size
         val known = inCategory.filter { it.known }
         val unknown = inCategory.filter { !it.known }
-            .sortedBy { it.id }
+            .sortedWith(
+                compareByDescending<AutoDjTrack> { it.tasteScore }
+                    .thenBy { it.id },
+            )
         val orderedKnown = orderKnown(known, mode, seedId)
         // Artist diversity (v3.72): no artist more than
         // twice in a row while another artist is still
@@ -383,7 +391,8 @@ object AutoDjPolicy {
                     val tempoGap = abs(
                         (candidate.bpm ?: 0f) - (from.bpm ?: 0f),
                     ) / 120f
-                    energyGap + tempoGap
+                    energyGap + tempoGap -
+                        candidate.tasteScore * 0.05f
                 }.thenBy { it.id },
             ) ?: break
             out += next
@@ -404,7 +413,9 @@ object AutoDjPolicy {
         while (remaining.isNotEmpty()) {
             val from = out.last()
             val next = remaining.minWithOrNull(
-                compareBy<AutoDjTrack> { cost(from, it) }
+                compareBy<AutoDjTrack> {
+                    cost(from, it) - it.tasteScore * 0.05f
+                }
                     .thenBy { it.id },
             ) ?: break
             out += next

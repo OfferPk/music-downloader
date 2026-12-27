@@ -128,12 +128,18 @@ object ContentCategoryClassifier {
     ): ContentCategory = classifyForAi(title, artist, tags)
         ?: ContentCategory.SONGS
 
+    private val regexCache =
+        java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
     private fun matches(haystack: String, keyword: String): Boolean {
         val needle = keyword.lowercase()
         return if (needle.all { it.code < 128 }) {
-            Regex(
-                "(?<![a-z0-9])" + Regex.escape(needle) + "(?![a-z0-9])",
-            ).containsMatchIn(haystack)
+            regexCache.getOrPut(needle) {
+                Regex(
+                    "(?<![a-z0-9])" + Regex.escape(needle) +
+                        "(?![a-z0-9])",
+                )
+            }.containsMatchIn(haystack)
         } else {
             haystack.contains(needle)
         }
