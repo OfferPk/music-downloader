@@ -2101,4 +2101,6 @@
     <string name="radio_paused">Paused</string>
     <string name="ai_reason_unknown">The reason for the last AI try is not known. Tap Try again for 5 now.</string>
     <string name="backup_export_marker_failed">Export could not start safely, so nothing was written. Try again.</string>
+    <string name="err_update_install_no_space">Not enough free space to install: Android needs about %1$s free for its install copy, this phone has %2$s free. The downloaded update is kept — free some space, then tap Retry. Nothing was deleted.</string>
+    <string name="update_manual_install">Install from the downloaded file</string>
 </resources>

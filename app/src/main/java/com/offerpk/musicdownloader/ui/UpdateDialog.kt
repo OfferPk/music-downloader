@@ -37,6 +37,7 @@ fun UpdateDialog(
     onOpenUnknownSources: () -> Unit,
     onCancelDownload: () -> Unit,
     onRetry: () -> Unit,
+    onManualInstall: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     when (val s = state) {
@@ -268,7 +269,23 @@ fun UpdateDialog(
         is UpdateState.Failed -> ResponsiveAlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.update_failed_title)) },
-            text = { Text(s.message) },
+            text = {
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(s.message)
+                    if (s.canRetry) {
+                        TextButton(onClick = onManualInstall) {
+                            Text(
+                                stringResource(
+                                    R.string.update_manual_install,
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
             confirmButton = {
                 if (s.canRetry) {
                     Button(onClick = onRetry) {

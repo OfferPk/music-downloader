@@ -1125,6 +1125,7 @@ private fun MainScreen(
         onOpenUnknownSources = { updateViewModel.openUnknownSourcesSettings(app) },
         onCancelDownload = { updateViewModel.cancelDownload() },
         onRetry = { updateViewModel.retry() },
+        onManualInstall = { updateViewModel.manualInstall() },
         onDismiss = { updateViewModel.dismiss() },
     )
 

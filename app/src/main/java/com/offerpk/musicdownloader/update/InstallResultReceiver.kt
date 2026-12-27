@@ -84,8 +84,43 @@ internal object InstallHotfixPolicy {
      */
     const val APPEARED_FOREGROUND_FAIL_MS = 180_000L
 
-    /** Absolute bound even under the installer (v3.77). */
-    const val APPEARED_ABSOLUTE_FAIL_MS = 600_000L
+    /**
+     * Absolute bound even under the installer (v3.92:
+     * 10 -> 15 minutes; a 45 MB update on a slow phone
+     * with dexopt can legitimately pass 10 minutes,
+     * and declaring failure while Android is still
+     * installing invites a stacked second installer).
+     */
+    const val APPEARED_ABSOLUTE_FAIL_MS = 900_000L
+
+    /**
+     * Retry stacking guard (v3.92, Chief v3.80 phone):
+     * after a watchdog/resume failure the system
+     * install may STILL be running. Retry inside the
+     * absolute bound, with no definitive receiver
+     * failure, must wait — never launch a second
+     * installer over the live one.
+     */
+    fun retryMustWait(
+        launchedAtMs: Long,
+        nowMs: Long,
+        installerAppeared: Boolean,
+        definitiveFailure: Boolean,
+    ): Boolean = installerAppeared && !definitiveFailure &&
+        launchedAtMs > 0L && nowMs >= launchedAtMs &&
+        nowMs - launchedAtMs < APPEARED_ABSOLUTE_FAIL_MS
+
+    /**
+     * Pre-install storage truth (v3.92): Android needs
+     * room for its own install copy beside the kept
+     * APK. Below one APK size free, installing fails
+     * mid-way on the Installing screen; say so first,
+     * keep the file, delete nothing.
+     */
+    fun installSpaceOk(
+        freeBytes: Long,
+        apkBytes: Long,
+    ): Boolean = apkBytes <= 0L || freeBytes >= apkBytes
 
     /**
      * Reconcile age (v3.77): a persisted attempt younger
@@ -135,6 +170,7 @@ internal object InstallHotfixPolicy {
         appForeground: Boolean,
         fallbackUsed: Boolean,
         installerAppeared: Boolean,
+        foregroundContinuousMs: Long = elapsedMs,
     ): WatchdogAction {
         // Installer already had the screen: it may
         // still be live. Never stack a second one.
@@ -143,10 +179,16 @@ internal object InstallHotfixPolicy {
         // no result it is gone — fail honestly to
         // Retry, still launching nothing (v3.77).
         if (installerAppeared) {
+            // v3.92: foreground bound is CONTINUOUS
+            // foreground, not elapsed since launch.
+            // Installer on top for 4 minutes, then a
+            // brief return to our app, used to fail
+            // instantly while Android still installed.
             return if (elapsedMs >=
                 APPEARED_ABSOLUTE_FAIL_MS ||
                 (appForeground &&
-                    elapsedMs >= APPEARED_FOREGROUND_FAIL_MS)
+                    foregroundContinuousMs >=
+                    APPEARED_FOREGROUND_FAIL_MS)
             ) {
                 WatchdogAction.FAIL
             } else {
@@ -292,15 +334,16 @@ class InstallResultReceiver : BroadcastReceiver() {
         @Volatile
         var listener: Listener? = null
 
-        /** Kept verified APK: cache updates first (v3.53),
-         *  legacy filesDir updates second. */
+        /** Kept verified APK: filesDir updates first
+         *  (v3.92, cache can be purged mid-install),
+         *  legacy cache updates second. */
         fun keptUpdateFile(context: Context): File? {
             val name = SettingsStore(context)
                 .installAttemptFileName
             if (name.isBlank()) return null
             return listOf(
-                File(File(context.cacheDir, "updates"), name),
                 File(File(context.filesDir, "updates"), name),
+                File(File(context.cacheDir, "updates"), name),
             ).firstOrNull { it.exists() }
         }
 
