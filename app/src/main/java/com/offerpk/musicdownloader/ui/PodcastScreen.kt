@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1286,6 +1287,11 @@ private fun PodcastNowPlayingCard(
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
             val seekLabel = stringResource(R.string.content_seek)
+            val seekState = stringResource(
+                R.string.slider_time_state,
+                formatDurationMillis(sliderValue.toLong()),
+                formatDurationMillis(durationMs),
+            )
             Slider(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
@@ -1297,6 +1303,7 @@ private fun PodcastNowPlayingCard(
                 enabled = durationMs > 0,
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = seekLabel
+                    stateDescription = seekState
                 },
             )
             Row(modifier = Modifier.fillMaxWidth()) {

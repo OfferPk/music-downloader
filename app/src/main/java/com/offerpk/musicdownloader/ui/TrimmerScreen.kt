@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.platform.LocalContext
@@ -144,12 +145,18 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
         )
         if (durationMs > 0) {
             val trimRangeLabel = stringResource(R.string.trim_range_slider)
+            val trimRangeState = stringResource(
+                R.string.slider_time_range_state,
+                AudioTrimmer.formatTimestamp(range.start.toLong()),
+                AudioTrimmer.formatTimestamp(range.endInclusive.toLong()),
+            )
             RangeSlider(
                 value = range,
                 onValueChange = { range = it },
                 valueRange = 0f..durationMs.toFloat(),
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = trimRangeLabel
+                    stateDescription = trimRangeState
                 },
             )
         }
@@ -270,14 +277,41 @@ private fun publishToMediaStore(
         put(MediaStore.Audio.Media.IS_PENDING, 1)
     }
     val resolver = context.contentResolver
-    val uri = resolver.insert(
-        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values,
-    ) ?: return null
-    resolver.openOutputStream(uri)?.use { out ->
-        clip.inputStream().use { it.copyTo(out) }
-    } ?: return null
+    val uri = runCatching {
+        resolver.insert(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values,
+        )
+    }.getOrNull() ?: return null
+    // v3.96: prove the copy landed before claiming done.
+    // A short copy, a null stream, an exception or a
+    // failed unpend removes only this pending row; the
+    // clip file and library are never touched.
+    val copied = runCatching {
+        resolver.openOutputStream(uri)?.use { out ->
+            clip.inputStream().use { it.copyTo(out) }
+        }
+    }.getOrNull()
+    if (!TrimPublishPolicy.copyComplete(copied, clip.length())) {
+        runCatching { resolver.delete(uri, null, null) }
+        return null
+    }
     values.clear()
     values.put(MediaStore.Audio.Media.IS_PENDING, 0)
-    resolver.update(uri, values, null, null)
+    val updated = runCatching {
+        resolver.update(uri, values, null, null)
+    }.getOrDefault(0)
+    if (!TrimPublishPolicy.unpendComplete(updated)) {
+        runCatching { resolver.delete(uri, null, null) }
+        return null
+    }
     return uri
+}
+
+/** Pure publish verdicts (v3.96), unit-tested. */
+internal object TrimPublishPolicy {
+    fun copyComplete(copied: Long?, expected: Long): Boolean =
+        copied != null && expected >= 0L && copied == expected
+
+    fun unpendComplete(updatedRows: Int): Boolean =
+        updatedRows > 0
 }

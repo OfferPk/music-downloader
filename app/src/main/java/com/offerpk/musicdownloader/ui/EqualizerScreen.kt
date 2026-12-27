@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
@@ -315,6 +316,10 @@ fun EqualizerScreen(
                     val bandLabel = stringResource(
                         R.string.eq_band, EqualizerPresets.BAND_LABELS[index],
                     )
+                    val bandState = stringResource(
+                        R.string.slider_db_state,
+                        String.format("%.1f", level / 100f),
+                    )
                     Box(
                         modifier = Modifier.height(170.dp).width(48.dp),
                         contentAlignment = Alignment.Center,
@@ -338,6 +343,7 @@ fun EqualizerScreen(
                                 .graphicsLayer { rotationZ = -90f }
                                 .semantics {
                                     contentDescription = bandLabel
+                                    stateDescription = bandState
                                 },
                         )
                     }
@@ -350,6 +356,10 @@ fun EqualizerScreen(
         }
         Text(stringResource(R.string.eq_bass_boost), style = MaterialTheme.typography.titleMedium)
         val bassLabel = stringResource(R.string.eq_bass_boost)
+        val bassState = stringResource(
+            R.string.slider_db_state,
+            String.format("%.1f", bass / 100f),
+        )
         Slider(
             value = bass,
             onValueChange = { bass = it },
@@ -358,6 +368,7 @@ fun EqualizerScreen(
             enabled = enabled && !autoOutput,
             modifier = Modifier.semantics {
                 contentDescription = bassLabel
+                stateDescription = bassState
             },
         )
         OutlinedButton(enabled = !autoOutput, onClick = {

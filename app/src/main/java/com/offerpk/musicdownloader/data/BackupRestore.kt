@@ -68,6 +68,8 @@ data class BackupPreview(
     val podcastSubscriptionsToAdd: Int = 0,
     /** Of those, how many carry auto-download on (v3.74). */
     val podcastAutoDownloadToAdd: Int = 0,
+    /** v3.96: checksum verified, or legacy without one. */
+    val integrityVerified: Boolean = false,
 ) {
     /** True when confirming would change nothing on this phone. */
     val changesNothing: Boolean

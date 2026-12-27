@@ -29,7 +29,7 @@ class AccessibilityStringsTest {
     }
 
     private fun parse(file: File): Map<String, String> {
-        val regex = Regex("""<string name="([^"]+)">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
+        val regex = Regex("""<string\s+name="([^"]+)"[^>]*>(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
         return regex.findAll(file.readText()).associate { it.groupValues[1] to it.groupValues[2] }
     }
 
@@ -62,7 +62,7 @@ class AccessibilityStringsTest {
             "src/main/res/values-ur/strings.xml",
         )) {
             val text = stringsFile(relative).readText()
-            val names = Regex("<string name=\"([^\"]+)\"")
+            val names = Regex("<string\\s+name=\"([^\"]+)\"")
                 .findAll(text).map { it.groupValues[1] }.toList()
             assertEquals(
                 "duplicate keys in $relative",
@@ -377,7 +377,13 @@ class AccessibilityStringsTest {
                 "<item>(.*?)</item>",
                 RegexOption.DOT_MATCHES_ALL,
             )
-            return block.findAll(text).associate { match ->
+            val found = block.findAll(text).toList()
+            assertEquals(
+                "duplicate string-array keys in $relative",
+                found.size,
+                found.map { it.groupValues[1] }.toSet().size,
+            )
+            return found.associate { match ->
                 match.groupValues[1] to item
                     .findAll(match.groupValues[2])
                     .map { it.groupValues[1] }.toList()

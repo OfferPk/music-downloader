@@ -28,6 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.AbLoop
@@ -50,6 +55,7 @@ import com.offerpk.musicdownloader.data.TrackBookmark
 fun BookmarksPanel(
     bookmarks: List<TrackBookmark>,
     positionMs: Long,
+    durationMs: Long = 0L,
     abLoop: AbLoop?,
     pendingLoopStartMs: Long?,
     onAddBookmark: (
@@ -65,6 +71,7 @@ fun BookmarksPanel(
         title: String,
         note: String,
         kind: BookmarkKind,
+        onResult: (Boolean) -> Unit,
     ) -> Unit,
     onDeleteBookmark: (TrackBookmark) -> Unit,
     onJumpToBookmark: (TrackBookmark) -> Unit,
@@ -83,13 +90,23 @@ fun BookmarksPanel(
     var editorTime by rememberSaveable { mutableStateOf("") }
     var editorTitle by rememberSaveable { mutableStateOf("") }
     var editorNote by rememberSaveable { mutableStateOf("") }
-    var editorKind by remember { mutableStateOf(BookmarkKind.BOOKMARK) }
+    var editorKindName by rememberSaveable {
+        mutableStateOf(BookmarkKind.BOOKMARK.name)
+    }
+    val editorKind = BookmarkKind.entries.firstOrNull {
+        it.name == editorKindName
+    } ?: BookmarkKind.BOOKMARK
+    var saveBusy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val duplicateMessage = stringResource(R.string.bookmarks_duplicate)
     val loopInvalidMessage =
         stringResource(R.string.bookmarks_loop_invalid)
     val timeInvalidMessage =
         stringResource(R.string.bookmarks_time_invalid)
+    val timeTooLongMessage = stringResource(
+        R.string.bookmarks_time_too_long,
+        BookmarkPolicy.formatTimestamp(durationMs),
+    )
 
     fun openAdd() {
         adding = true
@@ -97,7 +114,7 @@ fun BookmarksPanel(
         editorTime = BookmarkPolicy.formatTimestamp(positionMs)
         editorTitle = ""
         editorNote = ""
-        editorKind = BookmarkKind.BOOKMARK
+        editorKindName = BookmarkKind.BOOKMARK.name
         message = null
     }
 
@@ -107,7 +124,7 @@ fun BookmarksPanel(
         editorTime = BookmarkPolicy.formatTimestamp(bookmark.positionMs)
         editorTitle = bookmark.title
         editorNote = bookmark.note
-        editorKind = bookmark.bookmarkKind
+        editorKindName = bookmark.bookmarkKind.name
         message = null
     }
 
@@ -256,6 +273,9 @@ fun BookmarksPanel(
                     text = message.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
                 )
             }
 
@@ -269,7 +289,7 @@ fun BookmarksPanel(
                     BookmarkKind.entries.forEach { kind ->
                         FilterChip(
                             selected = editorKind == kind,
-                            onClick = { editorKind = kind },
+                            onClick = { editorKindName = kind.name },
                             label = {
                                 Text(
                                     stringResource(
@@ -289,6 +309,11 @@ fun BookmarksPanel(
                         )
                     }
                 }
+                val parsedTime =
+                    BookmarkPolicy.parseTimestamp(editorTime)
+                val timeError = editorTime.isNotBlank() &&
+                    (parsedTime == null ||
+                        (durationMs > 0 && parsedTime > durationMs))
                 OutlinedTextField(
                     value = editorTime,
                     onValueChange = { editorTime = it },
@@ -296,6 +321,23 @@ fun BookmarksPanel(
                         Text(stringResource(R.string.bookmarks_time_hint))
                     },
                     singleLine = true,
+                    isError = timeError,
+                    supportingText = if (timeError) {
+                        {
+                            Text(
+                                if (parsedTime == null) {
+                                    timeInvalidMessage
+                                } else {
+                                    timeTooLongMessage
+                                },
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -311,6 +353,15 @@ fun BookmarksPanel(
                         )
                     },
                     singleLine = true,
+                    supportingText = {
+                        Text(
+                            stringResource(
+                                R.string.bookmarks_char_count,
+                                editorTitle.length,
+                                BookmarkPolicy.MAX_TITLE_LENGTH,
+                            ),
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -330,26 +381,40 @@ fun BookmarksPanel(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Button(
+                        enabled = !saveBusy,
                         onClick = {
+                            if (saveBusy) return@Button
                             val parsed =
                                 BookmarkPolicy.parseTimestamp(editorTime)
                             if (parsed == null) {
                                 message = timeInvalidMessage
                                 return@Button
                             }
+                            if (durationMs > 0 && parsed > durationMs) {
+                                message = timeTooLongMessage
+                                return@Button
+                            }
+                            saveBusy = true
                             val target = editing
                             if (target != null) {
                                 onUpdateBookmark(
                                     target, parsed, editorTitle,
                                     editorNote, editorKind,
-                                )
-                                closeEditor()
-                                message = null
+                                ) { updated ->
+                                    saveBusy = false
+                                    if (updated) {
+                                        closeEditor()
+                                        message = null
+                                    } else {
+                                        message = duplicateMessage
+                                    }
+                                }
                             } else {
                                 onAddBookmark(
                                     parsed, editorTitle,
                                     editorNote, editorKind,
                                 ) { added ->
+                                    saveBusy = false
                                     if (added) {
                                         closeEditor()
                                         message = null
@@ -420,6 +485,7 @@ fun BookmarksPanel(
                     }
                     TextButton(
                         onClick = { onJumpToBookmark(bookmark) },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.bookmarks_go))
                     }
@@ -428,14 +494,16 @@ fun BookmarksPanel(
                             message = null
                             onLoopBookmark(bookmark)
                         },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.bookmarks_loop))
                     }
-                    TextButton(onClick = { openEdit(bookmark) }) {
+                    TextButton(onClick = { openEdit(bookmark) }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.bookmarks_edit))
                     }
                     TextButton(
                         onClick = { onDeleteBookmark(bookmark) },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.content_delete))
                     }

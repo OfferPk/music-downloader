@@ -1872,6 +1872,15 @@ fun NetworkBackupSection(
                     )
                     Text(
                         stringResource(
+                            if (preview.integrityVerified) {
+                                R.string.backup_integrity_verified
+                            } else {
+                                R.string.backup_integrity_legacy
+                            },
+                        ),
+                    )
+                    Text(
+                        stringResource(
                             R.string.backup_preview_size,
                             formatFileSize(preview.fileSizeBytes),
                         ),

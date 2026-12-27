@@ -285,9 +285,13 @@ def main(argv=None):
     parser.add_argument("--check", action="store_true",
                         help="validate the source file and exit")
     parser.add_argument("--gradle", default="app/build.gradle.kts",
-                        help="build file whose versionName the "
-                             "'# version:' marker must match "
-                             "(default: %(default)s)")
+                        help="gradle file for the marker check")
+    parser.add_argument("--version-json", default="version.json",
+                        help="published version.json for the "
+                             "early bump gate (v3.96)")
+    parser.add_argument("--event", default=os.environ.get(
+                        "GITHUB_EVENT_NAME", ""),
+                        help="CI event name for the bump gate")
     parser.add_argument("--write-notes", metavar="OUT",
                         help="write sanitised notes to OUT")
     parser.add_argument("--write-release-body", metavar="OUT",
@@ -350,6 +354,45 @@ def main(argv=None):
                   f"{names[0]}. Update the notes and the "
                   "'# version:' marker for this release.")
             return 1
+        # Early bump gate (v3.96): a pull request must carry
+        # a versionCode above the published version.json, so
+        # a forgotten bump fails here in seconds instead of
+        # late in update-proof. Main pushes may equal the
+        # published code (the publish commit itself), but
+        # then the name must match exactly. version.json is
+        # never hand-edited in a PR.
+        if os.path.isfile(args.version_json):
+            codes = re.findall(
+                r"(?m)^\s*versionCode\s*=\s*(\d+)\s*$", gradle)
+            try:
+                with open(args.version_json, encoding="utf-8") as f:
+                    published = json.load(f)
+                published_code = int(published["versionCode"])
+                published_name = str(published["versionName"])
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                print(f"::error::could not read published "
+                      f"version from {args.version_json} ({e}).")
+                return 1
+            if len(codes) != 1:
+                print("::error::could not read exactly one "
+                      f"versionCode from {args.gradle} for the "
+                      "early bump gate.")
+                return 1
+            candidate = int(codes[0])
+            if args.event == "pull_request":
+                if candidate <= published_code:
+                    print(f"::error::versionCode {candidate} is "
+                          f"not above published {published_code} "
+                          f"({published_name}); bump the version "
+                          "in this pull request.")
+                    return 1
+            elif candidate < published_code or (
+                    candidate == published_code and
+                    names[0] != published_name):
+                print(f"::error::version {candidate}/{names[0]} "
+                      f"does not match published "
+                      f"{published_code}/{published_name}.")
+                return 1
         if len(notes) > MAX_NOTES_CHARS:
             print(f"::error::{args.source} shows {len(notes)} characters; "
                   f"the update prompt cap is {MAX_NOTES_CHARS}. "

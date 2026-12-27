@@ -2113,4 +2113,15 @@
     <string name="category_songs">گانے</string>
     <string name="category_naat">نعت</string>
     <string name="category_qawwali">قوالی</string>
+    <string name="bookmarks_time_too_long">یہ وقت اس گانے کے اختتام (%1$s) سے آگے ہے۔</string>
+    <string name="bookmarks_char_count">%2$d حروف میں سے %1$d</string>
+    <string name="ai_arc_row_label">%2$d میں سے %1$d، %3$s: %4$s، %5$s</string>
+    <string name="ai_arc_play_count">آرک چلائیں (%1$d گانے)</string>
+    <string name="slider_time_state">%2$s میں سے %1$s</string>
+    <string name="slider_time_range_state">%1$s سے %2$s تک</string>
+    <string name="slider_db_state">%1$s ڈی بی</string>
+    <string name="toggle_on_state">چالو</string>
+    <string name="toggle_off_state">بند</string>
+    <string name="backup_integrity_verified">فائل کی جانچ: تصدیق شدہ — بننے کے بعد یہ فائل نہیں بدلی۔</string>
+    <string name="backup_integrity_legacy">فائل کی جانچ: پرانی فائل ہے، جانچ کوڈ نہیں — پھر بھی احتیاط سے پڑھی جائے گی۔</string>
 </resources>

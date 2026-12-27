@@ -460,6 +460,8 @@ data class BackupData(
      * alone. Empty = the backup carried none.
      */
     val podcastSubscriptions: List<BackupPodcastSubscription>? = null,
+    /** v3.96: true only when a present checksum verified. */
+    val integrityVerified: Boolean = false,
 )
 
 /** What an import actually did, for showing the user a summary. */
@@ -1443,6 +1445,7 @@ object BackupFormat {
             podcastSubscriptions = parsePodcastSubscriptions(
                 root.optJSONArray(KEY_PODCAST_SUBSCRIPTIONS),
             ),
+            integrityVerified = root.has(KEY_INTEGRITY),
         )
     }
 
@@ -2393,6 +2396,7 @@ class BackupManager(
             // auto-download new episodes after restore, so the
             // preview never hides a download the user did not
             // ask for on this phone.
+            integrityVerified = backup.integrityVerified,
             podcastAutoDownloadToAdd =
                 backup.podcastSubscriptions?.let { carried ->
                     val existing = podcastSubscriptionsProvider
