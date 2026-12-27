@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -141,7 +142,14 @@ fun BookmarksPanel(
             onClick = { expanded = !expanded },
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .heightIn(min = 48.dp),
+                .heightIn(min = 48.dp)
+                .semantics {
+                    stateDescription = if (expanded) {
+                        "expanded"
+                    } else {
+                        "collapsed"
+                    }
+                },
         ) {
             Text(
                 text = stringResource(R.string.bookmarks_title) +
@@ -181,6 +189,9 @@ fun BookmarksPanel(
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

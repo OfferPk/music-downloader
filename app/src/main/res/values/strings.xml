@@ -2154,4 +2154,5 @@
     <string name="pc_urdu_tts_checking">Checking the Urdu voice on this phone…</string>
     <string name="pc_urdu_tts_unavailable">This phone has no speech engine, so Urdu is shown as text only and the original voice plays.</string>
     <string name="pc_urdu_tts_install_failed">The voice install screen could not open. Open phone Settings, then Text-to-speech, and install Urdu voice data.</string>
+    <string name="bulk_low_storage_warning">Only %1$d MB is free. Starting this bulk download may fail partway. Continue?</string>
 </resources>

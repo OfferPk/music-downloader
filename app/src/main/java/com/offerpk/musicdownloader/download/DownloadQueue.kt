@@ -588,7 +588,7 @@ object DownloadQueue {
                     // job resurrecting seconds later.
                     synchronized(lock) { retryWaiting.add(task) }
                     publishStatus()
-                    delay(count * 5_000L)
+                    delay(AntiBlockPolicy.queueRetryDelayMs(count, kotlin.random.Random.nextDouble()))
                     // One lock section (v3.99): a cancel landing
                     // between the check and the requeue used to
                     // resurrect a job the user just cancelled.

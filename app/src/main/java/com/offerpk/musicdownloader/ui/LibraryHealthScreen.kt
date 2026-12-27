@@ -318,8 +318,10 @@ fun LibraryHealthScreen(
                         R.string.trash_count,
                         trashedSongs.size,
                         formatFileSize(
-                            trashedSongs.sumOf {
-                                File(it.filePath).let { f ->
+                            TrashPolicy.uniqueSizeBytes(
+                                trashedSongs.map { it.filePath },
+                            ) { path ->
+                                File(path).let { f ->
                                     if (f.isFile) f.length() else 0L
                                 }
                             },
@@ -610,8 +612,10 @@ fun LibraryHealthScreen(
                         R.string.trash_empty_body,
                         trashedSongs.size,
                         formatFileSize(
-                            trashedSongs.sumOf {
-                                File(it.filePath).let { f ->
+                            TrashPolicy.uniqueSizeBytes(
+                                trashedSongs.map { it.filePath },
+                            ) { path ->
+                                File(path).let { f ->
                                     if (f.isFile) f.length() else 0L
                                 }
                             },

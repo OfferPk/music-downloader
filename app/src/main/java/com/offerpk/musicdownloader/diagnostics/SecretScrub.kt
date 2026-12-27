@@ -80,6 +80,19 @@ object SecretScrub {
             """(?:TRUE|FALSE)\t\d+\t[^\t]+\t\S+$""",
     )
 
+    // v4.03: Details view paths (UNC, SAF id, file://,
+    // unix/windows, spaced media path) never surface.
+    private val PATH_SHAPES = Regex(
+        "(?i)\\\\[^\\s\"']+" +
+            "|\\bfile://\\S+" +
+            "|\\bprimary:[^\\s\"']+" +
+            "|(?:[A-Za-z]:\\\\|/)[^\"\\n]*?" +
+            "\\.(?:mp3|m4a|aac|ogg|opus|webm|mp4|mkv|" +
+            "part|flac|wav|json|m3u)\\b" +
+            "|[A-Za-z]:\\[^\\s\"']+" +
+            "|(?:/[\\w.\\-]+){2,}",
+    )
+
     fun scrub(text: String): String {
         var out = text
         out = COOKIE_HEADER.replace(out, "[cookies removed]")
@@ -107,6 +120,7 @@ object SecretScrub {
         out = BEARER.replace(out, "Bearer [removed]")
         out = TOKEN_SHAPES.replace(out, "[removed]")
         out = NETSCAPE.replace(out, "[cookies removed]")
+        out = PATH_SHAPES.replace(out, "[path removed]")
         return out
     }
 }

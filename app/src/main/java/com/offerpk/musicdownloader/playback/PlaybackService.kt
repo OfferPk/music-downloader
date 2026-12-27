@@ -4015,17 +4015,16 @@ class PlaybackService : MediaLibraryService() {
                         player.getMediaItemAt(index).mediaId
                             .toLongOrNull()?.let { byId[it]?.category }
                     }
-                val kept = mediaItems.filter { item ->
-                    val song = item.mediaId.toLongOrNull()
-                        ?.let { byId[it] } ?: return@filter false
-                    // Never queue a track whose file is gone.
-                    // Strict boundary (v3.95): corrupt/blank
-                    // rows do not make the queue "mixed".
-                    song.id in playableIds &&
-                        (player.mediaItemCount == 0 ||
-                        canInsertCategory(
-                            currentCategories, song.category,
-                        ))
+                val candidates = mediaItems.map { item ->
+                    item.mediaId.toLongOrNull()?.let { byId[it] }
+                        ?.takeIf { it.id in playableIds }
+                }
+                val keptIndices = externalAddKeptIndices(
+                    currentCategories,
+                    candidates.map { it?.category },
+                ).toSet()
+                val kept = mediaItems.filterIndexed { index, _ ->
+                    index in keptIndices
                 }.mapNotNull { item ->
                     item.mediaId.toLongOrNull()?.let { byId[it] }
                         ?.toMediaItem()

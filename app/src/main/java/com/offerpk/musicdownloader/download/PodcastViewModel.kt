@@ -58,7 +58,7 @@ data class SavedPodcast(
 
     companion object {
         /** Speeds offered on the podcast tab. */
-        val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f)
+        val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
         /** Below this, a resume offer is pointless — just start over. */
         const val RESUME_MIN_POSITION_MS = 10_000L

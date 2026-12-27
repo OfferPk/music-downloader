@@ -44,9 +44,9 @@ fun Song.toMediaItem(queueSource: String? = null): MediaItem {
         )
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(title)
-                .setArtist(uploader)
-                .setAlbumTitle(uploader)
+                .setTitle(BidiTitle.wrap(title))
+                .setArtist(BidiTitle.wrap(uploader))
+                .setAlbumTitle(BidiTitle.wrap(uploader))
                 .setDurationMs(durationSec * 1000)
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
@@ -95,8 +95,8 @@ fun PreviewTrack.toPreviewMediaItem(): MediaItem {
         .setUri(streamUrl)
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(title)
-                .setArtist(artist)
+                .setTitle(BidiTitle.wrap(title))
+                .setArtist(BidiTitle.wrap(artist))
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
                 .setExtras(Bundle().apply {
@@ -121,8 +121,8 @@ fun PreviewTrack.toPodcastMediaItem(): MediaItem {
         .setUri(streamUrl)
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(title)
-                .setArtist(artist)
+                .setTitle(BidiTitle.wrap(title))
+                .setArtist(BidiTitle.wrap(artist))
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)
                 .setExtras(Bundle().apply {
@@ -148,8 +148,8 @@ fun RadioStation.toRadioMediaItem(): MediaItem {
         .setUri(streamUrl)
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(name)
-                .setArtist(country)
+                .setTitle(BidiTitle.wrap(name))
+                .setArtist(BidiTitle.wrap(country))
                 .setArtworkUri(favicon?.let { Uri.parse(it) })
                 .setIsPlayable(true)
                 .setExtras(Bundle().apply {

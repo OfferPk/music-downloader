@@ -38,7 +38,7 @@ internal object AntiBlockPolicy {
         DownloadErrorKind.RATE_LIMITED -> 1
         // Transient connection drop: one retry after a
         // pause (TikTok/Facebook had none at all).
-        DownloadErrorKind.NETWORK -> 1
+        DownloadErrorKind.NETWORK -> 2
         // Same answer every time without cookies or a
         // different video; never burn data retrying.
         DownloadErrorKind.AGE_RESTRICTED,
@@ -84,12 +84,24 @@ internal object AntiBlockPolicy {
         kind: DownloadErrorKind,
         attempt: Int,
         retryAfterSec: Long? = null,
+        jitterFraction: Double = 0.0,
     ): Long? {
         if (attempt < 1 || attempt > maxRetries(kind)) return null
         val server = retryAfterSec
             ?.takeIf { it > 0L }
             ?.let { (it * 1000L).coerceAtMost(MAX_DELAY_MS) }
-        return server ?: baseDelayMs(kind, attempt)
+        if (server != null) return server
+        val base = baseDelayMs(kind, attempt)
+        val extra = (base * jitterFraction.coerceIn(0.0, 0.25))
+            .toLong()
+        return (base + extra).coerceAtMost(MAX_DELAY_MS)
+    }
+
+    /** Queue auto-retry delay with bounded jitter (v4.03). */
+    fun queueRetryDelayMs(count: Int, jitterFraction: Double): Long {
+        val base = count.coerceIn(1, 3) * 5_000L
+        return base + (base * jitterFraction.coerceIn(0.0, 0.25))
+            .toLong()
     }
 
     /**

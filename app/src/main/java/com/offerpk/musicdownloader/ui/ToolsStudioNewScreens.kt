@@ -1038,12 +1038,39 @@ private fun LiveRadioSection(
     }
 }
 
+/** Localized radio sub-tags (v4.03), display only. */
+internal fun radioSubTags(tags: String, urdu: Boolean): List<String> {
+    val known = mapOf(
+        "sufi" to ("Sufi" to "صوفی"),
+        "ghazal" to ("Ghazal" to "غزل"),
+        "classical" to ("Classical" to "کلاسیکی"),
+        "naat" to ("Naat" to "نعت"),
+        "qawwali" to ("Qawwali" to "قوالی"),
+        "punjabi" to ("Punjabi" to "پنجابی"),
+        "urdu" to ("Urdu" to "اردو"),
+        "lofi" to ("Lo-fi" to "لو فائی"),
+        "rock" to ("Rock" to "راک"),
+        "news" to ("News" to "خبریں"),
+    )
+    return tags.split(',', ';', '|')
+        .map { it.trim() }.filter { it.isNotBlank() }
+        .map { raw ->
+            known[raw.lowercase()]?.let {
+                if (urdu) it.second else it.first
+            } ?: raw
+        }.distinctBy { it.lowercase() }.take(2)
+}
+
 /** Country • language • tags • bitrate line under a station name. */
 private fun stationSubtitle(station: RadioStation): String =
     listOf(
         station.country,
         station.language,
-        station.tags,
+        radioSubTags(
+            station.tags,
+            java.util.Locale.getDefault().language == "ur",
+        ).joinToString(", "),
+
         if (station.bitrate > 0) "${station.bitrate} kbps" else "",
     ).filter { it.isNotBlank() }.joinToString(" • ")
 

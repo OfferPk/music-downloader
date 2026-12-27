@@ -1593,8 +1593,8 @@ object AiDailySongsManager {
             }
             val free = runCatching {
                 StatFs(app.filesDir.absolutePath).availableBytes
-            }.getOrDefault(0L)
-            if (free < AiSongsPolicy.MIN_FREE_BYTES) {
+            }.getOrDefault(-1L)
+            if (free in 0 until AiSongsPolicy.MIN_FREE_BYTES) {
                 finish("low_storage")
                 return@withLock "low_storage"
             }
