@@ -82,6 +82,24 @@ object DownloadQueueGuard {
         !engineBusyWithOther
 
     /**
+     * Async duplicate-check publish rule (v4.12): the
+     * result may touch shared engine state only when no
+     * job of this engine is busy AND no cancel landed
+     * while the check ran (epoch unchanged). Publishing
+     * Duplicate over a live download let a dismiss Idle
+     * be read as that download cancelled.
+     */
+    fun duplicateCheckMayPublish(
+        engineBusy: Boolean,
+        epochAtStart: Int,
+        epochNow: Int,
+    ): Boolean = !engineBusy && epochAtStart == epochNow
+
+    /** Queued placeholder may publish only when idle. */
+    fun queuedPlaceholderMayPublish(engineBusy: Boolean): Boolean =
+        !engineBusy
+
+    /**
      * Clear a dismissible state (Done/Error/held/Duplicate) to
      * Idle, but only the exact state observed: if another
      * thread already replaced it — a new download starting, a

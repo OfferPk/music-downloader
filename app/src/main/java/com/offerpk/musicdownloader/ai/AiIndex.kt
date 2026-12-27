@@ -161,6 +161,42 @@ object AiIndexPolicy {
             entry.name, entry.artist, entry.source,
         ) == entry.category
 
+    /**
+     * Search-result identity for an index pick (v4.12):
+     * the result must actually BE the index song — name
+     * tokens in its title and artist evidence in its
+     * artist or title — never merely the first result
+     * that passes the common gate.
+     */
+    fun matchesEntry(
+        entry: AiIndexEntry,
+        resultTitle: String,
+        resultArtist: String,
+    ): Boolean {
+        val nameKey = AiGeminiIdeasPolicy
+            .normalizeKey(entry.name)
+        val titleKey = AiGeminiIdeasPolicy
+            .normalizeKey(resultTitle)
+        if (nameKey.isBlank() || titleKey.isBlank()) {
+            return false
+        }
+        val nameHit = AiGeminiIdeasPolicy
+            .tokenBoundaryContains(titleKey, nameKey) ||
+            AiGeminiIdeasPolicy.tokenBoundaryContains(
+                nameKey, titleKey,
+            )
+        if (!nameHit) return false
+        val artistKey = AiGeminiIdeasPolicy
+            .normalizeKey(entry.artist)
+        if (artistKey.isBlank()) return true
+        return AiGeminiIdeasPolicy.artistEvidenceMatch(
+            artistKey,
+            AiGeminiIdeasPolicy.normalizeKey(resultArtist),
+        ) || AiGeminiIdeasPolicy.tokenBoundaryContains(
+            titleKey, artistKey,
+        )
+    }
+
     /** One category only, tombstones never return. */
     fun visible(
         entries: List<AiIndexEntry>,

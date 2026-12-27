@@ -46,7 +46,12 @@ fun Song.toMediaItem(queueSource: String? = null): MediaItem {
             MediaMetadata.Builder()
                 .setTitle(BidiTitle.wrap(title))
                 .setArtist(BidiTitle.wrap(uploader))
-                .setAlbumTitle(BidiTitle.wrap(uploader))
+                // v4.12: real album, never artist repeated;
+                // absent album stays absent.
+                .setAlbumTitle(
+                    album?.takeIf { it.isNotBlank() }
+                        ?.let { BidiTitle.wrap(it) },
+                )
                 .setDurationMs(durationSec * 1000)
                 .setArtworkUri(artwork)
                 .setIsPlayable(true)

@@ -16,6 +16,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -104,7 +105,20 @@ class TikTokAudioEngine(
     private val gate = DownloadQueueGuard.CancelGate()
 
     /** For the MediaStore publish copy after a download (IO work). */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // v4.12 terminal guarantee: a finish-path exception
+    // ends as Error, never a stuck non-terminal state
+    // (and never an uncaught crash).
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            CoroutineExceptionHandler { _, error ->
+                if (!DownloadQueueGuard.isTerminal(_state.value)) {
+                    _state.value = DownloadState.Error(
+                        message = friendlyError(error),
+                        details = errorDetails(error.message, null),
+                    )
+                }
+            },
+    )
 
     /**
      * The shared MusicDownloader folder. YouTube downloads still live
@@ -899,19 +913,19 @@ context.getString(R.string.err_not_tiktok_link),
         )
             .addOption("--no-playlist")
             .withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
-        YoutubeDL.getInfo(
-            request = infoRequest,
-            onSuccess = { info ->
-                if (gate.isCurrent(gen)) {
-                    startDownload(
-                        url, info, gen, category, attempt,
-                        photoRetryDone = photoRetryDone,
-                    )
-                }
-            },
-            onError = { error ->
-                if (!gate.isCurrent(gen)) return@getInfo
-                val raw = error.message ?: ""
+        // v4.12: hard info cap like YouTube — a trickling
+        // server must not hold the queue slot forever.
+        scope.launch {
+            val (info, rawError) = downloadEngine
+                .fetchInfoBounded(infoRequest, url)
+            if (!gate.isCurrent(gen)) return@launch
+            if (info != null) {
+                startDownload(
+                    url, info, gen, category, attempt,
+                    photoRetryDone = photoRetryDone,
+                )
+            } else {
+                val raw = rawError ?: ""
                 if (!maybePhotoRetry(
                         raw, category, attempt, photoRetryDone,
                     ) &&
@@ -921,12 +935,12 @@ context.getString(R.string.err_not_tiktok_link),
                     )
                 ) {
                     _state.value = DownloadState.Error(
-                        message = friendlyError(error),
+                        message = friendlyErrorMessage(raw),
                         details = errorDetails(raw, category),
                     )
                 }
-            },
-        )
+            }
+        }
     }
 
     /**

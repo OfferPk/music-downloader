@@ -1122,7 +1122,16 @@ class PlayerController(
 
     fun togglePlayPause() {
         val c = controller ?: return
-        if (c.isPlaying) c.pause() else c.play()
+        // v4.12: intent, not isPlaying — buffering with
+        // playWhenReady=true must pause on tap.
+        if (PlayIntentPolicy.showsPause(
+                c.playWhenReady, c.playbackState,
+            )
+        ) {
+            c.pause()
+        } else {
+            c.play()
+        }
     }
 
     @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -1551,7 +1560,9 @@ class PlayerController(
             _queueUpdating.value = false
             return
         }
-        _isPlaying.value = c.isPlaying
+        _isPlaying.value = PlayIntentPolicy.showsPause(
+            c.playWhenReady, c.playbackState,
+        )
         _playbackState.value = c.playbackState
         _playbackEnded.value =
             c.playbackState == Player.STATE_ENDED
@@ -1745,7 +1756,33 @@ class PlayerController(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _isPlaying.value = isPlaying
+            val c = controller
+            _isPlaying.value = if (c != null) {
+                PlayIntentPolicy.showsPause(
+                    c.playWhenReady, c.playbackState,
+                )
+            } else {
+                isPlaying
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(
+            playWhenReady: Boolean,
+            reason: Int,
+        ) {
+            val c = controller ?: return
+            _isPlaying.value = PlayIntentPolicy.showsPause(
+                playWhenReady, c.playbackState,
+            )
+        }
+
+        override fun onPlaybackStateChanged(
+            playbackState: Int,
+        ) {
+            val c = controller ?: return
+            _isPlaying.value = PlayIntentPolicy.showsPause(
+                c.playWhenReady, playbackState,
+            )
         }
 
         override fun onPositionDiscontinuity(
@@ -1877,4 +1914,19 @@ class PlayerController(
         private const val MIN_SPEED = 0.25f
         private const val MAX_SPEED = 4f
     }
+}
+
+
+/**
+ * Play/pause intent (v4.12): buffering or ready with
+ * playWhenReady shows Pause and pauses on tap; idle/
+ * ended or paused intent shows Play. Media3 states:
+ * 1 idle, 2 buffering, 3 ready, 4 ended.
+ */
+object PlayIntentPolicy {
+    fun showsPause(
+        playWhenReady: Boolean,
+        playbackState: Int,
+    ): Boolean = playWhenReady &&
+        (playbackState == 2 || playbackState == 3)
 }

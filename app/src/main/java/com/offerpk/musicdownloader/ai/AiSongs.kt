@@ -975,12 +975,24 @@ object AiSongsPolicy {
                 }
                 // Deleted/removed style never returns.
                 if (profile.dislikedArtists.any { disliked ->
-                        AiGeminiIdeasPolicy.artistKeysMatch(
-                            AiGeminiIdeasPolicy
-                                .normalizeKey(disliked),
-                            AiGeminiIdeasPolicy
-                                .normalizeKey(result.artist),
-                        )
+                        // v4.12: title evidence counts too —
+                        // a blocked artist re-uploaded by an
+                        // unknown channel ("Artist - song")
+                        // must not return; blank uploader
+                        // alone proves nothing either way.
+                        val dislikedKey = AiGeminiIdeasPolicy
+                            .normalizeKey(disliked)
+                        AiGeminiIdeasPolicy
+                            .artistEvidenceMatch(
+                                dislikedKey,
+                                AiGeminiIdeasPolicy
+                                    .normalizeKey(result.artist),
+                            ) || AiGeminiIdeasPolicy
+                            .tokenBoundaryContains(
+                                AiGeminiIdeasPolicy
+                                    .normalizeKey(result.title),
+                                dislikedKey,
+                            )
                     }
                 ) {
                     return@filter false

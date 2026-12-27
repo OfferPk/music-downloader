@@ -60,6 +60,11 @@ data class PodcastProfile(
     val listenedCount: Int,
     val completedCount: Int,
     val skippedCount: Int,
+    /** Skipped channels/topics, negative weight (v4.12). */
+    val dislikedChannels: List<Pair<String, Double>> = emptyList(),
+    val dislikedTopics: List<Pair<String, Double>> = emptyList(),
+    /** Skipped (title, channel) fingerprints (v4.12). */
+    val skippedEpisodes: List<Pair<String, String>> = emptyList(),
 ) {
     val hasHistory: Boolean get() = listenedCount > 0 || topics.isNotEmpty()
     val topTopic: String? get() = topics.firstOrNull()?.first
@@ -336,6 +341,19 @@ object PodcastAiPolicy {
             listenedCount = listened,
             completedCount = completed,
             skippedCount = skipped,
+            dislikedChannels = channels.entries
+                .filter { it.value < 0 }
+                .sortedBy { it.value }
+                .map { it.key to it.value },
+            dislikedTopics = topics.entries
+                .filter { it.value < 0 }
+                .sortedBy { it.value }
+                .map { it.key to it.value },
+            skippedEpisodes = feedback
+                .filter {
+                    it.action == PodcastFeedbackAction.SKIP
+                }
+                .map { it.title to it.channel },
         )
     }
 
@@ -441,6 +459,19 @@ object PodcastAiPolicy {
             channelWeights.entries.firstOrNull {
                 it.key.equals(result.artist.trim(), ignoreCase = true)
             }?.let { value += it.value * 2.0 }
+            // v4.12: skipped channel/topic sinks below an
+            // unknown one instead of scoring the same.
+            profile.dislikedChannels.firstOrNull {
+                it.first.equals(
+                    result.artist.trim(), ignoreCase = true,
+                )
+            }?.let { value += it.second * 2.0 }
+            topicsIn("${result.title} ${result.artist}")
+                .forEach { topic ->
+                    profile.dislikedTopics.firstOrNull {
+                        it.first == topic
+                    }?.let { value += it.second * 2.0 }
+                }
             val minutes = result.durationSec / 60.0
             value += when {
                 minutes < 15 -> -2.0
@@ -460,6 +491,15 @@ object PodcastAiPolicy {
             .filter { result ->
                 result.videoId.isNotBlank() &&
                     result.videoId !in excludedIds &&
+                    // v4.12: a skipped episode re-uploaded
+                    // under a new id never returns.
+                    profile.skippedEpisodes.none { skipped ->
+                        AiGeminiIdeasPolicy.sameFingerprint(
+                            result.title, result.artist,
+                            result.durationSec,
+                            skipped.first, skipped.second, 0L,
+                        )
+                    } &&
                     passesPodcastGate(
                         result.title, result.artist,
                         result.durationSec,
