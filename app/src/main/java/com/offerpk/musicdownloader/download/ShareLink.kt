@@ -82,6 +82,7 @@ internal object PrivateHostGuard {
             groups.last() == 1
         ) return true // ::1, any spelling
         if (first in 0xfe80..0xfebf) return true // link-local
+        if (first in 0xfec0..0xfeff) return true // site-local
         if (first and 0xfe00 == 0xfc00) return true // ULA
         if (first and 0xff00 == 0xff00) return true // multicast
         if (first == 0x2001 && groups[1] == 0x0db8) return true
@@ -146,6 +147,7 @@ internal object PrivateHostGuard {
             (a == 172 && b in 16..31) ||
             (a == 192 && (b == 168 || b == 0)) ||
             (a == 198 && (b == 18 || b == 19)) ||
+            a in 224..239 || // multicast (v4.11)
             a >= 240
 
     /** Credentials / token params never queue or persist (v4.02). */

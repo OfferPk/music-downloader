@@ -409,8 +409,43 @@ object AiSongsPolicy {
         records: List<AiRecordEvent> = emptyList(),
         playlistNamesBySongId: Map<Long, List<String>> = emptyMap(),
         nowMs: Long = System.currentTimeMillis(),
-    ): List<AiCategoryProfile> =
-        ContentCategory.entries.map { category ->
+    ): List<AiCategoryProfile> {
+        // v4.11: duplicate (videoId, category) entry rows
+        // (old merge / corrupt recovery) must not count one
+        // delete two or three times and block a whole
+        // artist. Latest verdict wins, REMOVED breaks ties.
+        val dedupedEntries = entries
+            .groupBy { it.videoId to it.category }
+            .values.map { rows ->
+                rows.maxWithOrNull(
+                    compareBy<AiSongEntry> {
+                        maxOf(it.addedAtMs, it.removedAtMs)
+                    }.thenBy {
+                        it.status == AiSongStatus.REMOVED
+                    },
+                )!!
+            }
+        // v4.11 claim-once: a legacy unscoped record speaks
+        // for ONE section only — the entry's category when
+        // known, else the first section holding the song.
+        // The same videoId in Songs and Naat must not teach
+        // both profiles (taste never crosses sections).
+        val legacyOwnerById = records
+            .filter { it.category == null }
+            .associate { record ->
+                val owner = dedupedEntries
+                    .firstOrNull { it.videoId == record.videoId }
+                    ?.category
+                    ?: ContentCategory.entries.firstOrNull { cat ->
+                        songs.any {
+                            it.videoId == record.videoId &&
+                                it.category == cat.name &&
+                                it.trashedAt == null
+                        }
+                    }
+                record.videoId to owner
+            }
+        return ContentCategory.entries.map { category ->
             val inCategory = songs.filter {
                 it.category == category.name && it.trashedAt == null
             }
@@ -430,7 +465,7 @@ object AiSongsPolicy {
             val legacyRecordById = records
                 .filter { it.category == null }
                 .associateBy { it.videoId }
-            val entryByKey = entries.associateBy {
+            val entryByKey = dedupedEntries.associateBy {
                 it.videoId to it.category
             }
             // Quick adaptation (v3.66): the newest AI batch's
@@ -462,7 +497,9 @@ object AiSongsPolicy {
             }
             inCategory.forEach { song ->
                 val record = recordByKey[song.videoId to category]
-                    ?: legacyRecordById[song.videoId]
+                    ?: legacyRecordById[song.videoId]?.takeIf {
+                        legacyOwnerById[song.videoId] == category
+                    }
                 val entry = entryByKey[song.videoId to category]
                 var weight = songWeight(song) +
                     AiRecordPolicy.signalWeight(record)
@@ -557,7 +594,7 @@ object AiSongsPolicy {
                     (it.videoId to it.category) to
                         (it.trashedAt ?: 0L)
                 }
-            entries.filter { it.category == category }.forEach { entry ->
+            dedupedEntries.filter { it.category == category }.forEach { entry ->
                 val deleted = entry.status ==
                     AiSongStatus.DOWNLOADED &&
                     (entry.videoId to category.name) !in libraryKeys
@@ -632,6 +669,7 @@ object AiSongsPolicy {
                 dislikedMoods = dislikedMoods,
             )
         }
+    }
 
     /**
      * Split today's five across categories by listening
@@ -837,16 +875,17 @@ object AiSongsPolicy {
             artistWeights.entries.firstOrNull { entry ->
                 val likedKey =
                     AiGeminiIdeasPolicy.normalizeKey(entry.key)
-                AiGeminiIdeasPolicy.artistKeysMatch(
+                // v4.11: blank uploader is not evidence; an
+                // unknown candidate needs a real artist hit.
+                AiGeminiIdeasPolicy.artistEvidenceMatch(
                     likedKey,
                     AiGeminiIdeasPolicy
                         .normalizeKey(result.artist),
-                ) && likedKey.isNotBlank() ||
-                    AiGeminiIdeasPolicy.tokenBoundaryContains(
-                        AiGeminiIdeasPolicy
-                            .normalizeKey(result.title),
-                        likedKey,
-                    )
+                ) || AiGeminiIdeasPolicy.tokenBoundaryContains(
+                    AiGeminiIdeasPolicy
+                        .normalizeKey(result.title),
+                    likedKey,
+                )
             }?.value ?: 0.0
         fun moodMatch(result: SearchResult): Double =
             moodsIn("${result.title} ${result.artist}")

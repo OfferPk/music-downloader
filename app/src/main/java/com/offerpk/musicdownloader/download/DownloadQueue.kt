@@ -320,6 +320,9 @@ object DownloadQueue {
             // pending.addLast directly, never through here, so
             // its count keeps climbing within one failure run.
             retryCounts.remove(pairKey(task))
+            // v4.11: the old cancel mark must not poison
+            // this fresh manual job's auto-retry either.
+            retryCancelled.remove(pairKey(task))
             pending.addLast(task)
             val wanted = maxConcurrent.coerceIn(1, 3)
             while (workers < wanted) {
@@ -665,14 +668,17 @@ object DownloadQueue {
                     it.state.value, it.category, it.options,
                 )
             } + pending.map {
+                // v4.11: engine state is shared — a queued
+                // card must never wear the running song's
+                // title. Its own label is the truth.
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.QUEUED,
-                    it.state.value, it.category, it.options,
+                    DownloadState.Idle, it.category, it.options,
                 )
             } + retryWaiting.map {
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.QUEUED,
-                    it.state.value, it.category, it.options,
+                    DownloadState.Idle, it.category, it.options,
                 )
             } + history.toList()
         }

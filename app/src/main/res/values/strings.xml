@@ -2176,6 +2176,7 @@
     <string name="exact_copy_not_in_section">This copy is not in the shown section. Download it into this section first.</string>
     <string name="err_update_version_mismatch">The downloaded update version does not match the release information, so it will not be installed. Check for updates again.</string>
     <string name="backup_preview_unknown_category">%1$d tracks were not taken because their section was unknown. They were not put into Songs.</string>
+    <string name="backup_preview_unknown_bookmarks">%1$d chapters were not taken because their section was unknown.</string>
     <string name="sleep_custom_invalid">Enter 1 to 1440 minutes.</string>
     <string name="a11y_repeat_off_next_all">Repeat is off. Tap to repeat all.</string>
     <string name="a11y_repeat_all_next_one">Repeating all. Tap to repeat one.</string>

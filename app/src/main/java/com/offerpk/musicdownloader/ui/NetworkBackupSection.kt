@@ -1952,6 +1952,20 @@ fun NetworkBackupSection(
                                 .error,
                         )
                     }
+                    if (preview
+                            .droppedUnknownCategoryBookmarks > 0
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_unknown_bookmarks,
+                                preview
+                                    .droppedUnknownCategoryBookmarks,
+                            ),
+                            color = MaterialTheme.colorScheme
+                                .error,
+                        )
+                    }
                     Text(
                         stringResource(
                             R.string.backup_preview_favourites,

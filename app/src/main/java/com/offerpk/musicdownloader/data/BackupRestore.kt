@@ -71,6 +71,7 @@ data class BackupPreview(
     /** v3.96: checksum verified, or legacy without one. */
     val integrityVerified: Boolean = false,
     val droppedUnknownCategorySongs: Int = 0,
+    val droppedUnknownCategoryBookmarks: Int = 0,
 ) {
     /** True when confirming would change nothing on this phone. */
     val changesNothing: Boolean

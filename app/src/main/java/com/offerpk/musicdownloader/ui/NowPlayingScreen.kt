@@ -50,7 +50,6 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -337,18 +336,30 @@ fun NowPlayingScreen(
                 modifier = Modifier.padding(start = 8.dp),
             )
             Spacer(modifier = Modifier.weight(1f))
-            AssistChip(
-                onClick = { },
-                enabled = false,
-                label = { Text(stringResource(R.string.now_playing_offline)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.CloudOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+            // v4.11: non-clickable pill, not a disabled
+            // chip — TalkBack must not read a broken button
+            // (same fix Preview got in v4.10).
+            Row(
+                modifier = Modifier
+                    .background(
+                        color = MaterialTheme.colorScheme
+                            .surfaceVariant,
+                        shape = RoundedCornerShape(50),
                     )
-                },
-            )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudOff,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    stringResource(R.string.now_playing_offline),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(spacerDp.dp))
@@ -468,7 +479,7 @@ fun NowPlayingScreen(
                     )
                 }
         }
-        var newPlaylistName by remember { mutableStateOf("") }
+        var newPlaylistName by rememberSaveable { mutableStateOf("") }
 
         // Seek bar. Drag state is keyed by song (v3.51) so a
         // drag left over from the previous track can never

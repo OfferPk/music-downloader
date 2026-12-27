@@ -257,6 +257,20 @@ object AiGeminiIdeasPolicy {
     private val TOMBSTONE_NOISE_WORDS = setOf(
         "slowed", "reverb", "sped", "live", "cover",
         "karaoke", "instrumental",
+        // v4.11: "(Official Music Video)" / "(Visualizer)"
+        // re-uploads of a deleted song must not slip past
+        // the tombstone. Tombstone-only: an ordinary title
+        // containing "Music" keeps its fingerprint.
+        "music", "visualizer", "officialmusicvideo",
+        "officialvideo",
+    )
+
+    // Tempo-shifting variant marks only (v4.11): these earn
+    // the wider duration window; music/visualizer suffixes
+    // do not change length, so they keep the tight rule.
+    private val TOMBSTONE_VARIANT_WORDS = setOf(
+        "slowed", "reverb", "sped", "live", "cover",
+        "karaoke", "instrumental",
     )
 
     private fun stripTombstoneNoise(key: String): String =
@@ -334,7 +348,7 @@ object AiGeminiIdeasPolicy {
     /** Title carries a slowed/sped/live-style variant mark. */
     fun hasTombstoneNoise(title: String): Boolean =
         normalizeKey(title).split(' ')
-            .any { it in TOMBSTONE_NOISE_WORDS }
+            .any { it in TOMBSTONE_VARIANT_WORDS }
 
     /** Pre-v4.08 key, kept only to match old tombstones/mutes. */
     fun legacyNormalizeKey(text: String): String =
@@ -406,6 +420,18 @@ object AiGeminiIdeasPolicy {
         a.isBlank() || b.isBlank() || a == b ||
             tokenBoundaryContains(a, b) ||
             tokenBoundaryContains(b, a)
+
+    /**
+     * Taste evidence match (v4.11): unlike the tombstone
+     * rule above, a blank artist proves NOTHING here. An
+     * unknown-category candidate must never enter a section
+     * because its uploader was missing, and "Ali" must not
+     * match inside "Khalid" — token boundaries both ways.
+     */
+    fun artistEvidenceMatch(a: String, b: String): Boolean =
+        a.isNotBlank() && b.isNotBlank() &&
+            (a == b || tokenBoundaryContains(a, b) ||
+                tokenBoundaryContains(b, a))
 
     /** One tombstone identity incl. duration (v4.09). */
     fun tombstoneIdentity(stone: AiTombstone): String =
@@ -505,17 +531,19 @@ object AiGeminiIdeasPolicy {
         mutedSources: Set<String>,
         dismissedIds: Set<String> = emptySet(),
     ): List<AiReviewItem> {
-        val likedArtists = profile.artists.map {
-            it.first.lowercase()
-        }
+        // v4.11: token-boundary evidence, never substring —
+        // liked "Ali" must not claim "Khalid", and a blank
+        // uploader is not evidence at all.
+        val likedArtistKeys = profile.artists.map {
+            normalizeKey(it.first)
+        }.filter { it.isNotBlank() }
         fun likedArtist(result: SearchResult): Boolean =
-            likedArtists.any { artist ->
-                artist.isNotBlank() &&
-                    (result.artist.contains(
-                        artist, ignoreCase = true,
-                    ) || result.title.contains(
-                        artist, ignoreCase = true,
-                    ))
+            likedArtistKeys.any { artistKey ->
+                artistEvidenceMatch(
+                    artistKey, normalizeKey(result.artist),
+                ) || tokenBoundaryContains(
+                    normalizeKey(result.title), artistKey,
+                )
             }
         return candidates
             .mapNotNull { result ->

@@ -472,6 +472,8 @@ data class BackupData(
     val integrityVerified: Boolean = false,
     /** Present-but-unknown category rows dropped (v4.09). */
     val droppedUnknownCategorySongs: Int = 0,
+    /** Bookmarks dropped for unknown category (v4.11). */
+    val droppedUnknownCategoryBookmarks: Int = 0,
 )
 
 /** What an import actually did, for showing the user a summary. */
@@ -802,6 +804,63 @@ object BackupPrivacyMerge {
                             ),
                     )
             }
+            // v4.11 union merge: restoring an older backup
+            // must never erase smart playlists / saved
+            // searches / goals made on this phone since
+            // (zero deletion). Phone wins a clash.
+            name == "savedSearches" -> {
+                val planner = com.offerpk.musicdownloader
+                    .search.SavedSearchPlanner
+                val cur = planner.decode(current as? String)
+                val inc = planner.decode(backup as? String)
+                val seen = mutableSetOf<String>()
+                planner.encode(
+                    (cur + inc).filter { row ->
+                        seen.add(
+                            row.kind.name + "|" +
+                                (row.category?.name ?: "") +
+                                "|" + row.query.trim()
+                                    .lowercase(),
+                        )
+                    }.take(planner.MAX_SAVED),
+                )
+            }
+            name == "smartPlaylists" -> {
+                val cur = SmartPlaylistRules
+                    .decode(current as? String)
+                val inc = SmartPlaylistRules
+                    .decode(backup as? String)
+                val seen = mutableSetOf<String>()
+                SmartPlaylistRules.encode(
+                    (cur + inc).filter { row ->
+                        seen.add(
+                            row.rules.category.name + "|" +
+                                row.name.trim().lowercase(),
+                        )
+                    }.take(SmartPlaylistRules.MAX_PLAYLISTS),
+                )
+            }
+            name == "listeningGoals" -> {
+                val cur = ListeningGoals
+                    .decodeConfigs(current as? String)
+                val inc = ListeningGoals
+                    .decodeConfigs(backup as? String)
+                val byCategory = inc.associateBy { it.category }
+                    .toMutableMap()
+                cur.forEach { row ->
+                    val existing = byCategory[row.category]
+                    // A live phone goal wins; a default/off
+                    // phone row lets the backup goal restore.
+                    if (existing == null || row.isGoalOn ||
+                        row.reminderEnabled
+                    ) {
+                        byCategory[row.category] = row
+                    }
+                }
+                ListeningGoals.encodeConfigs(
+                    byCategory.values.toList(),
+                )
+            }
             name == "listeningHistory" -> {
                 val now = java.util.Calendar.getInstance()
                 ListeningGoals.mergeEncodedHistory(
@@ -1078,6 +1137,7 @@ object BackupExportSnapshot {
             podcastSubscriptions = data.podcastSubscriptions
                 ?.distinctBy { it.url },
             droppedUnknownCategorySongs = 0,
+            droppedUnknownCategoryBookmarks = 0,
         )
     }
 }
@@ -1628,6 +1688,7 @@ object BackupFormat {
 
         val songs = mutableListOf<BackupSong>()
         var droppedUnknownCategorySongs = 0
+        var droppedUnknownCategoryBookmarks = 0
         val seenVideoIds = mutableSetOf<String>()
         val songsArray = root.optJSONArray(KEY_SONGS) ?: JSONArray()
         for (i in 0 until minOf(
@@ -1726,7 +1787,10 @@ object BackupFormat {
                     obj.optJSONArray(KEY_BOOKMARKS),
                     obj.optLong(KEY_DURATION_SEC, 0L)
                         .coerceAtLeast(0L) * 1000L,
-                ),
+                    categoryName,
+                ).also { (_, dropped) ->
+                    droppedUnknownCategoryBookmarks += dropped
+                }.first,
                 // Strict tails (v3.75): finite, bounded and
                 // clamped to the track like every other field.
                 skipStartMs = BackupImportPolicy.strictLong(
@@ -1827,6 +1891,8 @@ object BackupFormat {
             integrityVerified = root.has(KEY_INTEGRITY),
             droppedUnknownCategorySongs =
                 droppedUnknownCategorySongs,
+            droppedUnknownCategoryBookmarks =
+                droppedUnknownCategoryBookmarks,
         )
     }
 
@@ -1874,8 +1940,10 @@ object BackupFormat {
     private fun parseBookmarks(
         array: JSONArray?,
         durationMs: Long,
-    ): List<BackupBookmark> {
-        if (array == null) return emptyList()
+        songCategory: String? = null,
+    ): Pair<List<BackupBookmark>, Int> {
+        if (array == null) return emptyList<BackupBookmark>() to 0
+        var droppedUnknownCategory = 0
         val parsed = mutableListOf<BackupBookmark>()
         // Bounded scan (v3.75) like podcast rows.
         for (i in 0 until minOf(
@@ -1889,9 +1957,24 @@ object BackupFormat {
             )
             if (obj.optLong(KEY_POSITION_MS, -1L) < 0L) continue
             // Unknown category never becomes Songs (v3.81).
-            val bookmarkCategory = ContentCategory.parseStrict(
-                obj.optString(KEY_CATEGORY).trim(),
-            ) ?: continue
+            // v4.11: absent inherits the song's own section;
+            // present-but-unknown drops AND counts, so the
+            // preview never hides the loss.
+            val rawBookmarkCategory =
+                obj.optString(KEY_CATEGORY).trim()
+            val bookmarkCategory = if (
+                rawBookmarkCategory.isEmpty()
+            ) {
+                ContentCategory.parseStrict(songCategory)
+            } else {
+                ContentCategory.parseStrict(rawBookmarkCategory)
+            }
+            if (bookmarkCategory == null) {
+                if (rawBookmarkCategory.isNotEmpty()) {
+                    droppedUnknownCategory++
+                }
+                continue
+            }
             val candidate = BackupBookmark(
                 positionMs = position,
                 endPositionMs = BookmarkPolicy.sanitizeEnd(
@@ -1928,7 +2011,8 @@ object BackupFormat {
             }
             if (!duplicate) parsed += candidate
         }
-        return parsed.sortedBy { it.positionMs }
+        return parsed.sortedBy { it.positionMs } to
+            droppedUnknownCategory
     }
 
     private fun parseLyrics(obj: JSONObject?): BackupLyrics? {
@@ -2861,6 +2945,8 @@ class BackupManager(
             integrityVerified = backup.integrityVerified,
             droppedUnknownCategorySongs =
                 backup.droppedUnknownCategorySongs,
+            droppedUnknownCategoryBookmarks =
+                backup.droppedUnknownCategoryBookmarks,
             podcastAutoDownloadToAdd =
                 backup.podcastSubscriptions?.let { carried ->
                     val existing = podcastSubscriptionsProvider

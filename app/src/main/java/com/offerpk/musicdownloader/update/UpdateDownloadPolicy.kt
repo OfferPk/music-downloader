@@ -237,6 +237,52 @@ object UpdateDownloadPolicy {
         else -> 20_000L
     }
 
+    /** Longest server-asked wait we honour in one tap. */
+    const val MAX_RETRY_AFTER_MS: Long = 120_000L
+
+    /**
+     * Retry-After header (v4.11): delta-seconds or an
+     * HTTP-date. Null when absent/unparseable — the plain
+     * backoff then decides, exactly as before.
+     */
+    fun parseRetryAfterMs(
+        header: String?,
+        nowMs: Long,
+    ): Long? {
+        val raw = header?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        raw.toLongOrNull()?.let { seconds ->
+            return if (seconds < 0L) null else seconds * 1000L
+        }
+        return try {
+            val format = java.text.SimpleDateFormat(
+                "EEE, dd MMM yyyy HH:mm:ss zzz",
+                java.util.Locale.US,
+            ).apply {
+                timeZone = java.util.TimeZone
+                    .getTimeZone("GMT")
+            }
+            val at = format.parse(raw)?.time ?: return null
+            (at - nowMs).coerceAtLeast(0L)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Delay before the next attempt (v4.11): never sooner
+     * than the server asked (429/503), never longer than
+     * the cap. A wait past the cap is the caller's honest
+     * fail, not a burned attempt loop.
+     */
+    fun retryDelayMs(attempt: Int, retryAfterMs: Long?): Long =
+        maxOf(backoffMs(attempt), retryAfterMs ?: 0L)
+            .coerceAtMost(MAX_RETRY_AFTER_MS)
+
+    /** True when the server asked for a wait past the cap. */
+    fun retryAfterTooLong(retryAfterMs: Long?): Boolean =
+        (retryAfterMs ?: 0L) > MAX_RETRY_AFTER_MS
+
     /** What tapping Retry after a failure should do (v3.37). */
     enum class RetryAction {
         /** A verified APK is already on disk: open the
