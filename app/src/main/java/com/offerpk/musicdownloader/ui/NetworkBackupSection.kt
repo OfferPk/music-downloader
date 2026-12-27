@@ -1183,16 +1183,34 @@ fun NetworkBackupSection(
                                 System.currentTimeMillis()
                             pendingExportOperationId = opId
                             scope.launch {
-                                withContext(Dispatchers.IO) {
+                                // Marker truth (v3.91): if the
+                                // in-progress marker cannot land,
+                                // the picker never opens — a plain
+                                // backup must never land in an
+                                // encrypted name after process death.
+                                val marked = withContext(
+                                    Dispatchers.IO,
+                                ) {
                                     backupManager
                                         ?.markExportInProgress(
                                             encrypted = false,
                                             startedAtMs = opId,
-                                        )
+                                        ) == true
                                 }
-                                exportLauncher.launch(
-                                    "music-downloader-backup.json",
-                                )
+                                if (!marked) {
+                                    pendingExportOperationId = null
+                                    exportBusy = false
+                                    Toast.makeText(
+                                        context,
+                                        R.string
+                                            .backup_export_marker_failed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    exportLauncher.launch(
+                                        "music-downloader-backup.json",
+                                    )
+                                }
                             }
                         }
                     },
@@ -1528,19 +1546,38 @@ fun NetworkBackupSection(
                                         System.currentTimeMillis()
                                     pendingExportOperationId = opId
                                     scope.launch {
-                                        withContext(
+                                        // Marker truth (v3.91): if the
+                                        // in-progress marker cannot land,
+                                        // the picker never opens — a plain
+                                        // backup must never land in an
+                                        // encrypted name after process death.
+                                        val marked = withContext(
                                             Dispatchers.IO,
                                         ) {
                                             backupManager
                                                 ?.markExportInProgress(
                                                     encrypted = true,
                                                     startedAtMs = opId,
-                                                )
+                                                ) == true
                                         }
-                                        exportLauncher.launch(
-                                            "music-downloader-backup" +
-                                                "-encrypted.json",
-                                        )
+                                        if (!marked) {
+                                        pendingExportPassword
+                                            ?.fill('\u0000')
+                                        pendingExportPassword = null
+                                            pendingExportOperationId = null
+                                            exportBusy = false
+                                            Toast.makeText(
+                                                context,
+                                                R.string
+                                                    .backup_export_marker_failed,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        } else {
+                                            exportLauncher.launch(
+                                                "music-downloader-backup" +
+                                                    "-encrypted.json",
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1566,16 +1603,34 @@ fun NetworkBackupSection(
                                 System.currentTimeMillis()
                             pendingExportOperationId = opId
                             scope.launch {
-                                withContext(Dispatchers.IO) {
+                                // Marker truth (v3.91): if the
+                                // in-progress marker cannot land,
+                                // the picker never opens — a plain
+                                // backup must never land in an
+                                // encrypted name after process death.
+                                val marked = withContext(
+                                    Dispatchers.IO,
+                                ) {
                                     backupManager
                                         ?.markExportInProgress(
                                             encrypted = false,
                                             startedAtMs = opId,
-                                        )
+                                        ) == true
                                 }
-                                exportLauncher.launch(
-                                    "music-downloader-backup.json",
-                                )
+                                if (!marked) {
+                                    pendingExportOperationId = null
+                                    exportBusy = false
+                                    Toast.makeText(
+                                        context,
+                                        R.string
+                                            .backup_export_marker_failed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    exportLauncher.launch(
+                                        "music-downloader-backup.json",
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),

@@ -2098,4 +2098,7 @@
     <string name="move_failed_stayed">%1$s سے %2$s میں نہیں بھیجا جا سکا۔ یہ وہیں رہا جہاں تھا۔</string>
     <string name="bulk_category_only_part"> %1$d صرف قسم بدلی۔</string>
     <string name="backup_interrupted_snapshot_counts">منصوبہ %1$d کا تھا: %2$d ہدف قسم میں پہنچ گئے، %3$d اصل قسم میں رہے، %4$d بعد میں بدل گئے، %5$d نہیں ملے۔ کچھ واپس نہیں کیا گیا اور کچھ حذف نہیں ہوا۔</string>
+    <string name="radio_paused">رکا ہوا ہے</string>
+    <string name="ai_reason_unknown">آخری AI کوشش کی وجہ معلوم نہیں۔ ابھی 5 کے لیے دوبارہ آزمائیں دبائیں۔</string>
+    <string name="backup_export_marker_failed">برآمد محفوظ طریقے سے شروع نہ ہو سکی، اس لیے کچھ نہیں لکھا گیا۔ دوبارہ کوشش کریں۔</string>
 </resources>

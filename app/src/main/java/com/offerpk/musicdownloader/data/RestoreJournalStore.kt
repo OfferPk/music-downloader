@@ -106,6 +106,14 @@ class RestoreJournalStore(
         ) {
             return false
         }
+        // No category lift planned (v3.91): an empty
+        // snapshot is undecodable by design, so writing
+        // one made same-category / settings-only /
+        // missing-songs restores fail before starting.
+        // Nothing will move, so there is nothing for a
+        // write-ahead record to account for; the
+        // in-progress marker still lands separately.
+        if (entries.isEmpty()) return true
         return snapshotStore.write(
         JournalSnapshot(
             operationId = startedAtMs,
@@ -167,24 +175,32 @@ class RestoreJournalStore(
      */
     fun writeJournal(journal: RestoreUndoJournal?): Boolean {
         if (journal == null || journal.isEmpty) {
-            clearJournal()
-            return true
+            // Clear truth (v3.91): a failed clear must
+            // not report a landed journal replacement.
+            return clearJournal()
         }
         if (!writeJournalFile(journal)) return false
         runCatching { legacyClear() }
         return true
     }
 
-    /** Undo done (or nothing to undo): journal file + pref go. */
-    fun clearJournal() {
-        // Persist-on-change (v3.86): absent file / blank
-        // legacy pref needs no delete attempt at all.
-        if (journalFile.isFile) AiVault.delete(journalFile)
+    /**
+     * Undo done (or nothing to undo): journal file + pref
+     * go. True only when file (main + bak, v3.91) and
+     * legacy pref are really gone.
+     */
+    fun clearJournal(): Boolean {
+        val fileGone = AiVault.delete(journalFile)
+        var prefGone = true
         if (runCatching { legacyRead() }
                 .getOrDefault("").isNotBlank()
         ) {
-            runCatching { legacyClear() }
+            prefGone = runCatching {
+                legacyClear()
+                legacyRead().isBlank()
+            }.getOrDefault(false)
         }
+        return fileGone && prefGone
     }
 
     private fun writeJournalFile(
@@ -215,9 +231,9 @@ class RestoreJournalStore(
             .put("songsTotal", songsTotal)
             .toString()
         // Persist-on-change (v3.86): same marker, no rewrite.
-        val existing = runCatching {
-            if (markerFile.isFile) markerFile.readText() else null
-        }.getOrNull()
+        val existing = AiVault.readBoundedText(
+            markerFile, MAX_MARKER_BYTES,
+        )
         if (existing == text) return true
         return AiVault.write(markerFile, text) {
             parseMarker(it) != null
@@ -226,7 +242,7 @@ class RestoreJournalStore(
 
     /** Restore finished and journal written: marker goes. */
     fun clearInProgress() {
-        if (markerFile.isFile) AiVault.delete(markerFile)
+        AiVault.delete(markerFile)
     }
 
     /**
@@ -239,7 +255,9 @@ class RestoreJournalStore(
     fun inProgress(): InProgress? {
         val file = markerFile
         if (!file.isFile) return null
-        val text = runCatching { file.readText() }.getOrNull()
+        val text = AiVault.readBoundedText(
+            file, MAX_MARKER_BYTES,
+        )
         return text?.let { parseMarker(it) }
             ?: InProgress(startedAtMs = 0L, songsTotal = null)
     }
@@ -273,13 +291,9 @@ class RestoreJournalStore(
             .put("operationId", startedAtMs)
             .put("kind", kind.name)
             .toString()
-        val existing = runCatching {
-            if (exportMarkerFile.isFile) {
-                exportMarkerFile.readText()
-            } else {
-                null
-            }
-        }.getOrNull()
+        val existing = AiVault.readBoundedText(
+            exportMarkerFile, MAX_MARKER_BYTES,
+        )
         if (existing == text) return true
         return AiVault.write(exportMarkerFile, text) {
             parseExportMarker(it) != null
@@ -295,9 +309,7 @@ class RestoreJournalStore(
         ) {
             return
         }
-        if (exportMarkerFile.isFile) {
-            AiVault.delete(exportMarkerFile)
-        }
+        AiVault.delete(exportMarkerFile)
     }
 
     /**
@@ -308,7 +320,9 @@ class RestoreJournalStore(
     fun exportInProgress(): ExportInProgress? {
         val file = exportMarkerFile
         if (!file.isFile) return null
-        val text = runCatching { file.readText() }.getOrNull()
+        val text = AiVault.readBoundedText(
+            file, MAX_MARKER_BYTES,
+        )
         return text?.let { parseExportMarker(it) }
             ?: ExportInProgress(0L, ExportKind.ENCRYPTED)
     }
@@ -370,6 +384,9 @@ class RestoreJournalStore(
         const val MARKER_FILE_NAME = "restore-in-progress.json"
         const val EXPORT_MARKER_FILE_NAME =
             "export-in-progress.json"
+        // Markers are tiny JSON (v3.91): reads are
+        // bounded so a corrupt huge marker cannot OOM.
+        const val MAX_MARKER_BYTES = 64L * 1024L
     }
 }
 

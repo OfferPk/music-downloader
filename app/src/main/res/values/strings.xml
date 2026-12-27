@@ -2098,4 +2098,7 @@
     <string name="move_failed_stayed">Could not move from %1$s to %2$s. It stayed where it was.</string>
     <string name="bulk_category_only_part"> %1$d category-only.</string>
     <string name="backup_interrupted_snapshot_counts">Planned %1$d: %2$d reached the target section, %3$d stayed in the source section, %4$d changed since, %5$d missing. Nothing was rolled back or deleted.</string>
+    <string name="radio_paused">Paused</string>
+    <string name="ai_reason_unknown">The reason for the last AI try is not known. Tap Try again for 5 now.</string>
+    <string name="backup_export_marker_failed">Export could not start safely, so nothing was written. Try again.</string>
 </resources>

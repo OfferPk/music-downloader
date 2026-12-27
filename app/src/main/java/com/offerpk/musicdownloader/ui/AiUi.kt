@@ -78,10 +78,17 @@ import com.offerpk.musicdownloader.download.PodcastSubscription
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-@Composable
-private fun aiReasonRes(status: String): Int = when {
+/**
+ * Pure status -> reason mapping (v3.91): exact
+ * matches before prefixes, so waiting_next_batch is
+ * reachable, and an unknown status says so honestly
+ * instead of posing as "next batch".
+ */
+internal fun aiReasonRes(status: String): Int = when {
     status == "off" -> R.string.ai_reason_off
     status == "waiting_wifi" -> R.string.ai_reason_wifi
+    status == "waiting_next_batch" -> R.string.ai_reason_next
+    status == "search_backoff" -> R.string.ai_reason_backoff
     status == "low_storage" -> R.string.ai_reason_storage
     status == "engine_not_ready" -> R.string.ai_reason_engine
     status.startsWith("search_failed") ->
@@ -90,14 +97,12 @@ private fun aiReasonRes(status: String): Int = when {
         R.string.ai_reason_none
     status.startsWith("added_") ||
         status.startsWith("mixed_") -> R.string.ai_reason_added
+    status.startsWith("already_queued") ->
+        R.string.ai_reason_already
     status.startsWith("waiting_") ||
         status.startsWith("checking_") ->
         R.string.ai_reason_waiting
-    status.startsWith("already_queued") ->
-        R.string.ai_reason_already
-    status == "waiting_next_batch" -> R.string.ai_reason_next
-    status == "search_backoff" -> R.string.ai_reason_backoff
-    else -> R.string.ai_reason_next
+    else -> R.string.ai_reason_unknown
 }
 
 /** Saaf wajah + dobara try (v3.82): never silent zero. */

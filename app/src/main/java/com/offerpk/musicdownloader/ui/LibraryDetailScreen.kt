@@ -176,10 +176,16 @@ fun LibraryDetailScreen(
                 val text = withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openInputStream(uri)
-                            ?.bufferedReader()?.readText()
+                            ?.bufferedReader()?.use { reader ->
+                                // Bounded (v3.91): cap is
+                                // enforced while reading,
+                                // not after the whole file
+                                // is already in memory.
+                                PlaylistM3u.readBounded(reader)
+                            }
                     }.getOrNull()
                 }
-                if (text.isNullOrBlank() || text.length > MAX_M3U_CHARS) {
+                if (text.isNullOrBlank()) {
                     Toast.makeText(
                         context,
                         R.string.playlist_m3u_import_failed,
@@ -720,5 +726,4 @@ private fun AddSongsPicker(
     }
 }
 
-/** Largest .m3u text accepted for import (about 2 MB of text). */
-private const val MAX_M3U_CHARS = 2_000_000
+// M3U size cap lives in PlaylistM3u.MAX_CHARS (v3.91).

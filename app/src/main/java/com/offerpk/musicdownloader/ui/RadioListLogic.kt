@@ -109,7 +109,9 @@ object RadioListLogic {
 }
 
 /** What the radio row/card must say right now (v3.82). */
-enum class RadioPlaybackUiState { NONE, LOADING, PLAYING, FAILED }
+enum class RadioPlaybackUiState {
+    NONE, LOADING, PLAYING, PAUSED, FAILED,
+}
 
 object RadioPlaybackPolicy {
     // Media3 Player states, kept as ints so this stays pure.
@@ -130,6 +132,12 @@ object RadioPlaybackPolicy {
             RadioPlaybackUiState.PLAYING
         playbackState == STATE_ENDED ->
             RadioPlaybackUiState.FAILED
+        // Paused/idle truth (v3.91): a station paused
+        // from notification/mini-player, or dropped to
+        // IDLE, is not "Connecting…" forever.
+        playbackState == STATE_READY ||
+            playbackState == STATE_IDLE ->
+            RadioPlaybackUiState.PAUSED
         else -> RadioPlaybackUiState.LOADING
     }
 

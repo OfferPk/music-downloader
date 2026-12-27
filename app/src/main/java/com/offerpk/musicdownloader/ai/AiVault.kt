@@ -101,16 +101,44 @@ object AiVault {
      * Pauses stay tiny — the shared lock is held.
      */
     internal var readAttempt: (File) -> String? = { file ->
-        // Bounded read (v3.90): a huge corrupt store
-        // must quarantine, not OOM on the way there.
-        if (!file.isFile) {
-            null
-        } else if (file.length() > MAX_STORE_BYTES) {
-            throw IOException("store too large")
-        } else {
-            file.readText()
-        }
+        // Bounded streaming read (v3.90/v3.91): a huge
+        // corrupt store must quarantine, not OOM on
+        // the way there — and length() alone is not
+        // proof, a growing/sparse file can lie.
+        readBoundedText(file, MAX_STORE_BYTES)
+            ?: if (file.isFile) {
+                throw IOException("store too large")
+            } else {
+                null
+            }
     }
+
+    /**
+     * Read at most [maxBytes] of [file] as UTF-8, or
+     * null when absent, unreadable, or larger than the
+     * cap (v3.91). Streams in chunks and stops one
+     * byte past the cap, so memory stays bounded no
+     * matter what the file claims or grows into.
+     */
+    fun readBoundedText(file: File, maxBytes: Long): String? =
+        runCatching {
+            if (!file.isFile) return@runCatching null
+            val out = java.io.ByteArrayOutputStream()
+            file.inputStream().use { input ->
+                val buffer = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        return@runCatching null
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+            out.toString(Charsets.UTF_8.name())
+        }.getOrNull()
     internal var retryPause: (Long) -> Unit = { ms ->
         runCatching { Thread.sleep(ms) }
     }
@@ -129,11 +157,10 @@ object AiVault {
 
     /** Sidecar recovery note for [file], or null. Reason only. */
     fun recoveryNote(file: File): String? = locked {
-        runCatching {
-            val note = recoveryFile(file)
-            if (note.isFile) note.readText().trim()
-                .takeIf { it.isNotEmpty() } else null
-        }.getOrNull()
+        // Bounded (v3.91): the note is one short line;
+        // a huge corrupt sidecar must not OOM the UI.
+        readBoundedText(recoveryFile(file), 4_096L)
+            ?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -228,14 +255,25 @@ object AiVault {
                 fsyncDir(dir)
                 return@runCatching aside.name
             }
-            // Rename refused: copy through an fsynced unique
-            // temp, verify the size, rename that into place,
-            // and only then clear the original slot.
-            val bytes = file.readBytes()
+            // Rename refused: stream-copy through an
+            // fsynced unique temp (v3.91: never the
+            // whole file in memory — that was the OOM
+            // quarantine exists to avoid), verify the
+            // size, rename that into place, and only
+            // then clear the original slot.
+            val expected = file.length()
             val tmp = uniqueTmp(dir, aside.name)
             try {
-                writeFsynced(tmp, bytes)
-                if (tmp.length() != bytes.size.toLong() ||
+                java.io.FileOutputStream(tmp).use { out ->
+                    file.inputStream().use { input ->
+                        input.copyTo(out, 8192)
+                    }
+                    out.flush()
+                    out.fd.sync()
+                }
+                tmp.setReadable(true, true)
+                tmp.setWritable(true, true)
+                if (tmp.length() != expected ||
                     !renameOnto(tmp, aside)
                 ) {
                     tmp.delete()
@@ -335,6 +373,15 @@ object AiVault {
         dir.mkdirs()
         sweepStrayTmp(file)
         val newBytes = text.toByteArray(Charsets.UTF_8)
+        // Write cap (v3.91): a payload past the read
+        // cap would land, then quarantine on read and
+        // lose undo/recovery. Refuse before rotation
+        // so old main and bak stay exactly as they are.
+        if (newBytes.size.toLong() > MAX_STORE_BYTES) {
+            return WriteResult.Failed(
+                FailReason.IO_ERROR, "payload too large",
+            )
+        }
         // Precheck: temp for the new main + rotation copy of
         // the old main + slack. Unknown space proceeds.
         val needed = newBytes.size.toLong() +
@@ -535,21 +582,25 @@ object AiVault {
         }
     }
 
-    /** Reset: main + bak + stray temps go; quarantine stays. */
-    fun delete(file: File) {
-        locked {
-            runCatching { file.delete() }
-            runCatching { bakFile(file).delete() }
-            runCatching { recoveryFile(file).delete() }
-            sweepStrayTmp(file)
-            runCatching {
-                file.parentFile?.listFiles { _, name ->
-                    name.startsWith(file.name + ".tmp")
-                }?.forEach { it.delete() }
-            }
+    /**
+     * Reset: main + bak + stray temps go; quarantine
+     * stays. True only when main and bak are really
+     * gone (v3.91) — a bak-only store must not
+     * resurrect after a clear that reported success.
+     */
+    fun delete(file: File): Boolean = locked {
+        runCatching { file.delete() }
+        runCatching { bakFile(file).delete() }
+        runCatching { recoveryFile(file).delete() }
+        sweepStrayTmp(file)
+        runCatching {
+            file.parentFile?.listFiles { _, name ->
+                name.startsWith(file.name + ".tmp")
+            }?.forEach { it.delete() }
         }
+        !file.exists() && !bakFile(file).exists()
     }
 
     private const val SLACK_BYTES = 8_192L
-    private const val MAX_STORE_BYTES = 16L * 1024 * 1024
+    const val MAX_STORE_BYTES = 16L * 1024 * 1024
 }

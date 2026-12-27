@@ -30,6 +30,7 @@ jobs:
       # and the generator's own unit tests must pass, before a
       # version can merge. A bump without fresh notes fails here.
       - name: Validate release notes
+        timeout-minutes: 5
         run: |
           python3 -m unittest discover -s .github/scripts -p 'test_*.py'
           python3 .github/scripts/release_notes.py --check
@@ -51,6 +52,7 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
       - name: Run unit tests
+        timeout-minutes: 15
         run: ./gradlew testDebugUnitTest --stacktrace
 
       # v3.23 size audit: ship the R8-minified release build
@@ -60,6 +62,7 @@ jobs:
       # The asset name stays music-downloader-debug.apk: the
       # app's update check accepts exactly that name.
       - name: Build minified APK
+        timeout-minutes: 20
         run: ./gradlew assembleRelease --stacktrace
 
       # v3.29 ABI splits: one APK per shipped ABI plus the
@@ -204,6 +207,7 @@ jobs:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
 
       - name: Run lint (gating on errors)
+        timeout-minutes: 15
         run: ./gradlew lintDebug --stacktrace
 
       - name: Lint report summary
@@ -227,11 +231,20 @@ jobs:
                   counts[key] = counts.get(key, 0) + 1
           lines = ["## Lint report (gating on errors)", ""]
           if counts:
-              for (severity, issue_id), count in sorted(
-                  counts.items()
-              ):
+              # Count-desc top 10 (v3.91): warning
+              # categories readable from the log alone,
+              # no artifact download needed.
+              ranked = sorted(
+                  counts.items(),
+                  key=lambda kv: (-kv[1], kv[0]),
+              )
+              for (severity, issue_id), count in ranked[:10]:
                   lines.append(
                       f"- {severity} {issue_id}: {count}"
+                  )
+              if len(ranked) > 10:
+                  lines.append(
+                      f"- … {len(ranked) - 10} more ids"
                   )
           else:
               lines.append("- no lint XML report produced")
@@ -583,6 +596,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: ARM emulator update-save and download proof
+        timeout-minutes: 60
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
