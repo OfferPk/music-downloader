@@ -65,9 +65,7 @@ internal object PrivateHostGuard {
                 host.startsWith("fe8") || host.startsWith("fe9") ||
                 host.startsWith("fea") || host.startsWith("feb") ||
                 host.startsWith("fc") || host.startsWith("fd") ||
-                host.startsWith("::ffff:127.") ||
-                host.startsWith("::ffff:10.") ||
-                host.startsWith("::ffff:192.168.")
+                isMappedPrivateIpv6(host)
         }
         val addr = parseInetAton(host) ?: return false
         val a = (addr ushr 24).toInt()
@@ -81,6 +79,48 @@ internal object PrivateHostGuard {
             (a == 198 && (b == 18 || b == 19)) ||
             a >= 240
     }
+
+    /** ::ffff:a.b.c.d and hex/expanded mapped forms (v4.02). */
+    private fun isMappedPrivateIpv6(host: String): Boolean {
+        val tail = when {
+            host.startsWith("::ffff:") -> host.removePrefix("::ffff:")
+            host.startsWith("0:0:0:0:0:ffff:") ->
+                host.removePrefix("0:0:0:0:0:ffff:")
+            else -> return false
+        }
+        parseInetAton(tail)?.let { addr ->
+            val a = (addr ushr 24).toInt()
+            val b = (addr ushr 16).toInt() and 0xff
+            return a == 0 || a == 10 || a == 127 ||
+                (a == 100 && b in 64..127) ||
+                (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && (b == 168 || b == 0)) ||
+                (a == 198 && (b == 18 || b == 19)) || a >= 240
+        }
+        val groups = tail.split(':')
+        if (groups.size != 2) return false
+        val hi = groups[0].toIntOrNull(16) ?: return false
+        val lo = groups[1].toIntOrNull(16) ?: return false
+        if (hi !in 0..0xffff || lo !in 0..0xffff) return false
+        val a = hi ushr 8; val b = hi and 0xff
+        return a == 0 || a == 10 || a == 127 ||
+            (a == 100 && b in 64..127) ||
+            (a == 169 && b == 254) ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && (b == 168 || b == 0)) ||
+            (a == 198 && (b == 18 || b == 19)) || a >= 240
+    }
+
+    /** Credentials / token params never queue or persist (v4.02). */
+    fun hasCredentialsOrSensitiveParams(url: String): Boolean =
+        Regex("(?i)^https?://[^/\\s@]+@").containsMatchIn(url) ||
+            Regex(
+                "(?i)[?&](access_token|refresh_token|id_token|" +
+                    "auth_token|authtoken|password|passwd|secret|" +
+                    "api_key|apikey|session|sessionid|token|sig|" +
+                    "signature)=",
+            ).containsMatchIn(url)
 
     /** Host of a URL token, or null. */
     fun hostOfUrl(url: String): String? {
@@ -333,6 +373,9 @@ fun extractFirstUrl(text: String): String? {
         // v3.99: a shared private/local link is never a web
         // download — it would GET a LAN device, not a song.
         if (PrivateHostGuard.isPrivateOrLocalHost(host)) continue
+        if (PrivateHostGuard.hasCredentialsOrSensitiveParams(raw)) {
+            continue
+        }
         if (host.contains('.') && !host.startsWith(".") &&
             !host.endsWith(".")
         ) {

@@ -271,6 +271,7 @@ object RadioBrowser {
         )
         RadioCategory.ISLAMIC -> listOf(
             "tag" to "islamic", "tag" to "naat",
+            "tag" to "quran",
         )
         RadioCategory.PUNJABI -> listOf(
             "tag" to "punjabi", "language" to "punjabi",
@@ -283,6 +284,7 @@ object RadioBrowser {
         )
         RadioCategory.LOFI -> listOf(
             "tag" to "lofi", "tag" to "chill",
+            "tag" to "chillout",
         )
         RadioCategory.CLASSICAL -> listOf("tag" to "classical")
         RadioCategory.JAZZ -> listOf("tag" to "jazz")
@@ -386,16 +388,19 @@ object RadioBrowser {
         val tokens = tagTokens(station.tags)
         val languages = tagTokens(station.language)
         fun tagged(vararg words: String) = words.any { it in tokens }
-        fun spoken(word: String) = word in languages
+        fun spoken(vararg words: String) =
+            words.any { it in languages }
         return when (category) {
             RadioCategory.ALL -> true
             RadioCategory.NEWS -> tagged("news")
             RadioCategory.SPORTS -> tagged("sports", "sport")
             RadioCategory.ISLAMIC ->
-                tagged("islamic", "naat", "quran")
+                tagged("islamic", "naat", "quran", "اسلامی", "قرآن", "نعت")
             RadioCategory.PUNJABI ->
-                tagged("punjabi") || spoken("punjabi")
-            RadioCategory.URDU -> spoken("urdu") || tagged("urdu")
+                tagged("punjabi", "پنجابی") ||
+                    spoken("punjabi", "پنجابی")
+            RadioCategory.URDU ->
+                spoken("urdu", "اردو") || tagged("urdu", "اردو")
             RadioCategory.HINDI -> spoken("hindi") || tagged("hindi")
             RadioCategory.LOFI -> tagged("lofi", "chill", "chillout") ||
                 station.tags.lowercase()
@@ -421,7 +426,8 @@ object RadioBrowser {
 
     private fun tagTokens(raw: String): Set<String> =
         raw.lowercase()
-            .split(Regex("[^a-z0-9]+"))
+            // v4.02 Unicode letters: Urdu-script tags tokenize.
+            .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.isNotEmpty() }
             .toSet()
 

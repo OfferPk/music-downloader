@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.playback
 
+import com.offerpk.musicdownloader.ui.LibrarySearchText
+
 /**
  * One step of a queue drag: the queue index the dragged track ends
  * up at, the drag offset left over after any swaps, and the
@@ -383,15 +385,15 @@ object QueueSearchPolicy {
             )
         }
         if (!isActive(query)) return rows
-        val words = query.trim().lowercase()
-            .split(Regex("\\s+"))
-            .filter { it.isNotEmpty() }
+        // v4.02: same Urdu normalization as Library search.
+        val words = LibrarySearchText.tokens(query)
         if (words.isEmpty()) return rows
         return rows.filter { row ->
-            val haystack = searchableFields(row.item)
-                .filterNotNull()
-                .joinToString(separator = " ")
-                .lowercase()
+            val haystack = LibrarySearchText.normalize(
+                searchableFields(row.item)
+                    .filterNotNull()
+                    .joinToString(separator = " "),
+            )
             words.all { word -> word in haystack }
         }
     }

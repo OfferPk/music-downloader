@@ -219,28 +219,36 @@ object DownloadQueueUx {
      * one line, so a job can never restore twice.
      */
     fun encodePending(jobs: List<PendingJob>): String {
-        // Owner+URL duplicates collapse to one line so a job can
-        // never restore twice — but an explicit Songs/Naat/
-        // Qawwali choice must never be the copy that is dropped
-        // (v2.95): when duplicates disagree, the line carrying a
-        // category wins over the auto-classify one.
-        val byKey = linkedMapOf<Pair<String, String>, PendingJob>()
+        // v4.02 pair identity, same rule as held: same link as
+        // Songs and Naat (or two option snapshots) is two jobs
+        // and both survive process death. Only compatible
+        // copies collapse, known category/options winning.
+        val kept = mutableListOf<PendingJob>()
+        fun score(j: PendingJob) =
+            (if (j.category != null) 1 else 0) +
+                (if (j.options != null) 1 else 0)
         for (job in jobs) {
             if (job.url.isBlank() || job.owner.isBlank()) continue
-            val key = job.owner to job.url
-            val kept = byKey[key]
-            // Category and options are one job's pair (v3.38):
-            // never pair one copy's category with another
-            // copy's snapshot. The copy carrying more of the
-            // pair wins whole; ties keep the first.
-            fun score(j: PendingJob) =
-                (if (j.category != null) 1 else 0) +
-                    (if (j.options != null) 1 else 0)
-            if (kept == null || score(job) > score(kept)) {
-                byKey[key] = job
+            val index = kept.indexOfFirst { other ->
+                other.owner == job.owner && other.url == job.url &&
+                    (other.category == null || job.category == null ||
+                        other.category == job.category) &&
+                    (other.options == null || job.options == null ||
+                        other.options == job.options) &&
+                    // Never cross-pair halves from two copies.
+                    !(other.category != null && other.options == null &&
+                        job.category == null && job.options != null) &&
+                    !(job.category != null && job.options == null &&
+                        other.category == null &&
+                        other.options != null)
+            }
+            if (index < 0) {
+                kept.add(job)
+            } else if (score(job) > score(kept[index])) {
+                kept[index] = job
             }
         }
-        return byKey.values.joinToString("\n") { encodeLine(it) }
+        return kept.joinToString("\n") { encodeLine(it) }
     }
 
     /** One pending/held line; plain lines stay byte-identical. */

@@ -1093,8 +1093,8 @@ class PlayerController(
      * Navigation, not an edit: an Auto-DJ/Arc queue keeps its
      * tag and its remaining planned order from there.
      */
-    fun jumpToQueueIndex(index: Int) {
-        val c = controller ?: return
+    fun jumpToQueueIndex(index: Int): Boolean {
+        val c = controller ?: return false
         // Stale guard (v3.79): seek only when the live
         // queue is still the shown queue.
         if (!QueueEditGuardPolicy.canJump(
@@ -1105,10 +1105,11 @@ class PlayerController(
             )
         ) {
             scheduleQueueSyncFromTimeline(c)
-            return
+            return false
         }
         c.seekTo(index, 0L)
         c.play()
+        return true
     }
 
     fun togglePlayPause() {

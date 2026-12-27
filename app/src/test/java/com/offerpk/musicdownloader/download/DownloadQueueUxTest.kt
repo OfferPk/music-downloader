@@ -298,8 +298,8 @@ class DownloadQueueUxTest {
 
     @Test
     fun pendingDuplicateKeepsCategoryOptionsPairWhole() {
-        // The copy carrying both halves of the pair wins,
-        // whichever order the duplicates arrive in.
+        // v4.02: different explicit sections are two asks;
+        // each pair stays whole, neither overwrites other.
         for (jobs in listOf(
             listOf(
                 DownloadQueueUx.PendingJob(
@@ -325,13 +325,16 @@ class DownloadQueueUxTest {
             val decoded = DownloadQueueUx.decodePending(
                 DownloadQueueUx.encodePending(jobs),
             )
-            assertEquals(1, decoded.size)
+            assertEquals(2, decoded.size)
             assertEquals(
-                ContentCategory.QAWWALI, decoded[0].category,
+                setOf(
+                    ContentCategory.NAAT to null,
+                    ContentCategory.QAWWALI to "VIDEO:P720",
+                ),
+                decoded.map { it.category to it.options }.toSet(),
             )
-            assertEquals("VIDEO:P720", decoded[0].options)
         }
-        // Equal halves never cross-pair: first copy wins.
+        // Equal halves never cross-pair: both whole copies stay.
         val tied = DownloadQueueUx.decodePending(
             DownloadQueueUx.encodePending(
                 listOf(
@@ -346,9 +349,14 @@ class DownloadQueueUxTest {
                 ),
             ),
         )
-        assertEquals(1, tied.size)
-        assertEquals(ContentCategory.NAAT, tied[0].category)
-        assertNull(tied[0].options)
+        assertEquals(2, tied.size)
+        assertEquals(
+            setOf(
+                ContentCategory.NAAT to null,
+                null to "VIDEO:P720",
+            ),
+            tied.map { it.category to it.options }.toSet(),
+        )
     }
 
     @Test

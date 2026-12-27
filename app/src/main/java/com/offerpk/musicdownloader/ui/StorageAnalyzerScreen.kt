@@ -609,6 +609,16 @@ fun StorageAnalyzerScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    if (deletePlan.count > 10) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .storage_analyzer_more_tracks,
+                                deletePlan.count - 10,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     if (deletePlan.favouriteCount > 0) {
                         Text(
                             stringResource(

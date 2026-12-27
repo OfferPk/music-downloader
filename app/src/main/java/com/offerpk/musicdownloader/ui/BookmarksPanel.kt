@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -493,9 +494,34 @@ fun BookmarksPanel(
                             )
                         }
                     }
+                    val bookmarkLabel = BookmarkPolicy
+                        .formatTimestamp(bookmark.positionMs)
+                    val goLabel = stringResource(
+                        R.string.bookmarks_action_named,
+                        stringResource(R.string.bookmarks_go),
+                        bookmarkLabel, bookmark.title,
+                    )
+                    val loopLabel = stringResource(
+                        R.string.bookmarks_action_named,
+                        stringResource(R.string.bookmarks_loop),
+                        bookmarkLabel, bookmark.title,
+                    )
+                    val editLabel = stringResource(
+                        R.string.bookmarks_action_named,
+                        stringResource(R.string.bookmarks_edit),
+                        bookmarkLabel, bookmark.title,
+                    )
+                    val deleteLabel = stringResource(
+                        R.string.bookmarks_action_named,
+                        stringResource(R.string.content_delete),
+                        bookmarkLabel, bookmark.title,
+                    )
                     TextButton(
                         onClick = { onJumpToBookmark(bookmark) },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = goLabel
+                            },
                     ) {
                         Text(stringResource(R.string.bookmarks_go))
                     }
@@ -504,16 +530,28 @@ fun BookmarksPanel(
                             message = null
                             onLoopBookmark(bookmark)
                         },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = loopLabel
+                            },
                     ) {
                         Text(stringResource(R.string.bookmarks_loop))
                     }
-                    TextButton(onClick = { openEdit(bookmark) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    TextButton(
+                        onClick = { openEdit(bookmark) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = editLabel
+                            },
+                    ) {
                         Text(stringResource(R.string.bookmarks_edit))
                     }
                     TextButton(
                         onClick = { onDeleteBookmark(bookmark) },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = deleteLabel
+                            },
                     ) {
                         Text(stringResource(R.string.content_delete))
                     }

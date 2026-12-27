@@ -282,6 +282,24 @@ object UpdateDownloadPolicy {
         else -> PendingResumeAction.RESUME_PART
     }
 
+    /** Launch resume gate (v4.02): Installing wins; Wi-Fi-only
+     *  on metered never auto-spends mobile data. */
+    enum class LaunchResumeGate { RESUME, WAIT_INSTALLING, WAIT_WIFI }
+    fun launchResumeGate(
+        installing: Boolean,
+        wifiOnlyDownloads: Boolean,
+        metered: Boolean,
+    ): LaunchResumeGate = when {
+        installing -> LaunchResumeGate.WAIT_INSTALLING
+        wifiOnlyDownloads && metered ->
+            LaunchResumeGate.WAIT_WIFI
+        else -> LaunchResumeGate.RESUME
+    }
+
+    /** Check generation gate (v4.02): only latest may publish. */
+    fun checkMayPublish(generation: Int, latest: Int): Boolean =
+        generation == latest
+
     enum class FailureKind { STORAGE, SAVE_PATH, NETWORK, SERVER, UNKNOWN }
 
     private val STORAGE_NEEDLES = listOf(

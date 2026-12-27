@@ -314,6 +314,9 @@
     <string name="share_file_missing">Is gaane ki file phone par nahi hai, is liye share nahi ho sakti.</string>
     <string name="share_file_failed">Ye file share karne ke liye khul nahi saki.</string>
     <string name="queue_remove">Nikalo</string>
+    <string name="queue_remove_named">%1$s ko Up Next se nikalein</string>
+    <string name="storage_analyzer_more_tracks">+ is exact chunaav mein %1$d aur track</string>
+    <string name="bookmarks_action_named">%1$s بک مارک %2$s %3$s</string>
     <string name="queue_clear">Queue saaf karo</string>
     <string name="queue_edit_refused">Ye queue tabdeeli qabool nahi hui — queue waisi ki waisi hai.</string>
     <string name="now_playing_skip_back_10">10 سیکنڈ پیچھے</string>
@@ -1502,7 +1505,7 @@
     <string name="storage_analyzer_size_unknown">Namaloom size</string>
     <string name="storage_analyzer_largest">Sab se bari files</string>
     <string name="storage_analyzer_largest_note">Sirf un tracks par tick karein jo delete karne hain. Pakki list ki tasdeeq tak kuch delete nahi hota.</string>
-    <string name="storage_analyzer_selected">%1$d chune gaye · takreeban %2$s khaali hoga</string>
+    <string name="storage_analyzer_selected">%1$d chune gaye · takreeban %2$s trash mein jayega; jagah pakki deletion ke baad khaali hogi</string>
     <string name="storage_analyzer_delete_selected">Chune gaye delete karo</string>
     <string name="storage_analyzer_clear_selection">Tick saaf karo</string>
     <string name="storage_analyzer_delete_title">Chune gaye tracks trash mein bhejein?</string>

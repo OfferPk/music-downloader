@@ -316,6 +316,9 @@
     <string name="share_file_missing">This song file is not on the phone, so it cannot be shared.</string>
     <string name="share_file_failed">This file could not be opened for sharing.</string>
     <string name="queue_remove">Remove</string>
+    <string name="queue_remove_named">Remove %1$s from Up Next</string>
+    <string name="storage_analyzer_more_tracks">+ %1$d more track(s) in this exact selection</string>
+    <string name="bookmarks_action_named">%1$s bookmark %2$s %3$s</string>
     <string name="queue_clear">Clear queue</string>
     <string name="queue_edit_refused">That queue change was refused — the queue is unchanged.</string>
     <string name="now_playing_skip_back_10">Back 10 seconds</string>
@@ -1502,7 +1505,7 @@
     <string name="storage_analyzer_size_unknown">Unknown size</string>
     <string name="storage_analyzer_largest">Largest files</string>
     <string name="storage_analyzer_largest_note">Tick only the tracks you want to delete. Nothing is deleted until you confirm the exact list.</string>
-    <string name="storage_analyzer_selected">%1$d selected · about %2$s will be freed</string>
+    <string name="storage_analyzer_selected">%1$d selected · about %2$s moves to trash; space frees after permanent deletion</string>
     <string name="storage_analyzer_delete_selected">Delete selected</string>
     <string name="storage_analyzer_clear_selection">Clear ticks</string>
     <string name="storage_analyzer_delete_title">Move selected tracks to trash?</string>
