@@ -706,22 +706,30 @@ object RadioBrowser {
             val streamUrl = httpsUrl(row.optString("url_resolved"))
                 ?: httpsUrl(row.optString("url"))
                 ?: continue
-            val uuid = row.optString("stationuuid").trim()
+            // v3.98: same field caps as decodeStations, so a
+            // hostile mirror cannot bloat UI/cache and the
+            // parse -> encode -> decode identity stays stable.
+            fun clean(raw: String, max: Int): String =
+                raw.filter { it.code >= 32 && it.code != 127 }
+                    .trim().take(max)
+            val uuid = clean(row.optString("stationuuid"), 64)
             if (uuid.isNotEmpty() && uuid in seenUuids) continue
             if (streamUrl in seenUrls) continue
             if (uuid.isNotEmpty()) seenUuids += uuid
             seenUrls += streamUrl
             stations += RadioStation(
                 uuid = uuid,
-                name = name,
-                country = row.optString("country").trim(),
-                tags = row.optString("tags").trim(),
-                language = row.optString("language").trim(),
+                name = clean(name, 120),
+                country = clean(row.optString("country"), 60),
+                tags = clean(row.optString("tags"), 200),
+                language = clean(row.optString("language"), 60),
                 streamUrl = streamUrl,
                 favicon = httpsUrl(row.optString("favicon")),
-                bitrate = row.optInt("bitrate", 0).coerceAtLeast(0),
-                codec = row.optString("codec").trim(),
-                votes = row.optInt("votes", 0).coerceAtLeast(0),
+                bitrate = row.optInt("bitrate", 0)
+                    .coerceIn(0, 1000),
+                codec = clean(row.optString("codec"), 30),
+                votes = row.optInt("votes", 0)
+                    .coerceIn(0, 10_000_000),
             )
         }
         return ParsedStations(stations, array.length())

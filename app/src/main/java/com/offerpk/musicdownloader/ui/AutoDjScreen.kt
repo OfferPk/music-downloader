@@ -1,6 +1,9 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -271,7 +274,11 @@ fun AutoDjSection(
         libraries.forEach { entry ->
             Card(
                 modifier = Modifier.fillMaxWidth()
-                    .clickable { playlistId = entry.library.id },
+                    .heightIn(min = 48.dp)
+                    .selectable(
+                        selected = playlistId == entry.library.id,
+                        role = Role.RadioButton,
+                    ) { playlistId = entry.library.id },
             ) {
                 Text(
                     text = (if (playlistId == entry.library.id) {
@@ -305,11 +312,16 @@ fun AutoDjSection(
                 R.string.autodj_mode_match_sub),
     ).forEach { (value, labels) ->
         Card(
-            modifier = Modifier.fillMaxWidth().clickable {
-                modeName = value.name
-                settings.autoDjMode = value
-                savedName = null
-            },
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .selectable(
+                    selected = mode == value,
+                    role = Role.RadioButton,
+                ) {
+                    modeName = value.name
+                    settings.autoDjMode = value
+                    savedName = null
+                },
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(

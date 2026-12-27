@@ -122,8 +122,12 @@ class PodcastCaptionFetcher(context: Context) {
                 continue
             }
             val file = withContext(Dispatchers.IO) {
-                dir.listFiles()?.firstOrNull {
-                    it.name.endsWith(".vtt") && it.length() > 0
+                val files = dir.listFiles()
+                    ?.filter { it.length() > 0 } ?: emptyList()
+                PodcastUrduPolicy.chooseCaptionFileName(
+                    files.map { it.name }, attempt,
+                )?.let { chosen ->
+                    files.firstOrNull { it.name == chosen }
                 }
             }
             if (file != null) {

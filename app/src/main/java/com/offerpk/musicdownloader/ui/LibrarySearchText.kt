@@ -69,6 +69,20 @@ internal object LibrarySearchText {
 
     private val WHITESPACE = Regex("\\s+")
 
+    /** Parse a number typed with Urdu/Arabic digits (v3.98):
+     *  isDigit() lets ۰-۹ through but toIntOrNull rejects
+     *  them, so the field showed a number that never saved. */
+    fun parseLocalizedInt(text: String): Int? {
+        val folded = text.map { ch ->
+            when (ch.code) {
+                in 0x0660..0x0669 -> '0' + (ch.code - 0x0660)
+                in 0x06F0..0x06F9 -> '0' + (ch.code - 0x06F0)
+                else -> ch
+            }
+        }.joinToString("")
+        return folded.toIntOrNull()
+    }
+
     /** Normalized query words; empty for a blank/punctuation-only query. */
     fun tokens(query: String): List<String> =
         normalize(query).split(' ').filter { it.isNotEmpty() }

@@ -259,6 +259,10 @@
     <string name="discover_hindi_urdu_only">صرف ہندی / اردو گانے</string>
     <string name="discover_hindi_urdu_only_sub">یہ ”نئے اور مقبول“ پر لاگو ہوتا ہے</string>
     <string name="discover_trending_sub">سب سے پسندیدہ گانے — 1M سے زیادہ ویوز</string>
+    <string name="discover_more_from">%1$s کے مزید</string>
+    <string name="discover_because_liked">آپ کو %1$s پسند آیا تھا</string>
+    <string name="discover_trending_title">نئے اور مقبول</string>
+    <string name="discover_trending_title_category">نئے اور مقبول %1$s</string>
     <string name="discover_trending_sub_hindi_urdu">سب سے پسندیدہ ہندی / اردو گانے — 1M سے زیادہ ویوز</string>
     <string name="discover_trending_empty_hindi_urdu">1M سے زیادہ ویوز والے ہندی / اردو گانے نہیں ملے۔ تمام مقبول گانے دیکھنے کے لیے فلٹر بند کر دیں۔</string>
     <string name="discover_trending_empty">اس وقت 1M سے زیادہ ویوز والے مقبول گانے نہیں ہیں — دوبارہ کوشش کریں۔</string>

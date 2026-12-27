@@ -1,5 +1,7 @@
 package com.offerpk.musicdownloader.podcast
 
+import kotlinx.coroutines.CancellationException
+
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -59,10 +61,14 @@ class PodcastUrduTranslator {
         val urdu = TranslateRemoteModel.Builder(
             TranslateLanguage.URDU,
         ).build()
-        return runCatching {
+        return try {
             manager.isModelDownloaded(english).await() &&
                 manager.isModelDownloaded(urdu).await()
-        }.getOrDefault(false)
+        } catch (e: CancellationException) {
+            throw e // v3.98: never swallow cancellation
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /**
@@ -71,17 +77,28 @@ class PodcastUrduTranslator {
      * here too so a connection change mid-download cannot move
      * 30 MB onto mobile data.
      */
-    suspend fun downloadModel(): Result<Unit> = runCatching {
+    suspend fun downloadModel(): Result<Unit> = try {
         val conditions = DownloadConditions.Builder()
             .requireWifi()
             .build()
         client().downloadModelIfNeeded(conditions).await()
-        Unit
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
     }
 
-    /** Translate one sentence; failure keeps the original text. */
-    suspend fun translate(text: String): Result<String> =
-        runCatching { client().translate(text).await() }
+    /** Translate one sentence; failure keeps the original text.
+     *  Cancellation is rethrown (v3.98) so a superseded episode
+     *  can never publish over the new one. */
+    suspend fun translate(text: String): Result<String> = try {
+        Result.success(client().translate(text).await())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
 
     fun close() {
         translator?.close()

@@ -129,6 +129,19 @@ internal object GeminiKeyFile {
     }
 }
 
+/** Pure key-shape guard (v3.98): a huge wrong paste must
+ *  never replace a working key and then read back as
+ *  unreadable (read() is bounded at 8,192 ciphertext bytes).
+ *  Real Gemini keys are short printable tokens. */
+internal object GeminiKeyShape {
+    const val MAX_CHARS = 512
+    fun isPlausible(raw: String): Boolean {
+        val key = raw.trim()
+        return key.isNotEmpty() && key.length <= MAX_CHARS &&
+            key.none { it.isWhitespace() || it.isISOControl() }
+    }
+}
+
 class GeminiKeyStore(context: Context) {
 
     private val dir = File(context.noBackupFilesDir, "ai")
@@ -155,7 +168,7 @@ class GeminiKeyStore(context: Context) {
      */
     fun save(apiKey: String): Boolean {
         val key = apiKey.trim()
-        if (key.isBlank()) return false
+        if (!GeminiKeyShape.isPlausible(key)) return false
         return AiVault.locked {
             runCatching {
                 val secret = keystoreKey()
@@ -186,14 +199,19 @@ class GeminiKeyStore(context: Context) {
 
     /** Delete ciphertext and the Keystore key itself. */
     fun delete(): Boolean = AiVault.locked {
+        // v3.98 order: ciphertext first, verified gone, only
+        // then the Keystore alias. Deleting the alias after a
+        // failed file delete left hasKey()=true with a key
+        // that could never decrypt again.
         val fileGone = !file.exists() || file.delete()
+        if (!fileGone || file.exists()) return@locked false
         GeminiKeyFile.sweepTmp(dir, file.name)
         runCatching {
             val keyStore = KeyStore.getInstance("AndroidKeyStore")
             keyStore.load(null)
             if (keyStore.containsAlias(ALIAS)) keyStore.deleteEntry(ALIAS)
         }
-        fileGone && !file.exists()
+        !file.exists()
     }
 
     private fun keystoreKey(): SecretKey {

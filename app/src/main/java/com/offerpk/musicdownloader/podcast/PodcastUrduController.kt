@@ -73,6 +73,11 @@ class PodcastUrduController(
     val state: StateFlow<PodcastUrduState> = _state.asStateFlow()
 
     private var job: Job? = null
+    // v3.98 generation token: a superseded episode's async
+    // work must never publish over the new episode.
+    private var generation: Int = 0
+    private fun current(gen: Int, id: String): Boolean =
+        gen == generation && videoId == id
     private var videoId: String? = null
 
     /**
@@ -95,8 +100,19 @@ class PodcastUrduController(
 
     // Translated sentences remembered for this app session only,
     // so replaying the same podcast does not translate twice.
+    // Bounded LRU (v3.98): 3 episodes, manual flag kept with
+    // the entry so a replay never shows the last flag.
+    private data class CachedUrdu(
+        val sentences: List<CaptionSentence>,
+        val urdu: List<String>,
+        val manual: Boolean,
+    )
     private val sessionCache =
-        mutableMapOf<String, Pair<List<CaptionSentence>, List<String>>>()
+        object : LinkedHashMap<String, CachedUrdu>(4, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, CachedUrdu>,
+            ): Boolean = size > 3
+        }
 
     fun setVolumeChoice(choice: PodcastOriginalVolume) {
         volumeChoice = choice
@@ -113,6 +129,8 @@ class PodcastUrduController(
             return
         }
         stopSpeech(restoreVolume = true)
+        generation++
+        val gen = generation
         this.videoId = videoId
         volumeChoice = choice
         sentences = emptyList()
@@ -120,7 +138,7 @@ class PodcastUrduController(
         lastPositionMs = -1L
         job?.cancel()
         _state.value = PodcastUrduState.LoadingCaptions
-        job = scope.launch { prepare(videoId, userPressedDownload = false) }
+        job = scope.launch { prepare(videoId, gen, userPressedDownload = false) }
     }
 
     /**
@@ -140,29 +158,41 @@ class PodcastUrduController(
             return
         }
         job?.cancel()
+        generation++
+        val gen = generation
         _state.value = PodcastUrduState.DownloadingModel
         job = scope.launch {
             translator.downloadModel()
-                .onSuccess { prepare(id, userPressedDownload = true) }
+                .onSuccess {
+                    if (current(gen, id)) {
+                        prepare(id, gen, userPressedDownload = true)
+                    }
+                }
                 .onFailure {
-                    _state.value = PodcastUrduState.Fallback(
-                        PodcastUrduPolicy.Fallback.MODEL_MISSING,
-                    )
+                    if (current(gen, id)) {
+                        _state.value = PodcastUrduState.Fallback(
+                            PodcastUrduPolicy.Fallback.MODEL_MISSING,
+                        )
+                    }
                 }
         }
     }
 
     private suspend fun prepare(
         id: String,
+        gen: Int,
         userPressedDownload: Boolean,
     ) {
-        sessionCache[id]?.let { (cachedSentences, cachedUrdu) ->
-            sentences = cachedSentences
-            urduTexts = cachedUrdu
+        sessionCache[id]?.let { cached ->
+            sentences = cached.sentences
+            urduTexts = cached.urdu
+            manualCaptions = cached.manual
             publishReady(currentText = null)
             return
         }
-        when (val result = fetcher.fetch(id)) {
+        val result = fetcher.fetch(id)
+        if (!current(gen, id)) return
+        when (result) {
             is CaptionFetchResult.NoCaptions -> {
                 _state.value = PodcastUrduState.Fallback(
                     PodcastUrduPolicy.Fallback.NO_CAPTIONS,
@@ -179,7 +209,7 @@ class PodcastUrduController(
                 if (result.alreadyUrdu) {
                     // Creator's own Urdu captions: no model needed.
                     urduTexts = result.sentences.map { it.text }
-                    sessionCache[id] = sentences to urduTexts
+                    sessionCache[id] = CachedUrdu(sentences, urduTexts, manualCaptions)
                     publishReady(currentText = null)
                     return
                 }
@@ -193,16 +223,17 @@ class PodcastUrduController(
                     }
                     return
                 }
-                translateAll(id)
+                translateAll(id, gen)
             }
         }
     }
 
-    private suspend fun translateAll(id: String) {
+    private suspend fun translateAll(id: String, gen: Int) {
         val total = sentences.size
         val translated = ArrayList<String>(total)
         _state.value = PodcastUrduState.Translating(0, total)
         for ((index, sentence) in sentences.withIndex()) {
+            if (!current(gen, id)) return
             // A sentence that fails keeps its original text on
             // screen; it is never spoken as fake Urdu (tick
             // checks the script before speaking).
@@ -214,8 +245,9 @@ class PodcastUrduController(
                     PodcastUrduState.Translating(index + 1, total)
             }
         }
+        if (!current(gen, id)) return
         urduTexts = translated
-        sessionCache[id] = sentences to urduTexts
+        sessionCache[id] = CachedUrdu(sentences, urduTexts, manualCaptions)
         publishReady(currentText = null)
     }
 
@@ -301,6 +333,7 @@ class PodcastUrduController(
 
     /** Language switched back / podcast stopped / tab disposed. */
     fun stop() {
+        generation++
         job?.cancel()
         stopSpeech(restoreVolume = true)
         videoId = null

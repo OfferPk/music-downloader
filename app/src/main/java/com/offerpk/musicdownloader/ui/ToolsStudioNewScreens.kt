@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
@@ -203,7 +204,11 @@ private fun RemixLabSection(
     }.take(50).forEach { song ->
         Card(
             modifier = Modifier.fillMaxWidth()
-                .clickable { selected = song },
+                .heightIn(min = 48.dp)
+                .selectable(
+                    selected = selected?.id == song.id,
+                    role = Role.RadioButton,
+                ) { selected = song },
         ) {
             Text(
                 text = (if (selected?.id == song.id) "● " else "○ ") +

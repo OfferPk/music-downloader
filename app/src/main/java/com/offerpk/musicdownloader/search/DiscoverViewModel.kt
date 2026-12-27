@@ -25,6 +25,10 @@ import kotlinx.coroutines.sync.withPermit
 data class DiscoverSection(
     val title: String,
     val subtitle: String? = null,
+    /** v3.98 localized heading: kind + arg, rendered by UI
+     *  from string resources; title stays the stable key. */
+    val kind: DiscoverSeedKind? = null,
+    val titleArg: String? = null,
     val loading: Boolean,
     val items: List<SearchResult> = emptyList(),
     /** True for "New & trending": it keeps its header (and its own
@@ -227,8 +231,12 @@ class DiscoverViewModel(
                 val seeds = planDiscoverSuggestionSeeds(songs)
                 val shells = seeds.map { seed ->
                     DiscoverSection(
-                        title = seed.title,
+                        title = seed.kind.name + "-" +
+                            seed.category.name + "-" +
+                            (seed.titleArg ?: ""),
                         subtitle = seed.subtitle,
+                        kind = seed.kind,
+                        titleArg = seed.titleArg,
                         loading = true,
                         isTrending =
                             seed.kind == DiscoverSeedKind.TRENDING,

@@ -464,23 +464,29 @@ fun CarAutoSettingsSection() {
                     value = startHour,
                     onValueChange = {
                         startHour = it.filter { c -> c.isDigit() }.take(2)
-                        startHour.toIntOrNull()?.coerceIn(0, 23)?.let { h ->
+                        LibrarySearchText.parseLocalizedInt(startHour)?.coerceIn(0, 23)?.let { h ->
                             settings.carAutoWindowStartMinute = h * 60
                         }
                     },
                     label = { Text(stringResource(R.string.v359_car_window_start)) },
                     singleLine = true, modifier = Modifier.weight(1f),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    ),
                 )
                 OutlinedTextField(
                     value = endHour,
                     onValueChange = {
                         endHour = it.filter { c -> c.isDigit() }.take(2)
-                        endHour.toIntOrNull()?.coerceIn(0, 23)?.let { h ->
+                        LibrarySearchText.parseLocalizedInt(endHour)?.coerceIn(0, 23)?.let { h ->
                             settings.carAutoWindowEndMinute = h * 60
                         }
                     },
                     label = { Text(stringResource(R.string.v359_car_window_end)) },
                     singleLine = true, modifier = Modifier.weight(1f),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    ),
                 )
             }
         }

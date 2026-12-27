@@ -21,11 +21,8 @@ object WifiOnlyGate {
     ): Boolean = wifiOnlyEnabled && metered && !ignoreGate
 
     /** True for a link the shared-audio path (not YouTube) owns. */
-    fun isSharedAudioUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        return !lower.contains("youtube.com") &&
-            !lower.contains("youtu.be")
-    }
+    fun isSharedAudioUrl(url: String): Boolean =
+        !hostMatches(url, "youtube.com", "youtu.be")
 
     /**
      * Source label for a shared-audio link restored from a
@@ -34,7 +31,7 @@ object WifiOnlyGate {
      * the original share.
      */
     fun sharedSourceLabel(url: String): String =
-        if (url.lowercase().contains("instagram.com")) {
+        if (hostMatches(url, "instagram.com")) {
             "Instagram"
         } else {
             "Web link"

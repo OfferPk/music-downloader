@@ -3355,10 +3355,8 @@ context.getString(R.string.err_file_missing_song),
         }
     }
 
-    private fun isYouTubeUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        return lower.contains("youtube.com") || lower.contains("youtu.be")
-    }
+    private fun isYouTubeUrl(url: String): Boolean =
+        hostMatches(url, "youtube.com", "youtu.be")
 
     private fun friendlyError(
         error: Throwable,
