@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -168,6 +169,11 @@ fun PreviewScreen(
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
             val seekLabel = stringResource(R.string.content_seek)
+            val seekState = stringResource(
+                R.string.slider_time_state,
+                formatDurationMillis(sliderValue.toLong()),
+                formatDurationMillis(durationMs),
+            )
             Slider(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
@@ -179,6 +185,7 @@ fun PreviewScreen(
                 enabled = durationMs > 0,
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = seekLabel
+                    stateDescription = seekState
                 },
             )
             Row(modifier = Modifier.fillMaxWidth()) {

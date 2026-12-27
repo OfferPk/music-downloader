@@ -52,21 +52,21 @@ data class AiRecordEvent(
 
     companion object {
         fun fromJson(obj: JSONObject): AiRecordEvent? {
-            val id = obj.optString("videoId").trim()
+            val id = obj.optString("videoId").trim().take(128)
             if (id.isBlank()) return null
             return AiRecordEvent(
                 videoId = id,
-                fullPlays = obj.optInt("fullPlays").coerceAtLeast(0),
-                skips = obj.optInt("skips").coerceAtLeast(0),
+                fullPlays = obj.optInt("fullPlays").coerceIn(0, 10_000),
+                skips = obj.optInt("skips").coerceIn(0, 10_000),
                 kept = obj.optBoolean("kept", false),
                 earlySkips = obj.optInt("earlySkips")
-                    .coerceAtLeast(0),
+                    .coerceIn(0, 10_000),
                 likedPlays = obj.optInt("likedPlays")
-                    .coerceAtLeast(0),
+                    .coerceIn(0, 10_000),
                 lastPlayPercent = obj.optInt(
                     "lastPlayPercent", -1,
                 ).coerceIn(-1, 100),
-                updatedAtMs = obj.optLong("updatedAtMs"),
+                updatedAtMs = obj.optLong("updatedAtMs").coerceAtLeast(0L),
                 category = ContentCategory.parseStrict(
                     obj.optString("category"),
                 ),
@@ -202,11 +202,11 @@ object AiRecordPolicy {
         val newest = if (a.updatedAtMs >= b.updatedAtMs) a else b
         return AiRecordEvent(
             videoId = a.videoId,
-            fullPlays = a.fullPlays + b.fullPlays,
-            skips = a.skips + b.skips,
+            fullPlays = (a.fullPlays + b.fullPlays).coerceIn(0, 10_000),
+            skips = (a.skips + b.skips).coerceIn(0, 10_000),
             kept = a.kept || b.kept,
-            earlySkips = a.earlySkips + b.earlySkips,
-            likedPlays = a.likedPlays + b.likedPlays,
+            earlySkips = (a.earlySkips + b.earlySkips).coerceIn(0, 10_000),
+            likedPlays = (a.likedPlays + b.likedPlays).coerceIn(0, 10_000),
             lastPlayPercent = newest.lastPlayPercent,
             updatedAtMs = maxOf(a.updatedAtMs, b.updatedAtMs),
             category = to,
@@ -271,7 +271,8 @@ class AiRecordStore(context: Context) {
                         ?.let { AiRecordEvent.fromJson(it) }
                         ?.let { add(it) }
                 }
-            }
+            }.sortedBy { it.updatedAtMs }
+                .takeLast(MAX_EVENTS)
         }.getOrDefault(emptyList())
     }
 
@@ -281,7 +282,7 @@ class AiRecordStore(context: Context) {
         val root = JSONObject().put(
             "events",
             JSONArray().apply {
-                events.takeLast(MAX_EVENTS).forEach {
+                events.sortedBy { it.updatedAtMs }.takeLast(MAX_EVENTS).forEach {
                     put(it.toJson())
                 }
             },
@@ -327,7 +328,8 @@ class AiRecordStore(context: Context) {
             updatedAtMs = System.currentTimeMillis(),
             category = category ?: current.category,
         )
-        if (index >= 0) events[index] = updated else events += updated
+        if (index >= 0) events.removeAt(index)
+        events += updated
         save(events)
     }
 
@@ -335,14 +337,14 @@ class AiRecordStore(context: Context) {
         videoId: String,
         category: ContentCategory? = null,
     ) = update(videoId, category) {
-        it.copy(fullPlays = it.fullPlays + 1)
+        it.copy(fullPlays = (it.fullPlays + 1).coerceIn(0, 10_000))
     }
 
     fun recordSkip(
         videoId: String,
         category: ContentCategory? = null,
     ) = update(videoId, category) {
-        it.copy(skips = it.skips + 1)
+        it.copy(skips = (it.skips + 1).coerceIn(0, 10_000))
     }
 
     /**
@@ -357,10 +359,10 @@ class AiRecordStore(context: Context) {
             val verdict =
                 AiGeminiIdeasPolicy.playPercentVerdict(percent)
             event.copy(
-                earlySkips = event.earlySkips +
-                    if (verdict < 0) 1 else 0,
-                likedPlays = event.likedPlays +
-                    if (verdict > 0) 1 else 0,
+                earlySkips = (event.earlySkips +
+                    if (verdict < 0) 1 else 0).coerceIn(0, 10_000),
+                likedPlays = (event.likedPlays +
+                    if (verdict > 0) 1 else 0).coerceIn(0, 10_000),
                 lastPlayPercent = percent.coerceIn(0, 100),
             )
         }

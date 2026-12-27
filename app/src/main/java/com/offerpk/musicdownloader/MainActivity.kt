@@ -1475,9 +1475,9 @@ private fun MainScreen(
                 onAddBookmark = { pos, title, note, kind, result ->
                     playerViewModel.addBookmark(pos, title, note, kind, result)
                 },
-                onUpdateBookmark = { mark, pos, title, note, kind ->
+                onUpdateBookmark = { mark, pos, title, note, kind, result ->
                     playerViewModel.updateBookmark(
-                        mark, pos, title, note, kind,
+                        mark, pos, title, note, kind, result,
                     )
                 },
                 onDeleteBookmark = { playerViewModel.deleteBookmark(it) },

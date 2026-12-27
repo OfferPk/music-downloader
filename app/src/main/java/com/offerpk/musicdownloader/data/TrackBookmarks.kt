@@ -484,8 +484,23 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
         note: String,
         kind: BookmarkKind,
         durationMs: Long,
-    ) {
+    ): Boolean {
         val position = BookmarkPolicy.clampPosition(positionMs, durationMs)
+        val candidate = bookmark.copy(
+                positionMs = position,
+                title = BookmarkPolicy.sanitizeTitle(title),
+                kind = kind.name,
+            )
+        // v3.96: edit gets the same duplicate guard as add,
+        // excluding itself; false keeps the editor open.
+        val existing = dao.getForSong(bookmark.songId)
+        if (existing.any {
+                it.id != bookmark.id &&
+                    BookmarkPolicy.isDuplicate(it, candidate)
+            }
+        ) {
+            return false
+        }
         dao.update(
             bookmark.copy(
                 positionMs = position,
@@ -498,6 +513,7 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
                 updatedAt = System.currentTimeMillis(),
             ),
         )
+        return true
     }
 
     /** Deletes this bookmark row only — never the song or its audio. */

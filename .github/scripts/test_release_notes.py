@@ -251,16 +251,24 @@ class AbiVariantTest(unittest.TestCase):
 
 
 class CheckTest(unittest.TestCase):
-    def run_check(self, d, notes_text, version_name="2.40"):
+    def run_check(self, d, notes_text, version_name="2.40",
+                  version_code=43, published_code=42,
+                  published_name="2.39", event="pull_request"):
         path = os.path.join(d, "release-notes.txt")
         gradle = os.path.join(d, "build.gradle.kts")
+        version_json = os.path.join(d, "version.json")
         if notes_text is not None:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(notes_text)
         with open(gradle, "w", encoding="utf-8") as f:
+            f.write(f"versionCode = {version_code}\n")
             f.write(f'versionName = "{version_name}"\n')
+        with open(version_json, "w", encoding="utf-8") as f:
+            json.dump({"versionCode": published_code,
+                       "versionName": published_name}, f)
         return rn.main(
-            ["--check", "--source", path, "--gradle", gradle])
+            ["--check", "--source", path, "--gradle", gradle,
+             "--version-json", version_json, "--event", event])
 
     def test_check_passes_with_matching_marker(self):
         with tempfile.TemporaryDirectory() as d:
@@ -291,6 +299,21 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(
                 1,
                 self.run_check(d, "# version: 2.39\n- Old news\n"))
+
+    def test_check_pr_without_bump_fails_early(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                1, self.run_check(
+                    d, "# version: 2.40\n- Short note\n",
+                    version_code=42))
+
+    def test_check_main_equal_published_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                0, self.run_check(
+                    d, "# version: 2.40\n- Short note\n",
+                    version_code=42, published_name="2.40",
+                    event="push"))
 
     def test_check_empty_notes_fail(self):
         with tempfile.TemporaryDirectory() as d:

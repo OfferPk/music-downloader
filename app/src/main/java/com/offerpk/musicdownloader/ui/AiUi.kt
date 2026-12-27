@@ -1517,18 +1517,36 @@ fun AiDownloadsSection(
                 // Per-song rows (v3.95): no ellipsis cutting
                 // the last songs at 360dp/large font, and
                 // TalkBack stops on each song separately.
-                arc.forEach { (song, slot) ->
+                arc.forEachIndexed { index, (song, slot) ->
+                    val rowLabel = stringResource(
+                        R.string.ai_arc_row_label,
+                        index + 1, arc.size,
+                        arcLabels[slot] ?: "",
+                        song.title, song.uploader,
+                    )
                     Text(
                         text = (arcLabels[slot] ?: "") +
                             ": " + song.title,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = rowLabel
+                            },
                     )
                 }
                 Button(
                     onClick = { onPlayQueue(arcSongs) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.ai_arc_play))
+                    Text(
+                        stringResource(
+                            R.string.ai_arc_play_count,
+                            arcSongs.size,
+                        ),
+                    )
                 }
             }
             // Source Audit (v3.68) + tombstone count.

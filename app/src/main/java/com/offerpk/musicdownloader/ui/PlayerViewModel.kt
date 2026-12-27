@@ -1006,13 +1006,21 @@ class PlayerViewModel(
         title: String,
         note: String,
         kind: BookmarkKind,
+        onResult: (Boolean) -> Unit = {},
     ) {
-        val song = controller.currentSong.value ?: return
-        if (!BookmarkPolicy.canUse(bookmark, song.id, song.category)) return
+        val song = controller.currentSong.value
+        if (song == null ||
+            !BookmarkPolicy.canUse(bookmark, song.id, song.category)
+        ) {
+            onResult(false)
+            return
+        }
         viewModelScope.launch {
-            appRef.bookmarkRepository.update(
-                bookmark, positionMs, title, note, kind,
-                controller.durationMs.value,
+            onResult(
+                appRef.bookmarkRepository.update(
+                    bookmark, positionMs, title, note, kind,
+                    controller.durationMs.value,
+                ),
             )
         }
     }

@@ -274,6 +274,8 @@ object AiSongsPolicy {
         "hindi" to listOf("hindi", "bollywood"),
     )
 
+    private val TITLE_WORD_SPLIT = Regex("[^a-z0-9]+")
+
     private val TITLE_STOP_WORDS = setOf(
         "song", "songs", "video", "official", "audio",
         "lyrics", "full", "new", "latest", "hd", "feat",
@@ -298,7 +300,7 @@ object AiSongsPolicy {
 
     private fun titleWordsIn(text: String): Set<String> =
         text.lowercase()
-            .split(Regex("[^a-z0-9]+"))
+            .split(TITLE_WORD_SPLIT)
             .filter { it.length >= 4 && it !in TITLE_STOP_WORDS }
             .toSet()
 

@@ -20,7 +20,7 @@ package com.offerpk.musicdownloader.diagnostics
 object SecretScrub {
 
     private val COOKIE_HEADER = Regex(
-        """(?im)^.*\b(?:set-cookie|cookie)\s*[:=].*$""",
+        """(?im)^.*\b(?:set-cookie2?|cookie2?)\s*[:=].*$""",
     )
     private val COOKIES_ARG = Regex(
         """(?i)--(?:cookies(?:-from-browser)?|password|""" +
@@ -48,6 +48,19 @@ object SecretScrub {
     )
     private val AUTH_HEADER = Regex(
         """(?im)^.*\bAuthorization\s*:.*$""",
+    )
+    // v3.96: API-key headers the app itself can emit
+    // (x-goog-api-key) plus common auth headers, plain and
+    // quoted-JSON shapes; values never surface in Details.
+    private val HEADER_SECRET = Regex(
+        """(?i)(["']?(?:x-api-key|x-goog-api-key|""" +
+            """x-auth-token|x-access-token|private-token|""" +
+            """x-amz-security-token|authorization|cookie2?|""" +
+            """set-cookie2?)["']?\s*[:=]\s*)""" +
+            """(?:"[^"]*"|'[^']*'|[^\s,;}&]+)""",
+    )
+    private val BASIC_AUTH = Regex(
+        """(?i)\bBasic\s+[A-Za-z0-9+/=]{8,}""",
     )
     private val BEARER = Regex(
         """(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}""",
@@ -83,7 +96,11 @@ object SecretScrub {
         out = QUOTED_SECRET.replace(out) {
             it.groupValues[1] + "[removed]"
         }
+        out = HEADER_SECRET.replace(out) {
+            it.groupValues[1] + "[removed]"
+        }
         out = AUTH_HEADER.replace(out, "Authorization: [removed]")
+        out = BASIC_AUTH.replace(out, "Basic [removed]")
         out = BEARER.replace(out, "Bearer [removed]")
         out = TOKEN_SHAPES.replace(out, "[removed]")
         out = NETSCAPE.replace(out, "[cookies removed]")

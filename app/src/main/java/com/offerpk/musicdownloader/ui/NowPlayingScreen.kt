@@ -138,6 +138,8 @@ private fun SecondaryToggleButton(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val onStateLabel = stringResource(R.string.toggle_on_state)
+    val offStateLabel = stringResource(R.string.toggle_off_state)
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -147,8 +149,11 @@ private fun SecondaryToggleButton(
             modifier = Modifier
                 .semantics {
                     selected = active
-                    stateDescription =
-                        if (active) "on" else "off"
+                    stateDescription = if (active) {
+                        onStateLabel
+                    } else {
+                        offStateLabel
+                    }
                 }
                 .size(ResponsiveLayout.SECONDARY_BUTTON_DP.dp)
                 .then(
@@ -234,7 +239,8 @@ fun NowPlayingScreen(
     ) -> Unit = { _, _, _, _, result -> result(false) },
     onUpdateBookmark: (
         TrackBookmark, Long, String, String, BookmarkKind,
-    ) -> Unit = { _, _, _, _, _ -> },
+        (Boolean) -> Unit,
+    ) -> Unit = { _, _, _, _, _, result -> result(false) },
     onDeleteBookmark: (TrackBookmark) -> Unit = {},
     onJumpToBookmark: (TrackBookmark) -> Unit = {},
     onLoopBookmark: (TrackBookmark) -> Unit = {},
@@ -466,6 +472,15 @@ fun NowPlayingScreen(
         }
         val sliderRange = 0f..SeekBarPolicy.rangeEnd(durationMs)
         val seekLabel = stringResource(R.string.content_seek)
+        val seekState = stringResource(
+            R.string.slider_time_state,
+            formatDurationMillis(
+                sliderPosition?.let {
+                    SeekBarPolicy.dragTargetMs(it, durationMs)
+                } ?: positionMs,
+            ),
+            formatDurationMillis(durationMs),
+        )
         Slider(
             value = SeekBarPolicy.thumbValue(
                 sliderPosition, positionMs, durationMs,
@@ -483,6 +498,7 @@ fun NowPlayingScreen(
             enabled = SeekBarPolicy.seekEnabled(durationMs),
             modifier = Modifier.fillMaxWidth().semantics {
                 contentDescription = seekLabel
+                stateDescription = seekState
             },
         )
         Row(
@@ -795,6 +811,7 @@ fun NowPlayingScreen(
         BookmarksPanel(
             bookmarks = bookmarks,
             positionMs = positionMs,
+            durationMs = durationMs,
             abLoop = abLoop,
             pendingLoopStartMs = pendingLoopStartMs,
             onAddBookmark = onAddBookmark,
