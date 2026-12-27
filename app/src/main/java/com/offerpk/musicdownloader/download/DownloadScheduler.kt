@@ -144,6 +144,25 @@ object DownloadScheduler {
      * start (0 = right now), or null when quiet hours cover the
      * whole window so no minute of the day qualifies.
      */
+    /**
+     * v4.17: wake delay, or null when no wake is needed.
+     * Time already allowed and no Wi-Fi/charging constraint
+     * holding the job means the in-app gates can start it
+     * now; arming a 5-second wake anyway looped forever
+     * while any pending line existed (active jobs mirror
+     * into pending too), churning battery/WorkManager.
+     */
+    fun wakeDelaySeconds(
+        untilMinutes: Int?,
+        requireWifi: Boolean,
+        requireCharging: Boolean,
+    ): Long? = when {
+        untilMinutes == null -> null
+        untilMinutes == 0 && !requireWifi &&
+            !requireCharging -> null
+        else -> untilMinutes * 60L + 5L
+    }
+
     fun minutesUntilTimeWindow(
         config: ScheduleConfig,
         minute: Int,

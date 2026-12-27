@@ -1890,7 +1890,11 @@ object AiDailySongsManager {
                 return@withLock "search_backoff"
             }
             val songs = app.repository.getAllSongsOnce()
-            val libraryIds = songs.map { it.videoId }.toSet()
+            // v4.17: owned ids category-scoped; Naat copy
+            // must not block same videoId Songs AI pick.
+            val libraryIdsByCategory = songs.groupBy(
+                { it.category }, { it.videoId },
+            ).mapValues { it.value.toSet() }
             val libraryKeys = songs
                 .filter { it.trashedAt == null }
                 .map { it.videoId to it.category }
@@ -2084,7 +2088,9 @@ object AiDailySongsManager {
             val batchClaimedFingerprints =
                 mutableListOf<AiSongsPolicy.OwnedFingerprint>()
             for ((category, count) in allocation) {
-                val excluded = (libraryIds +
+                val excluded = ((libraryIdsByCategory[
+                    category.name,
+                ] ?: emptySet()) +
                     batchClaimedIds +
                     AiSongsPolicy.excludedIdsForCategory(
                         state.entries, category,

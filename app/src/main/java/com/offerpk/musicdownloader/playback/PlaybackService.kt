@@ -388,7 +388,12 @@ class PlaybackService : MediaLibraryService() {
                 val store = AiRecordStore(app)
                 when (outcome.kind) {
                     AiOutcomeKind.FULL ->
-                        store.recordFullPlay(videoId, category)
+                        if (AiOutcomePolicy.fullPlayCounts(
+                                outcome.percent,
+                            )
+                        ) {
+                            store.recordFullPlay(videoId, category)
+                        }
                     AiOutcomeKind.SKIP ->
                         store.recordSkip(videoId, category)
                     AiOutcomeKind.NEUTRAL -> Unit

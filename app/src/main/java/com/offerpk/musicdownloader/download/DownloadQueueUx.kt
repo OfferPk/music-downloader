@@ -462,6 +462,8 @@ object DownloadQueueUx {
         val message: String = "",
         /** Per-job options snapshot (v3.38), opaque here. */
         val options: String? = null,
+        /** v4.17: title shown after restart, not owner. */
+        val label: String = "",
     )
 
     fun encodeFailed(jobs: List<FailedJob>): String {
@@ -495,18 +497,37 @@ object DownloadQueueUx {
                 it.isNotBlank() && '|' !in it &&
                     '\n' !in it && '\r' !in it
             }
-            if (options == null) {
-                "${job.owner}|${job.category?.name.orEmpty()}|" +
-                    "$message|${job.url}"
-            } else {
-                "v2|${job.owner}|${job.category?.name.orEmpty()}|" +
-                    "$options|$message|${job.url}"
-            }
+            val label = job.label.replace('|', '/')
+                .replace('\n', ' ').replace('\r', ' ')
+                .take(MAX_FAILED_MESSAGE_CHARS)
+            // v4.17 v3 carries label; v2/legacy still decode.
+            "v3|${job.owner}|${job.category?.name.orEmpty()}|" +
+                "${options.orEmpty()}|$message|$label|${job.url}"
         }
     }
 
     fun decodeFailed(saved: String): List<FailedJob> =
         saved.lineSequence().mapNotNull { line ->
+            if (line.startsWith("v3|")) {
+                val p = line.split("|", limit = 7)
+                if (p.size < 7 || p[1].isBlank() ||
+                    p[6].isBlank() ||
+                    (p[2].isNotBlank() &&
+                        ContentCategory.entries.none {
+                            it.name == p[2]
+                        })
+                ) {
+                    return@mapNotNull null
+                }
+                return@mapNotNull FailedJob(
+                    owner = p[1], url = p[6],
+                    category = ContentCategory.entries
+                        .firstOrNull { it.name == p[2] },
+                    message = p[4],
+                    options = p[3].takeIf { it.isNotBlank() },
+                    label = p[5],
+                )
+            }
             if (line.startsWith("v2|")) {
                 val p = line.split("|", limit = 6)
                 if (p.size < 6 || p[1].isBlank() ||

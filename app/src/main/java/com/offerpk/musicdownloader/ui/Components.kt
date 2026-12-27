@@ -395,7 +395,7 @@ fun SongRow(
                 )
             }
         }
-        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null || onEditMetadata != null || onRemoveFromLibrary != null)) {
+        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null || onEditMetadata != null || onRemoveFromLibrary != null || showDelete || onTrim != null || onMoveCategory != null || onCopyPublic != null)) {
             Box {
                 IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
                     Icon(

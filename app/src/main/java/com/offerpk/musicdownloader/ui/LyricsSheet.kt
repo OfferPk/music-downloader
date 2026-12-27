@@ -745,6 +745,13 @@ fun LyricsSheet(
                 OutlinedTextField(
                     value = pasteText,
                     onValueChange = { pasteText = it },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.lyrics_paste_title,
+                            ),
+                        )
+                    },
                     minLines = 6,
                     maxLines = 12,
                     modifier = Modifier.fillMaxWidth(),
@@ -887,6 +894,13 @@ fun LyricsSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.lyrics_alternate_hint,
+                                ),
+                            )
+                        },
                         value = alternateText,
                         onValueChange = {
                             alternateText = it

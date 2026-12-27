@@ -321,7 +321,12 @@ class UpdateViewModel(
      * silent — no error popup for a failed background check, ever.
      */
     fun checkOnLaunch() {
-        if (System.currentTimeMillis() - settings.lastUpdateCheck < AUTO_CHECK_INTERVAL_MS) {
+        if (!UpdateDownloadPolicy.autoCheckDue(
+                System.currentTimeMillis(),
+                settings.lastUpdateCheck,
+                AUTO_CHECK_INTERVAL_MS,
+            )
+        ) {
             return
         }
         check(manual = false)
@@ -585,7 +590,12 @@ class UpdateViewModel(
                     return@launch
                 }
                 if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
-                    candidate.delete()
+                    // v4.17: only abi+sha-keyed candidate may
+                    // be deleted; legacy single-name APK can
+                    // be another variant's valid kept bytes.
+                    if (candidate.name == file.name) {
+                        candidate.delete()
+                    }
                 }
             }
 

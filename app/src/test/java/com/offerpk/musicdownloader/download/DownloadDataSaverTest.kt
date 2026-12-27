@@ -263,7 +263,7 @@ class DownloadDataSaverTest {
 
     @Test
     fun progressDeltaCountsNewBytesPerFile() {
-        assertEquals(1000L, DownloadDataSaver.progressDelta(null, 1000L))
+        assertEquals(0L, DownloadDataSaver.progressDelta(null, 1000L)) // v4.17 baseline
         assertEquals(500L, DownloadDataSaver.progressDelta(1000L, 1500L))
         assertEquals(0L, DownloadDataSaver.progressDelta(1500L, 1500L))
         // Bytes drop = next playlist song / merged track: its own
