@@ -28,7 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -973,11 +975,26 @@ fun DownloadsQueueScreen(
                             downloading != null
                         ) {
                             if (downloading.percent >= 0) {
+                                // v4.01: one semantics node,
+                                // quantized to 25% steps on
+                                // focus only; live progress
+                                // never speaks (v4.00 policy).
+                                val quantized =
+                                    (downloading.percent.toInt() / 25) * 25
                                 LinearProgressIndicator(
                                     progress = { downloading.percent / 100f },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics {
+                                            stateDescription =
+                                                "$quantized%"
+                                        },
                                 )
-                                Text("${downloading.percent.toInt()}%")
+                                Text(
+                                    "${downloading.percent.toInt()}%",
+                                    modifier = Modifier
+                                        .clearAndSetSemantics { },
+                                )
                             }
                             val estimated = DownloadQueueUx.estimateTotalBytes(
                                 downloading.downloadedBytes,

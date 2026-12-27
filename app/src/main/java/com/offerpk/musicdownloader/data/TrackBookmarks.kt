@@ -354,7 +354,16 @@ object BookmarkPolicy {
      * become a guessed bookmark position.
      */
     fun parseTimestamp(raw: String?): Long? {
-        val text = raw?.trim().orEmpty()
+        // v4.01: Urdu/Arabic keyboard digits (١٢٣ and ۱۲۳)
+        // fold to ASCII first; isDigit() passed them but
+        // toLongOrNull() rejected a correct typed time.
+        val text = raw?.trim().orEmpty().map { ch ->
+            when (ch) {
+                in '\u0660'..'\u0669' -> '0' + (ch - '\u0660')
+                in '\u06F0'..'\u06F9' -> '0' + (ch - '\u06F0')
+                else -> ch
+            }
+        }.joinToString("")
         if (text.isEmpty()) return null
         val parts = text.split(":")
         if (parts.size > 3) return null

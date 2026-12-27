@@ -920,6 +920,7 @@
     <string name="bulk_unfavourited_result">%1$d removed from Favourites, %2$d were not favourite.</string>
     <string name="bulk_moved_result">%1$d tracks moved to %2$s.</string>
     <string name="bulk_already_there_part"> %1$d already there, skipped.</string>
+    <string name="bulk_move_low_storage">Not enough free space, so nothing was moved. Free some space first.</string>
     <string name="bulk_move_failed_part"> %1$d could not be moved and stayed where they were.</string>
     <string name="bulk_move_stopped">The move stopped early. Tracks already moved stay moved; nothing was deleted.</string>
     <string name="batch_preview_title">Batch preview</string>

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.CategoryMoveGate
+import com.offerpk.musicdownloader.download.BulkMoveSpacePolicy
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.FreshMoveDecision
 import com.offerpk.musicdownloader.data.FreshMovePolicy
@@ -2090,6 +2091,7 @@ class LibraryViewModel(
                 var moved = 0
                 var categoryOnly = 0
                 var failed = 0
+                var bulkLowStorage = false
                 CategoryMoveGate.withMoveLock {
                 // Fresh rows inside the lock (v3.86): the
                 // selection may be stale by confirm time.
@@ -2111,9 +2113,31 @@ class LibraryViewModel(
                             )
                         }
                 }
-                val snapshotOk = planned.isEmpty() ||
-                    writeMoveSnapshot(planned)
-                for (song in plan.toMove) {
+                // v4.01 measured precheck: sequential temp
+                // copy peak is the largest single file. Low
+                // measured space stops the whole batch before
+                // anything moves, with a clear reason, instead
+                // of a partial move and generic failures.
+                bulkLowStorage = !BulkMoveSpacePolicy.canBulkMove(
+                    plan.toMove.map { song ->
+                        java.io.File(song.filePath)
+                            .takeIf { it.isFile }?.length() ?: 0L
+                    },
+                    runCatching {
+                        context.filesDir.usableSpace
+                    }.getOrDefault(-1L),
+                )
+                if (bulkLowStorage) {
+                    failed = plan.toMove.size
+                }
+                val snapshotOk = !bulkLowStorage &&
+                    (planned.isEmpty() ||
+                        writeMoveSnapshot(planned))
+                for (song in if (bulkLowStorage) {
+                    emptyList()
+                } else {
+                    plan.toMove
+                }) {
                     when (
                         if (!snapshotOk) {
                             MoveOutcome.FAILED
@@ -2140,7 +2164,11 @@ class LibraryViewModel(
                 }
                 }
                 refreshMoveUndo()
-                _bulkMessage.value = buildString {
+                _bulkMessage.value = if (bulkLowStorage) {
+                    context.getString(
+                        R.string.bulk_move_low_storage,
+                    )
+                } else buildString {
                     append(
                         context.getString(
                             R.string.bulk_moved_result,

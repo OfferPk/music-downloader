@@ -60,8 +60,23 @@ object StorageSafety {
         DownloadIntegrity.isPartFile(name) -> Bucket.PARTIAL
         DownloadIntegrity.isQuarantineFile(name) -> Bucket.QUARANTINE
         DownloadIntegrity.isOrphanTempFile(name) -> Bucket.ORPHAN_TEMP
+        isLeftoverReportFile(name) -> Bucket.ORPHAN_TEMP
         else -> foundIn
     }
+
+    /**
+     * v4.01 report-only leftover patterns: remix/import/
+     * metadata temps left by process death were counted as
+     * library. Reporting only — deliberately NOT added to
+     * DownloadIntegrity's sweep regex, so nothing new is
+     * ever deleted (zero deletion).
+     */
+    fun isLeftoverReportFile(name: String): Boolean =
+        LEFTOVER_REPORT_FILE.matches(name.lowercase())
+
+    private val LEFTOVER_REPORT_FILE = Regex(
+        """(remix-pcm-|\.import-|\.metadata-).+\.tmp$""",
+    )
 
     /** Count each entry once, under its classified bucket. */
     fun summarize(entries: List<Entry>): Summary {
