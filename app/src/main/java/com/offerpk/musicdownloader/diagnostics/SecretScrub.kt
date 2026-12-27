@@ -86,11 +86,11 @@ object SecretScrub {
         "(?i)\\\\[^\\s\"']+" +
             "|\\bfile://\\S+" +
             "|\\bprimary:[^\\s\"']+" +
-            "|(?:[A-Za-z]:\\\\|/)[^\"\\n]*?" +
+            "|(?<!\\S)(?:[A-Za-z]:\\\\|/(?!/))[^\"\\n]*?" +
             "\\.(?:mp3|m4a|aac|ogg|opus|webm|mp4|mkv|" +
             "part|flac|wav|json|m3u)\\b" +
-            "|[A-Za-z]:\\[^\\s\"']+" +
-            "|(?:/[\\w.\\-]+){2,}",
+            "|[A-Za-z]:\\\\[^\\s\"']+" +
+            "|(?<![:/\\w])(?:/[\\w.\\-]+){2,}",
     )
 
     fun scrub(text: String): String {
