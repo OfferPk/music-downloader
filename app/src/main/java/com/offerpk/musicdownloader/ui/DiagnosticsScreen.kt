@@ -49,6 +49,7 @@ import com.offerpk.musicdownloader.ai.PodcastAiPolicy
 import com.offerpk.musicdownloader.data.MusicDatabase
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.diagnostics.DiagnosticsReport
+import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import com.offerpk.musicdownloader.diagnostics.DownloadHealth
 import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
 import com.offerpk.musicdownloader.download.DownloadQueue
@@ -597,7 +598,7 @@ fun DiagnosticsScreen(
                 Text(
                     stringResource(
                         R.string.diagnostics_last_install,
-                        lastInstallResult,
+                        SecretScrub.scrub(lastInstallResult),
                     ),
                 )
             }
@@ -605,7 +606,7 @@ fun DiagnosticsScreen(
                 Text(
                     stringResource(
                         R.string.diagnostics_last_save,
-                        lastSaveRecord,
+                        SecretScrub.scrub(lastSaveRecord),
                     ),
                 )
             }

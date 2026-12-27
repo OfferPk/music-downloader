@@ -2155,4 +2155,7 @@
     <string name="pc_urdu_tts_unavailable">اس فون میں بولنے والا نظام نہیں، اس لیے اردو صرف لکھی نظر آئے گی اور اصل آواز چلے گی۔</string>
     <string name="pc_urdu_tts_install_failed">آواز انسٹال کرنے والی اسکرین نہیں کھل سکی۔ فون کی ترتیبات میں متن سے آواز کھول کر اردو آواز انسٹال کریں۔</string>
     <string name="bulk_low_storage_warning">صرف %1$d ایم بی خالی ہے۔ یہ بڑی ڈاؤن لوڈ درمیان میں رک سکتی ہے۔ کیا آپ جاری رکھنا چاہتے ہیں؟</string>
+    <string name="v404_skip_time_invalid">وقت منٹ:سیکنڈ میں لکھیں، مثلاً 1:30۔ محفوظ ترتیب تبدیل نہیں ہوئی۔</string>
+    <string name="v404_search_results_count">تلاش کے %1$d نتائج</string>
+    <string name="v404_library_search_label">لائبریری تلاش کریں</string>
 </resources>

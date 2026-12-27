@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
@@ -43,20 +45,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * mm:ss (or bare seconds) with Urdu/Arabic digits folded
+ * (v4.04). Null means invalid — the caller must not save,
+ * because null used to erase the stored skip range.
+ */
 internal fun parseMmSs(raw: String): Long? {
-    val text = raw.trim()
+    val text = raw.trim().map { ch ->
+        when (ch.code) {
+            in 0x0660..0x0669 -> '0' + (ch.code - 0x0660)
+            in 0x06F0..0x06F9 -> '0' + (ch.code - 0x06F0)
+            else -> ch
+        }
+    }.joinToString("").replace('：', ':')
     if (text.isEmpty()) return null
     val parts = text.split(":")
     return when (parts.size) {
-        1 -> parts[0].toLongOrNull()?.times(1000L)
+        1 -> parts[0].toLongOrNull()
+            ?.takeIf { it in 0..86_400L }?.times(1000L)
         2 -> {
             val m = parts[0].toLongOrNull() ?: return null
             val s = parts[1].toLongOrNull() ?: return null
-            if (m < 0 || s !in 0..59) null else (m * 60 + s) * 1000L
+            if (m !in 0..1_440L || s !in 0..59) {
+                null
+            } else {
+                (m * 60 + s) * 1000L
+            }
         }
         else -> null
     }
 }
+
+/** True when a non-empty field cannot be parsed (v4.04). */
+internal fun skipTimeInvalid(raw: String): Boolean =
+    raw.isNotBlank() && parseMmSs(raw) == null
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -85,6 +107,8 @@ fun SkipBoostDialog(
     var headphone by remember(song.id) { mutableStateOf(song.boostHeadphoneDb) }
     var car by remember(song.id) { mutableStateOf(song.boostCarDb) }
     var messageRes by remember { mutableStateOf<Int?>(null) }
+    var startInvalid by remember(song.id) { mutableStateOf(false) }
+    var endInvalid by remember(song.id) { mutableStateOf(false) }
     var silenceWorking by remember { mutableStateOf(false) }
     var surround8d by remember {
         mutableStateOf(
@@ -93,6 +117,15 @@ fun SkipBoostDialog(
     }
 
     fun save(onDone: () -> Unit = {}) {
+        // v4.04 zero-deletion: invalid text keeps the saved
+        // range untouched and says so; only an empty field
+        // means clear.
+        startInvalid = skipTimeInvalid(startText)
+        endInvalid = skipTimeInvalid(endText)
+        if (startInvalid || endInvalid) {
+            messageRes = R.string.v404_skip_time_invalid
+            return
+        }
         val range = SkipRangePolicy.sanitize(
             parseMmSs(startText), parseMmSs(endText), song.durationSec * 1000L,
         )
@@ -200,13 +233,37 @@ fun SkipBoostDialog(
                 Text(stringResource(R.string.v359_skip_note), style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = startText, onValueChange = { startText = it },
+                        value = startText,
+                        onValueChange = {
+                            startText = it; startInvalid = false
+                        },
                         label = { Text(stringResource(R.string.v359_start_hint)) },
+                        isError = startInvalid,
+                        supportingText = if (startInvalid) {
+                            { Text(stringResource(R.string.v404_skip_time_invalid)) }
+                        } else {
+                            null
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                        ),
                         singleLine = true, modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
-                        value = endText, onValueChange = { endText = it },
+                        value = endText,
+                        onValueChange = {
+                            endText = it; endInvalid = false
+                        },
                         label = { Text(stringResource(R.string.v359_end_hint)) },
+                        isError = endInvalid,
+                        supportingText = if (endInvalid) {
+                            { Text(stringResource(R.string.v404_skip_time_invalid)) }
+                        } else {
+                            null
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                        ),
                         singleLine = true, modifier = Modifier.weight(1f),
                     )
                 }

@@ -70,11 +70,26 @@ object YoutubeClients {
         ).any { it in lower }
     }
 
-    /** Certificate trouble is the only no-check-certificates case. */
+    /**
+     * Certificate trouble is the only no-check-certificates
+     * case (v4.04): exact failure phrases only. A bare "ssl"
+     * or "tls" substring can occur in a title/token and must
+     * never relax certificate checking.
+     */
     fun isCertificateError(raw: String): Boolean {
         val lower = raw.lowercase()
         return listOf(
-            "certificate", "ssl", "tls", "cert_verify",
+            "certificate_verify_failed",
+            "certificate verify failed",
+            "certificate verification failed",
+            "ssl certificate problem",
+            "ssl: certificate",
+            "tls handshake failed",
+            "self signed certificate",
+            "self-signed certificate",
+            "certificate has expired",
+            "unable to get local issuer certificate",
+            "cert_verify_failed",
         ).any { it in lower }
     }
 
@@ -95,13 +110,17 @@ object YoutubeClients {
     fun attemptOptions(
         clientIndex: Int,
         previousRawError: String?,
+        hasCookies: Boolean = false,
     ): AttemptOptions {
         val last = clientIndex ==
             DOWNLOAD_ORDERED.lastIndex
         return AttemptOptions(
             clearPlayerCache = last,
             forceM4aSelector = last,
-            noCheckCertificates = last &&
+            // v4.04: imported login cookies and relaxed
+            // certificate checking never travel together;
+            // a fake Wi-Fi must not collect the login.
+            noCheckCertificates = last && !hasCookies &&
                 previousRawError != null &&
                 isCertificateError(previousRawError),
         )

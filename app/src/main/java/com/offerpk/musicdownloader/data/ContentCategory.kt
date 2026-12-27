@@ -176,18 +176,19 @@ data class AutoSortPreview(
 object LibraryAutoSortPlanner {
     fun preview(songs: List<Song>): AutoSortPreview {
         val moves = songs.mapNotNull { song ->
-            val detected = ContentCategoryClassifier.classify(
-                song.title,
-                song.uploader,
-            )
-            if (detected.name == song.category) {
+            // v4.04: explicit evidence only. A generic title
+            // is unknown, never Songs by absence, and a
+            // corrupt stored section is skipped — auto-sort
+            // must not move a Naat/Qawwali into Songs.
+            val from = ContentCategory.parseStrict(song.category)
+                ?: return@mapNotNull null
+            val detected = ContentCategoryClassifier
+                .classifyForAi(song.title, song.uploader)
+                ?: return@mapNotNull null
+            if (detected == from) {
                 null
             } else {
-                AutoSortMove(
-                    song = song,
-                    from = ContentCategory.fromName(song.category),
-                    to = detected,
-                )
+                AutoSortMove(song = song, from = from, to = detected)
             }
         }
         return AutoSortPreview(

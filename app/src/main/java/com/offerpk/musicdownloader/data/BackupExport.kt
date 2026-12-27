@@ -920,7 +920,12 @@ object BackupFormat {
             // hand-built BackupData cannot write an impossible row.
             val bookmarks = JSONArray()
             BookmarkPolicy.sorted(
-                song.bookmarks.map { mark ->
+                // v4.04: unknown bookmark section is dropped
+                // from export, never rewritten as Songs.
+                song.bookmarks.mapNotNull { mark ->
+                    val strictCategory = ContentCategory
+                        .parseStrict(mark.category)
+                        ?: return@mapNotNull null
                     TrackBookmark(
                         songId = 0,
                         positionMs = mark.positionMs,
@@ -928,7 +933,7 @@ object BackupFormat {
                         title = mark.title,
                         note = mark.note,
                         kind = mark.kind,
-                        category = mark.category,
+                        category = strictCategory.name,
                         createdAt = mark.createdAt,
                         updatedAt = mark.updatedAt,
                     )
@@ -940,10 +945,7 @@ object BackupFormat {
                 val markObj = JSONObject()
                     .put(KEY_POSITION_MS, position)
                     .put(KEY_KIND, mark.bookmarkKind.name)
-                    .put(
-                        KEY_CATEGORY,
-                        ContentCategory.fromName(mark.category).name,
-                    )
+                    .put(KEY_CATEGORY, mark.category)
                 BookmarkPolicy.sanitizeEnd(
                     position, mark.endPositionMs,
                     song.durationSec * 1000L,
@@ -1967,15 +1969,18 @@ class BackupManager(
                 djEnergy = song.djEnergy,
                 djConfidence = song.djConfidence,
                 djAnalyzedAt = song.djAnalyzedAt,
-                bookmarks = bookmarksBySongId[song.id].orEmpty().map { mark ->
+                bookmarks = bookmarksBySongId[song.id]
+                    .orEmpty().mapNotNull { mark ->
+                    val strictCategory = ContentCategory
+                        .parseStrict(mark.category)
+                        ?: return@mapNotNull null
                     BackupBookmark(
                         positionMs = mark.positionMs,
                         endPositionMs = mark.endPositionMs,
                         title = mark.title,
                         note = mark.note,
                         kind = mark.bookmarkKind.name,
-                        category = ContentCategory
-                            .fromName(mark.category).name,
+                        category = strictCategory.name,
                         createdAt = mark.createdAt,
                         updatedAt = mark.updatedAt,
                     )

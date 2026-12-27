@@ -526,19 +526,35 @@ class LyricsRepository(private val dao: LyricsDao) {
             instrumental = json.optBoolean("instrumental", false),
         )
 
-    /** Response body on HTTP 200, null on any failure. */
-    private fun httpGet(url: String): String? = try {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 10_000
-        connection.setRequestProperty("User-Agent", "MusicDownloader (Android)")
-        if (connection.responseCode != 200) {
+    /**
+     * Response body on HTTP 200, null on any failure.
+     * Bounded (v4.04): a broken/hostile lyrics response can
+     * never fill memory; redirects are not followed away
+     * from the fixed https endpoint.
+     */
+    private fun httpGet(url: String): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(url).openConnection()
+                as HttpURLConnection
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty(
+                "User-Agent", "MusicDownloader (Android)",
+            )
+            if (connection.responseCode != 200) {
+                null
+            } else {
+                connection.inputStream.use { input ->
+                    BoundedTextReader.read(input, 512L * 1024L)
+                }
+            }
+        } catch (_: Exception) {
             null
-        } else {
-            connection.inputStream.bufferedReader().readText()
+        } finally {
+            connection?.disconnect()
         }
-    } catch (_: Exception) {
-        null
     }
 
     private fun enc(value: String): String =

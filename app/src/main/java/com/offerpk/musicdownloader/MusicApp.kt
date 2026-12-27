@@ -36,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -465,16 +466,21 @@ class MusicApp : Application(), ImageLoaderFactory {
                         )
                     else -> null
                 }
-                pending + listOfNotNull(
-                    waitingJob("youtube", engineState),
-                    waitingJob("tiktok", tiktokState),
-                    waitingJob("facebook", facebookState),
+                DownloadQueueUx.mergePendingMirror(
+                    notYetRestored.get(),
+                    pending + listOfNotNull(
+                        waitingJob("youtube", engineState),
+                        waitingJob("tiktok", tiktokState),
+                        waitingJob("facebook", facebookState),
+                    ),
                 )
-            }.collect { pending ->
-                settings.pendingDownloads =
-                    DownloadQueueUx.mergePendingMirror(
-                        notYetRestored.get(), pending,
-                    )
+            // v4.04: progress ticks re-emit snapshots many
+            // times a second. Only an actual pending-list
+            // change may synchronous-commit prefs and
+            // re-enqueue WorkManager; identical mirrors are
+            // dropped here.
+            }.distinctUntilChanged().collect { encoded ->
+                settings.pendingDownloads = encoded
                 // Keep the scheduler wake-up matched to the jobs
                 // actually held (v2.74); sync cancels it when
                 // nothing is waiting.

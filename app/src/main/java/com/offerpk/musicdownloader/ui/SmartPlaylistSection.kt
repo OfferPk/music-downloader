@@ -93,7 +93,7 @@ internal fun LazyListScope.smartPlaylistItems(
             Text(
                 text = stringResource(
                     R.string.smart_playlists_title,
-                    section.label,
+                    stringResource(section.labelRes),
                 ),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() },
@@ -113,7 +113,7 @@ internal fun LazyListScope.smartPlaylistItems(
             Text(
                 text = stringResource(
                     R.string.smart_playlists_empty,
-                    section.label,
+                    stringResource(section.labelRes),
                 ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -228,7 +228,7 @@ private fun SmartPlaylistCard(
     val playAllDescription = stringResource(
         R.string.smart_play_all_desc,
         playlist.name,
-        section.label,
+        stringResource(section.labelRes),
     )
     Card(
         modifier = Modifier
@@ -297,7 +297,7 @@ private fun SmartPlaylistCard(
 @Composable
 private fun smartRuleSummary(rules: SmartPlaylistRuleSet): String {
     val parts = mutableListOf<String>()
-    parts += rules.category.label
+    parts += stringResource(rules.category.labelRes)
     if (rules.artistContains.isNotBlank()) {
         parts += stringResource(
             R.string.smart_rule_artist_summary,
@@ -673,7 +673,7 @@ internal fun SmartPlaylistEditorDialog(
                         R.string.smart_rule_preview,
                         preview.count,
                         formatTotalDuration(preview.totalDurationSec),
-                        category.label,
+                        stringResource(category.labelRes),
                     ),
                     style = MaterialTheme.typography.bodyLarge,
                 )

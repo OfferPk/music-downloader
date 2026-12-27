@@ -2341,6 +2341,8 @@ context.getString(R.string.err_link_unreadable),
                     category, snapshot,
                     options = YoutubeClients.attemptOptions(
                         clientIndex, previousRawError,
+                        hasCookies =
+                            cookieStore.fileForUrl(url) != null,
                     ),
                     onInfoSuccess = {
                         fallbackClientIndex = clientIndex
@@ -2572,8 +2574,16 @@ context.getString(R.string.err_link_unreadable),
         // requests below are built anew from the watch
         // URL, so an expired stream URL from a failed
         // client can never be replayed. Cookies ride
-        // every attempt through applyCookies; the raw
-        // log is scrubbed before Details ever shows it.
+        // normal attempts through applyCookies, but never
+        // a no-check-certificates attempt (v4.04 defence
+        // in depth); the raw log is scrubbed before
+        // Details ever shows it.
+        fun requestWithSafeCookies(): YoutubeDLRequest =
+            if (options.noCheckCertificates) {
+                YoutubeDLRequest(url)
+            } else {
+                applyCookies(YoutubeDLRequest(url), url)
+            }
         fun YoutubeDLRequest.withAttemptOptions():
             YoutubeDLRequest = apply {
             if (options.clearPlayerCache) {
@@ -2583,9 +2593,7 @@ context.getString(R.string.err_link_unreadable),
                 addOption("--no-check-certificates")
             }
         }
-        val infoRequest = applyCookies(
-            YoutubeDLRequest(url), url,
-        )
+        val infoRequest = requestWithSafeCookies()
             .addOption("--no-playlist")
             // Same selector as the download (v3.47): without
             // -f, yt-dlp's default video+audio selector fails
@@ -2609,9 +2617,7 @@ context.getString(R.string.err_link_unreadable),
             )
         }
         val title = info.fulltitle ?: info.title ?: "Unknown song"
-        val request = applyCookies(
-            YoutubeDLRequest(url), url,
-        )
+        val request = requestWithSafeCookies()
             .addOption("--no-playlist")
             .apply {
                 YoutubeClients.extractorArgs(client)?.let { args ->
@@ -3110,7 +3116,12 @@ context.getString(R.string.err_file_missing_song),
             lastSuccessMs = settings.lastYtdlpUpdateCheck,
             lastFailureMs = settings.lastYtdlpUpdateFailure,
             failureCount = settings.ytdlpUpdateFailureCount,
+            wifiOnlyEnabled = settings.wifiOnlyDownloads,
+            metered = isMeteredConnection(),
         )
+        // v4.04: Wi-Fi Only + metered leaves both clocks
+        // untouched, so the update is still due on Wi-Fi.
+        // Manual and block-triggered updates are unchanged.
         if (due) runYtdlpUpdate()
     }
 

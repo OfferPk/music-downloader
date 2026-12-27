@@ -390,7 +390,7 @@ fun EqualizerScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ContentCategory.entries.forEach { category ->
                 FilterChip(
                     selected = speedCategory == category,
@@ -399,7 +399,7 @@ fun EqualizerScreen(
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AudioFxPolicy.MUSIC_SPEEDS.forEach { value ->
                 FilterChip(
                     selected = speeds[speedCategory] == value,
@@ -413,7 +413,7 @@ fun EqualizerScreen(
             stringResource(R.string.transition_title),
             style = MaterialTheme.typography.titleMedium,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = transitionMode == TransitionMode.OFF,
                 onClick = {
@@ -533,14 +533,14 @@ fun EqualizerScreen(
                     Text(
                         stringResource(
                             R.string.loudness_category,
-                            category.label,
+                            stringResource(category.labelRes),
                         ),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     val categoryLabel = stringResource(
                         R.string.loudness_category,
-                        category.label,
+                        stringResource(category.labelRes),
                     )
                     Switch(
                         checked = loudnessCategories[category] ?: true,

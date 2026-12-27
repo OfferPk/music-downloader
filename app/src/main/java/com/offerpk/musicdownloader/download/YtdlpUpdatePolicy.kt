@@ -61,7 +61,13 @@ object YtdlpUpdatePolicy {
         lastSuccessMs: Long,
         lastFailureMs: Long,
         failureCount: Int,
+        wifiOnlyEnabled: Boolean = false,
+        metered: Boolean = false,
     ): Boolean {
+        // v4.04: the daily automatic extractor update obeys
+        // Wi-Fi Only like every download. Returning false
+        // here consumes neither clock.
+        if (wifiOnlyEnabled && metered) return false
         if (lastSuccessMs > 0L && nowMs >= lastSuccessMs &&
             nowMs - lastSuccessMs < AUTO_INTERVAL_MS
         ) {

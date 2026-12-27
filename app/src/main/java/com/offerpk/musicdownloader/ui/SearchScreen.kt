@@ -355,7 +355,10 @@ fun SearchScreen(
                                 ) {
                                     recent
                                 } else {
-                                    "$recent • ${recentCategory.label}"
+                                    "$recent • " +
+                                        stringResource(
+                                            recentCategory.labelRes,
+                                        )
                                 },
                             )
                         },
@@ -487,6 +490,31 @@ fun SearchScreen(
             }
         }
 
+        // TalkBack live status (v4.04): always composed,
+        // visually 1dp so the screen layout does not move.
+        val searchLiveText = when (val s = state) {
+            SearchUiState.Loading ->
+                stringResource(R.string.search_loading)
+            is SearchUiState.Results -> stringResource(
+                R.string.v404_search_results_count,
+                SearchResultsPolicy.filter(
+                    s.results, filters,
+                    downloadedCategoryByVideoId,
+                ).size,
+            )
+            is SearchUiState.Error -> s.message
+            SearchUiState.Idle -> ""
+        }
+        LiveStatusText(
+            text = previewError ?: searchLiveText,
+            assertive = previewError != null ||
+                state is SearchUiState.Error,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 1.dp)
+                .padding(horizontal = 16.dp),
+        )
+
         when (val s = state) {
             SearchUiState.Idle -> {
                 if (offlineMatches.isNotEmpty()) {
@@ -580,7 +608,11 @@ fun SearchScreen(
                                             ),
                                         )
                                     }
-                                    add(resultCategory.label)
+                                    add(
+                                        stringResource(
+                                            resultCategory.labelRes,
+                                        ),
+                                    )
                                 },
                             )
                             // Favourite this channel/artist under
@@ -819,7 +851,10 @@ private fun OfflineDownloadedList(
                 onDownload = {},
                 badges = listOf(
                     stringResource(R.string.discover_badge_downloaded),
-                    ContentCategory.fromName(song.category).label,
+                    stringResource(
+                        ContentCategory.fromName(song.category)
+                            .labelRes,
+                    ),
                 ),
             )
         }
@@ -890,8 +925,9 @@ private fun SavedSearchesSection(
                                 R.string.saved_search_kind_search
                             },
                         )
-                        val categoryLabel = saved.category?.label
-                            ?: stringResource(
+                        val categoryLabel = saved.category?.let {
+                            stringResource(it.labelRes)
+                        } ?: stringResource(
                                 R.string.saved_search_all_categories,
                             )
                         Text(
