@@ -1776,15 +1776,6 @@ class PlayerController(
             )
         }
 
-        override fun onPlaybackStateChanged(
-            playbackState: Int,
-        ) {
-            val c = controller ?: return
-            _isPlaying.value = PlayIntentPolicy.showsPause(
-                c.playWhenReady, playbackState,
-            )
-        }
-
         override fun onPositionDiscontinuity(
             oldPosition: Player.PositionInfo,
             newPosition: Player.PositionInfo,
@@ -1882,6 +1873,11 @@ class PlayerController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             _playbackState.value = playbackState
+            controller?.let { c ->
+                _isPlaying.value = PlayIntentPolicy.showsPause(
+                    c.playWhenReady, playbackState,
+                )
+            }
             _playbackEnded.value =
                 playbackState == Player.STATE_ENDED
             if (playbackState == Player.STATE_READY) {
