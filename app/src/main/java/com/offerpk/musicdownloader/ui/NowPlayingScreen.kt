@@ -449,7 +449,7 @@ fun NowPlayingScreen(
         // behind the previous track's search. The queue
         // itself, its order and its section are untouched —
         // filtering only reads this queue's upcoming rows.
-        var queueSearchQuery by remember(song.id) {
+        var queueSearchQuery by rememberSaveable(song.id) {
             mutableStateOf("")
         }
         BackHandler(enabled = queueSearchQuery.isNotEmpty()) {
@@ -1445,7 +1445,7 @@ fun NowPlayingScreen(
             }
             val queueListState = rememberLazyListState()
             var dragOffsetY by remember { mutableFloatStateOf(0f) }
-            var queueRowHeightPx by remember { mutableIntStateOf(0) }
+            var queueRowHeightsPx by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
             val haptics = LocalHapticFeedback.current
             // Latest values for the drag gesture, whose pointerInput
             // must not restart (and cancel the drag) when the queue
@@ -1549,7 +1549,8 @@ fun NowPlayingScreen(
                         dragOffsetY = 0f
                         break
                     }
-                    if (queueRowHeightPx <= 0) continue
+                    val draggedRowHeightPx = queueRowHeightsPx[dragging] ?: 0
+                    if (draggedRowHeightPx <= 0) continue
                     val layout = queueListState.layoutInfo
                     // Display position of the dragged row,
                     // found by its real queue index (v3.78)
@@ -1578,7 +1579,7 @@ fun NowPlayingScreen(
                     val step = queueDragStep(
                         draggingIndex = dragging,
                         offsetPx = dragOffsetY + scrolled,
-                        rowHeightPx = queueRowHeightPx,
+                        rowHeightPx = draggedRowHeightPx,
                         firstMovableIndex = latestCurrentIndex + 1,
                         lastMovableIndex =
                             latestCurrentIndex + latestUpcomingSize,
@@ -1720,7 +1721,7 @@ fun NowPlayingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onSizeChanged { queueRowHeightPx = it.height }
+                            .onSizeChanged { if (queueRowHeightsPx[queueIndex] != it.height) queueRowHeightsPx = queueRowHeightsPx + (queueIndex to it.height) }
                             .then(
                                 if (isDragging) {
                                     Modifier
@@ -1986,7 +1987,7 @@ fun NowPlayingScreen(
                                             val step = queueDragStep(
                                                 draggingIndex = dragging,
                                                 offsetPx = dragOffsetY + dragAmount,
-                                                rowHeightPx = queueRowHeightPx,
+                                                rowHeightPx = queueRowHeightsPx[dragging] ?: return@detectVerticalDragGestures,
                                                 firstMovableIndex =
                                                     latestCurrentIndex + 1,
                                                 lastMovableIndex =

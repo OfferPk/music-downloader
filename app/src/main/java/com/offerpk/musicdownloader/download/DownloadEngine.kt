@@ -14,6 +14,7 @@ import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+import com.offerpk.musicdownloader.data.ExactCategoryCopyPolicy
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.diagnostics.SecretScrub
@@ -215,6 +216,12 @@ class DownloadEngine(
      * exactly one cookies file and one privacy rule.
      */
     private val cookieStore = CookieStore(context)
+    // v4.13: lease bound to its request, released at
+    // the terminal callback instead of lingering.
+    private val cookieLeases =
+        java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<YoutubeDLRequest, File>(),
+        )
     private val _cookieSummary =
         MutableStateFlow(cookieStore.summary())
     val cookieSummary: StateFlow<CookieSummary> =
@@ -249,9 +256,15 @@ class DownloadEngine(
         url: String,
     ): YoutubeDLRequest {
         cookieStore.fileForUrl(url)?.let { file ->
+            cookieLeases[request] = file
             request.addOption("--cookies", file.absolutePath)
         }
         return request
+    }
+
+    /** Release [request]'s cookie lease (v4.13). */
+    fun releaseCookies(request: YoutubeDLRequest) {
+        cookieStore.releaseLease(cookieLeases.remove(request))
     }
 
     /** One yt-dlp self-update at a time, auto or manual. */
@@ -1111,7 +1124,13 @@ class DownloadEngine(
         if (videoId != null && extractYouTubePlaylistId(url) == null) {
             val epochAtStart = duplicateCheckEpoch
             scope.launch {
-                val existing = repository.getSongByVideoId(videoId)
+                // v4.13: explicit Naat/Qawwali copy is not
+                // a duplicate of the Songs copy.
+                val existing = ExactCategoryCopyPolicy
+                    .duplicateCopy(
+                        repository.getSongsByVideoId(videoId),
+                        category?.name,
+                    )
                 // v4.12: a cancel during the check must not
                 // resurrect the job afterwards.
                 if (epochAtStart != duplicateCheckEpoch) {
@@ -1879,12 +1898,22 @@ class DownloadEngine(
             }
         }
         resetUsageTracker(OWNER)
-        _state.value = DownloadState.Downloading(
-            title = context.getString(R.string.download_queued_title),
-            percent = -1f,
-            downloadedBytes = 0L,
-            status = context.getString(R.string.download_queued_status),
-        )
+        val placeholderPublished =
+            DownloadQueueGuard.queuedPlaceholderMayPublish(
+                DownloadQueue.isBusy(OWNER),
+            )
+        if (placeholderPublished) {
+            _state.value = DownloadState.Downloading(
+                title = context.getString(
+                    R.string.download_queued_title,
+                ),
+                percent = -1f,
+                downloadedBytes = 0L,
+                status = context.getString(
+                    R.string.download_queued_status,
+                ),
+            )
+        }
         val added = DownloadQueue.enqueue(
             context,
             DownloadQueue.Task(
@@ -1917,6 +1946,11 @@ class DownloadEngine(
                 options = encodedOptions,
             ),
         )
+        if (!added && placeholderPublished &&
+            !DownloadQueue.isBusy(OWNER)
+        ) {
+            _state.value = DownloadState.Idle
+        }
         return if (added) {
             ShareDownloadOutcome.QUEUED
         } else {
@@ -2153,7 +2187,12 @@ context.getString(R.string.err_link_unreadable),
                 entries.size,
             )
             val alreadyOwned = try {
-                repository.getSongByVideoId(entry.videoId) != null
+                // v4.13: exact section + real file only;
+                // stale row repairs instead of skipping.
+                ExactCategoryCopyPolicy.playlistOwned(
+                    repository.getSongsByVideoId(entry.videoId),
+                    category?.name,
+                ) { repository.audioFileExists(it) }
             } catch (e: Exception) {
                 // v4.12: a DB hiccup on one entry counts
                 // that song failed, never kills the playlist.
@@ -2378,6 +2417,7 @@ context.getString(R.string.err_link_unreadable),
         val job = YoutubeDL.download(
             request = request,
             onEndProcess = { response ->
+                releaseCookies(request)
                 if (cont.isActive) {
                     val entries = parsePlaylistEntries(response.out)
                     if (entries.isEmpty() && response.exitCode != 0) {
@@ -2391,6 +2431,7 @@ context.getString(R.string.err_link_unreadable),
                 }
             },
             onError = { error ->
+                releaseCookies(request)
                 if (cont.isActive) {
                     cont.resumeWithException(
                         DownloadFailure(friendlyError(error, playlistUrl), error.message),
@@ -2398,7 +2439,10 @@ context.getString(R.string.err_link_unreadable),
                 }
             },
         )
-        cont.invokeOnCancellation { job.cancel() }
+        cont.invokeOnCancellation {
+            job.cancel()
+            releaseCookies(request)
+        }
     }
 
     private fun parsePlaylistEntries(out: String): List<PlaylistEntry> {
@@ -2885,12 +2929,16 @@ context.getString(R.string.err_link_unreadable),
         // no process handle; a late callback is dropped by
         // the isActive guard below.
         request.withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
-        return withTimeoutOrNull(NetworkTimeouts.INFO_CAP_MS) {
-            fetchInfoUnbounded(request, url)
-        } ?: throw DownloadFailure(
-            context.getString(R.string.err_timed_out_try_again),
-            NetworkTimeouts.TIMEOUT_MARKER,
-        )
+        try {
+            return withTimeoutOrNull(NetworkTimeouts.INFO_CAP_MS) {
+                fetchInfoUnbounded(request, url)
+            } ?: throw DownloadFailure(
+                context.getString(R.string.err_timed_out_try_again),
+                NetworkTimeouts.TIMEOUT_MARKER,
+            )
+        } finally {
+            releaseCookies(request)
+        }
     }
 
     private suspend fun fetchInfoUnbounded(
@@ -2951,11 +2999,13 @@ context.getString(R.string.err_link_unreadable),
             },
             onStartProcess = { },
             onEndProcess = { response ->
+                releaseCookies(request)
                 if (cont.isActive) {
                     cont.resume(response.exitCode to (response.err ?: ""))
                 }
             },
             onError = { error ->
+                releaseCookies(request)
                 if (cont.isActive) {
                     cont.resumeWithException(
                         DownloadFailure(friendlyError(error, url), error.message),
@@ -2964,7 +3014,10 @@ context.getString(R.string.err_link_unreadable),
             },
         )
         onJob(job)
-        cont.invokeOnCancellation { job.cancel() }
+        cont.invokeOnCancellation {
+            job.cancel()
+            releaseCookies(request)
+        }
     }
 
     /** Adds the downloaded file to the library; returns the song title. */
@@ -3018,19 +3071,28 @@ context.getString(R.string.err_file_missing_song),
             info.fulltitle ?: info.title ?: audioFile.nameWithoutExtension,
         )
         val uploader = MetadataCleaner.cleanArtist(info.uploader)
-        val existing = repository.getSongByVideoId(videoId)
-        // Explicit chip choice wins outright — even SONGS over an
-        // existing Naat row, because the user just said so. The
-        // legacy next-download slot is only consumed when no
-        // explicit category rode with this download.
+        // v4.13: every live copy, exact section only.
+        // Explicit chip wins; auto preserves a sole
+        // Naat/Qawwali copy, else classifies. Another
+        // section's row is never merged or moved.
+        val existingCopies =
+            repository.getSongsByVideoId(videoId)
+        val soleNonSongs = existingCopies
+            .filter { it.category != "SONGS" }
+            .takeIf { it.size == 1 && existingCopies.size == 1 }
+            ?.first()
         val category = categoryOverride
             ?: nextDownloadCategory
-            ?: existing?.let { ContentCategory.fromName(it.category) }
-                ?.takeIf { existing.category != "SONGS" }
+            ?: soleNonSongs?.let {
+                ContentCategory.fromName(it.category)
+            }
             ?: ContentCategoryClassifier.classify(
                 info.fulltitle ?: info.title ?: "",
                 info.uploader ?: "",
             )
+        val existing = ExactCategoryCopyPolicy.exactCopy(
+            existingCopies, category.name,
+        )
         if (categoryOverride == null) nextDownloadCategory = null
         // Category subfolder (Songs/Naat/Qawwali) so car USB/media
         // browsers never mix sections. Move is best-effort.
@@ -3119,8 +3181,11 @@ context.getString(R.string.err_file_missing_song),
             fileLength = finalAudio.length(),
             integrityOk = integrity.ok,
             safeMoveSizeMatch = safeMoveSizeMatch,
-            libraryRowPresent =
-                repository.getSongByVideoId(videoId) != null,
+            libraryRowPresent = ExactCategoryCopyPolicy
+                .exactCopy(
+                    repository.getSongsByVideoId(videoId),
+                    category.name,
+                ) != null,
         )
         if (doneBlock != null) {
             throw DownloadFailure(
@@ -3154,28 +3219,38 @@ context.getString(R.string.err_file_missing_song),
         // Songs folder for car USB / folder browsers. Move it
         // (never delete) to MovedDuplicates now that the row
         // points at the correct-category copy.
-        withContext(Dispatchers.IO) {
-            CategoryCopyGuard.relocatePrivateCopies(
-                categoryDirs = ContentCategory.entries.map {
-                    File(musicDir, it.folder)
-                },
-                correctDir = categoryDir,
-                quarantineDir = File(
-                    musicDir, CategoryCopyGuard.QUARANTINE_FOLDER,
-                ),
-                idToken = videoId,
-                keepPath = song.filePath,
+        // v4.13: another live section copy is intentional;
+        // relocation must not quarantine it.
+        if (!ExactCategoryCopyPolicy.hasOtherLiveCategory(
+                existingCopies, category.name,
             )
-            MediaStorePublisher.relocateStaleCategoryCopies(
-                context = context,
-                isVideo = false,
-                idToken = videoId,
-                correctSubfolder = category.folder,
-                categoryFolders = ContentCategory.entries.map {
-                    it.folder
-                },
-                keepPath = song.filePath,
-            )
+        ) {
+            withContext(Dispatchers.IO) {
+                CategoryCopyGuard.relocatePrivateCopies(
+                    categoryDirs = ContentCategory.entries.map {
+                        File(musicDir, it.folder)
+                    },
+                    correctDir = categoryDir,
+                    quarantineDir = File(
+                        musicDir,
+                        CategoryCopyGuard.QUARANTINE_FOLDER,
+                    ),
+                    idToken = videoId,
+                    keepPath = song.filePath,
+                )
+                MediaStorePublisher
+                    .relocateStaleCategoryCopies(
+                        context = context,
+                        isVideo = false,
+                        idToken = videoId,
+                        correctSubfolder = category.folder,
+                        categoryFolders =
+                            ContentCategory.entries.map {
+                                it.folder
+                            },
+                        keepPath = song.filePath,
+                    )
+            }
         }
         return song.title
     }

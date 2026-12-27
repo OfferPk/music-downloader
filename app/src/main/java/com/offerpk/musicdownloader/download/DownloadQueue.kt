@@ -139,6 +139,40 @@ object DownloadQueue {
     private val retryWaiting = mutableListOf<Task>()
     /** Pair keys whose backoff retry the user cancelled. */
     private val retryCancelled = mutableSetOf<List<String?>>()
+    private val retryTokens =
+        mutableMapOf<List<String?>, Long>()
+    private var nextRetryToken = 0L
+
+    /**
+     * Backoff runs beside the worker (v4.13), never
+     * holding it: another engine's queued job starts
+     * while this one waits out Retry-After.
+     */
+    private fun scheduleRetry(task: Task, delayMs: Long) {
+        val token = synchronized(lock) {
+            retryWaiting.add(task)
+            val next = ++nextRetryToken
+            retryTokens[pairKey(task)] = next
+            next
+        }
+        publishStatus()
+        scope.launch {
+            delay(delayMs)
+            synchronized(lock) {
+                if (retryTokens[pairKey(task)] != token) {
+                    return@launch
+                }
+                retryTokens.remove(pairKey(task))
+                if (task !in retryWaiting) return@launch
+                retryWaiting.remove(task)
+                val cancelled =
+                    retryCancelled.remove(pairKey(task))
+                if (!cancelled) pending.addLast(task)
+            }
+            publishStatus()
+            refreshWorkers()
+        }
+    }
 
     /** Settings for failed-history persistence (v2.95). */
     @Volatile
@@ -485,6 +519,7 @@ object DownloadQueue {
             // kill the worker, leak the workers count, or
             // leave the owner busy forever. Cancellation
             // still propagates after cleanup.
+            var retryScheduled = false
             try {
                 publishStatus()
                 // When this task started writing (v3.36): a
@@ -625,23 +660,11 @@ object DownloadQueue {
                         synchronized(lock) {
                             retryCounts[pairKey(task)] = count
                         }
-                        // Visible + persisted during the backoff
-                        // (v2.95), and cancellable: a user cancel in
-                        // the window stops the retry instead of the
-                        // job resurrecting seconds later.
-                        synchronized(lock) { retryWaiting.add(task) }
-                        publishStatus()
-                        delay(retryDelayMs)
-                        // One lock section (v3.99): a cancel landing
-                        // between the check and the requeue used to
-                        // resurrect a job the user just cancelled.
-                        synchronized(lock) {
-                            retryWaiting.remove(task)
-                            val cancelled =
-                                retryCancelled.remove(pairKey(task))
-                            if (!cancelled) pending.addLast(task)
-                        }
-                        publishStatus()
+                        // Visible + persisted during backoff,
+                        // cancellable, and beside the worker
+                        // (v4.13): this worker is free now.
+                        scheduleRetry(task, retryDelayMs)
+                        retryScheduled = true
                     }
                 }
                 publishStatus()
@@ -654,7 +677,9 @@ object DownloadQueue {
             } finally {
                 synchronized(lock) {
                     activeTasks.remove(task)
-                    retryWaiting.remove(task)
+                    if (!retryScheduled) {
+                        retryWaiting.remove(task)
+                    }
                 }
                 publishStatus()
             }

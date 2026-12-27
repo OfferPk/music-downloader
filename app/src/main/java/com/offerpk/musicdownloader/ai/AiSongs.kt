@@ -1257,6 +1257,15 @@ object AiSongsPolicy {
             truth == QueueTruth.CHECKING
 
     /**
+     * One auto batch claims a recording across every
+     * category (v4.13): an unknown candidate liked in
+     * two sections must never auto-download into both.
+     * Manual intentional copies are untouched.
+     */
+    fun claimInBatch(truth: QueueTruth): Boolean =
+        truth != QueueTruth.NOT_ADDED
+
+    /**
      * Truthful batch status (v3.71), one grammar for the
      * daily run and Try More:
      * added_<n> / waiting_<n> / checking_<n> when uniform,
@@ -2041,8 +2050,13 @@ object AiDailySongsManager {
             var waitingCount = 0
             var checkingCount = 0
             var alreadyCount = 0
+            // v4.13: batch-wide claim, across categories.
+            val batchClaimedIds = mutableSetOf<String>()
+            val batchClaimedFingerprints =
+                mutableListOf<AiSongsPolicy.OwnedFingerprint>()
             for ((category, count) in allocation) {
                 val excluded = (libraryIds +
+                    batchClaimedIds +
                     AiSongsPolicy.excludedIdsForCategory(
                         state.entries, category,
                         System.currentTimeMillis(),
@@ -2075,7 +2089,7 @@ object AiDailySongsManager {
                             it.title, it.artist,
                             it.durationSec,
                         )
-                    }
+                    } + batchClaimedFingerprints
                 val firstSearch = app.searchEngine
                     .search(query, maxResults = 30)
                 if (firstSearch.isFailure) searchFailed = true
@@ -2214,6 +2228,14 @@ object AiDailySongsManager {
                             alreadyCount++
                         AiSongsPolicy.QueueTruth.NOT_ADDED ->
                             Unit
+                    }
+                    if (AiSongsPolicy.claimInBatch(truth)) {
+                        batchClaimedIds += result.videoId
+                        batchClaimedFingerprints +=
+                            AiSongsPolicy.OwnedFingerprint(
+                                result.title, result.artist,
+                                result.durationSec,
+                            )
                     }
                     if (AiSongsPolicy.fillsBatch(truth)) {
                         filled++

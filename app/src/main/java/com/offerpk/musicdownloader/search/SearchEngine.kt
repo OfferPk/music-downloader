@@ -46,10 +46,22 @@ class SearchEngine(private val context: Context) {
      * requests too — a bot-check hits search first. Only
      * YouTube cookies, only when imported and live.
      */
+    private val cookieLeases =
+        java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<YoutubeDLRequest, java.io.File>(),
+        )
+
     private fun YoutubeDLRequest.withCookies(): YoutubeDLRequest {
         cookieStore.fileForUrl("https://www.youtube.com/")
-            ?.let { addOption("--cookies", it.absolutePath) }
+            ?.let { file ->
+                cookieLeases[this] = file
+                addOption("--cookies", file.absolutePath)
+            }
         return this
+    }
+
+    private fun releaseCookies(request: YoutubeDLRequest) {
+        cookieStore.releaseLease(cookieLeases.remove(request))
     }
     /**
      * Searches YouTube for [query] and returns up to [maxResults]
@@ -138,6 +150,7 @@ class SearchEngine(private val context: Context) {
             val job = YoutubeDL.download(
                 request = request,
                 onEndProcess = { response ->
+                    releaseCookies(request)
                     if (cont.isActive) {
                         val parsed = parseResults(response.out)
                             .map { results ->
@@ -160,10 +173,14 @@ class SearchEngine(private val context: Context) {
                     }
                 },
                 onError = { error ->
+                    releaseCookies(request)
                     if (cont.isActive) cont.resume(Result.failure(error))
                 },
             )
-            cont.invokeOnCancellation { job.cancel() }
+            cont.invokeOnCancellation {
+                job.cancel()
+                releaseCookies(request)
+            }
         }
     }
 
@@ -189,6 +206,7 @@ class SearchEngine(private val context: Context) {
             val job = YoutubeDL.download(
                 request = request,
                 onEndProcess = { response ->
+                    releaseCookies(request)
                     if (cont.isActive) {
                         val parsed = parseResults(response.out)
                         val results = parsed.getOrNull() ?: emptyList()
@@ -210,10 +228,14 @@ class SearchEngine(private val context: Context) {
                     }
                 },
                 onError = { error ->
+                    releaseCookies(request)
                     if (cont.isActive) cont.resume(Result.failure(error))
                 },
             )
-            cont.invokeOnCancellation { job.cancel() }
+            cont.invokeOnCancellation {
+                job.cancel()
+                releaseCookies(request)
+            }
         }
     }
 
@@ -284,6 +306,7 @@ class SearchEngine(private val context: Context) {
             val job = YoutubeDL.download(
                 request = request,
                 onEndProcess = { response ->
+                    releaseCookies(request)
                     if (cont.isActive) {
                         val stats = response.out.lineSequence()
                             .mapNotNull {
@@ -308,12 +331,16 @@ class SearchEngine(private val context: Context) {
                     }
                 },
                 onError = { error ->
+                    releaseCookies(request)
                     if (cont.isActive) {
                         cont.resume(Result.failure(error))
                     }
                 },
             )
-            cont.invokeOnCancellation { job.cancel() }
+            cont.invokeOnCancellation {
+                job.cancel()
+                releaseCookies(request)
+            }
         }
     }
 
@@ -382,6 +409,7 @@ class SearchEngine(private val context: Context) {
             YoutubeDL.getInfo(
                 request = request,
                 onSuccess = { info: VideoInfo ->
+                    releaseCookies(request)
                     val url = info.url?.takeIf { it.isNotBlank() }
                         ?: info.formats?.firstOrNull { format ->
                             format.acodec != "none" && !format.url.isNullOrBlank()
@@ -412,9 +440,13 @@ IllegalStateException(NO_AUDIO_STREAM),
                     }
                 },
                 onError = { error ->
+                    releaseCookies(request)
                     if (cont.isActive) cont.resume(Result.failure(error))
                 },
             )
+            cont.invokeOnCancellation {
+                releaseCookies(request)
+            }
         }
     }
 
@@ -437,6 +469,7 @@ IllegalStateException(NO_AUDIO_STREAM),
             YoutubeDL.getInfo(
                 request = request,
                 onSuccess = { info: VideoInfo ->
+                    releaseCookies(request)
                     val url = info.url?.takeIf { it.isNotBlank() }
                         ?: info.formats?.firstOrNull { format ->
                             format.acodec != "none" && !format.url.isNullOrBlank()
@@ -451,9 +484,13 @@ IllegalStateException(NO_AUDIO_STREAM),
                     }
                 },
                 onError = { error ->
+                    releaseCookies(request)
                     if (cont.isActive) cont.resume(Result.failure(error))
                 },
             )
+            cont.invokeOnCancellation {
+                releaseCookies(request)
+            }
         }
     }
 

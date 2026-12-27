@@ -279,6 +279,7 @@ class PodcastCaptionFetcher(context: Context) {
         template: String,
         client: String?,
     ): Result<Unit> = suspendCancellableCoroutine { cont ->
+        var cookieLease: File? = null
         val request = YoutubeDLRequest(
             "https://www.youtube.com/watch?v=$videoId",
         ).apply {
@@ -295,11 +296,15 @@ class PodcastCaptionFetcher(context: Context) {
                 addOption("--extractor-args", args)
             }
             cookieStore.fileForUrl("https://www.youtube.com/")
-                ?.let { addOption("--cookies", it.absolutePath) }
+                ?.let { file ->
+                    cookieLease = file
+                    addOption("--cookies", file.absolutePath)
+                }
         }
         val job = YoutubeDL.download(
             request = request,
             onEndProcess = { response ->
+                cookieStore.releaseLease(cookieLease)
                 if (cont.isActive) {
                     cont.resume(
                         if (response.exitCode == 0) {
@@ -317,10 +322,14 @@ class PodcastCaptionFetcher(context: Context) {
                 }
             },
             onError = { error ->
+                cookieStore.releaseLease(cookieLease)
                 if (cont.isActive) cont.resume(Result.failure(error))
             },
         )
-        cont.invokeOnCancellation { job.cancel() }
+        cont.invokeOnCancellation {
+            job.cancel()
+            cookieStore.releaseLease(cookieLease)
+        }
     }
 
     companion object {

@@ -308,7 +308,7 @@ class AccessibilityStringsTest {
 
     @Test
     fun identicalEnglishUrduRatchet() {
-        // 210 keys are legitimately identical today (brand,
+        // 88 keys are legitimately identical today (brand,
         // format labels, EN file itself Roman Urdu; v3.76
         // took the 34 identical tools_* titles to Urdu
         // script). The ratchet stops a NEW untranslated
@@ -321,14 +321,18 @@ class AccessibilityStringsTest {
         val identical = en.keys.filter { en[it] == ur[it] }
         assertTrue(
             "new identical EN/UR strings: $identical",
-            identical.size <= 183,
+            identical.size <= 88,
         )
+        val tumForm = ur.values.count {
+            Regex("\\b[Kk]aro\\b").containsMatchIn(it)
+        }
+        assertEquals("Urdu tum-form karo must stay zero", 0, tumForm)
         val longIdentical = identical.count {
             en[it].orEmpty().split(Regex("\\s+")).size >= 4
         }
         assertTrue(
             "new long identical EN/UR strings",
-            longIdentical <= 14,
+            longIdentical <= 11,
         )
     }
 

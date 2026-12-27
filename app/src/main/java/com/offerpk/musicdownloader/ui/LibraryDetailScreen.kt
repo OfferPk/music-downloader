@@ -116,8 +116,8 @@ fun LibraryDetailScreen(
     BackHandler(enabled = showAddPicker) {
         showAddPicker = false
     }
-    var showRename by remember { mutableStateOf(false) }
-    var renameText by remember { mutableStateOf(library.name) }
+    var showRename by rememberSaveable(library.id) { mutableStateOf(false) }
+    var renameText by rememberSaveable(library.id) { mutableStateOf(library.name) }
     var showDelete by remember { mutableStateOf(false) }
     var showArtwork by remember { mutableStateOf(false) }
     var showHeaderMenu by remember { mutableStateOf(false) }
