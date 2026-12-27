@@ -114,6 +114,7 @@
     <string name="update_size_wifi_only">آپ کی ڈاؤن لوڈ ترتیب صرف وائی فائی پر ہے، لیکن آپ اس وقت موبائل ڈیٹا پر ہیں۔ ”بعد میں“ دبا کر وائی فائی پر ڈاؤن لوڈ کریں، یا چاہیں تو یہیں جاری رکھیں۔</string>
     <string name="update_size_low_space">خالی جگہ کم ہے: %1$s خالی ہے، لیکن مزید %2$s چاہیے۔ پہلے کچھ جگہ خالی کریں، ورنہ ڈاؤن لوڈ رک جائے گا۔</string>
     <string name="update_notes_title">نیا کیا ہے</string>
+    <string name="update_scanner_note">انسٹال کرنے سے پہلے پڑھ لیں: یہ آپ کی اپنی ایپ ہے اور گوگل پلے کے باہر سے تازہ ہوتی ہے، اس لیے اینڈرائیڈ یا پلے پروٹیکٹ ”نامعلوم“ یا ”نقصان دہ ایپ“ کی تنبیہ دکھا سکتا ہے۔ صرف اس تنبیہ کا مطلب یہ نہیں کہ یہ تازہ کاری نقصان دہ ہے۔ صرف اس تازہ کاری کے لیے جو آپ نے اسی ایپ کے اندر شروع کی ہو: ”مزید تفصیل“ دبائیں، پھر ”پھر بھی انسٹال کریں“ دبائیں۔ ایپ کبھی حذف نہ کریں — پرانے ورژن کے اوپر انسٹال کرنے سے آپ کے گانے اور لائبریری محفوظ رہتے ہیں۔ اگر کوئی اے پی کے فائل کسی اور نے بھیجی ہو تو اسے انسٹال نہ کریں۔</string>
     <string name="update_download_install">ڈاؤن لوڈ اور انسٹال کریں</string>
     <string name="update_later">بعد میں</string>
     <string name="update_downloading_title">تازہ کاری ڈاؤن لوڈ ہو رہی ہے…</string>
@@ -161,6 +162,13 @@
     <string name="content_next">اگلا</string>
     <string name="content_previous">پچھلا</string>
     <string name="content_favourite">پسندیدہ</string>
+    <string name="content_favourite_song">پسندیدہ: %1$s</string>
+    <string name="content_not_favourite_song">%1$s کو پسندیدہ میں شامل کریں</string>
+    <string name="content_delete_song">%1$s حذف کریں</string>
+    <string name="library_remove_from_library_song">%1$s کو اس لائبریری سے ہٹائیں</string>
+    <string name="content_more_options_song">%1$s کے مزید اختیارات</string>
+    <string name="search_preview_song">%1$s کی جھلک سنیں</string>
+    <string name="search_download_song">%1$s ڈاؤن لوڈ کریں</string>
     <string name="content_not_favourite">پسندیدہ نہیں</string>
     <string name="content_delete">حذف کریں</string>
     <string name="content_back">واپس</string>

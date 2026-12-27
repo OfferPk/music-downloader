@@ -88,6 +88,36 @@ internal object GeminiKeyFile {
             file.name + ".tmp-" +
                 java.util.UUID.randomUUID().toString(),
         )
+        // Snapshot the old ciphertext (v3.99): if the
+        // post-rename read-back fails, the old working key
+        // must come back — "false leaves any old key intact"
+        // was untrue once the rename had landed.
+        val oldBytes = if (file.isFile && file.length() in 1..65_536L) {
+            runCatching { file.readBytes() }.getOrNull()
+        } else {
+            null
+        }
+        var renamed = false
+        fun restoreOld() {
+            runCatching {
+                if (oldBytes != null) {
+                    val back = File(
+                        dir,
+                        file.name + ".tmp-" +
+                            java.util.UUID.randomUUID().toString(),
+                    )
+                    java.io.FileOutputStream(back).use { out ->
+                        out.write(oldBytes); out.flush(); out.fd.sync()
+                    }
+                    if (!AiVault.renameOnto(back, file)) back.delete()
+                } else {
+                    // No old key: an unverified new key must
+                    // not stay live pretending to be saved.
+                    file.delete()
+                }
+                AiVault.fsyncDir(dir)
+            }
+        }
         return try {
             java.io.FileOutputStream(tmp).use { out ->
                 out.write(stored.toByteArray(Charsets.UTF_8))
@@ -108,13 +138,19 @@ internal object GeminiKeyFile {
                 tmp.delete()
                 return false
             }
+            renamed = true
             AiVault.fsyncDir(dir)
             file.setReadable(true, true)
             file.setWritable(true, true)
             // Read-back: what is on disk now must verify too.
-            verify(file.readText().trim())
+            val ok = runCatching {
+                verify(file.readText().trim())
+            }.getOrDefault(false)
+            if (!ok) restoreOld()
+            ok
         } catch (_: Exception) {
             tmp.delete()
+            if (renamed) restoreOld()
             false
         }
     }
@@ -206,12 +242,18 @@ class GeminiKeyStore(context: Context) {
         val fileGone = !file.exists() || file.delete()
         if (!fileGone || file.exists()) return@locked false
         GeminiKeyFile.sweepTmp(dir, file.name)
-        runCatching {
+        // Alias-gone is part of the truth (v3.99): reporting
+        // success while the Keystore entry survived hid a
+        // half-deleted key from the user.
+        val aliasGone = runCatching {
             val keyStore = KeyStore.getInstance("AndroidKeyStore")
             keyStore.load(null)
-            if (keyStore.containsAlias(ALIAS)) keyStore.deleteEntry(ALIAS)
-        }
-        !file.exists()
+            if (keyStore.containsAlias(ALIAS)) {
+                keyStore.deleteEntry(ALIAS)
+            }
+            !keyStore.containsAlias(ALIAS)
+        }.getOrDefault(false)
+        !file.exists() && aliasGone
     }
 
     private fun keystoreKey(): SecretKey {

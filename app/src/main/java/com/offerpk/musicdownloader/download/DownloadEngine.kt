@@ -904,11 +904,24 @@ class DownloadEngine(
     }
 
     /** True while this engine already holds a different link. */
-    private fun holdsOtherLink(url: String): Boolean =
+    private fun holdsOtherLink(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ): Boolean =
         when (val state = _state.value) {
-            is DownloadState.QueuedForWifi -> state.url != url
-            is DownloadState.QueuedForBudget -> state.url != url
-            is DownloadState.QueuedForSchedule -> state.url != url
+            // Pair identity (v3.99): the same link held as
+            // Songs must not be overwritten by its Naat copy;
+            // the second variant goes to the held store.
+            is DownloadState.QueuedForWifi ->
+                state.url != url || state.category != category ||
+                    state.options != options
+            is DownloadState.QueuedForBudget ->
+                state.url != url || state.category != category ||
+                    state.options != options
+            is DownloadState.QueuedForSchedule ->
+                state.url != url || state.category != category ||
+                    state.options != options
             else -> false
         }
 
@@ -951,7 +964,7 @@ class DownloadEngine(
             }
             return ShareDownloadOutcome.NOT_STARTED
         }
-        if (DownloadQueue.isQueued(OWNER, url)) {
+        if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): outside the window / in
@@ -962,7 +975,7 @@ class DownloadEngine(
             val schedule = scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
                 val held = !DownloadQueue.isBusy(OWNER) &&
-                    !holdsOtherLink(url)
+                    !holdsOtherLink(url, category, encodedOptions)
                 if (held) {
                     _state.value = DownloadState.QueuedForSchedule(
                         url, category,
@@ -996,7 +1009,7 @@ class DownloadEngine(
             )
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url)
+                !holdsOtherLink(url, category, encodedOptions)
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
                     url, category, encodedOptions,
@@ -1019,7 +1032,7 @@ class DownloadEngine(
             budgetDecisionOrWarn() == BudgetDecision.PAUSE
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url)
+                !holdsOtherLink(url, category, encodedOptions)
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
                     url, category, encodedOptions,
@@ -1636,6 +1649,11 @@ class DownloadEngine(
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
     ): ShareDownloadOutcome {
+        // v3.99 belt-and-braces: a private/local link never
+        // reaches yt-dlp, whichever path handed it here.
+        if (PrivateHostGuard.isPrivateOrLocalUrl(url)) {
+            return ShareDownloadOutcome.NOT_STARTED
+        }
         val snapshot = QueueDownloadOptions.decodeSnapshot(options)
             ?.takeIf {
                 it.source == QueueDownloadOptions.Source.SHARED
@@ -1653,7 +1671,7 @@ class DownloadEngine(
             }
             return ShareDownloadOutcome.NOT_STARTED
         }
-        if (DownloadQueue.isQueued(OWNER, url)) {
+        if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Schedule gate (v3.94): shared links obey the same
@@ -1663,7 +1681,7 @@ class DownloadEngine(
         if (!ignoreScheduleGate &&
             schedule.decision == ScheduleDecision.WAIT) {
             val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url)
+                !holdsOtherLink(url, category, encodedOptions)
             if (held) {
                 _state.value = DownloadState.QueuedForSchedule(
                     url, category,
@@ -1695,7 +1713,7 @@ class DownloadEngine(
             )
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url)
+                !holdsOtherLink(url, category, encodedOptions)
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
                     url, category, encodedOptions,
@@ -1716,7 +1734,7 @@ class DownloadEngine(
         if (!ignoreBudgetGate &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE) {
             val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url)
+                !holdsOtherLink(url, category, encodedOptions)
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
                     url, category, encodedOptions,

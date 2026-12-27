@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -674,23 +676,30 @@ private fun AddSongsPicker(
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(available, key = { it.id }, contentType = { "pickerSong" }) { song ->
+                    val selectLabel = stringResource(
+                        R.string.a11y_select_item,
+                        song.title,
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onToggleSelect(song.id) }
+                            // One TalkBack stop (v3.99).
+                            .toggleable(
+                                value = song.id in selectedIds,
+                                role = Role.Checkbox,
+                                onValueChange = {
+                                    onToggleSelect(song.id)
+                                },
+                            )
+                            .semantics {
+                                contentDescription = selectLabel
+                            }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val selectLabel = stringResource(
-                            R.string.a11y_select_item,
-                            song.title,
-                        )
                         Checkbox(
                             checked = song.id in selectedIds,
-                            onCheckedChange = { onToggleSelect(song.id) },
-                            modifier = Modifier.semantics {
-                                contentDescription = selectLabel
-                            },
+                            onCheckedChange = null,
                         )
                         SongArtwork(
                             thumbnailPath = song.effectiveArtworkPath(),

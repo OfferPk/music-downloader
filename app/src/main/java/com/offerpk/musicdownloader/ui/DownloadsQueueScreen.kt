@@ -933,7 +933,10 @@ fun DownloadsQueueScreen(
                             ) {
                                 OutlinedButton(onClick = {
                                     if (job.status == DownloadQueue.JobStatus.QUEUED) {
-                                        DownloadQueue.removeQueued(job.owner, job.url)
+                                        DownloadQueue.removeQueued(
+                                            job.owner, job.url,
+                                            job.category, job.options,
+                                        )
                                     } else {
                                         onCancelOwner(job.owner)
                                     }

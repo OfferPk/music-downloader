@@ -2379,9 +2379,17 @@ class BackupManager(
             settingsThatWillChange = if (
                 backupSettings != null && settings != null
             ) {
-                countSettingsChanges(
-                    backupSettings, snapshotSettings(settings),
-                )
+                // Count what will really land (v3.99), not
+                // the raw backup values the privacy merge
+                // may refuse to apply.
+                snapshotSettings(settings).let { current ->
+                    countSettingsChanges(
+                        effectiveBackupSettings(
+                            current, backupSettings,
+                        ),
+                        current,
+                    )
+                }
             } else {
                 0
             },
@@ -2875,7 +2883,14 @@ class BackupManager(
             linksAdded = journalLinks,
             libraryArtwork = journalArtwork,
             settingsBefore = settingsBefore,
-            settingsApplied = backup.settings,
+            // Journal what really landed (v3.99): effective
+            // privacy-merged values + radio union, so undo
+            // matching compares against the true applied set.
+            settingsApplied = backup.settings?.let { raw ->
+                settingsBefore?.let { before ->
+                    effectiveBackupSettings(before, raw)
+                } ?: raw
+            },
         ).takeIf { !it.isEmpty }
         // Every import replaces the journal (v3.75): an
         // import that changed nothing undoable (for example

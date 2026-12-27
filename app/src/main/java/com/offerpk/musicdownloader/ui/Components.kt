@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
@@ -137,6 +139,19 @@ fun SongRow(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
+    // One TalkBack stop for the whole selection row (v3.99).
+    val selectionLabel = if (selectionMode) {
+        stringResource(
+            if (isSelected) {
+                R.string.bulk_deselect_track
+            } else {
+                R.string.bulk_select_track
+            },
+            song.title,
+        )
+    } else {
+        ""
+    }
     var showSkipBoost by remember { mutableStateOf(false) }
     // A hairline under each row (inset to the text column) so dense
     // lists stay scannable while scrolling fast in the car.
@@ -154,7 +169,17 @@ fun SongRow(
                 },
             )
             .then(
-                if (onLongPress != null) {
+                if (selectionMode) {
+                    Modifier
+                        .toggleable(
+                            value = isSelected,
+                            role = Role.Checkbox,
+                            onValueChange = { onTap() },
+                        )
+                        .semantics {
+                            contentDescription = selectionLabel
+                        }
+                } else if (onLongPress != null) {
                     Modifier.combinedClickable(
                         onClick = onTap,
                         onLongClick = onLongPress,
@@ -163,33 +188,16 @@ fun SongRow(
                     Modifier.clickable(onClick = onTap)
                 },
             )
-            .then(
-                if (selectionMode) {
-                    Modifier.semantics { selected = isSelected }
-                } else {
-                    Modifier
-                },
-            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectionMode) {
-            val checkboxLabel = stringResource(
-                if (isSelected) {
-                    R.string.bulk_deselect_track
-                } else {
-                    R.string.bulk_select_track
-                },
-                song.title,
-            )
+            // Visual only (v3.99): the row is the one toggle.
             Checkbox(
                 checked = isSelected,
-                onCheckedChange = { onTap() },
+                onCheckedChange = null,
                 modifier = Modifier
-                    .size(ResponsiveLayout.touchTargetDp(48).dp)
-                    .semantics {
-                        contentDescription = checkboxLabel
-                    },
+                    .size(ResponsiveLayout.touchTargetDp(48).dp),
             )
         }
         // The number badge sits on the artwork corner (v3.61)
@@ -305,8 +313,12 @@ fun SongRow(
                 imageVector = if (song.isFavourite) Icons.Filled.Favorite
                 else Icons.Filled.FavoriteBorder,
                 contentDescription = stringResource(
-                    if (song.isFavourite) R.string.content_favourite
-                    else R.string.content_not_favourite,
+                    if (song.isFavourite) {
+                        R.string.content_favourite_song
+                    } else {
+                        R.string.content_not_favourite_song
+                    },
+                    song.title,
                 ),
                 tint = if (song.isFavourite) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -317,7 +329,9 @@ fun SongRow(
             IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Filled.Delete,
-                    contentDescription = stringResource(R.string.content_delete),
+                    contentDescription = stringResource(
+                        R.string.content_delete_song, song.title,
+                    ),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -326,7 +340,10 @@ fun SongRow(
             IconButton(onClick = { onRemoveFromLibrary(song) }, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Filled.RemoveCircleOutline,
-                    contentDescription = stringResource(R.string.library_remove_from_library),
+                    contentDescription = stringResource(
+                        R.string.library_remove_from_library_song,
+                        song.title,
+                    ),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(26.dp),
                 )
@@ -337,7 +354,10 @@ fun SongRow(
                 IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
-                        contentDescription = stringResource(R.string.content_more_options),
+                        contentDescription = stringResource(
+                            R.string.content_more_options_song,
+                            song.title,
+                        ),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -759,7 +779,12 @@ fun SearchResultRow(
             // Trending rows prove the song is loved: "artist • 350M views • 3:15".
             // Unknown view counts omit the segment entirely (never "0 views").
             val viewsText = if (showViews) {
-                result.viewCount?.let { "${formatViews(it)} views" }
+                // Urdu mode says ویوز too (v3.99), not English.
+                result.viewCount?.let {
+                    stringResource(
+                        R.string.search_stats_views, formatViews(it),
+                    )
+                }
             } else {
                 null
             }
@@ -885,7 +910,9 @@ fun SearchResultRow(
                 IconButton(onClick = onPreview, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = stringResource(R.string.search_preview),
+                        contentDescription = stringResource(
+                            R.string.search_preview_song, result.title,
+                        ),
                         modifier = Modifier.size(28.dp),
                     )
                 }
@@ -900,7 +927,9 @@ fun SearchResultRow(
                 IconButton(onClick = onDownload, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Download,
-                        contentDescription = stringResource(R.string.search_download),
+                        contentDescription = stringResource(
+                            R.string.search_download_song, result.title,
+                        ),
                         modifier = Modifier.size(28.dp),
                     )
                 }

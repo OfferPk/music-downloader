@@ -107,6 +107,53 @@ object PodcastUrduPolicy {
         return null
     }
 
+    /** Urdu/Arabic script block check for translated text. */
+    fun containsUrduScript(text: String): Boolean =
+        text.any { it in '\u0600'..'\u06FF' }
+
+    /**
+     * Translation verdict (v3.99): at least half the sentences
+     * must really be Urdu script before the result may be
+     * called Ready or cached. Below that, failed sentences
+     * kept their English text and the screen presented
+     * English as Urdu, the cache repeated it forever and
+     * retry was blocked. Partial (>= half) stays usable:
+     * untranslated sentences are shown but never spoken.
+     */
+    fun urduTranslationUsable(texts: List<String>): Boolean {
+        if (texts.isEmpty()) return false
+        val urdu = texts.count { containsUrduScript(it) }
+        return urdu > 0 && urdu * 2 >= texts.size
+    }
+
+    /**
+     * TTS voice ranking (v3.99): ur-PK first, then generic
+     * ur, then another country's Urdu last; Hindi never.
+     * Returns the index into [localeTags] ("ur-PK", "ur",
+     * "ur-IN", "hi-IN", …) or -1 when no Urdu voice exists.
+     */
+    fun chooseUrduVoiceIndex(localeTags: List<String>): Int {
+        fun rank(tag: String): Int {
+            val parts = tag.replace('_', '-').split('-')
+            if (!parts.firstOrNull().equals("ur", true)) return -1
+            return when {
+                parts.getOrNull(1).equals("PK", true) -> 0
+                parts.size == 1 -> 1
+                else -> 2
+            }
+        }
+        var best = -1
+        var bestRank = Int.MAX_VALUE
+        localeTags.forEachIndexed { index, tag ->
+            val r = rank(tag)
+            if (r in 0 until bestRank) {
+                bestRank = r
+                best = index
+            }
+        }
+        return best
+    }
+
     /** Rough ML Kit English+Urdu model size, shown before download. */
     const val MODEL_SIZE_MB = 30
 

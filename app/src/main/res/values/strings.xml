@@ -114,6 +114,7 @@
     <string name="update_size_wifi_only">Your downloads are set to Wi-Fi only, but you are on mobile data now. Tap Later and download on Wi-Fi, or continue here if you want.</string>
     <string name="update_size_low_space">Free space is low: %1$s free, but %2$s more is needed. Free some space first, or the download will stop.</string>
     <string name="update_notes_title">What\'s new</string>
+    <string name="update_scanner_note">Please read before installing: this is your own app, and it updates from outside Google Play, so Android or Play Protect may show an “unknown” or “harmful app” warning. That warning alone does not mean this update is harmful. Only for an update you started inside this app: tap “More details”, then “Install anyway”. Never uninstall — installing over the old version keeps your songs and library safe. If an APK file came from someone else, do not install it.</string>
     <string name="update_download_install">Download &amp; Install</string>
     <string name="update_later">Later</string>
     <string name="update_downloading_title">Downloading update…</string>
@@ -161,6 +162,13 @@
     <string name="content_next">Next</string>
     <string name="content_previous">Previous</string>
     <string name="content_favourite">Favourite</string>
+    <string name="content_favourite_song">Favourite: %1$s</string>
+    <string name="content_not_favourite_song">Add %1$s to favourites</string>
+    <string name="content_delete_song">Delete %1$s</string>
+    <string name="library_remove_from_library_song">Remove %1$s from this library</string>
+    <string name="content_more_options_song">More options for %1$s</string>
+    <string name="search_preview_song">Listen to a preview of %1$s</string>
+    <string name="search_download_song">Download %1$s</string>
     <string name="content_not_favourite">Not favourite</string>
     <string name="content_delete">Delete</string>
     <string name="content_back">Back</string>

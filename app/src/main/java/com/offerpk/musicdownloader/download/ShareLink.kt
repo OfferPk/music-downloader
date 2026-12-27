@@ -42,6 +42,92 @@ private val FB_WATCH_SHORT = Regex("fb\\.watch/([A-Za-z0-9_-]+)")
 /** Exact host match (v3.98): look-alike hosts that merely
  *  contain a brand name (notyoutube.com, evil.com/youtube.com)
  *  never count — the TikTok path already worked this way. */
+/**
+ * Private/local host guard (v3.99): one shared check for batch
+ * intake, the share fallback and the shared-audio entry, so a
+ * link someone else sent can never make yt-dlp GET the home
+ * router or another LAN device. Covers the inet_aton forms a
+ * resolver still treats as local: 127.1, single-number and hex
+ * (0x7f000001), octal (0177.0.0.1), CGNAT 100.64/10, 0/8,
+ * link-local, IPv6 loopback/ULA/link-local, localhost/.local.
+ */
+internal object PrivateHostGuard {
+    fun isPrivateOrLocalHost(rawHost: String): Boolean {
+        val host = rawHost.trim().trim('[', ']').lowercase()
+            .trimEnd('.')
+        if (host.isEmpty()) return true
+        if (host == "localhost" || host.endsWith(".localhost") ||
+            host.endsWith(".local") || host.endsWith(".internal") ||
+            host.endsWith(".home.arpa")
+        ) return true
+        if (':' in host) { // IPv6 literal
+            return host == "::1" || host == "::" ||
+                host.startsWith("fe8") || host.startsWith("fe9") ||
+                host.startsWith("fea") || host.startsWith("feb") ||
+                host.startsWith("fc") || host.startsWith("fd") ||
+                host.startsWith("::ffff:127.") ||
+                host.startsWith("::ffff:10.") ||
+                host.startsWith("::ffff:192.168.")
+        }
+        val addr = parseInetAton(host) ?: return false
+        val a = (addr ushr 24).toInt()
+        val b = (addr ushr 16).toInt() and 0xff
+        return a == 0 || a == 10 || a == 127 ||
+            (a == 100 && b in 64..127) ||
+            (a == 169 && b == 254) ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) ||
+            (a == 192 && b == 0) ||
+            (a == 198 && (b == 18 || b == 19)) ||
+            a >= 240
+    }
+
+    /** Host of a URL token, or null. */
+    fun hostOfUrl(url: String): String? {
+        val after = url.substringAfter("://", url)
+        val authority = after.substringBefore('/')
+            .substringBefore('?').substringBefore('#')
+            .substringAfterLast('@')
+        val host = if (authority.startsWith("[")) {
+            authority.substringBefore(']') + "]"
+        } else {
+            authority.substringBefore(':')
+        }
+        return host.takeIf { it.isNotEmpty() }
+    }
+
+    fun isPrivateOrLocalUrl(url: String): Boolean =
+        hostOfUrl(url)?.let { isPrivateOrLocalHost(it) } ?: true
+
+    /** inet_aton: 1-4 parts, decimal/octal/hex; null if not numeric. */
+    private fun parseInetAton(host: String): Long? {
+        val parts = host.split('.')
+        if (parts.size > 4 || parts.any { it.isEmpty() }) return null
+        val values = parts.map { part ->
+            val v = when {
+                part.startsWith("0x") ->
+                    part.drop(2).toLongOrNull(16)
+                part.length > 1 && part.startsWith("0") &&
+                    part.all { it in '0'..'7' } ->
+                    part.toLongOrNull(8)
+                part.all { it.isDigit() } -> part.toLongOrNull()
+                else -> null
+            } ?: return null
+            if (v < 0) return null
+            v
+        }
+        // Last part carries the remaining bytes.
+        val lastBits = 8 * (4 - (values.size - 1))
+        if (values.last() >= (1L shl lastBits)) return null
+        if (values.dropLast(1).any { it > 255 }) return null
+        var addr = values.last()
+        values.dropLast(1).forEachIndexed { i, v ->
+            addr = addr or (v shl (24 - 8 * i))
+        }
+        return addr
+    }
+}
+
 internal fun hostMatches(url: String, vararg domains: String): Boolean {
     val afterScheme = url.substringAfter("://", url)
     val host = afterScheme.substringBefore('/')
@@ -243,8 +329,13 @@ fun extractInstagramUrl(text: String): String? {
 fun extractFirstUrl(text: String): String? {
     for (token in URL_TOKEN.findAll(text)) {
         val raw = token.value.trimEnd('.', ',', ')', ']', '!', '"', '\'')
-        val host = raw.substringAfter("://").substringBefore('/').substringBefore('?')
-        if (host.contains('.') && !host.startsWith(".") && !host.endsWith(".")) {
+        val host = PrivateHostGuard.hostOfUrl(raw) ?: continue
+        // v3.99: a shared private/local link is never a web
+        // download — it would GET a LAN device, not a song.
+        if (PrivateHostGuard.isPrivateOrLocalHost(host)) continue
+        if (host.contains('.') && !host.startsWith(".") &&
+            !host.endsWith(".")
+        ) {
             return raw
         }
     }
@@ -262,22 +353,26 @@ fun extractFirstUrl(text: String): String? {
  */
 fun extractSharedDownload(text: String, subject: String = ""): SharedDownload? {
     val titleHint = shareTitleHint(text, subject)
+    // v3.99: order by the matched URL token's own start, not
+    // by the first mention of a host name in the caption —
+    // "youtube.com par dekha tha" before a Facebook link used
+    // to make the later YouTube link win.
     val candidates = listOfNotNull(
         extractYouTubeUrl(text)?.let {
             SharedDownload(it, ShareSource.YOUTUBE, titleHint) to
-                indexOfFirstHost(text, "youtube.com", "youtu.be")
+                indexOfFirstToken(text, "youtube.com", "youtu.be")
         },
         extractFacebookUrl(text)?.let {
             SharedDownload(it, ShareSource.FACEBOOK, titleHint) to
-                indexOfFirstHost(text, "facebook.com", "fb.watch")
+                indexOfFirstToken(text, "facebook.com", "fb.watch")
         },
         extractTikTokUrl(text)?.let {
             SharedDownload(it, ShareSource.TIKTOK, titleHint) to
-                indexOfFirstHost(text, "tiktok.com")
+                indexOfFirstToken(text, "tiktok.com")
         },
         extractInstagramUrl(text)?.let {
             SharedDownload(it, ShareSource.INSTAGRAM, titleHint) to
-                indexOfFirstHost(text, "instagram.com")
+                indexOfFirstToken(text, "instagram.com")
         },
     )
     candidates.minByOrNull { it.second }?.let { return it.first }
@@ -286,7 +381,11 @@ fun extractSharedDownload(text: String, subject: String = ""): SharedDownload? {
     }
 }
 
-private fun indexOfFirstHost(text: String, vararg hosts: String): Int =
-    hosts.map { text.indexOf(it, ignoreCase = true) }
-        .filter { it >= 0 }
-        .minOrNull() ?: Int.MAX_VALUE
+/** Start of the first URL token whose host matches [hosts]. */
+private fun indexOfFirstToken(text: String, vararg hosts: String): Int {
+    for (token in URL_TOKEN.findAll(text)) {
+        val raw = token.value.trimEnd('.', ',', ')', ']', '!')
+        if (hostMatches(raw, *hosts)) return token.range.first
+    }
+    return Int.MAX_VALUE
+}
