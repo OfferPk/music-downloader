@@ -194,13 +194,18 @@ fun SongRow(
                         }
                 } else if (onLongPress != null) {
                     Modifier.combinedClickable(
+                        role = Role.Button,
                         onClickLabel = rowPlayLabel,
                         onLongClickLabel = rowSelectLabel,
                         onClick = onTap,
                         onLongClick = onLongPress,
                     )
                 } else {
-                    Modifier.clickable(onClickLabel = rowPlayLabel, onClick = onTap)
+                    Modifier.clickable(
+                        role = Role.Button,
+                        onClickLabel = rowPlayLabel,
+                        onClick = onTap,
+                    )
                 },
             )
             .then(
@@ -612,7 +617,11 @@ fun MiniPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
-                .clickable(onClickLabel = openLabel, onClick = onTap)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = openLabel,
+                    onClick = onTap,
+                )
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -848,7 +857,11 @@ fun SearchResultRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = searchRowLabel, onClick = onTap)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = searchRowLabel,
+                onClick = onTap,
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

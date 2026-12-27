@@ -491,6 +491,12 @@ fun NowPlayingScreen(
         }
         val sliderRange = 0f..SeekBarPolicy.rangeEnd(durationMs)
         val seekLabel = stringResource(R.string.content_seek)
+        val seekBackLabel = stringResource(
+            R.string.now_playing_skip_back_10,
+        )
+        val seekForwardLabel = stringResource(
+            R.string.now_playing_skip_forward_10,
+        )
         val effectivePositionMs = sliderPosition?.let {
             SeekBarPolicy.dragTargetMs(it, durationMs)
         } ?: positionMs
@@ -529,6 +535,29 @@ fun NowPlayingScreen(
             modifier = Modifier.fillMaxWidth().semantics {
                 contentDescription = seekLabel
                 stateDescription = seekState
+                // v4.15: fine seek for TalkBack — the
+                // default slider jump is a large slice of
+                // the track; +-10s matches the buttons.
+                customActions = listOf(
+                    CustomAccessibilityAction(seekBackLabel) {
+                        onSeek(
+                            SeekSkipPolicy.back(
+                                positionMs, durationMs,
+                            ),
+                        )
+                        true
+                    },
+                    CustomAccessibilityAction(
+                        seekForwardLabel,
+                    ) {
+                        onSeek(
+                            SeekSkipPolicy.forward(
+                                positionMs, durationMs,
+                            ),
+                        )
+                        true
+                    },
+                )
             },
         )
         Row(

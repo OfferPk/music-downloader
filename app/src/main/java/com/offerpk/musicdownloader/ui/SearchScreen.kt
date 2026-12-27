@@ -605,6 +605,7 @@ fun SearchScreen(
                         text = stringResource(R.string.search_filter_empty),
                         actionLabel = stringResource(R.string.search_filter_clear),
                         onAction = { clearFilters() },
+                        live = true,
                     )
                 } else {
                     LazyColumn(state = resultsListState, modifier = Modifier.fillMaxSize()) {

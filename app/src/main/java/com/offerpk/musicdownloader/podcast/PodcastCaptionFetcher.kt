@@ -55,6 +55,21 @@ class PodcastCaptionFetcher(context: Context) {
         // Cached track from an earlier listen of the same video.
         readCached(videoId)?.let { return it }
         val staleCache = readCached(videoId, allowStale = true)
+        // v4.15: sweep attempt folders orphaned by older
+        // versions/process death (only this video's, only
+        // old ones — a live concurrent attempt is young).
+        withContext(Dispatchers.IO) {
+            val parent = cacheDir(videoId).parentFile
+            val cutoff = System.currentTimeMillis() - 3_600_000L
+            parent?.listFiles()?.forEach { old ->
+                if (old.isDirectory &&
+                    old.name.startsWith("$videoId-attempt-") &&
+                    old.lastModified() in 1 until cutoff
+                ) {
+                    old.deleteRecursively()
+                }
+            }
+        }
         var lastError: String? = null
         for (attempt in PodcastUrduPolicy.CAPTION_ATTEMPTS) {
             val result = runAttempt(videoId, attempt)
@@ -154,23 +169,42 @@ class PodcastCaptionFetcher(context: Context) {
         // never destroy the previous usable cache (v4.09).
         // v4.14: unique per run, so two concurrent fetches
         // of the same video cannot delete each other's work.
+        // v4.15: the attempt folder is always removed at
+        // the end — success, failure or timeout alike.
         val attemptDir = File(
             dir.parentFile,
             videoId + "-attempt-" +
                 (if (attempt.manual) "manual" else "auto") +
                 "-" + System.nanoTime(),
         ).apply { mkdirs() }
-        val template = File(
-            attemptDir, "captions.%(ext)s",
-        ).absolutePath
-        var lastError: Throwable? = null
-        for (client in YoutubeClients.ORDERED) {
-            // v4.14: clean before EVERY client — a partial
-            // file from a timed-out/failed client must never
-            // be read as the next client's success.
+        return try {
+            runAttemptInner(videoId, attempt, dir, attemptDir)
+        } finally {
             withContext(Dispatchers.IO) {
-                attemptDir.listFiles()?.forEach { it.delete() }
+                attemptDir.deleteRecursively()
             }
+        }
+    }
+
+    private suspend fun runAttemptInner(
+        videoId: String,
+        attempt: CaptionAttempt,
+        dir: File,
+        attemptDir: File,
+    ): CaptionFetchResult {
+        var lastError: Throwable? = null
+        for ((clientIndex, client) in
+            YoutubeClients.ORDERED.withIndex()
+        ) {
+            // v4.15: each client gets its OWN sub-folder —
+            // a timed-out client's late file can never be
+            // read as the next client's success.
+            val clientDir = File(
+                attemptDir, "client-$clientIndex",
+            ).apply { mkdirs() }
+            val template = File(
+                clientDir, "captions.%(ext)s",
+            ).absolutePath
             val outcome = withTimeoutOrNull(ATTEMPT_CAP_MS) {
                 runYtDlp(videoId, attempt, template, client)
             }
@@ -179,7 +213,7 @@ class PodcastCaptionFetcher(context: Context) {
                 continue
             }
             val file = withContext(Dispatchers.IO) {
-                val files = attemptDir.listFiles()
+                val files = clientDir.listFiles()
                     ?.filter { it.length() > 0 } ?: emptyList()
                 PodcastUrduPolicy.chooseCaptionFileName(
                     files.map { it.name }, attempt,
@@ -212,7 +246,9 @@ class PodcastCaptionFetcher(context: Context) {
                         runCatching {
                             val target = File(dir, file.name)
                             val tmp = File(
-                                dir, file.name + ".tmp",
+                                dir,
+                                file.name + "." +
+                                    System.nanoTime() + ".tmp",
                             )
                             file.copyTo(tmp, overwrite = true)
                             if (!tmp.renameTo(target)) {
@@ -228,7 +264,8 @@ class PodcastCaptionFetcher(context: Context) {
                                     old.delete()
                                 }
                             }
-                            File(dir, MARKER).writeText(
+                            writeMarkerAtomic(
+                                dir,
                                 buildString {
                                     if (attempt.alreadyUrdu) {
                                         append("urdu ")
@@ -282,6 +319,23 @@ class PodcastCaptionFetcher(context: Context) {
             CaptionFetchResult.NoCaptions
         } else {
             CaptionFetchResult.Failed(message.ifBlank { "captions failed" })
+        }
+    }
+
+    /**
+     * Marker write via unique tmp + rename (v4.15): a
+     * concurrent fetch or process kill can never leave a
+     * half-written marker labelling the wrong track.
+     */
+    private fun writeMarkerAtomic(dir: File, text: String) {
+        val tmp = File(
+            dir, MARKER + "." + System.nanoTime() + ".tmp",
+        )
+        tmp.writeText(text)
+        val target = File(dir, MARKER)
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
         }
     }
 

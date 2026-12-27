@@ -138,6 +138,7 @@
 
     <string name="library_title">Your music</string>
     <string name="library_play_all">Play all</string>
+    <string name="library_play_all_shuffle">Play all (shuffle)</string>
     <string name="library_all">All songs</string>
     <string name="library_favourites">Favourites</string>
     <string name="library_empty">No songs yet.\nPaste a YouTube link on the Download tab and it will appear here.</string>
@@ -674,7 +675,7 @@
     <string name="err_update_wrong_app">The downloaded file is not an update for this app, so it was not installed. Tap Retry to download it again.</string>
     <string name="err_update_not_newer">The downloaded file is not newer than the version you already have, so there is nothing to install.</string>
     <string name="err_update_signed_differently">The downloaded update is signed differently from the app on your phone (phone %1$s, update %2$s), so Android will not install it over this version. Your current app and songs are untouched. Do not uninstall — make a backup inside the app first.</string>
-    <string name="err_update_signer_unreadable">The update file downloaded correctly but its signature could not be read on this phone, so it was not installed. Your current app and songs are untouched. Tap Retry to download it again.</string>
+    <string name="err_update_signer_unreadable">The update file downloaded correctly but its signature could not be read on this phone, so it was not installed. Your current app and songs are untouched. Tap Retry to verify it again without downloading.</string>
     <string name="err_update_check_offline">Could not check for updates — no internet. Connect and tap Retry.</string>
     <string name="err_update_check_server">Could not check for updates — the update server did not answer properly. Try again in a little while.</string>
     <string name="err_update_download_interrupted">The update download was interrupted. Tap Retry.</string>
@@ -1526,7 +1527,7 @@
     <string name="storage_analyzer_cache_done">Cache cleared: %1$s freed.</string>
     <string name="voice_button">Voice control</string>
     <string name="voice_listening">Listening… speak now</string>
-    <string name="voice_hint">Say: play, pause, next, naat kholo, pasandeeda dikhao. Voice never deletes anything.</string>
+    <string name="voice_hint">Say: play, pause, next, naat kholein, pasandeeda dikhayein. Voice never deletes anything.</string>
     <string name="voice_unavailable">Voice control is not available on this phone.</string>
     <string name="voice_permission_denied">Microphone permission is off, so voice control cannot listen. You can allow it in system Settings.</string>
     <string name="voice_error_no_match">I did not catch that. Tap the microphone and try again.</string>

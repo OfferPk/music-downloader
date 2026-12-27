@@ -1085,7 +1085,7 @@ object AiSongsPolicy {
                         profile.moods.map { it.first }, 3,
                     ).joinToString(", ").ifBlank { "unknown" } +
                     ", genres " +
-                    AiAggregatePolicy.cleanNames(
+                    AiAggregatePolicy.cleanGenres(
                         profile.genres.map { it.first }, 3,
                     ).joinToString(", ").ifBlank { "unknown" }
             }.ifBlank { "no listening history yet" }

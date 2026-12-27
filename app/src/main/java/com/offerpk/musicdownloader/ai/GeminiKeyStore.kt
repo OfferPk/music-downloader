@@ -324,9 +324,11 @@ class PodcastAiStore(context: Context) {
                     if (id.isBlank()) continue
                     add(
                         PodcastFeedback(
-                            id = id,
-                            title = obj.optString("title"),
-                            channel = obj.optString("channel"),
+                            id = id.take(64),
+                            title = obj.optString("title")
+                                .take(160),
+                            channel = obj.optString("channel")
+                                .take(120),
                             action = action,
                             atMs = obj.optLong("atMs"),
                         ),
@@ -371,14 +373,21 @@ class PodcastAiStore(context: Context) {
                 .put(
                     "feedback",
                     JSONArray().apply {
-                        // Bounded memory: the newest 200 signals
-                        // are plenty to learn a style.
-                        state.feedback.takeLast(MAX_FEEDBACK).forEach {
+                        // Bounded memory (v4.15): SKIP
+                        // signals evict last, fields capped
+                        // so a hostile title cannot bloat
+                        // the vault write into failure.
+                        PodcastAiPolicy.retainFeedback(
+                            state.feedback, MAX_FEEDBACK,
+                        ).forEach {
                             put(
                                 JSONObject()
-                                    .put("id", it.id)
-                                    .put("title", it.title)
-                                    .put("channel", it.channel)
+                                    .put("id", it.id.take(64))
+                                    .put("title", it.title.take(160))
+                                    .put(
+                                        "channel",
+                                        it.channel.take(120),
+                                    )
                                     .put("action", it.action.name)
                                     .put("atMs", it.atMs),
                             )
@@ -433,7 +442,7 @@ class PodcastAiStore(context: Context) {
                 root.optJSONObject("today") != null
         }
 
-        private const val MAX_FEEDBACK = 200
-        private const val MAX_SEEN = 500
+        private const val MAX_FEEDBACK = 2_000
+        private const val MAX_SEEN = 5_000
     }
 }

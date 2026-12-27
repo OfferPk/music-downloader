@@ -216,17 +216,30 @@ object AiGeminiIdeasPolicy {
         return items.filterIndexed { i, _ -> i in keep }
     }
 
-    /** v4.06: active mutes survive inactive baselines. */
+    /**
+     * Active mutes survive inactive baselines (v4.06);
+     * cap is PER CATEGORY (v4.15) so a Songs mute flood
+     * cannot evict Naat/Qawwali mutes. Legacy unscoped
+     * rows keep their own group.
+     */
     fun retainMuted(
         items: List<AiMutedSource>,
         max: Int = 200,
     ): List<AiMutedSource> {
-        if (items.size <= max) return items
-        val keep = items.withIndex().sortedWith(
-            compareByDescending<IndexedValue<AiMutedSource>> {
-                it.value.active
-            }.thenByDescending { it.value.atMs },
-        ).take(max.coerceAtLeast(0)).map { it.index }.toSet()
+        if (max <= 0) return emptyList()
+        val keep = items.withIndex()
+            .groupBy { it.value.category }
+            .values
+            .flatMap { rows ->
+                rows.sortedWith(
+                    compareByDescending<
+                        IndexedValue<AiMutedSource>> {
+                        it.value.active
+                    }.thenByDescending { it.value.atMs },
+                ).take(max)
+            }
+            .map { it.index }
+            .toSet()
         return items.filterIndexed { i, _ -> i in keep }
     }
 

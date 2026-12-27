@@ -604,6 +604,27 @@ object PodcastAiPolicy {
      * listened to is seen forever (bounded store), so it
      * never comes back as a fresh recommendation.
      */
+    /**
+     * Negative-memory retention (v4.15): SKIP signals are
+     * the "never again" record, so LISTEN signals evict
+     * first; a plain takeLast let 200 listens erase every
+     * skip and the skipped episode returned. Chronology
+     * of the survivors is preserved.
+     */
+    fun retainFeedback(
+        items: List<PodcastFeedback>,
+        max: Int,
+    ): List<PodcastFeedback> {
+        if (max <= 0) return emptyList()
+        if (items.size <= max) return items
+        val keep = items.withIndex().sortedWith(
+            compareByDescending<IndexedValue<PodcastFeedback>> {
+                it.value.action == PodcastFeedbackAction.SKIP
+            }.thenByDescending { it.index },
+        ).take(max).map { it.index }.toSet()
+        return items.filterIndexed { i, _ -> i in keep }
+    }
+
     fun seenIds(
         feedback: List<PodcastFeedback>,
         storedSeenIds: Collection<String>,

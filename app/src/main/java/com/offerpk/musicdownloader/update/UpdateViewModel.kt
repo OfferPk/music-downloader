@@ -570,7 +570,20 @@ class UpdateViewModel(
                 }
                 // v4.14: unverifiable (transient read failure)
                 // keeps the file for a retry; only a proven
-                // bad candidate is deleted.
+                // bad candidate is deleted. v4.15: stop here
+                // — falling through re-downloaded the whole
+                // APK on metered data for a verify retry.
+                if (check.verdict is
+                    UpdateLogic.ApkVerdict.Unverifiable
+                ) {
+                    keptInstallFile = candidate
+                    _downloadDialogHidden.value = false
+                    _state.value = UpdateState.Failed(
+                        check.verdict.message.resolve(context),
+                        canRetry = true,
+                    )
+                    return@launch
+                }
                 if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
                     candidate.delete()
                 }
@@ -1072,7 +1085,14 @@ class UpdateViewModel(
         if (UpdateLogic.verdictMeansStaleRelease(check.verdict)) {
             lastRelease = null
         }
-        clearPendingDownload()
+        // v4.15: unverifiable keeps the pending record too,
+        // so process death cannot orphan the kept APK and
+        // force a full re-download on next launch.
+        if (check.verdict !is
+            UpdateLogic.ApkVerdict.Unverifiable
+        ) {
+            clearPendingDownload()
+        }
         _downloadDialogHidden.value = false
         _state.value = when (val verdict = check.verdict) {
             is UpdateLogic.ApkVerdict.Ok -> {

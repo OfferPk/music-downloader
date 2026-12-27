@@ -84,10 +84,13 @@ object VoiceCommandParser {
         "favourite this", "favorite this", "favourite it",
         "favorite it", "add to favourite", "add to favourites",
         "add to favorite", "add to favorites", "like this",
-        "pasandeeda karo", "pasandeeda kar do",
+        "pasandeeda karo", "pasandeeda karein",
+        "pasandeeda kar do", "pasandeeda kar dein",
         "pasandeeda mein dalo", "pasandeeda mein shamil",
         "is ko pasandeeda", "ise pasandeeda", "isay pasandeeda",
-        "پسندیدہ کرو", "پسندیدہ میں ڈالو",
+        "پسندیدہ کرو", "پسندیدہ کریں",
+        "پسندیدہ میں ڈالو", "پسندیدہ میں ڈالیں",
+        "پسندیدہ میں شامل کریں",
     )
 
     private val NEXT = listOf(
@@ -102,13 +105,14 @@ object VoiceCommandParser {
     private val PAUSE = listOf(
         "pause", "stop", "roko", "rokein", "rok", "band",
         "ruk", "thahro",
-        "thehro", "روکو", "بند", "رک",
+        "thehro", "روکو", "روکیں", "بند", "رک",
     )
 
     private val PLAY = listOf(
         "play", "resume", "chalao", "chalayein", "chala",
         "bajao", "bajayein", "baja",
-        "shuru", "start", "چلاؤ", "بجاؤ", "شروع",
+        "shuru", "start", "چلاؤ", "چلائیں",
+        "بجاؤ", "بجائیں", "شروع",
     )
 
     // Section words. "songs" (plural) names the section; a bare

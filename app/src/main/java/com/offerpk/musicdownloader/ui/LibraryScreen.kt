@@ -118,6 +118,8 @@ fun LibraryScreen(
     currentSongId: Long?,
     /** Play All receives exactly the shown list (section/favourites/search). */
     onPlayAll: (List<Song>) -> Unit,
+    /** v4.15: Play-all label tells the shuffle truth. */
+    shuffleEnabled: Boolean = false,
     /**
      * Song tap: the song, the shown list, and whether that list is
      * intentional (the section favourites list) rather than a
@@ -1196,7 +1198,7 @@ fun LibraryScreen(
                     ) {
                         Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
                         Text(
-                            text = stringResource(R.string.library_play_all),
+                            text = stringResource(playAllLabelRes(shuffleEnabled)),
                             modifier = Modifier.padding(start = 8.dp),
                         )
                     }
@@ -1217,6 +1219,7 @@ fun LibraryScreen(
                         text = stringResource(R.string.library_no_match, debouncedQuery.trim()),
                         actionLabel = stringResource(R.string.content_clear_search),
                         onAction = { searchQuery = "" },
+                        live = true,
                     )
                 } else if (shown.isEmpty()) {
                     EmptyState(
@@ -1407,6 +1410,7 @@ fun LibraryScreen(
                                 R.string.content_clear_search,
                             ),
                             onAction = { searchQuery = "" },
+                            live = true,
                         )
                     } else {
                         if (
@@ -1555,7 +1559,7 @@ fun LibraryScreen(
                             )
                             Text(
                                 text = stringResource(
-                                    R.string.library_play_all,
+                                    playAllLabelRes(shuffleEnabled),
                                 ),
                                 modifier = Modifier.padding(start = 8.dp),
                             )
@@ -1580,6 +1584,7 @@ fun LibraryScreen(
                                 R.string.content_clear_search,
                             ),
                             onAction = { searchQuery = "" },
+                            live = true,
                         )
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -1652,6 +1657,7 @@ fun LibraryScreen(
                     section = section,
                     currentSongId = currentSongId,
                     onPlayAll = onPlayAll,
+                    shuffleEnabled = shuffleEnabled,
                     onSongTap = onSongTap,
                     onToggleFavourite = onToggleFavourite,
                     onDelete = { songToDelete = it },
@@ -2341,6 +2347,14 @@ private fun smartCollectionEmpty(kind: SmartCollectionKind): String =
  * and tapping a track queues the same collection from that
  * track — never the whole section, never another section.
  */
+/** Play-all label resource for the shuffle state (v4.15). */
+internal fun playAllLabelRes(shuffleEnabled: Boolean): Int =
+    if (shuffleEnabled) {
+        R.string.library_play_all_shuffle
+    } else {
+        R.string.library_play_all
+    }
+
 @Composable
 private fun SmartCollectionsSection(
     aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
@@ -2348,6 +2362,7 @@ private fun SmartCollectionsSection(
     section: ContentCategory,
     currentSongId: Long?,
     onPlayAll: (List<Song>) -> Unit,
+    shuffleEnabled: Boolean = false,
     onSongTap: (Song, List<Song>, Boolean) -> Unit,
     onToggleFavourite: (Song) -> Unit,
     onDelete: (Song) -> Unit,
@@ -2517,6 +2532,7 @@ private fun SmartCollectionsSection(
                 isSelected = collection.kind == selectedKind,
                 onSelect = { selectedKind = collection.kind },
                 onPlayAll = { onPlayAll(collection.songs) },
+                shuffleEnabled = shuffleEnabled,
             )
         }
         item(key = "smart-selected-title", contentType = "heading") {
@@ -2655,6 +2671,7 @@ private fun SmartCollectionCard(
     isSelected: Boolean,
     onSelect: () -> Unit,
     onPlayAll: () -> Unit,
+    shuffleEnabled: Boolean = false,
 ) {
     val title = smartCollectionTitle(collection.kind)
     val playAllDescription = stringResource(
@@ -2713,7 +2730,7 @@ private fun SmartCollectionCard(
                     contentDescription = null,
                 )
                 Text(
-                    text = stringResource(R.string.library_play_all),
+                    text = stringResource(playAllLabelRes(shuffleEnabled)),
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }

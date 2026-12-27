@@ -138,6 +138,7 @@
 
     <string name="library_title">آپ کی موسیقی</string>
     <string name="library_play_all">سب چلائیں</string>
+    <string name="library_play_all_shuffle">سب چلائیں (شفل)</string>
     <string name="library_all">تمام گانے</string>
     <string name="library_favourites">پسندیدہ</string>
     <string name="library_empty">ابھی کوئی گانا نہیں۔\nڈاؤن لوڈ ٹیب پر یوٹیوب کا لنک چسپاں کریں، وہ یہاں نظر آئے گا۔</string>
@@ -674,7 +675,7 @@
     <string name="err_update_wrong_app">Download hui file is app ki update nahi hai, is liye install nahi hui. Dobara download ke liye Retry dabayein.</string>
     <string name="err_update_not_newer">Download hui file aapke maujooda version se nayi nahi hai, is liye install karne ko kuch nahi.</string>
     <string name="err_update_signed_differently">Download hui update ki signature phone wali app se alag hai (phone %1$s, update %2$s), is liye Android isay is version par install nahi karega. Aapki app aur gaane bilkul mehfooz hain. Uninstall na karein — pehle app ke andar backup bana lein.</string>
-    <string name="err_update_signer_unreadable">Update file sahi download hui lekin is phone par uski signature parhi nahi ja saki, is liye install nahi hui. Aapki app aur gaane bilkul mehfooz hain. Dobara download ke liye Retry dabayein.</string>
+    <string name="err_update_signer_unreadable">اپ ڈیٹ فائل درست ڈاؤن لوڈ ہوئی لیکن اس فون پر اس کے دستخط پڑھے نہیں جا سکے، اس لیے انسٹال نہیں ہوئی۔ آپ کی ایپ اور گانے بالکل محفوظ ہیں۔ دوبارہ ڈاؤن لوڈ کیے بغیر جانچ کے لیے Retry دبائیں۔</string>
     <string name="err_update_check_offline">Updates check nahi ho sakin — internet nahi hai. Connect karke Retry dabayein.</string>
     <string name="err_update_check_server">Updates check nahi ho sakin — update server ne sahi jawab nahi diya. Thodi dair baad dobara try karein.</string>
     <string name="err_update_download_interrupted">Update download beech mein ruk gaya. Retry dabayein.</string>
@@ -1526,7 +1527,7 @@
     <string name="storage_analyzer_cache_done">Cache saaf ho gaya: %1$s khaali hua.</string>
     <string name="voice_button">آواز کا حکم</string>
     <string name="voice_listening">سن رہا ہوں… اب بولیں</string>
-    <string name="voice_hint">کہیں: چلاؤ، روکو، اگلا، نعت کھولو، پسندیدہ دکھاؤ۔ آواز سے کچھ حذف نہیں ہوتا۔</string>
+    <string name="voice_hint">کہیں: چلائیں، روکیں، اگلا، نعت کھولیں، پسندیدہ دکھائیں۔ آواز سے کچھ حذف نہیں ہوتا۔</string>
     <string name="voice_unavailable">اس فون پر آواز کا حکم دستیاب نہیں۔</string>
     <string name="voice_permission_denied">مائیک کی اجازت بند ہے، اس لیے آواز کا حکم نہیں سن سکتا۔ سسٹم سیٹنگز سے اجازت دیں۔</string>
     <string name="voice_error_no_match">بات سمجھ نہیں آئی۔ مائیک دبا کر دوبارہ کوشش کریں۔</string>
@@ -1541,7 +1542,7 @@
     <string name="voice_done_favourite_added">پسندیدہ میں شامل ہو گیا۔</string>
     <string name="voice_done_favourite_already">یہ ٹریک پہلے سے پسندیدہ ہے۔</string>
     <string name="voice_nothing_playing">ابھی کچھ لوڈ نہیں، اس لیے کنٹرول کرنے کو کچھ نہیں۔</string>
-    <string name="voice_unknown">یہ حکم سمجھ نہیں آیا۔ چلاؤ، روکو، اگلا، سیکشن کا نام یا پسندیدہ کہیں۔</string>
+    <string name="voice_unknown">یہ حکم سمجھ نہیں آیا۔ چلائیں، روکیں، اگلا، سیکشن کا نام یا پسندیدہ کہیں۔</string>
     <string name="voice_refused_destructive">آواز سے کبھی کچھ حذف یا ختم نہیں ہوتا۔ اس کے لیے بٹن استعمال کریں، تصدیق کے ساتھ۔</string>
     <string name="voice_refused_negated">\'نہ کرو\' سنا، اس لیے کچھ نہیں کیا گیا۔</string>
     <string name="goal_title">Haftay ka listening goal — %1$s</string>

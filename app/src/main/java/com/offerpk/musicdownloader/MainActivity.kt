@@ -2502,6 +2502,7 @@ private fun MainScreen(
                 libraries = libraries,
                 currentSongId = currentSong?.id,
                 onPlayAll = { shown -> playerViewModel.playAll(shown) },
+                shuffleEnabled = shuffleEnabled,
                 onSongTap = { song, shown, intentional ->
                     if (intentional) {
                         // Section favourites list: queue that list.

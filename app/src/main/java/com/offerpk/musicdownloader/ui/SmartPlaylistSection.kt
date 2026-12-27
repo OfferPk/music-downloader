@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -238,7 +239,7 @@ private fun SmartPlaylistCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .semantics { selected = isSelected }
-            .clickable(onClick = onSelect),
+            .clickable(role = Role.Button, onClick = onSelect),
     ) {
         Column(
             modifier = Modifier.padding(

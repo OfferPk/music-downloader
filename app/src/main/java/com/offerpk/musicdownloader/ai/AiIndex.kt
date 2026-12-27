@@ -48,6 +48,17 @@ data class AiIndexEntry(
         ): String = "${category.name}|${normalize(name)}|" +
             normalize(artist)
 
+        /**
+         * v3.80-v4.14 key, still honoured so tombstones
+         * stored before Urdu folding keep blocking.
+         */
+        fun previousKeyOf(
+            name: String,
+            artist: String,
+            category: ContentCategory,
+        ): String = "${category.name}|${normalizePrevious(name)}|" +
+            normalizePrevious(artist)
+
         /** Pre-v3.80 key, still honoured for old tombstones. */
         fun legacyKeyOf(
             name: String,
@@ -56,7 +67,21 @@ data class AiIndexEntry(
         ): String = "${category.name}|${name.trim().lowercase()}|" +
             artist.trim().lowercase()
 
+        /**
+         * v4.15: same Urdu/Arabic folding + upload-noise
+         * stripping as the AI tombstone, so a deleted
+         * index entry cannot return with Arabic spelling
+         * or an "(Official)" suffix.
+         */
         internal fun normalize(raw: String): String =
+            AiGeminiIdeasPolicy.normalizeKey(
+                raw.replace(
+                    Regex("(?i)\\b(feat|ft|featuring)\\b.*$"),
+                    "",
+                ),
+            ).ifBlank { normalizePrevious(raw) }
+
+        internal fun normalizePrevious(raw: String): String =
             java.text.Normalizer.normalize(
                 raw, java.text.Normalizer.Form.NFKC,
             ).lowercase()
@@ -212,6 +237,9 @@ object AiIndexPolicy {
         entry: AiIndexEntry,
         deletedKeys: Set<String>,
     ): Boolean = entry.key in deletedKeys ||
+        AiIndexEntry.previousKeyOf(
+            entry.name, entry.artist, entry.category,
+        ) in deletedKeys ||
         AiIndexEntry.legacyKeyOf(
             entry.name, entry.artist, entry.category,
         ) in deletedKeys

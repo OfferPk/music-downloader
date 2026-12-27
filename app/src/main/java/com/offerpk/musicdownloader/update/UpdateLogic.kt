@@ -415,6 +415,21 @@ object UpdateLogic {
         archiveSignerShort: String = "",
         expectedVersionCode: Long = -1L,
     ): ApkVerdict = when {
+        // v4.15: exact published size+SHA proves these are
+        // the right bytes; an unreadable archive then is a
+        // transient verify failure, not proven damage.
+        // Keep the file, never install it unverified.
+        (archivePackage == null || archiveVersionCode == null) &&
+            expectedSizeBytes > 0L &&
+            actualSizeBytes == expectedSizeBytes &&
+            cleanSha256(expectedSha256) != null &&
+            cleanSha256(actualSha256) ==
+            cleanSha256(expectedSha256) ->
+            ApkVerdict.Unverifiable(
+                LocalizedMessage(
+                    R.string.err_update_signer_unreadable,
+                ),
+            )
         archivePackage == null || archiveVersionCode == null ->
             ApkVerdict.Bad(LocalizedMessage(R.string.err_update_file_damaged))
         archivePackage != expectedPackage ->

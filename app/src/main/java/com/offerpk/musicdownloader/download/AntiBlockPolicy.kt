@@ -90,7 +90,9 @@ internal object AntiBlockPolicy {
         if (attempt < 1 || attempt > maxRetries(kind)) return null
         val serverSec = retryAfterSec?.takeIf { it > 0L }
         if (serverSec != null) {
-            return if (serverSec * 1000L > MAX_DELAY_MS) {
+            // Compare before multiplying: a huge hint must
+            // never overflow into an early retry (v4.15).
+            return if (serverSec > MAX_DELAY_MS / 1000L) {
                 null
             } else {
                 serverSec * 1000L
@@ -110,20 +112,73 @@ internal object AntiBlockPolicy {
     }
 
     /**
-     * Seconds from a Retry-After hint in yt-dlp output
-     * ("Retry-After: 42", "retry after 42 seconds"), or
-     * null. Only sane values count; absurd ones are
-     * ignored rather than trusted.
+     * Seconds from Retry-After hints in yt-dlp output
+     * ("Retry-After: 42", "retry after 2 minutes", an
+     * HTTP-date), or null. v4.15: units are honoured
+     * (2 minutes is not 2 seconds), every hint in a
+     * combined log counts and the LARGEST wins, and a
+     * huge wait saturates at one day instead of being
+     * ignored into an early retry.
      */
-    fun parseRetryAfterSec(raw: String): Long? {
-        val match = RETRY_AFTER.find(raw) ?: return null
-        val seconds = match.groupValues[1].toLongOrNull()
-            ?: return null
-        return seconds.takeIf { it in 1..86_400L }
+    fun parseRetryAfterSec(
+        raw: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Long? {
+        var best: Long? = null
+        for (match in RETRY_AFTER.findAll(raw)) {
+            val value = match.groupValues[1].toLongOrNull()
+                ?: continue
+            val unit = match.groupValues[2].lowercase()
+            val factor = when {
+                unit.startsWith("h") -> 3600L
+                unit.startsWith("m") -> 60L
+                else -> 1L
+            }
+            val seconds = if (
+                value > MAX_RETRY_AFTER_SEC / factor
+            ) {
+                MAX_RETRY_AFTER_SEC
+            } else {
+                value * factor
+            }
+            if (seconds >= 1L &&
+                (best == null || seconds > best)
+            ) {
+                best = seconds
+            }
+        }
+        for (match in RETRY_AFTER_DATE.findAll(raw)) {
+            val at = runCatching {
+                java.text.SimpleDateFormat(
+                    "EEE, dd MMM yyyy HH:mm:ss zzz",
+                    java.util.Locale.US,
+                ).apply {
+                    timeZone = java.util.TimeZone
+                        .getTimeZone("GMT")
+                }.parse(match.groupValues[1])?.time
+            }.getOrNull() ?: continue
+            val seconds = ((at - nowMs + 999L) / 1000L)
+                .coerceIn(0L, MAX_RETRY_AFTER_SEC)
+            if (seconds >= 1L &&
+                (best == null || seconds > best)
+            ) {
+                best = seconds
+            }
+        }
+        return best
     }
 
+    private const val MAX_RETRY_AFTER_SEC: Long = 86_400L
+
     private val RETRY_AFTER = Regex(
-        """(?i)retry[- ]after[:\s]+(\d{1,6})""",
+        """(?i)retry[- ]after[:\s]+(\d{1,18})\s*""" +
+            """(seconds?|secs?|minutes?|mins?|hours?|hrs?|s|m|h)?\b""",
+    )
+
+    private val RETRY_AFTER_DATE = Regex(
+        """(?i)retry[- ]after[:\s]+""" +
+            """([A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} """ +
+            """\d{4} \d{2}:\d{2}:\d{2} [A-Z]{3,4})""",
     )
 
     /**

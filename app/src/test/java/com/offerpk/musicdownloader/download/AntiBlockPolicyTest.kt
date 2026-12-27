@@ -111,7 +111,10 @@ class AntiBlockPolicyTest {
         assertNull(
             AntiBlockPolicy.parseRetryAfterSec("no hint here"),
         )
-        assertNull(
+        // v4.15: absurd waits saturate at one day (honest
+        // fail), never ignored into an early retry.
+        assertEquals(
+            86_400L,
             AntiBlockPolicy.parseRetryAfterSec(
                 "Retry-After: 999999999",
             ),

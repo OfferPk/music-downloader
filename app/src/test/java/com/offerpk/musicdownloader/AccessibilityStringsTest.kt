@@ -328,14 +328,20 @@ class AccessibilityStringsTest {
         // not the app addressing Chief, so they are exempt
         // only inside quotes.
         val tumForm = ur.values.count { value ->
-            val unquoted = value.replace(
-                Regex("\"[^\"]*\""), " ",
-            )
+            val unquoted = value
+                .replace(Regex("\"[^\"]*\""), " ")
+                .replace(Regex("'[^']*'"), " ")
             Regex(
                 "\\b(?i)(karo|chalao|roko|lagao|bhejo|" +
                     "chuno|kholo|dikhao|sunao|batao|dekho|" +
                     "dohrao)\\b",
-            ).containsMatchIn(unquoted)
+            ).containsMatchIn(unquoted) ||
+                // v4.15: Urdu-script tum-forms too — the
+                // app must teach aap-form voice commands.
+                Regex(
+                    "(چلاؤ|روکو|کھولو|دکھاؤ|کرو|لگاؤ|" +
+                        "بھیجو|چنو|سناؤ|بتاؤ|دیکھو|بجاؤ|ڈالو)",
+                ).containsMatchIn(unquoted)
         }
         assertEquals(
             "Urdu tum-form imperatives must stay zero",

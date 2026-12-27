@@ -69,16 +69,31 @@ internal object PendingPublish {
 
     private val reconciling = AtomicBoolean(false)
 
+    // v4.15: one lock for every read-modify-write, so
+    // parallel engines cannot overwrite each other's
+    // entry and reconcile cannot erase a failure that
+    // was recorded while it was publishing.
+    private val lock = Any()
+
     fun record(context: Context, entry: Entry) {
-        runCatching {
-            val prefs = context.applicationContext
-                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val kept = decode(prefs.getString(KEY_ENTRIES, null))
-                .filter { it.privatePath != entry.privatePath }
-            val all = (kept + entry).takeLast(MAX_ENTRIES)
-            prefs.edit()
-                .putString(KEY_ENTRIES, encode(all))
-                .apply()
+        synchronized(lock) {
+            runCatching {
+                val prefs = context.applicationContext
+                    .getSharedPreferences(
+                        PREFS, Context.MODE_PRIVATE,
+                    )
+                val kept = decode(
+                    prefs.getString(KEY_ENTRIES, null),
+                ).filter {
+                    it.privatePath != entry.privatePath
+                }
+                val all = (kept + entry).takeLast(MAX_ENTRIES)
+                // Synchronous: process death right after a
+                // failed publish must not lose the record.
+                prefs.edit()
+                    .putString(KEY_ENTRIES, encode(all))
+                    .commit()
+            }
         }
     }
 
@@ -89,13 +104,39 @@ internal object PendingPublish {
     }.getOrDefault(emptyList())
 
     private fun store(context: Context, entries: List<Entry>) {
-        runCatching {
-            context.applicationContext
-                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_ENTRIES, encode(entries))
-                .apply()
+        synchronized(lock) {
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(
+                        PREFS, Context.MODE_PRIVATE,
+                    )
+                    .edit()
+                    .putString(KEY_ENTRIES, encode(entries))
+                    .commit()
+            }
         }
+    }
+
+    /**
+     * Pure merge after a reconcile pass (v4.15): entries
+     * recorded DURING the pass survive; only paths the
+     * pass actually cleared are removed, failed paths
+     * stay, and a re-recorded path keeps its newest row.
+     */
+    internal fun mergeAfterReconcile(
+        current: List<Entry>,
+        clearedPaths: Set<String>,
+        failed: List<Entry>,
+    ): List<Entry> {
+        val failedPaths = failed.map { it.privatePath }.toSet()
+        val kept = current.filter {
+            it.privatePath !in clearedPaths ||
+                it.privatePath in failedPaths
+        }
+        val present = kept.map { it.privatePath }.toSet()
+        return (kept + failed.filter {
+            it.privatePath !in present
+        }).takeLast(MAX_ENTRIES)
     }
 
     internal fun encode(entries: List<Entry>): String =
@@ -140,21 +181,36 @@ internal object PendingPublish {
             val pending = entries(context)
             if (pending.isEmpty()) return
             val remaining = mutableListOf<Entry>()
+            val cleared = mutableSetOf<String>()
             for (entry in pending) {
                 val file = File(entry.privatePath)
                 when (reconcileDecision(file.isFile)) {
-                    ReconcileDecision.CLEAR_ENTRY_ONLY -> Unit
+                    ReconcileDecision.CLEAR_ENTRY_ONLY ->
+                        cleared += entry.privatePath
                     ReconcileDecision.REPUBLISH -> {
                         val published = MediaStorePublisher.publish(
                             context, file,
                             isVideo = entry.isVideo,
                             subfolder = entry.categoryFolder,
                         )
-                        if (published == null) remaining += entry
+                        if (published == null) {
+                            remaining += entry
+                        } else {
+                            cleared += entry.privatePath
+                        }
                     }
                 }
             }
-            store(context, remaining)
+            // Merge against the CURRENT store, not the
+            // snapshot: a failure recorded mid-pass stays.
+            synchronized(lock) {
+                store(
+                    context,
+                    mergeAfterReconcile(
+                        entries(context), cleared, remaining,
+                    ),
+                )
+            }
         } catch (_: Exception) {
             // Best-effort: entries stay for the next start.
         } finally {

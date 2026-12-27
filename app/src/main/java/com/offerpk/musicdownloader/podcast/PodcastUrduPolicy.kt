@@ -47,8 +47,11 @@ object PodcastUrduPolicy {
     /**
      * Caption attempts in strict order: the creator's manual
      * Urdu first (no translation at all), then manual English,
-     * then YouTube auto captions in the ORIGINAL language only
-     * ("en-orig" / plain "en"). YouTube's auto-TRANSLATED Urdu
+     * then ORIGINAL-language Urdu auto captions ("ur-orig",
+     * v4.15 — an Urdu-spoken podcast with only auto captions
+     * no longer round-trips through English), then English
+     * auto captions ("en-orig" / plain "en").
+     * YouTube's auto-TRANSLATED Urdu
      * track is deliberately never requested: it rate-limits
      * (429) and its quality is out of our control — translation
      * happens on the phone instead. One track per attempt, so a
@@ -60,6 +63,11 @@ object PodcastUrduPolicy {
             "en,en-US,en-GB,en-orig",
             manual = true,
             alreadyUrdu = false,
+        ),
+        CaptionAttempt(
+            "ur-orig",
+            manual = false,
+            alreadyUrdu = true,
         ),
         CaptionAttempt(
             "en-orig,en",

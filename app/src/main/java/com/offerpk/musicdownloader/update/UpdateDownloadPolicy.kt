@@ -252,7 +252,14 @@ object UpdateDownloadPolicy {
         val raw = header?.trim().orEmpty()
         if (raw.isEmpty()) return null
         raw.toLongOrNull()?.let { seconds ->
-            return if (seconds < 0L) null else seconds * 1000L
+            // Saturate (v4.15): a huge header must read as
+            // too-long, never overflow negative and slip
+            // past the cap into an early retry.
+            return if (seconds < 0L) {
+                null
+            } else {
+                (seconds.coerceAtMost(86_400L)) * 1000L
+            }
         }
         return try {
             val format = java.text.SimpleDateFormat(
@@ -263,7 +270,7 @@ object UpdateDownloadPolicy {
                     .getTimeZone("GMT")
             }
             val at = format.parse(raw)?.time ?: return null
-            (at - nowMs).coerceAtLeast(0L)
+            (at - nowMs).coerceIn(0L, 86_400_000L)
         } catch (_: Exception) {
             null
         }
