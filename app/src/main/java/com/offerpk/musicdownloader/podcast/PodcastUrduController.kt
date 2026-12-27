@@ -33,6 +33,12 @@ sealed interface PodcastUrduState {
         val currentText: String?,
         val voiceReady: Boolean,
         val manualCaptions: Boolean,
+        val voiceState: PodcastUrduSpeaker.State =
+            if (voiceReady) {
+                PodcastUrduSpeaker.State.READY
+            } else {
+                PodcastUrduSpeaker.State.VOICE_MISSING
+            },
     ) : PodcastUrduState
 
     /** Honest fallback: original voice keeps playing, said plainly. */
@@ -268,6 +274,7 @@ class PodcastUrduController(
             currentText = currentText,
             voiceReady = voiceReady,
             manualCaptions = manualCaptions,
+            voiceState = speaker.state,
         )
         if (!voiceReady &&
             speaker.state == PodcastUrduSpeaker.State.VOICE_MISSING
@@ -315,7 +322,10 @@ class PodcastUrduController(
             if (speaker.refreshVoice() ==
                 PodcastUrduSpeaker.State.READY
             ) {
-                _state.value = ready.copy(voiceReady = true)
+                _state.value = ready.copy(
+                    voiceReady = true,
+                    voiceState = PodcastUrduSpeaker.State.READY,
+                )
                 return
             }
         }

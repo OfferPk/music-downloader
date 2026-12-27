@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -483,7 +484,7 @@ fun PodcastScreen(
                                     PodcastUrduSpeaker
                                         .installVoiceIntent(),
                                 )
-                            }
+                            }.isSuccess
                         },
                     )
                 }
@@ -1067,8 +1068,9 @@ fun PodcastScreen(
 private fun PodcastUrduStatus(
     state: PodcastUrduState,
     onDownloadModel: () -> Unit,
-    onInstallVoice: () -> Unit,
+    onInstallVoice: () -> Boolean,
 ) {
+    var installFailed by remember { mutableStateOf(false) }
     when (state) {
         PodcastUrduState.Idle -> Unit
         PodcastUrduState.LoadingCaptions -> Row(
@@ -1116,19 +1118,54 @@ private fun PodcastUrduStatus(
         is PodcastUrduState.Ready -> Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (state.voiceReady) {
-                Text(
+            when (state.voiceState) {
+                PodcastUrduSpeaker.State.READY -> Text(
                     text = stringResource(R.string.pc_urdu_ready),
                     style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.semantics {
+                        liveRegion =
+                            androidx.compose.ui.semantics
+                                .LiveRegionMode.Polite
+                    },
                 )
-            } else {
-                Text(
-                    text = stringResource(R.string.pc_urdu_tts_missing),
+                PodcastUrduSpeaker.State.STARTING -> Text(
+                    text = stringResource(
+                        R.string.pc_urdu_tts_checking,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                OutlinedButton(onClick = onInstallVoice) {
-                    Text(stringResource(R.string.pc_urdu_tts_install))
+                PodcastUrduSpeaker.State.UNAVAILABLE -> Text(
+                    text = stringResource(
+                        R.string.pc_urdu_tts_unavailable,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                PodcastUrduSpeaker.State.VOICE_MISSING -> {
+                    Text(
+                        text = stringResource(
+                            R.string.pc_urdu_tts_missing,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    OutlinedButton(onClick = {
+                        installFailed = !onInstallVoice()
+                    }) {
+                        Text(
+                            stringResource(
+                                R.string.pc_urdu_tts_install,
+                            ),
+                        )
+                    }
                 }
+            }
+            if (installFailed) {
+                Text(
+                    text = stringResource(
+                        R.string.pc_urdu_tts_install_failed,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             state.currentText?.takeIf { it.isNotBlank() }?.let { text ->
                 Text(
@@ -1187,7 +1224,7 @@ private fun PodcastUrduStatus(
             if (state.kind ==
                 PodcastUrduPolicy.Fallback.TTS_VOICE_MISSING
             ) {
-                OutlinedButton(onClick = onInstallVoice) {
+                OutlinedButton(onClick = { onInstallVoice() }) {
                     Text(stringResource(R.string.pc_urdu_tts_install))
                 }
             }

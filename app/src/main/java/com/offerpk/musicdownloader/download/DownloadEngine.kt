@@ -1142,8 +1142,10 @@ class DownloadEngine(
         drainHeldLinks()
     }
 
-    @Volatile
+    private val wifiWatcherLock = Any()
     private var wifiWatcherRegistered = false
+    private var wifiWatcherCallback:
+        android.net.ConnectivityManager.NetworkCallback? = null
 
     /**
      * Wi-Fi waiting (v2.49): a job held by the Wi-Fi Only gate
@@ -1171,17 +1173,19 @@ class DownloadEngine(
     }
 
     private fun watchForUnmeteredNetwork() {
-        if (wifiWatcherRegistered) return
-        wifiWatcherRegistered = true
-        try {
-            val manager = context.getSystemService(
-                android.net.ConnectivityManager::class.java,
-            )
-            if (manager == null) {
-                wifiWatcherRegistered = false
-                return
-            }
-            manager.registerDefaultNetworkCallback(
+        // v4.00: claim + register atomically and retain the
+        // callback. Two engines racing here used to register
+        // duplicate process-lifetime callbacks.
+        synchronized(wifiWatcherLock) {
+            if (wifiWatcherRegistered) return
+            val manager = try {
+                context.getSystemService(
+                    android.net.ConnectivityManager::class.java,
+                )
+            } catch (_: Exception) {
+                null
+            } ?: return
+            val callback =
                 object : android.net.ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: android.net.Network) {
                         onNetworkChanged()
@@ -1193,12 +1197,18 @@ class DownloadEngine(
                     ) {
                         onNetworkChanged()
                     }
-                },
-            )
-        } catch (_: Exception) {
-            // No watcher: the queue screen still offers Download
-            // Now Anyway, and the job stays saved for restore.
-            wifiWatcherRegistered = false
+                }
+            try {
+                manager.registerDefaultNetworkCallback(callback)
+                wifiWatcherCallback = callback
+                wifiWatcherRegistered = true
+            } catch (_: Exception) {
+                // No watcher: the queue screen still offers
+                // Download Now Anyway, and the job stays saved
+                // for restore. A later call may retry.
+                wifiWatcherCallback = null
+                wifiWatcherRegistered = false
+            }
         }
     }
 
@@ -1475,6 +1485,21 @@ class DownloadEngine(
     ) {
         if (!_engineReady.value) {
             onError(engineNotReadyMessage())
+            return
+        }
+        // v4.00: podcast episodes get the same measured
+        // storage floor as songs. Unknown space never
+        // blocks; a truly full phone fails before network
+        // work and the episode stays retryable.
+        SaveFolderPolicy.ensureDirectory(podcastDir)
+        if (SaveFolderPolicy.isStorageFull(
+                SaveFolderPolicy.freeBytesIn(context, podcastDir),
+            )
+        ) {
+            _podcastDownloadState.value = DownloadState.Error(
+                context.getString(R.string.err_download_storage),
+            )
+            onError(context.getString(R.string.err_download_storage))
             return
         }
         val gen = ++podcastGeneration

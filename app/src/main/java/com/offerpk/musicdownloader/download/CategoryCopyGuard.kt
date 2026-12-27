@@ -68,11 +68,24 @@ object CategoryCopyGuard {
      * is removed last. Any failure deletes only the temp and
      * returns [source] untouched, old [target] intact.
      */
-    fun safeMove(source: File, target: File): File {
+    fun safeMove(
+        source: File,
+        target: File,
+        freeBytes: (File) -> Long = { it.usableSpace },
+    ): File {
         if (source.absolutePath == target.absolutePath) return source
         if (!source.isFile) return source
         val parent = target.parentFile ?: return source
         if (!parent.exists() && !parent.mkdirs()) return source
+        // v4.00: do not start a copy the volume cannot hold.
+        // Only a measured free value below the source size
+        // blocks; unknown/negative readings proceed and the
+        // verified temp-copy path still protects both files.
+        val measuredFree = runCatching { freeBytes(parent) }
+            .getOrDefault(-1L)
+        if (measuredFree >= 0L && measuredFree < source.length()) {
+            return source
+        }
         // Unique temp (v3.99): two engines moving onto the
         // same target at once used to clobber one shared
         // ".moving" file; verify size AND header hash, so a

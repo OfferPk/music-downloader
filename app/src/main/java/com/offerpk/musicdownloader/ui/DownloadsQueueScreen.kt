@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,8 +20,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -38,6 +43,7 @@ import com.offerpk.musicdownloader.download.DownloadRepair
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
+import com.offerpk.musicdownloader.download.QueueAnnouncementPolicy
 import com.offerpk.musicdownloader.download.QueueCardLabel
 import com.offerpk.musicdownloader.download.WaitingJobs
 
@@ -105,7 +111,52 @@ fun DownloadsQueueScreen(
     val summary = DownloadQueueUx.summarize(jobs)
     val podcastCounts = PodcastQueueJobs.counts(podcastJobs)
     val failedGroups = DownloadQueueUx.failedGroups(jobs)
+    val failedByCategory = DownloadQueueUx.failedByCategory(jobs)
     val clipboard = LocalClipboardManager.current
+    var queueFeedback by remember { mutableStateOf<String?>(null) }
+    var politeAnnouncement by remember { mutableStateOf("") }
+    var assertiveAnnouncement by remember { mutableStateOf("") }
+    var previousJobs by remember {
+        mutableStateOf<List<DownloadQueueUx.Job>?>(null)
+    }
+    val categoryLabels = mapOf<ContentCategory?, String>(
+        ContentCategory.SONGS to
+            stringResource(R.string.category_songs),
+        ContentCategory.NAAT to
+            stringResource(R.string.category_naat),
+        ContentCategory.QAWWALI to
+            stringResource(R.string.category_qawwali),
+        null to stringResource(R.string.downloads_category_auto),
+    )
+    val announceDoneTemplate =
+        stringResource(R.string.downloads_announce_done, 0, "")
+    val announceFailedTemplate =
+        stringResource(R.string.downloads_announce_failed, 0, "")
+    fun announceText(
+        template: String,
+        counts: Map<ContentCategory?, Int>,
+    ): String {
+        val detail = counts.entries.joinToString(", ") { (cat, n) ->
+            "${categoryLabels[cat]} $n"
+        }
+        return template
+            .replaceFirst("0", counts.values.sum().toString())
+            .replace(Regex(":\\s*$"), ": $detail")
+    }
+    LaunchedEffect(jobs) {
+        val event = QueueAnnouncementPolicy.diff(previousJobs, jobs)
+        if (event.doneByCategory.isNotEmpty()) {
+            politeAnnouncement = announceText(
+                announceDoneTemplate, event.doneByCategory,
+            )
+        }
+        if (event.failedByCategory.isNotEmpty()) {
+            assertiveAnnouncement = announceText(
+                announceFailedTemplate, event.failedByCategory,
+            )
+        }
+        previousJobs = jobs
+    }
 
     fun diagnosisFor(job: DownloadQueue.Snapshot): DownloadRepair.Diagnosis {
         val error = job.state as? DownloadState.Error
@@ -197,6 +248,7 @@ fun DownloadsQueueScreen(
             }
         }
         if (chosen.isEmpty()) return
+        queueFeedback = "retrying:${chosen.size}"
         // Drop the stale failed rows first so a second tap (or the
         // same link in two groups) can never enqueue it twice.
         DownloadQueue.removeHistoryForRetry(chosen)
@@ -223,11 +275,48 @@ fun DownloadsQueueScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(
-                stringResource(R.string.downloads_title),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.semantics { heading() },
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.downloads_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                // Always-composed live hosts (v4.00).
+                LiveStatusText(politeAnnouncement)
+                LiveStatusText(assertiveAnnouncement, assertive = true)
+                queueFeedback?.let { feedback ->
+                    val count = feedback.substringAfter(':')
+                        .toIntOrNull() ?: 0
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .background(
+                                MaterialTheme.colorScheme.inverseSurface,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement =
+                            Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.downloads_feedback_retrying,
+                                count,
+                            ),
+                            color = MaterialTheme.colorScheme
+                                .inverseOnSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { queueFeedback = null }) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_feedback_dismiss,
+                                ),
+                                color = MaterialTheme.colorScheme
+                                    .inverseOnSurface,
+                            )
+                        }
+                    }
+                }
+            }
         }
         if (snapshots.isEmpty() && waitingJobs.isEmpty() &&
             heldJobs.isEmpty() && podcastJobs.isEmpty() &&
@@ -1011,6 +1100,33 @@ fun DownloadsQueueScreen(
                                         failed.count { it.owner == owner },
                                     ),
                                 )
+                            }
+                        }
+                    }
+                    // Retry by category (v4.00): Naat-only
+                    // retry never touches Songs/Qawwali rows.
+                    failedByCategory.forEach { (category, group) ->
+                        val groupRetryable = retryableIn(group)
+                        if (groupRetryable.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                                verticalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(onClick = {
+                                    retrySnapshots(groupRetryable)
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .downloads_retry_category,
+                                            categoryLabels[category]
+                                                ?: "",
+                                            retryNowCount(group),
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }

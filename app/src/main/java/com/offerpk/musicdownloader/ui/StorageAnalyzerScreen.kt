@@ -1,12 +1,15 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +47,7 @@ import com.offerpk.musicdownloader.data.LibraryImportPlanner
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.StorageAgeBucket
 import com.offerpk.musicdownloader.data.StorageAnalyzer
+import com.offerpk.musicdownloader.data.StorageOverviewKind
 import com.offerpk.musicdownloader.data.StorageReport
 import com.offerpk.musicdownloader.data.StorageSizeBucket
 import com.offerpk.musicdownloader.data.StorageTotal
@@ -76,6 +80,7 @@ private enum class StorageConfirm { CACHE, DELETE_SELECTED }
 fun StorageAnalyzerScreen(
     songs: List<Song>,
     cacheRoots: List<File>,
+    podcastDir: File? = null,
     onDeleteSongs: (List<Song>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -89,12 +94,13 @@ fun StorageAnalyzerScreen(
     var cachePreview by remember {
         mutableStateOf<CacheCleanupPreview?>(null)
     }
+    var podcastBytes by remember { mutableStateOf(0L) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var confirm by remember { mutableStateOf<StorageConfirm?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    LaunchedEffect(songs, refresh) {
+    LaunchedEffect(songs, refresh, podcastDir) {
         val scanned = withContext(Dispatchers.IO) {
             val built = songs.map { song ->
                 val reference =
@@ -122,16 +128,22 @@ fun StorageAnalyzerScreen(
             ).map {
                 CacheFileInput(it.name, it.sizeBytes, it.lastModifiedMs)
             }
+            val podcastMeasured = podcastDir
+                ?.listFiles()
+                ?.filter { it.isFile }
+                ?.sumOf { it.length().coerceAtLeast(0L) }
+                ?: 0L
             Triple(
                 built,
                 StorageAnalyzer.analyze(
                     built, System.currentTimeMillis(),
-                ),
+                ) to podcastMeasured,
                 StorageAnalyzer.cachePreview(cache),
             )
         }
         inputs = scanned.first
-        report = scanned.second
+        report = scanned.second.first
+        podcastBytes = scanned.second.second
         cachePreview = scanned.third
         // A tick survives only while its track still exists.
         val alive = songs.map { it.id }.toSet()
@@ -193,6 +205,90 @@ fun StorageAnalyzerScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            StorageCard(
+                title = stringResource(
+                    R.string.storage_analyzer_overview,
+                ),
+            ) {
+                val segments = StorageAnalyzer.overviewSegments(
+                    currentReport,
+                    podcastBytes,
+                    cachePreview?.bytes ?: 0L,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(18.dp),
+                ) {
+                    segments.filter { it.fraction > 0f }
+                        .forEach { segment ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(segment.fraction)
+                                    .height(18.dp)
+                                    .background(
+                                        when (segment.kind) {
+                                            StorageOverviewKind.SONGS ->
+                                                MaterialTheme
+                                                    .colorScheme.primary
+                                            StorageOverviewKind.NAAT ->
+                                                MaterialTheme
+                                                    .colorScheme.secondary
+                                            StorageOverviewKind.QAWWALI ->
+                                                MaterialTheme
+                                                    .colorScheme.tertiary
+                                            StorageOverviewKind.PODCAST ->
+                                                MaterialTheme
+                                                    .colorScheme.error
+                                            StorageOverviewKind.CACHE ->
+                                                MaterialTheme.colorScheme
+                                                    .onSurfaceVariant
+                                        },
+                                    ),
+                            )
+                        }
+                }
+                segments.forEach { segment ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(
+                                when (segment.kind) {
+                                    StorageOverviewKind.SONGS ->
+                                        R.string.category_songs
+                                    StorageOverviewKind.NAAT ->
+                                        R.string.category_naat
+                                    StorageOverviewKind.QAWWALI ->
+                                        R.string.category_qawwali
+                                    StorageOverviewKind.PODCAST ->
+                                        R.string
+                                            .storage_analyzer_podcast
+                                    StorageOverviewKind.CACHE ->
+                                        R.string
+                                            .storage_analyzer_cache
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = formatFileSize(segment.bytes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                }
+                if (currentReport.unknownSizeCount > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string
+                                .storage_analyzer_unknown_separate,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
             }
 
             StorageCard(

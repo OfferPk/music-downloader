@@ -1726,56 +1726,66 @@ fun NowPlayingScreen(
                                 .size(48.dp)
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = dragLabel
-                                    customActions = listOf(
-                                        CustomAccessibilityAction(moveUpLabel) {
-                                            val moved = if (canMoveUp) {
-                                                onMoveQueueItem(
-                                                    queueIndex, queueIndex - 1,
-                                                )
-                                            } else {
-                                                false
-                                            }
-                                            queueEditRefused = !moved
-                                            announceQueueMove(
-                                                title = nextSong.title,
-                                                success = moved,
-                                                fromQueueIndex =
-                                                    queueIndex,
-                                                toQueueIndex =
-                                                    queueIndex - 1,
-                                                moveCurrentIndex =
-                                                    currentIndex,
-                                                moveUpcomingSize =
-                                                    upcoming.size,
-                                            )
-                                            moved
-                                        },
-                                        CustomAccessibilityAction(moveDownLabel) {
-                                            val moved =
-                                                if (canMoveDown) {
-                                                    onMoveQueueItem(
-                                                        queueIndex,
-                                                        queueIndex + 1,
+                                    customActions = buildList {
+                                        if (canMoveUp) {
+                                            add(
+                                                CustomAccessibilityAction(
+                                                    moveUpLabel,
+                                                ) {
+                                                    val moved =
+                                                        onMoveQueueItem(
+                                                            queueIndex,
+                                                            queueIndex - 1,
+                                                        )
+                                                    queueEditRefused =
+                                                        !moved
+                                                    announceQueueMove(
+                                                        title =
+                                                            nextSong.title,
+                                                        success = moved,
+                                                        fromQueueIndex =
+                                                            queueIndex,
+                                                        toQueueIndex =
+                                                            queueIndex - 1,
+                                                        moveCurrentIndex =
+                                                            currentIndex,
+                                                        moveUpcomingSize =
+                                                            upcoming.size,
                                                     )
-                                                } else {
-                                                    false
-                                                }
-                                            queueEditRefused = !moved
-                                            announceQueueMove(
-                                                title = nextSong.title,
-                                                success = moved,
-                                                fromQueueIndex =
-                                                    queueIndex,
-                                                toQueueIndex =
-                                                    queueIndex + 1,
-                                                moveCurrentIndex =
-                                                    currentIndex,
-                                                moveUpcomingSize =
-                                                    upcoming.size,
+                                                    moved
+                                                },
                                             )
-                                            moved
-                                        },
-                                    )
+                                        }
+                                        if (canMoveDown) {
+                                            add(
+                                                CustomAccessibilityAction(
+                                                    moveDownLabel,
+                                                ) {
+                                                    val moved =
+                                                        onMoveQueueItem(
+                                                            queueIndex,
+                                                            queueIndex + 1,
+                                                        )
+                                                    queueEditRefused =
+                                                        !moved
+                                                    announceQueueMove(
+                                                        title =
+                                                            nextSong.title,
+                                                        success = moved,
+                                                        fromQueueIndex =
+                                                            queueIndex,
+                                                        toQueueIndex =
+                                                            queueIndex + 1,
+                                                        moveCurrentIndex =
+                                                            currentIndex,
+                                                        moveUpcomingSize =
+                                                            upcoming.size,
+                                                    )
+                                                    moved
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                                 // Drag gesture off while
                                 // search hides neighbours

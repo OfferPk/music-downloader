@@ -306,7 +306,7 @@ class AsalGapsV399Test {
         // No obfuscation/packer flip: proven packaging stays.
         val gradle = source("build.gradle.kts")
         assertTrue(gradle.contains("isMinifyEnabled = false"))
-        assertTrue(gradle.contains("targetSdk = 35"))
+        assertTrue(gradle.contains("targetSdk = 36"))
     }
 
     private fun station(uuid: String, name: String) = RadioStation(

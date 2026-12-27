@@ -1081,14 +1081,15 @@ private fun StationRow(
     onPlay: () -> Unit,
     onToggleFavourite: () -> Unit,
 ) {
-    val playLabel = stringResource(R.string.radio_tap_to_play, station.name)
+    val displayName = RadioListLogic.displayTitle(station.name, station.name)
+    val playLabel = stringResource(R.string.radio_tap_to_play, displayName)
     val favouriteLabel = stringResource(
         if (isFavourite) {
             R.string.radio_favourite_remove
         } else {
             R.string.radio_favourite_add
         },
-        station.name,
+        displayName,
     )
     val subtitle = stationSubtitle(station)
     // Tap feedback at once (v3.82): Connecting while
@@ -1110,7 +1111,7 @@ private fun StationRow(
         }
     }
     val combinedLabel = radioStationCombinedLabel(
-        stationName = station.name,
+        stationName = displayName,
         subtitle = subtitle,
         stateLabel = stateLabel,
         playLabel = playLabel,
@@ -1143,7 +1144,7 @@ private fun StationRow(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(
-                    text = station.name,
+                    text = displayName,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
