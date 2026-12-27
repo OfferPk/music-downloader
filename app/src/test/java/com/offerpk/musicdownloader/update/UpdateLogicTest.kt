@@ -726,16 +726,16 @@ class UpdateLogicTest {
                 releaseApiOffline = false,
             ),
         )
-        // One source down, the other says nothing newer.
-        assertEquals(
-            CheckResult.UpToDate,
+        // v4.07: one source down + other old is not proof
+        // of up-to-date; the silent source may carry newer.
+        assertTrue(
             UpdateChecker.decide(
                 installedVersionCode = 108,
                 fromVersionJson = null,
                 fromReleaseApi = release(108),
                 versionJsonOffline = true,
                 releaseApiOffline = false,
-            ),
+            ) is CheckResult.Unreachable,
         )
     }
 

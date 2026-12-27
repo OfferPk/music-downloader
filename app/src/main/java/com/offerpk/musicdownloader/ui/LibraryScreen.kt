@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -212,7 +213,8 @@ fun LibraryScreen(
     ) -> Default100ActionResult = { Default100ActionResult.FAILED },
     modifier: Modifier = Modifier,
 ) {
-    var filter by remember { mutableStateOf(LibraryFilter.ALL) }
+    // v4.07: rotation must not reset filter/selection.
+    var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
     // Browse (v3.18): dimension + open group. Switching section
@@ -286,7 +288,12 @@ fun LibraryScreen(
     // can span Songs/Naat/Qawwali; the bulk bar then shows the
     // isolation warning and category moves ask for confirmation.
     var selectionMode by rememberSaveable { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectedIds by rememberSaveable(
+        stateSaver = listSaver<Set<Long>, Long>(
+            save = { it.toList() },
+            restore = { it.toSet() },
+        ),
+    ) { mutableStateOf<Set<Long>>(emptySet()) }
     var showBulkAddToLibrary by remember { mutableStateOf(false) }
     var showBulkCategoryPicker by remember { mutableStateOf(false) }
     var pendingBulkCategory by remember {

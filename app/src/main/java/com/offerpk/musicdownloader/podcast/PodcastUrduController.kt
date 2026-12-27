@@ -361,6 +361,7 @@ class PodcastUrduController(
                 sentences, index, positionMs,
                 isPlaying = true,
                 speakingIndex = speaker.speakingIndex,
+                doneIndex = speaker.doneIndex,
             )
         ) {
             val rate = PodcastUrduPolicy.speechRate(

@@ -77,8 +77,10 @@ class Youtube403HotfixV354Test {
     }
 
     @Test fun noCheckCertificatesOnlyOnCertEvidence() {
+        // v4.07: certificate checking is never relaxed
+        // automatically, even on cert evidence (MITM signal).
         val last = YoutubeClients.DOWNLOAD_ORDERED.lastIndex
-        assertTrue(
+        assertFalse(
             YoutubeClients.attemptOptions(
                 last,
                 "SSL: CERTIFICATE_VERIFY_FAILED",

@@ -47,6 +47,12 @@ class PodcastUrduSpeaker(context: Context) {
     var onUtteranceDone: (() -> Unit)? = null
     private var utteranceSeq = 0
     @Volatile private var failedIndex: Int = -1
+
+    /** Sentence that finished speaking (v4.07): the same
+     *  window must not re-speak it. Cleared on stop/seek. */
+    @Volatile
+    var doneIndex: Int = -1
+        private set
     @Volatile private var currentUtteranceId: String? = null
 
     init {
@@ -70,6 +76,7 @@ class PodcastUrduSpeaker(context: Context) {
 
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId == currentUtteranceId) {
+                        doneIndex = speakingIndex
                         speakingIndex = -1
                         currentUtteranceId = null
                         onUtteranceDone?.invoke()
@@ -168,6 +175,10 @@ class PodcastUrduSpeaker(context: Context) {
     }
 
     fun stop() {
+        // Seek/stop re-arms sentences: seek-back may speak
+        // the same sentence again, honestly.
+        doneIndex = -1
+        failedIndex = -1
         speakingIndex = -1
         currentUtteranceId = null
         runCatching { tts?.stop() }

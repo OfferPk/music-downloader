@@ -563,6 +563,9 @@ private fun LiveRadioSection(
             offlineCache = false
             partialResults = false
             loading = cached.isEmpty()
+            // v4.07: a superseded load-more must not leave
+            // the button stuck on Loading forever.
+            loadingMore = false
             if (!force && cached.isNotEmpty() &&
                 RadioPlaybackPolicy.cacheIsFresh(
                     cacheSavedAtMs,

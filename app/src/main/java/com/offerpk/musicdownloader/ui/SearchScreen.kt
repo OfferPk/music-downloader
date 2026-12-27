@@ -39,7 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,12 +85,12 @@ fun SearchScreen(
     downloadedSongs: List<Song> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
-    val state by viewModel.state.collectAsState()
-    val previewLoadingId by viewModel.previewLoadingId.collectAsState()
-    val previewError by viewModel.previewError.collectAsState()
-    val downloadState by downloadViewModel.state.collectAsState()
-    val recentSearches by viewModel.recentSearches.collectAsState()
-    val savedSearches by viewModel.savedSearches.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val previewLoadingId by viewModel.previewLoadingId.collectAsStateWithLifecycle()
+    val previewError by viewModel.previewError.collectAsStateWithLifecycle()
+    val downloadState by downloadViewModel.state.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val savedSearches by viewModel.savedSearches.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }
     // Result filters, kept across rotation; "Clear filters" (and

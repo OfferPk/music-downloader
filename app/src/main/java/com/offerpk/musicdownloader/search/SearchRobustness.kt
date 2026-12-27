@@ -28,21 +28,28 @@ object RecentSearches {
     fun add(existing: List<String>, query: String): List<String> {
         val clean = normalize(query)
         if (clean.isEmpty()) return sanitize(existing)
+        // v4.07: Urdu ي/ی and airaab variants are one chip.
+        val key = LibrarySearchText.normalize(clean)
         return (listOf(clean) + sanitize(existing).filterNot {
-            it.equals(clean, ignoreCase = true)
+            LibrarySearchText.normalize(it) == key
         }).take(MAX_RECENT)
     }
 
     fun remove(existing: List<String>, query: String): List<String> {
-        val clean = normalize(query)
-        return sanitize(existing).filterNot { it.equals(clean, ignoreCase = true) }
+        val key = LibrarySearchText.normalize(normalize(query))
+        return sanitize(existing).filterNot {
+            LibrarySearchText.normalize(it) == key
+        }
     }
 
     /** Clean a stored/decoded list: normalize, drop blanks/dupes, cap. */
     fun sanitize(list: List<String>): List<String> {
         val seen = mutableSetOf<String>()
         return list.map { normalize(it) }
-            .filter { it.isNotEmpty() && seen.add(it.lowercase()) }
+            .filter {
+                it.isNotEmpty() &&
+                    seen.add(LibrarySearchText.normalize(it))
+            }
             .take(MAX_RECENT)
     }
 

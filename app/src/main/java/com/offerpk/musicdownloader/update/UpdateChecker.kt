@@ -134,8 +134,18 @@ object UpdateChecker {
         } ?: return CheckResult.Unreachable(
             offline = versionJsonOffline && releaseApiOffline,
         )
-        return if (latest.versionCode > installedVersionCode) {
-            CheckResult.Newer(latest)
+        if (latest.versionCode > installedVersionCode) {
+            return CheckResult.Newer(latest)
+        }
+        // v4.07: one source silent/offline + the other old
+        // is NOT proof of up-to-date; the silent source may
+        // be the one carrying the newer release.
+        val oneSilent = (fromVersionJson == null) !=
+            (fromReleaseApi == null)
+        return if (oneSilent) {
+            CheckResult.Unreachable(
+                offline = versionJsonOffline || releaseApiOffline,
+            )
         } else {
             CheckResult.UpToDate
         }

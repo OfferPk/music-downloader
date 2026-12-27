@@ -16,6 +16,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
@@ -1535,7 +1536,7 @@ class DownloadEngine(
                         url,
                     ),
                 )
-                val videoId = info.id?.takeIf { it.isNotBlank() }
+                val videoId = info.id?.takeIf { it.isNotBlank() }?.let { SafeIdToken.of(it) }
                     ?: throw DownloadFailure(
                         context.getString(R.string.err_video_unreadable),
                         null,
@@ -1870,7 +1871,7 @@ context.getString(R.string.err_link_unreadable),
                         null,
                     )
                 val prefix = if (sourceLabel == "Instagram") "ig" else "web"
-                val libraryId = "$prefix-$rawId"
+                val libraryId = "$prefix-${SafeIdToken.of(rawId)}"
                 val title = info.fulltitle ?: info.title ?: "$sourceLabel audio"
                 // The job's snapshot format/quality (v3.40),
                 // not whatever the global setting says now.
@@ -1919,6 +1920,16 @@ context.getString(R.string.err_link_unreadable),
                 // cancelCurrent() already put the state back to Idle.
             } catch (e: DownloadFailure) {
                 if (gen == generation) _state.value = e.toErrorState()
+            } catch (e: Exception) {
+                // v4.07: an unexpected DB/MediaStore/copy failure
+                // must end as Error, never leave the queue worker
+                // waiting forever on a non-terminal state.
+                if (gen == generation) {
+                    _state.value = DownloadState.Error(
+                        friendlyError(e),
+                        SecretScrub.scrub(e.message.orEmpty()),
+                    )
+                }
             }
         }
     }
@@ -1968,6 +1979,14 @@ context.getString(R.string.err_link_unreadable),
             if (gen == generation) _state.value = DownloadState.Done(title)
         } catch (e: DownloadFailure) {
             if (gen == generation) _state.value = e.toErrorState()
+        } catch (e: Exception) {
+            // v4.07: see shared path — queue must never stick.
+            if (gen == generation) {
+                _state.value = DownloadState.Error(
+                    friendlyError(e),
+                    SecretScrub.scrub(e.message.orEmpty()),
+                )
+            }
         }
     }
 
@@ -1991,6 +2010,14 @@ context.getString(R.string.err_link_unreadable),
             fetchPlaylistEntries(playlistUrl)
         } catch (e: DownloadFailure) {
             if (gen == generation) _state.value = e.toErrorState()
+            return
+        } catch (e: Exception) {
+            if (gen == generation) {
+                _state.value = DownloadState.Error(
+                    friendlyError(e),
+                    SecretScrub.scrub(e.message.orEmpty()),
+                )
+            }
             return
         }
         if (entries.isEmpty()) {
@@ -3061,7 +3088,21 @@ context.getString(R.string.err_file_missing_song),
     /** Centre-crop the cover to a square (max 600px) in place. */
     private fun squareThumbnail(file: File) {
         try {
-            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return
+            // v4.07: remote thumbnails can declare huge
+            // dimensions in a tiny file; bounds-decode first
+            // and sample down so decode cannot OOM the app.
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = thumbnailSampleSize(
+                    bounds.outWidth, bounds.outHeight,
+                )
+            }
+            val bitmap = BitmapFactory.decodeFile(
+                file.absolutePath, opts,
+            ) ?: return
             val side = minOf(bitmap.width, bitmap.height)
             if (side <= 0) return
             val cropped = Bitmap.createBitmap(
@@ -3494,6 +3535,21 @@ context.getString(R.string.err_file_missing_song),
     }
 
     companion object {
+        /** Power-of-two sample so neither side decodes far
+         *  beyond the 600px square cover (v4.07). Pure. */
+        internal fun thumbnailSampleSize(
+            width: Int, height: Int, target: Int = 600,
+        ): Int {
+            if (width <= 0 || height <= 0 || target <= 0) return 1
+            var sample = 1
+            while (width / (sample * 2) >= target &&
+                height / (sample * 2) >= target
+            ) {
+                sample *= 2
+            }
+            return sample
+        }
+
         private const val OWNER = "youtube"
 
         /** Free-space floor for a song + conversion temp. */
