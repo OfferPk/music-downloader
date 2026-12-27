@@ -124,10 +124,18 @@ object BatchLinkIntake {
         text: String,
         category: ContentCategory? = null,
     ): BatchIntakeResult {
-        val matches = LINK_TOKEN.findAll(text).toList()
-        val truncated = (matches.size - MAX_LINKS).coerceAtLeast(0)
+        // v3.97: count every match for the honest
+        // truncated number, but only keep the first
+        // MAX_LINKS matches in memory.
+        val matches = mutableListOf<MatchResult>()
+        var totalMatches = 0
+        for (match in LINK_TOKEN.findAll(text)) {
+            totalMatches++
+            if (matches.size < MAX_LINKS) matches += match
+        }
+        val truncated = (totalMatches - MAX_LINKS).coerceAtLeast(0)
         val seen = mutableSetOf<String>()
-        val items = matches.take(MAX_LINKS).map { match ->
+        val items = matches.map { match ->
             val raw = match.value.trimEnd('.', ',', ';', ':', '!', '?')
             val item = classify(raw, titleHint(text, match.range), category)
             val key = item.normalizedUrl
@@ -343,7 +351,11 @@ object BatchLinkIntake {
             .let { if (it < 0) 0 else it + 1 }
         val lineEnd = text.indexOf('\n', range.last)
             .let { if (it < 0) text.length else it }
-        return LINK_TOKEN.replace(text.substring(lineStart, lineEnd), " ")
+        // v3.97: a mega single line is windowed around
+        // the link before regex work; hint cap is 120.
+        val from = maxOf(lineStart, range.first - 1_000)
+        val to = minOf(lineEnd, range.last + 1_001)
+        return LINK_TOKEN.replace(text.substring(from, to), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(120)

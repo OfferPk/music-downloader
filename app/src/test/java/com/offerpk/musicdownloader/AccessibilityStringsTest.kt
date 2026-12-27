@@ -74,7 +74,7 @@ class AccessibilityStringsTest {
                 // never bare (%s), and indices must run 1..n with no
                 // gaps, so EN/UR word order can differ safely.
                 val bare = Regex(
-                    "%(?![0-9]+\\$|%)(?:[a-zA-Z]|" +
+                    "(?<!%)%(?![0-9]+\\$|%)(?:[a-zA-Z]| [a-zA-Z]|" +
                         "[-#+0,(<]*[0-9]+(?:\\.[0-9]+)?[a-zA-Z]|" +
                         "\\.[0-9]+[a-zA-Z])",
                 )

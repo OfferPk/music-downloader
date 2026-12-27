@@ -274,7 +274,7 @@ object AiSongsPolicy {
         "hindi" to listOf("hindi", "bollywood"),
     )
 
-    private val TITLE_WORD_SPLIT = Regex("[^a-z0-9]+")
+    private val TITLE_WORD_SPLIT = Regex("[^\\p{L}\\p{N}]+")
 
     private val TITLE_STOP_WORDS = setOf(
         "song", "songs", "video", "official", "audio",

@@ -176,6 +176,12 @@ object RadioBrowser {
     /** Saved favourites cap (v3.80 sanitize). */
     const val MAX_FAVOURITES = 200
 
+    /** v3.97 decode scan bound for hand-edited blobs. */
+    const val MAX_DECODE_SCAN = 2_000
+
+    /** v3.97 cache entries kept on decode (upsert cap). */
+    const val MAX_CACHE_ENTRIES = 8
+
     /** Public directory mirrors, healthiest-known first. */
     val MIRRORS: List<String> = listOf(
         "https://de1.api.radio-browser.info/json/stations/search",
@@ -517,7 +523,10 @@ object RadioBrowser {
             return emptyList()
         }
         val stations = mutableListOf<RadioStation>()
-        for (i in 0 until arr.length()) {
+        // v3.97: scan is bounded even for a hand-edited
+        // mega array; valid rows beyond the scan cap in a
+        // favourites/cache blob are not a real case.
+        for (i in 0 until minOf(arr.length(), MAX_DECODE_SCAN)) {
             val row = arr.optJSONObject(i) ?: continue
             val name = row.optString("name").trim()
             val url = httpsUrl(row.optString("url")) ?: continue
@@ -583,9 +592,9 @@ object RadioBrowser {
             return emptyList()
         }
         val entries = mutableListOf<RadioCacheEntry>()
-        for (i in 0 until arr.length()) {
+        for (i in 0 until minOf(arr.length(), MAX_CACHE_ENTRIES)) {
             val row = arr.optJSONObject(i) ?: continue
-            val key = row.optString("key")
+            val key = row.optString("key").take(120)
             if (key.isBlank()) continue
             val stations = decodeStations(
                 row.optJSONArray("stations")?.toString() ?: "[]",
@@ -593,7 +602,11 @@ object RadioBrowser {
             if (stations.isEmpty()) continue
             entries += RadioCacheEntry(
                 key = key,
-                savedAtMs = row.optLong("savedAt", 0L),
+                // Future savedAt stays future: cacheIsFresh
+                // and cacheAgeDays already refuse it, and
+                // clamping to now would lie that it is fresh.
+                savedAtMs = row.optLong("savedAt", 0L)
+                    .coerceAtLeast(0L),
                 stations = stations,
             )
         }

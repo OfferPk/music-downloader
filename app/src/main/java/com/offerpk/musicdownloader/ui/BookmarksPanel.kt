@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
@@ -337,6 +339,7 @@ fun BookmarksPanel(
                     },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -362,6 +365,9 @@ fun BookmarksPanel(
                             ),
                         )
                     },
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Next,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -374,6 +380,9 @@ fun BookmarksPanel(
                     label = {
                         Text(stringResource(R.string.bookmarks_note_hint))
                     },
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Done,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
@@ -443,6 +452,7 @@ fun BookmarksPanel(
                 )
             }
             BookmarkPolicy.sorted(bookmarks).forEach { bookmark ->
+              key(bookmark.id) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -508,6 +518,7 @@ fun BookmarksPanel(
                         Text(stringResource(R.string.content_delete))
                     }
                 }
+              }
             }
             if (bookmarks.isNotEmpty()) {
                 Text(

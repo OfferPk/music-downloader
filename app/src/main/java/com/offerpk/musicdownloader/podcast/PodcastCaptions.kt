@@ -36,6 +36,12 @@ object PodcastCaptions {
     /** Hard cap so a broken/huge caption file can never OOM the tab. */
     const val MAX_SENTENCES = 4_000
 
+    /** v3.97: raw cue cap before sentence building. */
+    const val MAX_CUES = 20_000
+
+    /** v3.97: caption file read cap (bytes). */
+    const val MAX_CAPTION_BYTES = 4L * 1024 * 1024
+
     private val TIME_LINE = Regex(
         """(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*""" +
             """(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})""",
@@ -56,8 +62,15 @@ object PodcastCaptions {
     fun parseCues(raw: String): List<CaptionCue> {
         if (raw.isBlank()) return emptyList()
         val cues = mutableListOf<CaptionCue>()
-        val lines = raw.replace("\r\n", "\n").replace('\r', '\n')
-            .lines()
+        // v3.97: bounded input even if a caller read a
+        // huge file; the fetcher caps bytes before this.
+        val bounded = if (raw.length > MAX_CAPTION_BYTES) {
+            raw.substring(0, MAX_CAPTION_BYTES.toInt())
+        } else {
+            raw
+        }
+        val lines = bounded.replace("\r\n", "\n")
+            .replace('\r', '\n').lines()
         var i = 0
         while (i < lines.size) {
             val line = lines[i].trim()
@@ -70,7 +83,9 @@ object PodcastCaptions {
             i++
             val textLines = mutableListOf<String>()
             while (i < lines.size && lines[i].isNotBlank()) {
-                textLines.add(lines[i])
+                if (textLines.size < 8) {
+                    textLines.add(lines[i].take(1_000))
+                }
                 i++
             }
             val text = cleanText(textLines.joinToString(" "))
@@ -78,6 +93,7 @@ object PodcastCaptions {
                 !BRACKET_ONLY.matches(text)
             ) {
                 cues.add(CaptionCue(startMs, endMs, text))
+                if (cues.size >= MAX_CUES) break
             }
         }
         return cues.sortedBy { it.startMs }

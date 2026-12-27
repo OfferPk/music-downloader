@@ -131,8 +131,11 @@ object AiIndexPolicy {
             val array = JSONObject(text).optJSONArray("keys")
                 ?: JSONArray()
             buildSet {
-                for (i in 0 until array.length()) {
-                    array.optString(i).takeIf { it.isNotBlank() }
+                // v3.97 caps: a corrupt mega list cannot
+                // grow memory; real tombstones are far fewer.
+                for (i in 0 until minOf(array.length(), 20_000)) {
+                    array.optString(i).trim().take(300)
+                        .takeIf { it.isNotBlank() }
                         ?.let { add(it) }
                 }
             }
@@ -220,7 +223,7 @@ internal object AiIndexDeletedMigration {
         targetDir.mkdirs()
 
         val legacyText = runCatching {
-            if (legacy.isFile) legacy.readText() else null
+            if (legacy.isFile) legacy.let { AiVault.readBoundedText(it, AiVault.MAX_STORE_BYTES) } else null
         }.getOrNull()
         val legacyKeys = legacyText
             ?.takeIf { AiIndexPolicy.isValidDeletedSchema(it) }
@@ -257,7 +260,7 @@ internal object AiIndexDeletedMigration {
             // legacy bak's keys if one exists.
             val bak = File(legacyDir, legacy.name + ".bak")
             val bakText = runCatching {
-                if (bak.isFile) bak.readText() else null
+                if (bak.isFile) bak.let { AiVault.readBoundedText(it, AiVault.MAX_STORE_BYTES) } else null
             }.getOrNull()
             val bakKeys = bakText
                 ?.takeIf { AiIndexPolicy.isValidDeletedSchema(it) }
@@ -318,6 +321,12 @@ internal object AiIndexDeletedMigration {
                 old.name + ".legacy-" +
                     java.util.UUID.randomUUID().toString(),
             )
+            // v3.97: an oversize legacy side file is not
+            // read into memory; returning false keeps the
+            // legacy copy in place, never deleted.
+            if (old.length() > AiVault.MAX_STORE_BYTES) {
+                return false
+            }
             val copied = runCatching {
                 AiVault.writeAtomicBytes(aside, old.readBytes())
             }.getOrNull()
@@ -372,7 +381,7 @@ class AiIndexStore(private val context: Context) {
             // the legacy tombstones so nothing returns.
             val legacyText = runCatching {
                 if (legacyDeletedFile.isFile) {
-                    legacyDeletedFile.readText()
+                    legacyDeletedFile.let { AiVault.readBoundedText(it, AiVault.MAX_STORE_BYTES) }
                 } else {
                     null
                 }

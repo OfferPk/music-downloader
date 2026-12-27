@@ -315,6 +315,32 @@ class CheckTest(unittest.TestCase):
                     version_code=42, published_name="2.40",
                     event="push"))
 
+    def test_check_pr_jump_bump_fails(self):
+        # v3.97: exactly one code/name step, never a jump.
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                1, self.run_check(
+                    d, "# version: 2.40\n- Short note\n",
+                    version_code=45))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(
+                1, self.run_check(
+                    d, "# version: 9.99\n- Short note\n",
+                    version_name="9.99"))
+
+    def test_check_missing_version_json_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "release-notes.txt")
+            gradle = os.path.join(d, "build.gradle.kts")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("# version: 2.40\n- Short note\n")
+            with open(gradle, "w", encoding="utf-8") as f:
+                f.write('versionCode = 43\nversionName = "2.40"\n')
+            self.assertEqual(1, rn.main(
+                ["--check", "--source", path, "--gradle", gradle,
+                 "--version-json", os.path.join(d, "nope.json"),
+                 "--event", "pull_request"]))
+
     def test_check_empty_notes_fail(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(

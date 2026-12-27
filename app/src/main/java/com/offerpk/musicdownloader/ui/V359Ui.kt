@@ -290,8 +290,7 @@ internal fun BoostRow(
                 )
             }
         }
-        val boostLabel =
-            stringResource(R.string.v359_boost_title)
+        val boostLabel = stringResource(labelRes)
         val boostState = stringResource(
             R.string.slider_db_state,
             String.format(

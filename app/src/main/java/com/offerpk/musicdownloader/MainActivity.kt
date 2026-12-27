@@ -1436,7 +1436,7 @@ private fun MainScreen(
         Surface(
             color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().imePadding(),
         ) {
             NowPlayingScreen(
                 song = currentSong,

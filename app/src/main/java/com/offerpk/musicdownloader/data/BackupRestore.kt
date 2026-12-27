@@ -377,7 +377,10 @@ object RestoreUndoJournalCodec {
                     ?.let { parseSongState(it) } ?: continue
                 val after = obj.optJSONObject("after")
                     ?.let { parseSongState(it) } ?: continue
-                if (before.songId > 0 && before.songId == after.songId) {
+                if (before.songId > 0 &&
+                    before.songId == after.songId &&
+                    songs.none { it.before.songId == before.songId }
+                ) {
                     songs += SongUndoEntry(before, after)
                 }
             }
@@ -388,7 +391,11 @@ object RestoreUndoJournalCodec {
                 val songId = obj.optLong("songId", 0L)
                 val after = obj.optJSONObject("after")
                     ?.let { parseLyrics(songId, it) } ?: continue
-                if (songId <= 0) continue
+                if (songId <= 0 ||
+                    lyrics.any { it.songId == songId }
+                ) {
+                    continue
+                }
                 lyrics += LyricsUndoEntry(
                     songId = songId,
                     before = obj.optJSONObject("before")
@@ -401,7 +408,11 @@ object RestoreUndoJournalCodec {
                 root.optJSONArray("bookmarks") ?: JSONArray()
             for (i in 0 until bookmarksArray.length()) {
                 val obj = bookmarksArray.optJSONObject(i) ?: continue
-                parseBookmark(obj)?.let { bookmarks += it }
+                parseBookmark(obj)?.let { parsed ->
+                    if (bookmarks.none { it.id == parsed.id }) {
+                        bookmarks += parsed
+                    }
+                }
             }
             val libraries = mutableListOf<Pair<Long, String>>()
             val librariesArray =
@@ -409,7 +420,10 @@ object RestoreUndoJournalCodec {
             for (i in 0 until librariesArray.length()) {
                 val obj = librariesArray.optJSONObject(i) ?: continue
                 val id = obj.optLong("id", 0L)
-                if (id > 0) libraries += id to obj.optString("name")
+                if (id > 0 && libraries.none { it.first == id }) {
+                    libraries += id to
+                        obj.optString("name").take(120)
+                }
             }
             val links = mutableListOf<Pair<Long, Long>>()
             val linksArray = root.optJSONArray("links") ?: JSONArray()
@@ -417,7 +431,9 @@ object RestoreUndoJournalCodec {
                 val obj = linksArray.optJSONObject(i) ?: continue
                 val libraryId = obj.optLong("libraryId", 0L)
                 val songId = obj.optLong("songId", 0L)
-                if (libraryId > 0 && songId > 0) {
+                if (libraryId > 0 && songId > 0 &&
+                    (libraryId to songId) !in links
+                ) {
                     links += libraryId to songId
                 }
             }
@@ -427,11 +443,13 @@ object RestoreUndoJournalCodec {
             for (i in 0 until artworkArray.length()) {
                 val obj = artworkArray.optJSONObject(i) ?: continue
                 val id = obj.optLong("id", 0L)
-                if (id > 0) {
+                if (id > 0 && artwork.none { it.first == id }) {
                     artwork += Triple(
                         id,
-                        obj.optString("before").takeIf { it.isNotEmpty() },
-                        obj.optString("after").takeIf { it.isNotEmpty() },
+                        obj.optString("before").take(500)
+                            .takeIf { it.isNotEmpty() },
+                        obj.optString("after").take(500)
+                            .takeIf { it.isNotEmpty() },
                     )
                 }
             }

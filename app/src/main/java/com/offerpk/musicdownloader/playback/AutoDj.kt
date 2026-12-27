@@ -180,7 +180,14 @@ object AutoDjPolicy {
         // favourites/playlist pool keeps its dominant category
         // (ties break SONGS, then NAAT, then QAWWALI — a fixed
         // order, never the order tracks happened to arrive in).
-        val category = source.category ?: dominantCategory(distinct)
+        // v3.97: a seed track in the pool names the
+        // section; dominant only decides without a seed,
+        // so a Naat seed never opens a Songs mix.
+        val seedCategory = seedId?.let { id ->
+            distinct.firstOrNull { it.id == id }?.category
+        }
+        val category = source.category ?: seedCategory
+            ?: dominantCategory(distinct)
         val inCategory = distinct.filter { it.category == category }
         val excluded = distinct.size - inCategory.size
         val known = inCategory.filter { it.known }

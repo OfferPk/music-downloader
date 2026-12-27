@@ -410,7 +410,10 @@ fun NetworkBackupSection(
                         return@launch
                     }
                     val text = if (password == null) {
-                        backupManager.exportJson()
+                        // v3.97: JSON build + SHA-256 off Main.
+                        withContext(Dispatchers.Default) {
+                            backupManager.exportJson()
+                        }
                     } else {
                         // PBKDF2 is deliberately slow; off the UI thread.
                         withContext(Dispatchers.Default) {
@@ -531,8 +534,11 @@ fun NetworkBackupSection(
                     } else {
                         // Plain backup (v3.08): preview first,
                         // import only after explicit confirmation.
-                        pendingRestore =
-                            manager.previewJson(text, fileSize) to text
+                        pendingRestore = withContext(
+                            Dispatchers.Default,
+                        ) {
+                            manager.previewJson(text, fileSize)
+                        } to text
                     }
                 } catch (e: BoundedTextReader.TooLargeException) {
                     summary = context.getString(
@@ -1747,9 +1753,14 @@ fun NetworkBackupSection(
                                         envelopeText, attempt,
                                     )
                                 }
-                                val preview = manager.previewJson(
-                                    plainText, pendingEncryptedSize,
-                                )
+                                val preview = withContext(
+                                    Dispatchers.Default,
+                                ) {
+                                    manager.previewJson(
+                                        plainText,
+                                        pendingEncryptedSize,
+                                    )
+                                }
                                 pendingEncryptedText = null
                                 pendingRestore = preview to plainText
                             } catch (e: EncryptedBackupException) {
@@ -1995,9 +2006,12 @@ fun NetworkBackupSection(
                         pendingRestore = null
                         scope.launch {
                             try {
-                                showImportSummary(
-                                    manager.importJson(restoreText),
-                                )
+                                val result = withContext(
+                                    Dispatchers.Default,
+                                ) {
+                                    manager.importJson(restoreText)
+                                }
+                                showImportSummary(result)
                             } catch (e: Exception) {
                                 summary = context.getString(
                                     R.string.backup_import_failed,
