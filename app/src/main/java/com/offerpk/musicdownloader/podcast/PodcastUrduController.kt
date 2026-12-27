@@ -330,11 +330,22 @@ class PodcastUrduController(
             }
         }
         if (seeked) speaker.stop()
-        if (!ready.voiceReady || index < 0) return
-        val text = urduTexts.getOrNull(index) ?: return
+        // v4.02: seek into a gap/untranslated sentence must
+        // give the original voice back, never leave it ducked.
+        if (!ready.voiceReady || index < 0) {
+            if (seeked) restoreVolume()
+            return
+        }
+        val text = urduTexts.getOrNull(index) ?: run {
+            if (seeked) restoreVolume()
+            return
+        }
         // Never read an untranslated (Latin-script) sentence with
         // the Urdu voice and call it Urdu.
-        if (!containsUrduScript(text)) return
+        if (!containsUrduScript(text)) {
+            if (seeked) restoreVolume()
+            return
+        }
         if (PodcastUrduPolicy.shouldSpeak(
                 sentences, index, positionMs,
                 isPlaying = true,

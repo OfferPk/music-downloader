@@ -43,11 +43,15 @@ object PodcastUrduDriverPolicy {
         urduChosen: Boolean,
         playingVideoId: String?,
         podcastStreamActive: Boolean,
+        playerPodcastVideoId: String? = playingVideoId,
         activeVideoId: String?,
     ): PodcastUrduDriverAction {
         val shouldRun = urduChosen &&
             playingVideoId != null &&
-            podcastStreamActive
+            podcastStreamActive &&
+            // v4.02: tab state and player stream must be the
+            // same episode, else Urdu binds to wrong audio.
+            playerPodcastVideoId == playingVideoId
         return when {
             shouldRun && activeVideoId != playingVideoId ->
                 PodcastUrduDriverAction.START_AND_TICK

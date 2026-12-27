@@ -292,6 +292,7 @@ class PlayerViewModel(
     /** Previous position tick, so the loop only restarts on a real
      * crossing of B from inside the segment (see BookmarkPolicy). */
     private var lastLoopPositionMs = 0L
+    private var pendingLoopSong: Pair<Long, String>? = null
 
     init {
         controller.connect()
@@ -310,7 +311,18 @@ class PlayerViewModel(
                     (song == null || !loop.isFor(song.id, song.category))
                 ) {
                     _abLoop.value = null
+                }
+                // v4.02: pending A belongs to its track too;
+                // Set A clears the armed loop, so the old guard
+                // let A survive into the next track.
+                val pendingFor = pendingLoopSong
+                if (pendingFor != null &&
+                    (song == null ||
+                        pendingFor.first != song.id ||
+                        pendingFor.second != song.category)
+                ) {
                     _pendingLoopStartMs.value = null
+                    pendingLoopSong = null
                 }
                 if (song != null) {
                     bookmarksJob = viewModelScope.launch {
@@ -966,7 +978,8 @@ class PlayerViewModel(
     fun removeQueueItem(index: Int): Boolean =
         controller.removeQueueItem(index)
     fun clearUpcoming(): Boolean = controller.clearUpcoming()
-    fun jumpToQueueIndex(index: Int) = controller.jumpToQueueIndex(index)
+    fun jumpToQueueIndex(index: Int): Boolean =
+        controller.jumpToQueueIndex(index)
 
     /**
      * Add a bookmark/chapter/note to the playing track. Returns via
@@ -1078,6 +1091,7 @@ class PlayerViewModel(
         _pendingLoopStartMs.value = BookmarkPolicy.clampPosition(
             controller.positionMs.value, controller.durationMs.value,
         )
+        pendingLoopSong = song.id to song.category
         // A fresh A replaces any armed loop for this track.
         if (_abLoop.value?.isFor(song.id, song.category) == true) {
             _abLoop.value = null
@@ -1092,6 +1106,11 @@ class PlayerViewModel(
     fun setLoopPointB(): Boolean {
         val song = controller.currentSong.value ?: return false
         val start = _pendingLoopStartMs.value ?: return false
+        if (pendingLoopSong != (song.id to song.category)) {
+            _pendingLoopStartMs.value = null
+            pendingLoopSong = null
+            return false
+        }
         val loop = BookmarkPolicy.makeLoop(
             songId = song.id,
             category = song.category,
@@ -1101,6 +1120,7 @@ class PlayerViewModel(
         ) ?: return false
         _abLoop.value = loop
         _pendingLoopStartMs.value = null
+        pendingLoopSong = null
         lastLoopPositionMs = controller.positionMs.value
         return true
     }

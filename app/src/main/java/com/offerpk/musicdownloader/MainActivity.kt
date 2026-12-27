@@ -412,6 +412,8 @@ private fun MainScreen(
                 playingVideoId = track?.videoId,
                 podcastStreamActive =
                     playerViewModel.podcast.value != null,
+                playerPodcastVideoId =
+                    playerViewModel.podcast.value?.videoId,
                 activeVideoId = podcastUrduController.activeVideoId,
             )) {
                 PodcastUrduDriverAction.START_AND_TICK -> {

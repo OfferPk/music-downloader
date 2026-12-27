@@ -1399,7 +1399,11 @@ class DownloadEngine(
         category: ContentCategory? = null,
         options: String? = null,
     ) {
-        _state.value = DownloadState.Idle
+        // v4.02: never Idle over a live job — the queue reads
+        // Idle as that job cancelled and sweeps its .part.
+        if (!DownloadQueue.isBusy(OWNER)) {
+            _state.value = DownloadState.Idle
+        }
         val snapshot = QueueDownloadOptions.decodeSnapshot(options)
             ?.takeIf {
                 it.source == QueueDownloadOptions.Source.YOUTUBE
@@ -1416,6 +1420,14 @@ class DownloadEngine(
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
     ): ShareDownloadOutcome {
+        // v4.02: exact duplicate must not overwrite the live
+        // job's progress with a queued placeholder.
+        if (DownloadQueue.isQueued(
+                OWNER, url, category, snapshot.encode(),
+            )
+        ) {
+            return ShareDownloadOutcome.ALREADY_QUEUED
+        }
         resetUsageTracker(OWNER)
         // One download at a time across all engines; this one waits
         // in line if another is running.

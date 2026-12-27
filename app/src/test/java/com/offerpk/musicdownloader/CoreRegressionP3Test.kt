@@ -129,9 +129,9 @@ class CoreRegressionP3Test {
     }
 
     @Test fun pendingExplicitCategoryNeverOverwritten() {
-        // First explicit section wins: a later duplicate carrying
-        // a different section (or none) can never move the job
-        // out of the section the user chose first.
+        // v4.02 pair identity: explicit Naat and Qawwali asks
+        // for the same link are two jobs; neither overwrites
+        // the other, and the auto copy collapses into one.
         val saved = DownloadQueueUx.encodePending(
             listOf(
                 DownloadQueueUx.PendingJob(
@@ -144,8 +144,11 @@ class CoreRegressionP3Test {
             ),
         )
         val decoded = DownloadQueueUx.decodePending(saved)
-        assertEquals(1, decoded.size)
-        assertEquals(ContentCategory.NAAT, decoded[0].category)
+        assertEquals(2, decoded.size)
+        assertEquals(
+            setOf(ContentCategory.NAAT, ContentCategory.QAWWALI),
+            decoded.map { it.category }.toSet(),
+        )
     }
 
     @Test fun pendingDecodeToleratesCrlfAndCorruptLines() {

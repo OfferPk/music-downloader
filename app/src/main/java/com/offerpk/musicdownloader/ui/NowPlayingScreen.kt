@@ -221,7 +221,7 @@ fun NowPlayingScreen(
     onToggleShuffle: () -> Unit = {},
     sleepTimerMinutes: Int? = null,
     onSetSleepTimer: (Int?) -> Unit = {},
-    onQueueTap: (Int) -> Unit = {},
+    onQueueTap: (Int) -> Boolean = { true },
     onShowLyrics: () -> Unit = {},
     onMoveQueueItem: (Int, Int) -> Boolean = { _, _ -> false },
     onRemoveQueueItem: (Int) -> Boolean = { false },
@@ -1630,7 +1630,10 @@ fun NowPlayingScreen(
                                 song = nextSong,
                                 isCurrent = false,
                                 showDelete = false,
-                                onTap = { onQueueTap(queueIndex) },
+                                onTap = {
+                                    queueEditRefused =
+                                        !onQueueTap(queueIndex)
+                                },
                                 onToggleFavourite = { onToggleFavourite(nextSong) },
                                 onDelete = { },
                             )
@@ -1705,7 +1708,15 @@ fun NowPlayingScreen(
                                         },
                                     )
                                 }
+                                val removeLabel = stringResource(
+                                    R.string.queue_remove_named,
+                                    nextSong.title,
+                                )
                                 androidx.compose.material3.TextButton(
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            removeLabel
+                                    },
                                     onClick = {
                                         val removed =
                                             onRemoveQueueItem(queueIndex)

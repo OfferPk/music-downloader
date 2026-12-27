@@ -139,6 +139,8 @@ class UpdateViewModel(
         getApplication<Application>().getString(resId)
 
     private var downloadJob: Job? = null
+    private val checkGeneration =
+        java.util.concurrent.atomic.AtomicInteger(0)
 
     // v3.98 single-flight: downloadUpdate used to guard only on
     // the Downloading state, which is set asynchronously inside
@@ -341,8 +343,13 @@ class UpdateViewModel(
             else -> Unit
         }
         if (manual) _state.value = UpdateState.Checking
+        val generation = checkGeneration.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             val result = UpdateChecker.checkForUpdate(getApplication())
+            if (!UpdateDownloadPolicy.checkMayPublish(
+                    generation, checkGeneration.get(),
+                )
+            ) return@launch
             // Only a check that actually reached the server starts the
             // 6-hour quiet period; a failed one may retry next launch.
             if (result !is CheckResult.Unreachable) {
@@ -649,9 +656,10 @@ class UpdateViewModel(
         val manager = context.getSystemService(
             Context.CONNECTIVITY_SERVICE,
         ) as? ConnectivityManager
-        manager?.isActiveNetworkMetered == true
+        // Unknown counts metered: Wi-Fi-only must not spend data.
+        manager?.isActiveNetworkMetered ?: true
     } catch (_: Exception) {
-        false
+        true
     }
 
     /**
@@ -1099,6 +1107,22 @@ class UpdateViewModel(
             legacyUpdateFile(getApplication()).delete()
         }
         lastRelease = release
+        when (UpdateDownloadPolicy.launchResumeGate(
+            installing = _state.value is UpdateState.Installing,
+            wifiOnlyDownloads = settings.wifiOnlyDownloads,
+            metered = isMetered(getApplication()),
+        )) {
+            UpdateDownloadPolicy.LaunchResumeGate.WAIT_INSTALLING ->
+                return
+            UpdateDownloadPolicy.LaunchResumeGate.WAIT_WIFI -> {
+                _downloadDialogHidden.value = false
+                _state.value = UpdateState.Available(
+                    release, sizeWarningFor(release),
+                )
+                return
+            }
+            UpdateDownloadPolicy.LaunchResumeGate.RESUME -> Unit
+        }
         _downloadDialogHidden.value = true
         startDownload(release)
     }

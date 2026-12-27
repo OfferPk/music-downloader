@@ -98,7 +98,10 @@ class RadioBrowseV367Test {
             RadioBrowser.categoryFilters(RadioCategory.HINDI),
         )
         assertEquals(
-            listOf("tag" to "islamic", "tag" to "naat"),
+            listOf(
+                "tag" to "islamic", "tag" to "naat",
+                "tag" to "quran",
+            ),
             RadioBrowser.categoryFilters(RadioCategory.ISLAMIC),
         )
         assertTrue(
@@ -131,12 +134,13 @@ class RadioBrowseV367Test {
                 category = RadioCategory.ISLAMIC,
             ),
         )
-        assertEquals(2, plans.size)
+        assertEquals(3, plans.size)
         assertTrue(plans.all { ("countrycode" to "PK") in it.params })
         assertTrue(
             plans.any { ("tag" to "islamic") in it.params },
         )
         assertTrue(plans.any { ("tag" to "naat") in it.params })
+        assertTrue(plans.any { ("tag" to "quran") in it.params })
         assertTrue(plans.none { it.localCategoryFilter })
     }
 

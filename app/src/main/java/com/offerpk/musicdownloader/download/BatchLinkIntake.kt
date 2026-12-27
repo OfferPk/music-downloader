@@ -100,7 +100,8 @@ object BatchLinkIntake {
     private val CREDENTIALS = Regex("(?i)^https?://[^/\\s@]+@")
     private val SENSITIVE_PARAM = Regex(
         "(?i)[?&](access_token|auth_token|password|passwd|secret|" +
-            "api_key|apikey|session|sessionid|token)=",
+            "api_key|apikey|session|sessionid|token|refresh_token|" +
+            "id_token|authtoken|sig|signature)=",
     )
     private val PRIVATE_PLAYLIST = Regex("[?&]list=(WL|LL)(?=&|$|#)")
 
@@ -117,7 +118,7 @@ object BatchLinkIntake {
         "fbclid", "gclid", "dclid", "msclkid", "igshid", "igsh",
         "si", "feature", "ref", "ref_src", "ref_url", "mibextid",
         "share_id", "_r", "_t", "_d", "ttclid", "twclid", "yclid",
-        "mc_cid", "mc_eid", "spm", "scm", "s", "t",
+        "mc_cid", "mc_eid", "spm", "scm",
     )
 
     fun parse(
@@ -317,6 +318,9 @@ object BatchLinkIntake {
             .substringBefore('?').substringBefore('#')
         val port = authority.substringAfterLast('@')
             .substringAfter(':', "")
+        if (port.isNotEmpty() &&
+            (port.toIntOrNull() !in 1..65535)
+        ) return null
         val keepPort = port.takeIf {
             it.isNotEmpty() &&
                 !(scheme == "https" && it == "443") &&
