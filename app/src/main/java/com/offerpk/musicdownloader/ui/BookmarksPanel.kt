@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,9 +80,9 @@ fun BookmarksPanel(
     // Editor state: editing == null && !adding means closed.
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<TrackBookmark?>(null) }
-    var editorTime by remember { mutableStateOf("") }
-    var editorTitle by remember { mutableStateOf("") }
-    var editorNote by remember { mutableStateOf("") }
+    var editorTime by rememberSaveable { mutableStateOf("") }
+    var editorTitle by rememberSaveable { mutableStateOf("") }
+    var editorNote by rememberSaveable { mutableStateOf("") }
     var editorKind by remember { mutableStateOf(BookmarkKind.BOOKMARK) }
     var message by remember { mutableStateOf<String?>(null) }
     val duplicateMessage = stringResource(R.string.bookmarks_duplicate)

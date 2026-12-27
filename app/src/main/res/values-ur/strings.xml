@@ -494,6 +494,7 @@
     <string name="backup_summary_missing_lyrics">" (%1$d ke lyrics intezaar mein hain — download ke baad dobara import karein)"</string>
     <string name="backup_import_failed">Import nahi ho saka: %1$s</string>
     <string name="backup_too_large">Ye file backup se bohat bari hai. Kuch tabdeel nahi hua.</string>
+    <string name="backup_corrupt_toast">یہ بیک اپ فائل خراب ہے۔ کچھ تبدیل نہیں ہوا۔</string>
     <string name="backup_preview_title">Ye backup restore karein?</string>
     <string name="backup_preview_note">Abhi kuch nahi badla. File dekh lein, phir tasdeeq karein — ya cancel kar dein, kuch nahi hoga. Restore mehfooz tareeqay se merge hota hai aur baad mein undo bhi ho sakta hai.</string>
     <string name="backup_preview_size">File ka size: %1$s</string>

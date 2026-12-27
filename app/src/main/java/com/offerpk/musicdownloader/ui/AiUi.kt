@@ -1514,22 +1514,16 @@ fun AiDownloadsSection(
                     AiGeminiIdeasPolicy.ArcSlot.COOL_DOWN to
                         stringResource(R.string.ai_arc_cool),
                 )
-                Text(
-                    text = arc.joinToString(
-                        if (LocalLayoutDirection.current ==
-                            LayoutDirection.Rtl
-                        ) {
-                            " ← "
-                        } else {
-                            " → "
-                        },
-                    ) { (song, slot) ->
-                        (arcLabels[slot] ?: "") + ": " + song.title
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // Per-song rows (v3.95): no ellipsis cutting
+                // the last songs at 360dp/large font, and
+                // TalkBack stops on each song separately.
+                arc.forEach { (song, slot) ->
+                    Text(
+                        text = (arcLabels[slot] ?: "") +
+                            ": " + song.title,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Button(
                     onClick = { onPlayQueue(arcSongs) },
                     modifier = Modifier.fillMaxWidth(),

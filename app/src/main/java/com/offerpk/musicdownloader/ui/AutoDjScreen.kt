@@ -29,6 +29,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiRecordEvent
+import com.offerpk.musicdownloader.ai.AiRecordPolicy
+import com.offerpk.musicdownloader.ai.AiRecordStore
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.LibraryRepository
 import com.offerpk.musicdownloader.data.LibraryWithCount
@@ -54,9 +57,21 @@ import kotlinx.coroutines.withContext
  */
 fun Song.toAutoDjTrack(
     nowMs: Long = System.currentTimeMillis(),
+    recordEvents: List<AiRecordEvent> = emptyList(),
 ): AutoDjTrack? {
     val parsed = ContentCategory.parseStrict(category)
         ?: return null
+    // Taste wiring (v3.95): phone-only record for THIS
+    // (videoId, category) plus plays/favourite, bounded.
+    // Never drops a track; only a small ordering nudge.
+    val event = recordEvents.firstOrNull {
+        it.videoId == videoId && it.category == parsed
+    }
+    val taste = (
+        AiRecordPolicy.signalWeight(event) +
+            playCount.coerceAtLeast(0) * 0.5 +
+            if (isFavourite) 3.0 else 0.0
+        ).let { (it / 20.0).coerceIn(-1.0, 1.0).toFloat() }
     // Fingerprint (v3.79): replaced file = unknown tempo.
     if (!com.offerpk.musicdownloader.playback.DjFingerprint
             .matches(this)
@@ -66,6 +81,7 @@ fun Song.toAutoDjTrack(
                 id = id, category = parsed, bpm = null,
                 energy = null, confidence = null,
                 isFavourite = isFavourite, artist = uploader,
+                tasteScore = taste,
             ),
         )
     }
@@ -90,6 +106,7 @@ fun Song.toAutoDjTrack(
             // Artist diversity safeguard (v3.72): the
             // planner caps same-artist runs at two.
             artist = uploader,
+            tasteScore = taste,
         ),
     )
 }
@@ -162,8 +179,15 @@ fun AutoDjSection(
         }
     }
     val missingExcluded = pool.size - playablePool.size
-    val poolTracks = remember(playablePool) {
-        playablePool.mapNotNull { it.toAutoDjTrack() }
+    val appContext = LocalContext.current
+    val recordEvents = remember(playablePool) {
+        runCatching { AiRecordStore(appContext).load() }
+            .getOrDefault(emptyList())
+    }
+    val poolTracks = remember(playablePool, recordEvents) {
+        playablePool.mapNotNull {
+            it.toAutoDjTrack(recordEvents = recordEvents)
+        }
     }
     // Planning on Default (v3.73): a whole-library pool
     // must never jank the UI thread. The preview clears

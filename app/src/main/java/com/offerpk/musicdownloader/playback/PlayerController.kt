@@ -582,18 +582,20 @@ class PlayerController(
         // Songs whose file was deleted outside the app can never
         // play — keep them out of the queue so playback does not get
         // stuck on one. Their library rows stay (marked in the UI).
-        val playable = songs.filter { repository.audioFileExists(it) }
-        if (playable.isEmpty()) return false
-        // Final category boundary (v3.86): a strict
-        // Auto-DJ/Arc tagged queue must be one strict
-        // category whole, or it does not load. Untagged
-        // intentional mixed playlists are untouched.
+        // Final category boundary (v3.86, order v3.95):
+        // validate the ORIGINAL strict tagged queue whole
+        // before the missing-file filter, so a foreign or
+        // unknown track with a missing file cannot be
+        // silently dropped and the rest load with the tag.
+        // Untagged intentional mixed playlists untouched.
         if (!CategoryBoundaryValidator.allows(
-                playable, queueSource,
+                songs, queueSource,
             )
         ) {
             return false
         }
+        val playable = songs.filter { repository.audioFileExists(it) }
+        if (playable.isEmpty()) return false
         val startSong = songs.getOrNull(startIndex)
         // Duplicate entries keep their occurrence: the saved
         // current track may be the second copy of a song in the

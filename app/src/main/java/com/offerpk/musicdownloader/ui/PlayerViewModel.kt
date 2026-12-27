@@ -637,10 +637,16 @@ class PlayerViewModel(
                         com.offerpk.musicdownloader.playback
                             .AutoDjSource.PLAYLIST
                     }
+                    val recordEvents = runCatching {
+                        com.offerpk.musicdownloader.ai
+                            .AiRecordStore(appRef).load()
+                    }.getOrDefault(emptyList())
                     val plan = com.offerpk.musicdownloader
                         .playback.AutoDjPolicy.plan(
                             pool = strictPool.mapNotNull {
-                                it.toAutoDjTrack()
+                                it.toAutoDjTrack(
+                                    recordEvents = recordEvents,
+                                )
                             },
                             source = source,
                             mode = settings.autoDjMode,

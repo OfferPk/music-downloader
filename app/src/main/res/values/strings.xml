@@ -494,6 +494,7 @@
     <string name="backup_summary_missing_lyrics">" (%1$d with lyrics waiting — re-import after downloading)"</string>
     <string name="backup_import_failed">Import failed: %1$s</string>
     <string name="backup_too_large">That file is too large to be a backup. Nothing was changed.</string>
+    <string name="backup_corrupt_toast">This backup file is corrupt. Nothing was changed.</string>
     <string name="backup_preview_title">Restore this backup?</string>
     <string name="backup_preview_note">Nothing has been changed yet. Check the file, then confirm — or cancel and nothing happens. Restore merges safely and can be undone afterwards.</string>
     <string name="backup_preview_size">File size: %1$s</string>

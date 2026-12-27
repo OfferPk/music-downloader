@@ -26,6 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -287,12 +289,17 @@ internal fun BoostRow(
                 )
             }
         }
+        val boostLabel =
+            stringResource(R.string.v359_boost_title)
         Slider(
             value = (value ?: defaultDb).coerceIn(0f, maxDb),
             onValueChange = { onChange((it * 2).toInt() / 2f) },
             valueRange = 0f..maxDb,
             steps = (maxDb * 2).toInt() - 1,
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier.padding(horizontal = 4.dp)
+                .semantics {
+                    contentDescription = boostLabel
+                },
         )
     }
 }

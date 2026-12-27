@@ -233,23 +233,38 @@ private fun RemixLabSection(
             label = { Text(name) },
         )
     }
-    Text(stringResource(R.string.remix_speed, params.speed))
+    val speedLabel =
+        stringResource(R.string.remix_speed, params.speed)
+    Text(speedLabel)
     Slider(
         value = params.speed,
         onValueChange = { params = params.copy(speed = it) },
         valueRange = 0.70f..1.30f,
+        modifier = Modifier.semantics {
+            contentDescription = speedLabel
+        },
     )
-    Text(stringResource(R.string.remix_reverb, params.reverb))
+    val reverbLabel =
+        stringResource(R.string.remix_reverb, params.reverb)
+    Text(reverbLabel)
     Slider(
         value = params.reverb.toFloat(),
         onValueChange = { params = params.copy(reverb = it.toInt()) },
         valueRange = 0f..100f,
+        modifier = Modifier.semantics {
+            contentDescription = reverbLabel
+        },
     )
-    Text(stringResource(R.string.remix_bass, params.bass))
+    val bassLabel =
+        stringResource(R.string.remix_bass, params.bass)
+    Text(bassLabel)
     Slider(
         value = params.bass.toFloat(),
         onValueChange = { params = params.copy(bass = it.toInt()) },
         valueRange = 0f..100f,
+        modifier = Modifier.semantics {
+            contentDescription = bassLabel
+        },
     )
     OutlinedButton(onClick = {
         params = RemixParams(); selectedPreset = null
@@ -1214,7 +1229,8 @@ private fun AmbientSection(settings: SettingsStore) {
     )
     labels.forEach { (sound, label) ->
         val value = volumes[sound] ?: 0
-        Text(stringResource(label) + "  $value")
+        val ambientLabel = stringResource(label) + "  $value"
+        Text(ambientLabel)
         Slider(
             value = value.toFloat(),
             onValueChange = { v ->
@@ -1223,6 +1239,9 @@ private fun AmbientSection(settings: SettingsStore) {
                 AmbientMixerHolder.mixer.setVolume(sound, v / 100f)
             },
             valueRange = 0f..100f,
+            modifier = Modifier.semantics {
+                contentDescription = ambientLabel
+            },
         )
     }
     OutlinedButton(onClick = {
