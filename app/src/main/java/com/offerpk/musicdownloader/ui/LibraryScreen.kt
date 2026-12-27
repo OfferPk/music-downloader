@@ -925,7 +925,10 @@ fun LibraryScreen(
                     ),
                 ) {
                     FlowRow(
-                        itemVerticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
                     ) {
                         IconButton(onClick = {
                             selectionMode = false
