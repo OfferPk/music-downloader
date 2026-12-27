@@ -779,6 +779,8 @@ private fun LiveRadioSection(
                                 R.string.radio_connecting
                             RadioPlaybackUiState.PLAYING ->
                                 R.string.radio_playing_badge
+                            RadioPlaybackUiState.PAUSED ->
+                                R.string.radio_paused
                             RadioPlaybackUiState.FAILED ->
                                 R.string.radio_station_off
                             RadioPlaybackUiState.NONE ->
@@ -788,7 +790,12 @@ private fun LiveRadioSection(
                     assertive =
                         radioState == RadioPlaybackUiState.FAILED,
                 )
-                if (playerError != null) {
+                // ENDED-without-error also earns Retry
+                // (v3.91): FAILED state, not only a
+                // player error object.
+                if (radioState ==
+                    RadioPlaybackUiState.FAILED
+                ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { playerViewModel.playRadio(current) },
@@ -1058,6 +1065,8 @@ private fun StationRow(
         when (playbackState) {
             RadioPlaybackUiState.LOADING ->
                 stringResource(R.string.radio_connecting)
+            RadioPlaybackUiState.PAUSED ->
+                stringResource(R.string.radio_paused)
             RadioPlaybackUiState.FAILED ->
                 stringResource(R.string.radio_station_off)
             else -> stringResource(R.string.radio_playing_badge)
@@ -1115,6 +1124,8 @@ private fun StationRow(
                         text = when (playbackState) {
                             RadioPlaybackUiState.LOADING ->
                                 "… " + stateLabel
+                            RadioPlaybackUiState.PAUSED ->
+                                "❚❚ " + stateLabel
                             RadioPlaybackUiState.FAILED ->
                                 "! " + stateLabel
                             else -> "▶ " + stateLabel

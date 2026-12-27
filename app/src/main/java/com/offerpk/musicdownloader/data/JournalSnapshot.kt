@@ -75,7 +75,7 @@ data class JournalSnapshotRecovery(
 object JournalSnapshotPolicy {
 
     /** Generous decode cap; a snapshot is one batch (v3.87). */
-    const val MAX_ENTRIES = 10_000
+    const val MAX_ENTRIES = 20_000
 
     /** Header bytes hashed for silent-corruption checks. */
     const val HEADER_HASH_BYTES = 64 * 1024
@@ -528,8 +528,11 @@ class JournalSnapshotStore(private val dir: File) {
             file.parentFile, file.name + ".bak",
         )
         if (file.isFile) {
-            val raw = runCatching { file.readText() }
-                .getOrNull()
+            // Bounded (v3.91): a huge corrupt snapshot
+            // blocks the guard, it must not OOM it.
+            val raw = AiVault.readBoundedText(
+                file, AiVault.MAX_STORE_BYTES,
+            )
             if (raw == null ||
                 JournalSnapshotPolicy.decode(raw)?.kind != kind
             ) {
@@ -550,7 +553,21 @@ class JournalSnapshotStore(private val dir: File) {
         state: JournalSnapshotState,
         atMs: Long = System.currentTimeMillis(),
     ): Boolean {
-        val current = read(kind) ?: return true
+        // Missing/corrupt is not a landed transition
+        // (v3.91): callers hiding a banner on true
+        // would claim a clean finish that never wrote.
+        // Peek without read()'s quarantine side effect:
+        // a corrupt file must stay in place so the boot
+        // guard keeps blocking and the banner stays
+        // truthful, instead of vanishing on acknowledge.
+        val file = fileFor(kind)
+        val bak = File(file.parentFile, file.name + ".bak")
+        fun peek(f: File): JournalSnapshot? =
+            AiVault.readBoundedText(f, AiVault.MAX_STORE_BYTES)
+                ?.let { JournalSnapshotPolicy.decode(it) }
+                ?.takeIf { it.kind == kind }
+        val current = peek(file) ?: peek(bak) ?: return false
+        if (peek(file) == null && file.isFile) return false
         // Forward-only state machine (v3.90): a replayed
         // or stale transition can never resurrect
         // IN_PROGRESS from COMPLETED/ACKNOWLEDGED.
@@ -592,11 +609,14 @@ class JournalSnapshotStore(private val dir: File) {
         kind, JournalSnapshotState.ACKNOWLEDGED, atMs,
     )
 
-    /** Remove snapshot metadata only; never audio/rows. */
-    fun clear(kind: JournalSnapshotKind) {
-        val file = fileFor(kind)
-        if (file.isFile) AiVault.delete(file)
-    }
+    /**
+     * Remove snapshot metadata only; never audio/rows.
+     * Always attempts main + bak (v3.91): a bak-only
+     * snapshot used to survive clear and resurrect on
+     * the next read. True only when both are gone.
+     */
+    fun clear(kind: JournalSnapshotKind): Boolean =
+        AiVault.delete(fileFor(kind))
 
     /**
      * Boot cleanup: only completed/acknowledged metadata
@@ -612,7 +632,6 @@ class JournalSnapshotStore(private val dir: File) {
         ) {
             return false
         }
-        clear(kind)
-        return true
+        return clear(kind)
     }
 }

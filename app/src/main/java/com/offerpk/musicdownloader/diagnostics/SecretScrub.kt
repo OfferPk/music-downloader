@@ -22,11 +22,21 @@ object SecretScrub {
     fun scrub(text: String): String {
         var out = text
         out = Regex(
-            """(?im)^.*\b(?:set-cookie|cookie)\s*:.*$""",
+            """(?im)^.*\b(?:set-cookie|cookie)\s*[:=].*$""",
         ).replace(out, "[cookies removed]")
+        // Equals forms (v3.91): --cookies=/path and
+        // --cookies-from-browser=chrome leaked past
+        // the space-only rule into the Details view.
         out = Regex(
-            """(?i)--cookies(?:-from-browser)?\s+\S+""",
+            """(?i)--cookies(?:-from-browser)?(?:\s+|=)\S+""",
         ).replace(out, "--cookies [removed]")
+        // Query-string secret params (v3.91): ?key=...
+        // in a bare URL the link rules did not catch.
+        out = Regex(
+            """(?i)([?&](?:key|token|access_token|""" +
+                """api[_-]?key|secret|password|auth)=)""" +
+                """[^\s&#]+""",
+        ).replace(out) { it.groupValues[1] + "[removed]" }
         out = Regex(
             """(?i)\b(?:SID|HSID|SSID|APISID|SAPISID|""" +
                 """LOGIN_INFO|__Secure-[\w-]+|c_user|xs|""" +
@@ -45,8 +55,11 @@ object SecretScrub {
                 """password|secret)["']?\s*[:=]\s*)""" +
                 """(?:"[^"]*"|'[^']*'|[^\s,;}&]+)""",
         ).replace(out) { it.groupValues[1] + "[removed]" }
+        // Every Authorization scheme (v3.91): Digest
+        // carries username/response pairs, not only
+        // Basic/Bearer tokens.
         out = Regex(
-            """(?i)\bAuthorization\s*:\s*(?:Basic|Bearer)\s+\S+""",
+            """(?im)^.*\bAuthorization\s*:.*$""",
         ).replace(out, "Authorization: [removed]")
         // A Netscape cookies.txt line: domain, flag, path,
         // secure, expiry, name, value (tab-separated).

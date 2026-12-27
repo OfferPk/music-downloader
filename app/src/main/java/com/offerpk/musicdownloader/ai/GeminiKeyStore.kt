@@ -165,7 +165,12 @@ class GeminiKeyStore(context: Context) {
             return@locked null
         }
         runCatching {
-            GeminiKeyCrypto.decrypt(keystoreKey(), file.readText().trim())
+            // Bounded (v3.91): ciphertext is a few
+            // hundred bytes; a huge corrupt file must
+            // read as no key, not OOM.
+            val stored = AiVault.readBoundedText(file, 8_192L)
+                ?: return@runCatching null
+            GeminiKeyCrypto.decrypt(keystoreKey(), stored.trim())
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 

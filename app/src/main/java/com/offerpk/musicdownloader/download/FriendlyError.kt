@@ -8,8 +8,19 @@ import com.offerpk.musicdownloader.diagnostics.SecretScrub
  * Error.details, behind a "Details" toggle — never as the main message.
  * Platform wording stays at the call site; only the matching logic is
  * shared. [privateNeedle] differs per platform ("private video" on
- * Facebook, plain "private" on TikTok).
+ * Facebook, "video is private" on TikTok).
  */
+/** Login-wall words strong enough to name login (v3.91). */
+private val LOGIN_NEEDLES = listOf(
+    "login required", "log in to", "sign in to",
+    "please log in", "please sign in",
+    "use --cookies", "cookies-from-browser",
+    "only available for registered users",
+    "only available to registered users",
+    "this content is only available",
+    "private account", "this video is private",
+)
+
 internal fun friendlyDownloadErrorMessage(
     raw: String,
     privateNeedle: String,
@@ -45,15 +56,23 @@ internal fun friendlyDownloadErrorMessage(
         // (v3.36): not the song, not the network.
         EngineInitPolicy.isEngineBrokenError(raw) ->
             engineBrokenMessage
-        "login" in lower || "cookies" in lower || "log in" in lower ||
-            "sign in" in lower || privateNeedle in lower ||
-            "only available" in lower ->
+        // Anchored needles (v3.91): bare login/cookies/
+        // 429/not-found substrings blamed the wrong
+        // cause — a cookies warning beside a network
+        // fail, byte counts containing 429, a thumbnail
+        // "not found". Same truth as the YouTube path.
+        LOGIN_NEEDLES.any { it in lower } ||
+            privateNeedle in lower ->
             loginMessage
         "unsupported url" in lower ->
             unsupportedUrlMessage
-        "video unavailable" in lower || "not found" in lower ->
+        "video unavailable" in lower ||
+            "this video is unavailable" in lower ||
+            "content isn't available" in lower ||
+            "content is not available" in lower ->
             unavailableMessage
-        "429" in raw ->
+        HTTP_429.containsMatchIn(raw) ||
+            "too many requests" in lower ->
             rateLimitMessage
         "unable to download" in lower ->
             unableToDownloadMessage

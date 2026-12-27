@@ -1534,7 +1534,7 @@ message = context.getString(
     private fun friendlyErrorMessage(raw: String): String {
         val base = friendlyDownloadErrorMessage(
             raw = raw,
-            privateNeedle = "private",
+            privateNeedle = "video is private",
             loginMessage = context.getString(R.string.err_tt_login),
 unsupportedUrlMessage = context.getString(R.string.err_tt_unsupported),
             unavailableMessage = context.getString(R.string.err_tt_unavailable),

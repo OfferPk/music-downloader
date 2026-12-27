@@ -338,6 +338,16 @@ object DiagnosticsReport {
                 """(?:youtube\.com|youtube-nocookie\.com)/\S+""" +
                 """|\byoutu\.be/\S+""",
         ).replace(out, "[link removed]")
+        // Bare-domain link with path/query (v3.91):
+        // facebook.com/watch?v=... has no scheme, so
+        // the rules above missed it and the query id
+        // leaked. A path or query is required, so an
+        // ordinary mention ("version 3.90 failed",
+        // "example.com is down") survives.
+        out = Regex(
+            """(?i)\b[a-z0-9-]+(?:\.[a-z0-9-]+)+""" +
+                """(?:/[^\s"' ]*|\?[^\s"' ]+)""",
+        ).replace(out, "[link removed]")
         // yt-dlp extractor line (v3.78): "[youtube] <11-char
         // id>: ..." names the exact video. Keep the extractor
         // tag (useful, not private), drop only the id. The
@@ -382,6 +392,17 @@ object DiagnosticsReport {
                 """token|password|passwd|secret|authorization|cookie)""" +
                 """\s*[:=]\s*\S+""",
         ).replace(out) { "${it.groupValues[1]}=[removed]" }
+        // Spaced unquoted path ending in a media file
+        // (v3.91): /storage/.../Dil Diyan Gallan/track.mp3
+        // used to leave the folder title behind. The
+        // whole path, spaces included, is one unit;
+        // the media extension anchors the end so
+        // ordinary sentences survive.
+        out = Regex(
+            """(?i)(?:[A-Za-z]:\\|/)[^"'\n]*?""" +
+                """\.(?:mp3|m4a|aac|ogg|opus|webm|mp4|mkv|""" +
+                """part|flac|wav|json|m3u)\b""",
+        ).replace(out, "[path removed]")
         // Unix and Windows file paths (they name the user's folders),
         // quoted paths first so a spaced file name goes with them,
         // then any leftover media file name on its own.

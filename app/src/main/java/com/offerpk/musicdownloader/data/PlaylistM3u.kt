@@ -27,6 +27,31 @@ object PlaylistM3u {
     /** Unmatched names kept for the import report. */
     const val MAX_REPORTED_UNMATCHED = 5
 
+    /** Largest .m3u text accepted for import. */
+    const val MAX_CHARS = 2_000_000
+
+    /**
+     * Bounded read (v3.91): at most [maxChars] + 1
+     * chars are ever pulled from [reader]; past the
+     * cap the result is null and reading stops, so a
+     * huge or binary picked file cannot OOM before
+     * the size check that used to run after readText.
+     */
+    fun readBounded(
+        reader: java.io.Reader,
+        maxChars: Int = MAX_CHARS,
+    ): String? {
+        val out = StringBuilder()
+        val buffer = CharArray(8192)
+        while (true) {
+            val read = reader.read(buffer)
+            if (read <= 0) break
+            if (out.length + read > maxChars) return null
+            out.append(buffer, 0, read)
+        }
+        return out.toString()
+    }
+
     data class Entry(
         val title: String,
         val artist: String,
@@ -220,7 +245,16 @@ object PlaylistM3u {
             .ifBlank { titleFromPath(entry.path) }
             .ifBlank { "Unknown" }
         val artist = entry.artist.trim()
-        return if (artist.isEmpty()) title else "$artist - $title"
+        val name =
+            if (artist.isEmpty()) title else "$artist - $title"
+        // Report cap (v3.91): an unmatched title can be
+        // arbitrarily long in a hostile file; the
+        // import message must stay readable.
+        return if (name.length > 80) {
+            name.take(79).trimEnd() + "…"
+        } else {
+            name
+        }
     }
 
     private fun titleFromPath(path: String): String =
@@ -232,8 +266,70 @@ object PlaylistM3u {
     private fun fileName(path: String): String =
         path.replace('\\', '/').substringAfterLast('/').trim().lowercase()
 
-    private fun normalizePath(path: String): String =
-        path.trim().replace('\\', '/').trimEnd('/')
+    /**
+     * Comparison key only (v3.91): file:// strip, safe
+     * percent-decode and lexical ./ ../ collapse so
+     * another player's M3U still matches this library.
+     * The path is never opened or resolved, case is
+     * preserved, and a malformed % escape is left as
+     * written instead of crashing the import.
+     */
+    internal fun normalizePath(path: String): String {
+        var key = path.trim().replace('\\', '/')
+        if (key.startsWith("file://", ignoreCase = true)) {
+            key = key.substring(7)
+            if (!key.startsWith("/")) {
+                // file://host/path -> /path
+                val slash = key.indexOf('/')
+                key = if (slash >= 0) key.substring(slash) else key
+            }
+        }
+        key = percentDecode(key)
+        val absolute = key.startsWith("/")
+        val parts = mutableListOf<String>()
+        for (part in key.split('/')) {
+            when (part) {
+                "", "." -> Unit
+                ".." -> {
+                    if (parts.isNotEmpty() &&
+                        parts.last() != ".."
+                    ) {
+                        parts.removeAt(parts.lastIndex)
+                    } else if (!absolute) {
+                        parts.add(part)
+                    }
+                }
+                else -> parts.add(part)
+            }
+        }
+        val joined = parts.joinToString("/")
+        return if (absolute) "/$joined" else joined
+    }
+
+    private fun percentDecode(value: String): String {
+        if ('%' !in value) return value
+        val bytes = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            val hex = if (c == '%' && i + 2 < value.length) {
+                value.substring(i + 1, i + 3)
+                    .toIntOrNull(16)
+            } else {
+                null
+            }
+            if (hex != null) {
+                bytes.write(hex)
+                i += 3
+            } else {
+                bytes.write(
+                    c.toString().toByteArray(Charsets.UTF_8),
+                )
+                i++
+            }
+        }
+        return bytes.toString(Charsets.UTF_8.name())
+    }
 
     /** Case/punctuation-insensitive key for title and artist. */
     private fun normalize(value: String): String =
