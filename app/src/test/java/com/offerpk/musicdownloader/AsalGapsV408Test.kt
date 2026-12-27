@@ -118,7 +118,7 @@ class AsalGapsV408Test {
     }
 
     @Test fun listeningHistoryBackupMaxMerge() {
-        val today = 20_000L
+        val today = 20_814L
         val current = "$today\tSONGS\t300\n$today\tNAAT\t120"
         val backup = "$today\tSONGS\t100\n$today\tNAAT\t600"
         val merged = ListeningGoals.mergeEncodedHistory(

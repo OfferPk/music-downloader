@@ -673,8 +673,12 @@ object RadioBrowser {
             nextOffset = if (
                 keptStations.size < entry.stations.size
             ) {
-                (entry.nextOffset - entry.pageStep)
-                    .coerceAtLeast(0)
+                if (entry.pageStep > 0) {
+                    (entry.nextOffset - entry.pageStep)
+                        .coerceAtLeast(0)
+                } else {
+                    0
+                }
             } else {
                 entry.nextOffset
             },
