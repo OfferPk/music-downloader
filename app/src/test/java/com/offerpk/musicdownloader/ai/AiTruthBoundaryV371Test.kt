@@ -577,15 +577,16 @@ class AiTruthBoundaryV371Test {
         assertFalse("live" in ids)
         assertFalse("short" in ids)
         assertFalse("long" in ids)
-        // Artist soft cap: lead five hold at most 2 Sidhu,
-        // the third Sidhu stays as backfill behind others.
-        val lead = ids.take(5)
+        // Artist soft cap + v4.09 backfill: diverse picks
+        // lead, third Sidhu backfills only to fill five.
+        assertEquals(5, ids.size)
         assertTrue(
-            lead.count { it in setOf("a1", "b1", "c1") } <= 2,
+            ids.take(4).count {
+                it in setOf("a1", "b1", "c1")
+            } <= 2,
         )
-        assertFalse("c1" in lead)
-        assertTrue("c1" !in ids ||
-            ids.indexOf("d1") < ids.indexOf("c1"))
+        assertEquals("c1", ids.last())
+        assertTrue(ids.indexOf("d1") < ids.indexOf("c1"))
     }
 
     // Enhancement: daily status snapshot truth.

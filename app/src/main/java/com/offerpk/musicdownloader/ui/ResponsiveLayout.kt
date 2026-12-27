@@ -74,7 +74,7 @@ object ResponsiveLayout {
         val fitSp = labelWidthDp / (4.44f * scale)
         // v3.80: floor 7sp — at fontScale 1.15 the old 8sp
         // floor physically overflowed and ellipsised.
-        return fitSp.coerceIn(5f, 12f)
+        return fitSp.coerceIn(4f, 12f)
     }
 
     /**

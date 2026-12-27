@@ -96,7 +96,7 @@ class AutoBackupPlanTest {
         val name = AutoBackupPlan.fileName(
             1_767_225_599_000L, ZoneId.of("UTC"),
         )
-        assertEquals("music-downloader-auto-backup-20251231-235959.json", name)
+        assertEquals("music-downloader-auto-backup-20251231-235959-000.json", name)
         assertTrue(AutoBackupPlan.isOwnBackupFile(name))
     }
 

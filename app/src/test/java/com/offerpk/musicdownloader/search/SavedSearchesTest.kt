@@ -369,7 +369,7 @@ class SavedSearchesTest {
         )
         assertTrue(
             ur.getValue("saved_searches_local_only")
-                .contains("sirf is phone", ignoreCase = true),
+                .contains("صرف اس فون"),
         )
         // Delete copy says only the saved search goes, in both.
         assertTrue(
@@ -378,7 +378,7 @@ class SavedSearchesTest {
         )
         assertTrue(
             ur.getValue("saved_search_delete_body")
-                .contains("Downloaded gaane", ignoreCase = true),
+                .contains("ڈاؤن لوڈ شدہ گانے"),
         )
     }
 }

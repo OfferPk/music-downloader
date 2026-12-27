@@ -28,14 +28,10 @@ class BackupImportV374Test {
         ]}"""
         val parsed = BackupFormat.parse(json)
         assertEquals(0L, parsed.exportedAt)
-        assertEquals(1, parsed.songs.size)
-        val song = parsed.songs.single()
-        assertEquals("", song.title)
-        assertFalse(song.isFavourite)
-        assertEquals(null, song.category)
-        assertEquals(null, song.favoritedAt)
-        assertEquals(0L, song.durationSec)
-        assertEquals(0, song.playCount)
+        // v4.09: present-but-unknown (numeric) category
+        // row is dropped/counted, never coerced to Songs.
+        assertEquals(0, parsed.songs.size)
+        assertEquals(1, parsed.droppedUnknownCategorySongs)
         assertEquals(1, parsed.libraries.size)
         assertEquals(
             listOf("abc12345678"),
