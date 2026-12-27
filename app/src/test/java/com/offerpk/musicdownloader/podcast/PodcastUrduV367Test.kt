@@ -147,14 +147,23 @@ class PodcastUrduV367Test {
     @Test
     fun captionAttemptsManualFirstNeverAutoTranslated() {
         val attempts = PodcastUrduPolicy.CAPTION_ATTEMPTS
-        // Manual Urdu, then manual English, then auto original.
+        // Manual Urdu, manual English, original Urdu auto
+        // (v4.15), then English auto.
         assertTrue(attempts[0].manual && attempts[0].alreadyUrdu)
         assertTrue(attempts[1].manual && !attempts[1].alreadyUrdu)
         assertFalse(attempts[2].manual)
-        // Auto attempt asks only for the original language track,
-        // never YouTube's auto-translated Urdu.
-        assertTrue("en-orig" in attempts[2].subLangs)
-        assertFalse("ur" in attempts[2].subLangs)
+        assertEquals("ur-orig", attempts[2].subLangs)
+        assertTrue(attempts[2].alreadyUrdu)
+        assertFalse(attempts[3].manual)
+        // Auto attempts ask only for original-language
+        // tracks, never YouTube's auto-translated Urdu
+        // (plain "ur" auto).
+        assertTrue("en-orig" in attempts[3].subLangs)
+        assertTrue(
+            attempts.none {
+                !it.manual && it.subLangs == "ur"
+            },
+        )
         // Every attempt is skip-download with exactly one flag kind.
         attempts.forEach { attempt ->
             val args = PodcastUrduPolicy.captionArgs(attempt, "out")

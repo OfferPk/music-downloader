@@ -39,7 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +54,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.downloadStateIsForTrack
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.playback.SeekSkipPolicy
 
 /**
  * Listen before you download. The song streams from YouTube — it is
@@ -196,6 +201,12 @@ fun PreviewScreen(
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
             val seekLabel = stringResource(R.string.content_seek)
+            val seekBackLabel = stringResource(
+                R.string.now_playing_skip_back_10,
+            )
+            val seekForwardLabel = stringResource(
+                R.string.now_playing_skip_forward_10,
+            )
             val remainingMs = SeekBarPolicy.remainingMs(
                 sliderValue.toLong(), durationMs,
             )
@@ -225,6 +236,28 @@ fun PreviewScreen(
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = seekLabel
                     stateDescription = seekState
+                    customActions = listOf(
+                        CustomAccessibilityAction(
+                            seekBackLabel,
+                        ) {
+                            onSeek(
+                                SeekSkipPolicy.back(
+                                    positionMs, durationMs,
+                                ),
+                            )
+                            true
+                        },
+                        CustomAccessibilityAction(
+                            seekForwardLabel,
+                        ) {
+                            onSeek(
+                                SeekSkipPolicy.forward(
+                                    positionMs, durationMs,
+                                ),
+                            )
+                            true
+                        },
+                    )
                 },
             )
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -318,7 +351,10 @@ fun PreviewScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 8.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             } else if (errorMessage != null) {
@@ -329,7 +365,10 @@ fun PreviewScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 8.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
                 if (onRetry != null) {
                     Spacer(modifier = Modifier.height(8.dp))

@@ -122,4 +122,42 @@ object AiAggregatePolicy {
             .filter { it.isNotBlank() }
             .distinctBy { it.lowercase() }
             .take(limit)
+
+    /**
+     * Generic genre vocabulary (v4.15): genre metadata is
+     * free text, so a singer/channel name stored in the
+     * genre field used to ride the summary to Gemini even
+     * after artist names were removed (v4.14). Only these
+     * generic words may leave the phone; anything else
+     * contributes a count locally and no word at all.
+     * Local ranking keeps the real genre untouched.
+     */
+    private val GENERIC_GENRES = listOf(
+        "punjabi", "urdu", "hindi", "sufi", "qawwali",
+        "naat", "hamd", "nasheed", "devotional", "islamic",
+        "classical", "folk", "ghazal", "thumri", "bhangra",
+        "pop", "rock", "jazz", "blues", "hip hop", "rap",
+        "electronic", "dance", "romantic", "sad", "filmi",
+        "soundtrack", "instrumental", "acoustic", "lofi",
+        "lo-fi", "chill", "party", "wedding", "mehndi",
+        "dhol", "tabla", "saraiki", "pashto", "sindhi",
+        "balochi", "arabic", "turkish", "persian",
+    )
+
+    /** Allowlisted generic genres found in [names]. */
+    fun cleanGenres(names: List<String>, limit: Int): List<String> {
+        val found = mutableListOf<String>()
+        for (raw in names) {
+            val folded = " " + cleanToken(raw).lowercase()
+                .replace('-', ' ') + " "
+            for (genre in GENERIC_GENRES) {
+                val needle = " " + genre.replace('-', ' ') + " "
+                if (needle in folded && genre !in found) {
+                    found += genre
+                }
+            }
+            if (found.size >= limit) break
+        }
+        return found.take(limit.coerceAtLeast(0))
+    }
 }

@@ -390,7 +390,12 @@ class FacebookVideoEngine(
             // the same folders survive). v4.14: no active
             // job means no sweep — a stale start time must
             // not delete an earlier kept resume .part.
-            if (job != null && activeDownloadStartedAtMs > 0L) {
+            // v4.15: only a genuinely active job earns
+            // the sweep; a completed job's stale timing
+            // must not delete kept resume bytes.
+            if (job?.isActive == true &&
+                activeDownloadStartedAtMs > 0L
+            ) {
                 DownloadQueue.cleanPartFilesSince(
                     videoDirs() + audioDirs(), activeDownloadStartedAtMs,
                 )

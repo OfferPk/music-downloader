@@ -402,7 +402,7 @@ fun WorldRadioEntryCard(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .clickable { onClick() }
+            .clickable(role = Role.Button) { onClick() }
             .semantics { contentDescription = title },
     ) {
         Row(

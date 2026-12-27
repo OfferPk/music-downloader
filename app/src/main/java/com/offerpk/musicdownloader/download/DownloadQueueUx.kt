@@ -228,7 +228,7 @@ object DownloadQueueUx {
             (if (j.category != null) 1 else 0) +
                 (if (j.options != null) 1 else 0)
         for (job in jobs) {
-            if (job.url.isBlank() || job.owner.isBlank()) continue
+            if (!isPersistable(job)) continue
             val index = kept.indexOfFirst { other ->
                 other.owner == job.owner && other.url == job.url &&
                     (other.category == null || job.category == null ||
@@ -251,10 +251,25 @@ object DownloadQueueUx {
         return kept.joinToString("\n") { encodeLine(it) }
     }
 
+    /**
+     * v4.15: a line-breaking owner/url can never round-trip
+     * in the one-job-per-line format; persisting it would
+     * resurrect as a different (wrong) job after death.
+     * The live job is untouched — only persistence skips it.
+     */
+    private fun isPersistable(job: PendingJob): Boolean =
+        job.url.isNotBlank() && job.owner.isNotBlank() &&
+            '|' !in job.owner &&
+            job.owner.none { it == '\n' || it == '\r' } &&
+            job.url.none { it == '\n' || it == '\r' }
+
     /** One pending/held line; plain lines stay byte-identical. */
     private fun encodeLine(job: PendingJob): String {
         val options = job.options
-            ?.takeIf { it.isNotBlank() && '|' !in it && '\n' !in it }
+            ?.takeIf {
+                it.isNotBlank() && '|' !in it &&
+                    '\n' !in it && '\r' !in it
+            }
         return if (options == null) {
             "${job.owner}|${job.category?.name.orEmpty()}|${job.url}"
         } else {
@@ -278,7 +293,7 @@ object DownloadQueueUx {
     fun encodeHeld(jobs: List<PendingJob>): String {
         val kept = mutableListOf<PendingJob>()
         for (job in jobs) {
-            if (job.url.isBlank() || job.owner.isBlank()) continue
+            if (!isPersistable(job)) continue
             val index = kept.indexOfFirst { other ->
                 other.owner == job.owner && other.url == job.url &&
                     (other.category == null ||
@@ -312,6 +327,17 @@ object DownloadQueueUx {
                 ) {
                     return@mapNotNull null
                 }
+                // v4.15: an explicit unknown category fails
+                // closed — never auto-classify a job whose
+                // section was stated (Naat must not become
+                // Songs because a future enum is unknown).
+                if (p[2].isNotBlank() &&
+                    ContentCategory.entries.none {
+                        it.name == p[2]
+                    }
+                ) {
+                    return@mapNotNull null
+                }
                 return@mapNotNull PendingJob(
                     owner = p[1],
                     url = p[4],
@@ -325,6 +351,18 @@ object DownloadQueueUx {
             // YouTube job (the old else-branch) could download
             // the wrong thing. Drop only that line (v2.95).
             if (parts[0].isBlank()) return@mapNotNull null
+            // v4.15: enum-shaped unknown category in the
+            // category slot fails closed instead of being
+            // re-read as a legacy URL. A legacy url segment
+            // (contains : / . etc.) never matches this shape.
+            if (parts.size == 3 &&
+                parts[1].matches(Regex("[A-Z][A-Z0-9_]*")) &&
+                ContentCategory.entries.none {
+                    it.name == parts[1]
+                }
+            ) {
+                return@mapNotNull null
+            }
             when {
                 parts.size == 3 &&
                     (parts[1].isEmpty() ||
@@ -447,7 +485,10 @@ object DownloadQueueUx {
                 .replace('\r', ' ')
                 .take(MAX_FAILED_MESSAGE_CHARS)
             val options = job.options
-                ?.takeIf { it.isNotBlank() && '|' !in it && '\n' !in it }
+                ?.takeIf {
+                it.isNotBlank() && '|' !in it &&
+                    '\n' !in it && '\r' !in it
+            }
             if (options == null) {
                 "${job.owner}|${job.category?.name.orEmpty()}|" +
                     "$message|${job.url}"

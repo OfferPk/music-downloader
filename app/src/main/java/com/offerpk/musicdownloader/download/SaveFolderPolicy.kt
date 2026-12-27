@@ -118,19 +118,27 @@ internal object SaveFolderPolicy {
         else -> SaveDirKind.INTERNAL
     }
 
-    /** True when [dir] exists and a probe file can be written. */
-    fun isWritableDir(dir: File): Boolean = try {
-        if (!ensureDirectory(dir)) {
-            false
-        } else {
-            val probe = File(dir, ".write-probe")
+    /**
+     * True when [dir] exists and a probe file can be
+     * written. v4.15: the probe name is unique — parallel
+     * engines no longer delete each other's probe, and a
+     * pre-existing ".write-probe" file is never
+     * overwritten or deleted.
+     */
+    fun isWritableDir(dir: File): Boolean {
+        if (!ensureDirectory(dir)) return false
+        var probe: File? = null
+        return try {
+            probe = File.createTempFile(
+                ".write-probe-", ".tmp", dir,
+            )
             probe.writeBytes(byteArrayOf(1))
-            val ok = probe.length() == 1L
-            probe.delete()
-            ok
+            probe.length() == 1L
+        } catch (_: Exception) {
+            false
+        } finally {
+            probe?.delete()
         }
-    } catch (_: Exception) {
-        false
     }
 
     /**
@@ -179,17 +187,21 @@ internal object SaveFolderPolicy {
             internalFreeBytes >= MIN_FREE_BYTES
 
     /**
-     * Free bytes for a download into [dir] (v3.53): the
-     * directory is created FIRST, then the volume is
-     * measured at the app-private filesDir root — never
-     * StatFs/usableSpace on a directory that may not
-     * exist yet, which Android answers with 0/throw and
-     * which read as a full disk. -1 when unmeasurable;
-     * unknown is never treated as full.
+     * Free bytes for a download into [dir]: the directory
+     * is created FIRST (v3.53 — StatFs on a missing path
+     * reads as a full disk), then THAT directory's volume
+     * is measured (v4.15 — the old filesDir reading was
+     * the wrong volume for an SD/external save folder:
+     * full card passed preflight, empty card read full).
+     * -1 when unmeasurable; unknown is never full.
+     * [context] stays for call-site compatibility.
      */
     fun freeBytesIn(context: Context, dir: File): Long = try {
-        ensureDirectory(dir)
-        StatFs(context.filesDir.absolutePath).availableBytes
+        if (!ensureDirectory(dir)) {
+            -1L
+        } else {
+            StatFs(dir.absolutePath).availableBytes
+        }
     } catch (_: Exception) {
         -1L
     }

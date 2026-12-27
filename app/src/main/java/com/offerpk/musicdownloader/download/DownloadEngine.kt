@@ -794,8 +794,12 @@ class DownloadEngine(
         duplicateCheckEpoch++
         if (!DownloadQueue.cancel(OWNER)) {
             generation++
-            val hadActive = activeJob != null ||
-                currentJob != null
+            // v4.15: a completed Job object left in the
+            // field is not an active download; treating it
+            // as active swept an earlier failure's kept
+            // resume .part on a later cancel.
+            val hadActive = activeJob?.isActive == true ||
+                currentJob?.isActive == true
             activeJob?.cancel()
             activeJob = null
             currentJob?.cancel()
