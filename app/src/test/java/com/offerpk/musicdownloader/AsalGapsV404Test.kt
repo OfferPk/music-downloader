@@ -41,7 +41,8 @@ class AsalGapsV404Test {
 
     @Test fun cookiesNeverRideNoCheckCertificates() {
         val last = YoutubeClients.DOWNLOAD_ORDERED.lastIndex
-        assertTrue(
+        // v4.07: never relaxed, cookies or not.
+        assertFalse(
             YoutubeClients.attemptOptions(
                 last, "SSL: CERTIFICATE_VERIFY_FAILED",
                 hasCookies = false,

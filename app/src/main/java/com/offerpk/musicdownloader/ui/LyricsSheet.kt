@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -84,7 +85,7 @@ fun LyricsSheet(
     val scope = rememberCoroutineScope()
     var lyrics by remember(song.id) { mutableStateOf<TrackLyrics?>(null) }
     var loading by remember(song.id) { mutableStateOf(true) }
-    var fontSize by remember { mutableStateOf(16) }
+    var fontSize by rememberSaveable { mutableStateOf(16) }
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
     var globalOffsetMs by remember(song.id) {
@@ -530,6 +531,9 @@ fun LyricsSheet(
                                     Text(
                                         text = line.text.ifBlank { "♪" },
                                         fontSize = fontSize.sp,
+                                        lineHeight = lyricsLineHeightSp(
+                                            fontSize, line.text,
+                                        ).sp,
                                         fontWeight = if (index == active) {
                                             FontWeight.Bold
                                         } else {
@@ -627,6 +631,9 @@ fun LyricsSheet(
                                     Text(
                                         text = pair.original,
                                         fontSize = fontSize.sp,
+                                        lineHeight = lyricsLineHeightSp(
+                                            fontSize, pair.original,
+                                        ).sp,
                                         modifier = Modifier.fillMaxWidth()
                                             .padding(vertical = 2.dp),
                                     )
@@ -658,6 +665,10 @@ fun LyricsSheet(
                         Text(
                             text = current.plainLyrics.orEmpty(),
                             fontSize = fontSize.sp,
+                            lineHeight = lyricsLineHeightSp(
+                                fontSize,
+                                current.plainLyrics.orEmpty(),
+                            ).sp,
                             modifier = Modifier.fillMaxWidth()
                                 .heightIn(max = 420.dp)
                                 .verticalScroll(rememberScrollState()),
@@ -917,4 +928,10 @@ private fun formatOffset(offsetMs: Long): String {
     val sign = if (offsetMs < 0) "-" else "+"
     val absMs = kotlin.math.abs(offsetMs)
     return "$sign${absMs / 1000}.${(absMs % 1000) / 100}s"
+}
+
+/** Nastaliq needs taller lines or glyphs clip (v4.07). Pure. */
+internal fun lyricsLineHeightSp(fontSize: Int, text: String): Float {
+    val urdu = text.any { it.code in 0x0600..0x06FF }
+    return fontSize * if (urdu) 1.6f else 1.35f
 }

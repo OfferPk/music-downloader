@@ -380,12 +380,14 @@ object AiSongsPolicy {
             // Quick adaptation (v3.66): the newest AI batch's
             // verdict counts double, so liking or deleting
             // today's five steers the very next batch.
-            val latestEntryMs = entries.maxOfOrNull { it.addedAtMs }
-                ?: 0L
+            // v4.07: freshness is measured from NOW, per
+            // category — the last batch's verdict must not
+            // stay double-weighted for months, and a Naat
+            // batch must not shrink Songs freshness.
             fun freshBoost(entry: AiSongEntry?): Double =
-                if (entry != null && latestEntryMs > 0 &&
-                    latestEntryMs - entry.addedAtMs <=
-                    2L * 24 * 60 * 60 * 1000
+                if (entry != null &&
+                    nowMs - entry.addedAtMs in
+                    0..2L * 24 * 60 * 60 * 1000
                 ) {
                     2.0
                 } else {
@@ -1118,7 +1120,11 @@ object AiSongsPolicy {
         lastStatus: String,
         lastAttemptAtMs: Long,
         nowMs: Long,
-    ): Boolean = (lastStatus.startsWith("search_failed") ||
+    ): Boolean = !lastStatus.endsWith("_SONGS") &&
+        !lastStatus.endsWith("_NAAT") &&
+        !lastStatus.endsWith("_QAWALI") &&
+        !lastStatus.endsWith("_PODCAST") &&
+        (lastStatus.startsWith("search_failed") ||
         lastStatus.startsWith("no_candidates") ||
         lastStatus.startsWith("partial_") ||
         lastStatus.startsWith("already_queued")) &&
@@ -1607,14 +1613,24 @@ object AiDailySongsManager {
                         state.lastRunDay
                     },
                     lastStatus = status,
-                    lastAttemptAtMs =
-                    System.currentTimeMillis(),
-                    lastBatchAtMs = if (markBatch) {
+                    // v4.07: a forced Try More never eats the
+                    // daily/update 5-song duty clock, and its
+                    // failure never starts the daily backoff.
+                    lastAttemptAtMs = if (forcedCategory == null) {
+                        System.currentTimeMillis()
+                    } else {
+                        state.lastAttemptAtMs
+                    },
+                    lastBatchAtMs = if (markBatch &&
+                        forcedCategory == null
+                    ) {
                         System.currentTimeMillis()
                     } else {
                         state.lastBatchAtMs
                     },
-                    lastVersionCode = if (markBatch) {
+                    lastVersionCode = if (markBatch &&
+                        forcedCategory == null
+                    ) {
                         versionCode
                     } else {
                         state.lastVersionCode

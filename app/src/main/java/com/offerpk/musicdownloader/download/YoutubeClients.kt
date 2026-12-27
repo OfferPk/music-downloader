@@ -117,12 +117,12 @@ object YoutubeClients {
         return AttemptOptions(
             clearPlayerCache = last,
             forceM4aSelector = last,
-            // v4.04: imported login cookies and relaxed
-            // certificate checking never travel together;
-            // a fake Wi-Fi must not collect the login.
-            noCheckCertificates = last && !hasCookies &&
-                previousRawError != null &&
-                isCertificateError(previousRawError),
+            // v4.07: certificate checking is NEVER relaxed
+            // automatically. A certificate failure is the
+            // classic fake-Wi-Fi/MITM signal; relaxing then
+            // would let that network feed forged audio and
+            // metadata. The honest error is shown instead.
+            noCheckCertificates = false,
         )
     }
 

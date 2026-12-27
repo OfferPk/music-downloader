@@ -234,9 +234,13 @@ object PodcastUrduPolicy {
         positionMs: Long,
         isPlaying: Boolean,
         speakingIndex: Int,
+        doneIndex: Int = -1,
     ): Boolean {
         if (!isPlaying || index !in sentences.indices) return false
         if (index == speakingIndex) return false
+        // v4.07: a finished sentence inside its (longer)
+        // window must not repeat on every tick.
+        if (index == doneIndex) return false
         val sentence = sentences[index]
         return positionMs >= sentence.startMs - LEAD_MS &&
             positionMs < sentence.endMs

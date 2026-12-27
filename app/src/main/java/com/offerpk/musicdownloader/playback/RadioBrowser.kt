@@ -313,6 +313,13 @@ object RadioBrowser {
      * category is checked locally instead
      * ([RadioRequestPlan.localCategoryFilter]).
      */
+    /** Per-plan page size (v4.07): merged plans must fit
+     *  MAX_MERGED, otherwise truncation + offset advance
+     *  skipped stations forever. Offset steps by this. */
+    fun planLimit(planCount: Int): Int =
+        minOf(PAGE_SIZE, MAX_MERGED / planCount.coerceAtLeast(1))
+            .coerceAtLeast(1)
+
     fun requestPlans(query: RadioBrowseQuery): List<RadioRequestPlan> {
         val search = query.trimmedSearch
         if (search.isEmpty()) {
@@ -322,8 +329,11 @@ object RadioBrowser {
                     RadioRequestPlan(baseParams(query, emptyList())),
                 )
             }
+            val limit = planLimit(filters.size)
             return filters.map { filter ->
-                RadioRequestPlan(baseParams(query, listOf(filter)))
+                RadioRequestPlan(
+                    baseParams(query, listOf(filter), limit),
+                )
             }
         }
         val fields = mutableListOf("name")
@@ -331,6 +341,7 @@ object RadioBrowser {
         fields += "tag"
         fields += "language"
         val filters = categoryFilters(query.category)
+        val limit = planLimit(fields.size)
         return fields.map { field ->
             val extra = mutableListOf(field to search)
             var localFilter = false
@@ -341,7 +352,7 @@ object RadioBrowser {
                 else -> localFilter = true
             }
             RadioRequestPlan(
-                params = baseParams(query, extra),
+                params = baseParams(query, extra, limit),
                 localCategoryFilter = localFilter,
             )
         }
@@ -356,6 +367,7 @@ object RadioBrowser {
     private fun baseParams(
         query: RadioBrowseQuery,
         extra: List<Pair<String, String>>,
+        limit: Int = PAGE_SIZE,
     ): List<Pair<String, String>> {
         val params = mutableListOf<Pair<String, String>>()
         query.countryCode?.trim()?.takeIf { it.isNotEmpty() }?.let {
@@ -365,7 +377,7 @@ object RadioBrowser {
         params += "hidebroken" to "true"
         params += "order" to "votes"
         params += "reverse" to "true"
-        params += "limit" to PAGE_SIZE.toString()
+        params += "limit" to limit.toString()
         if (query.safeOffset > 0) {
             params += "offset" to query.safeOffset.toString()
         }
@@ -814,7 +826,7 @@ object RadioBrowser {
             }
             val page = parsed
             anySuccess = true
-            if (page.rawCount >= PAGE_SIZE) hasMore = true
+            if (page.rawCount >= planLimit(plans.size)) hasMore = true
             val kept = if (plan.localCategoryFilter) {
                 page.stations.filter {
                     matchesCategory(it, query.category)
@@ -857,7 +869,7 @@ object RadioBrowser {
             // A failed plan may hold more stations: never
             // claim the partial list is complete.
             hasMore = hasMore || failedPlans > 0,
-            nextOffset = if (failedPlans > 0) query.safeOffset else query.safeOffset + PAGE_SIZE,
+            nextOffset = if (failedPlans > 0) query.safeOffset else query.safeOffset + planLimit(plans.size),
             partial = failedPlans > 0,
         )
     }

@@ -91,13 +91,15 @@ internal object LibraryListLogic {
         }
         return when (sort) {
             LibrarySort.NEWEST -> matched
+            // v4.07: Urdu-normalized + natural numeric order
+            // (Track 2 before Track 10, ي/ی together).
             LibrarySort.TITLE -> matched.sortedWith(
-                compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
+                compareBy<Song> { naturalSortKey(it.title) }
                     .thenByDescending { it.dateAdded },
             )
             LibrarySort.ARTIST -> matched.sortedWith(
-                compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.uploader }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+                compareBy<Song> { naturalSortKey(it.uploader) }
+                    .thenBy { naturalSortKey(it.title) },
             )
         }
     }
@@ -109,4 +111,12 @@ internal object LibraryListLogic {
     /** The slice of [shown] the lazy list should render now. */
     fun visiblePage(shown: List<Song>, visibleCount: Int): List<Song> =
         if (visibleCount >= shown.size) shown else shown.take(visibleCount)
+}
+
+/** Normalized key with digit runs zero-padded (v4.07). Pure. */
+internal fun naturalSortKey(text: String): String {
+    val normalized = LibrarySearchText.normalize(text)
+    return Regex("\\d+").replace(normalized) {
+        it.value.padStart(12, '0')
+    }
 }
