@@ -726,14 +726,16 @@ fun NowPlayingScreen(
                 )
             }
             SecondaryToggleButton(
-                active = sleepTimerMinutes != null,
+                active = sleepTimerMinutes != null || sleepEndOfTrack,
                 onClick = { showSleepTimer = !showSleepTimer },
                 modifier = Modifier.weight(1f),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Bedtime,
                     contentDescription = stringResource(R.string.content_sleep_timer),
-                    tint = if (sleepTimerMinutes != null) {
+                    tint = if (sleepTimerMinutes != null ||
+                        sleepEndOfTrack
+                    ) {
                         MaterialTheme.colorScheme.onPrimary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -2006,9 +2008,11 @@ fun NowPlayingScreen(
                                 text = stringResource(
                                     R.string.queue_history_tracks,
                                     summary.survivingCount,
-                                    ContentCategory.fromName(
-                                        summary.entry.category,
-                                    ).label,
+                                    stringResource(
+                                        ContentCategory.fromName(
+                                            summary.entry.category,
+                                        ).labelRes,
+                                    ),
                                 ),
                                 style = MaterialTheme.typography
                                     .bodySmall,

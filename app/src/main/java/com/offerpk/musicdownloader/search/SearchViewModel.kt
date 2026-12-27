@@ -22,7 +22,11 @@ import kotlinx.coroutines.launch
 sealed interface SearchUiState {
     data object Idle : SearchUiState
     data object Loading : SearchUiState
-    data class Results(val results: List<SearchResult>) : SearchUiState
+    data class Results(
+        val results: List<SearchResult>,
+        /** v4.05: query these results actually belong to. */
+        val query: String = "",
+    ) : SearchUiState
     data class Error(val message: String) : SearchUiState
 }
 
@@ -118,8 +122,9 @@ class SearchViewModel(
     ) {
         // Saving from a results list seeds the offline cache with
         // those results and their timestamp.
-        val current = (_state.value as? SearchUiState.Results)
-            ?.results ?: emptyList()
+        val current = SearchSavePolicy.resultsForSave(
+            _state.value, query,
+        )
         _savedSearches.value = SavedSearchPlanner.save(
             existing = _savedSearches.value,
             query = query,
@@ -211,7 +216,7 @@ class SearchViewModel(
                             ),
                         )
                     } else {
-                        SearchUiState.Results(results)
+                        SearchUiState.Results(results, query)
                     }
                     if (results.isNotEmpty()) {
                         enrichStats(results, savedId)
@@ -243,7 +248,9 @@ class SearchViewModel(
             current = SearchResultStats.merge(current, stats)
             val shown = _state.value as? SearchUiState.Results
             if (shown != null) {
-                _state.value = SearchUiState.Results(current)
+                _state.value = SearchUiState.Results(
+                    current, shown.query,
+                )
             }
         }
         // Keep a saved search's offline cache as fresh as the
@@ -406,5 +413,27 @@ class SearchViewModel(
 
     companion object {
         private const val MAX_RESULTS = 20
+    }
+}
+
+
+object SearchSavePolicy {
+    /**
+     * v4.05: edited query + Save must not seed the new
+     * saved search with the old query's results.
+     */
+    fun resultsForSave(
+        state: SearchUiState,
+        query: String,
+    ): List<SearchResult> {
+        val results = state as? SearchUiState.Results
+            ?: return emptyList()
+        return if (results.query.trim()
+                .equals(query.trim(), ignoreCase = true)
+        ) {
+            results.results
+        } else {
+            emptyList()
+        }
     }
 }

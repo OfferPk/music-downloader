@@ -117,6 +117,17 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Android 15 dataSync daily budget (v4.05): persist is
+     * already continuous in both queues; stop cleanly so
+     * the system does not kill us mid-notification. Jobs
+     * resume from their saved state on next launch.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()

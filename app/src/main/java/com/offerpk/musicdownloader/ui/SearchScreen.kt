@@ -789,7 +789,9 @@ fun SearchScreen(
                                                     result.videoId,
                                                 ] ?: SearchResultsPolicy
                                                     .categoryOf(result)
-                                                ).label,
+                                                ).labelRes.let {
+                                                    stringResource(it)
+                                                },
                                         )
                                     },
                                 )

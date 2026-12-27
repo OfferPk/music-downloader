@@ -48,6 +48,8 @@ import java.util.Locale
 data class VoiceFeedback(
     @StringRes val messageRes: Int,
     val argument: String? = null,
+    /** v4.05: localized argument (category label). */
+    @StringRes val argumentRes: Int? = null,
 )
 
 /**
@@ -97,6 +99,7 @@ fun VoiceCommandButton(
     fun showFeedback(feedback: VoiceFeedback) {
         status = feedback
         val argument = feedback.argument
+            ?: feedback.argumentRes?.let { context.getString(it) }
         val text = if (argument != null) {
             context.getString(feedback.messageRes, argument)
         } else {
@@ -237,6 +240,9 @@ fun VoiceCommandButton(
         )
         status?.let { feedback ->
             val argument = feedback.argument
+                ?: feedback.argumentRes?.let {
+                    stringResource(it)
+                }
             Text(
                 text = if (argument != null) {
                     stringResource(

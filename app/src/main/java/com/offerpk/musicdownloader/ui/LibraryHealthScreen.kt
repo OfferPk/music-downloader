@@ -662,6 +662,9 @@ private fun DuplicateReviewSection(
     onPreviewSong: (Song) -> Unit,
     onApplyMerge: (DuplicateGroup, Long, DuplicateMergeOptions) -> Unit,
 ) {
+    val categoryLabels = ContentCategory.entries.associateWith {
+        stringResource(it.labelRes)
+    }
     var keepByGroup by remember {
         mutableStateOf<Map<String, Long>>(emptyMap())
     }
@@ -810,7 +813,7 @@ private fun DuplicateReviewSection(
                                     .filter { it.id in plan.deleteIds }
                                     .joinToString("\n") {
                                         "• ${it.title} " +
-                                            "(${ContentCategory.fromName(it.category).label})"
+                                            "(${categoryLabels.getValue(ContentCategory.fromName(it.category))})"
                                     },
                             ),
                         )
@@ -845,7 +848,7 @@ private fun DuplicateReviewSection(
                             text = stringResource(
                                 R.string.health_dup_cross_warning,
                                 group.categories.joinToString(", ") {
-                                    it.label
+                                    categoryLabels.getValue(it)
                                 },
                             ),
                             color = MaterialTheme.colorScheme.error,
@@ -924,6 +927,9 @@ private fun DuplicateGroupCard(
     onPreviewSong: (Song) -> Unit,
     onDeleteClick: () -> Unit,
 ) {
+    val categoryLabels = ContentCategory.entries.associateWith {
+        stringResource(it.labelRes)
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -952,7 +958,7 @@ private fun DuplicateGroupCard(
                 Text(
                     text = stringResource(
                         R.string.health_dup_cross_warning,
-                        group.categories.joinToString(", ") { it.label },
+                        group.categories.joinToString(", ") { categoryLabels.getValue(it) },
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
@@ -1337,6 +1343,9 @@ private fun RelinkSection(
     onApplyRelink: (Set<Long>) -> Unit,
     onImportOrphans: (Set<String>) -> Unit,
 ) {
+    val categoryLabels = ContentCategory.entries.associateWith {
+        stringResource(it.labelRes)
+    }
     val plan = (state as? RelinkState.Ready)?.plan
     var selectedMatches by remember {
         mutableStateOf<Set<Long>>(emptySet())
@@ -1571,7 +1580,7 @@ private fun RelinkSection(
                         chosenOrphans.take(MAX_LISTED)
                             .joinToString("\n") { orphan ->
                                 "• ${orphan.displayName} " +
-                                    "(${orphan.folderCategory?.label})"
+                                    "(${orphan.folderCategory?.let { categoryLabels.getValue(it) }})"
                             },
                     ),
                 )
@@ -1622,9 +1631,11 @@ private fun RelinkMatchRow(
             Text(
                 text = stringResource(
                     R.string.health_relink_match_meta,
-                    ContentCategory.fromName(
-                        match.song.category,
-                    ).label,
+                    stringResource(
+                        ContentCategory.fromName(
+                            match.song.category,
+                        ).labelRes,
+                    ),
                     match.orphan.displayName,
                     formatFileSize(match.orphan.sizeBytes),
                 ),

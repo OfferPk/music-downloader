@@ -474,6 +474,7 @@ private fun LiveRadioSection(
     var failed by remember { mutableStateOf(false) }
     var loadMoreFailed by remember { mutableStateOf(false) }
     var offlineCache by remember { mutableStateOf(false) }
+    var partialResults by remember { mutableStateOf(false) }
     var favouritesFull by remember { mutableStateOf(false) }
     var cacheSavedAtMs by remember { mutableStateOf(0L) }
     var hasMore by remember { mutableStateOf(false) }
@@ -556,10 +557,11 @@ private fun LiveRadioSection(
             // NO Loading spinner; a fresh cache (30 min) is
             // not fetched again at all, so Back never reloads.
             stations = cached
-            hasMore = false
-            nextOffset = 0
+            hasMore = cachedEntry?.hasMore ?: false
+            nextOffset = cachedEntry?.nextOffset ?: 0
             failed = false
             offlineCache = false
+            partialResults = false
             loading = cached.isEmpty()
             if (!force && cached.isNotEmpty() &&
                 RadioPlaybackPolicy.cacheIsFresh(
@@ -593,18 +595,29 @@ private fun LiveRadioSection(
                 nextOffset = page.nextOffset
                 failed = false
                 offlineCache = false
+                partialResults = page.partial
                 // Cache the whole shown list for this browse, so
                 // offline reopening keeps load-more results too.
-                settings.radioCacheRaw = RadioBrowser.encodeCache(
-                    RadioBrowser.upsertCache(
-                        RadioBrowser.decodeCache(settings.radioCacheRaw),
-                        RadioCacheEntry(
-                            key = browse.cacheKey,
-                            savedAtMs = System.currentTimeMillis(),
-                            stations = merged,
-                        ),
-                    ),
-                )
+                // v4.05: a partial page never replaces a
+                // larger complete cached list.
+                if (!page.partial || merged.size >= cached.size) {
+                    settings.radioCacheRaw =
+                        RadioBrowser.encodeCache(
+                            RadioBrowser.upsertCache(
+                                RadioBrowser.decodeCache(
+                                    settings.radioCacheRaw,
+                                ),
+                                RadioCacheEntry(
+                                    key = browse.cacheKey,
+                                    savedAtMs =
+                                        System.currentTimeMillis(),
+                                    stations = merged,
+                                    hasMore = page.hasMore,
+                                    nextOffset = page.nextOffset,
+                                ),
+                            ),
+                        )
+                }
             }.onFailure {
                 when {
                     !reset -> loadMoreFailed = true
@@ -932,6 +945,9 @@ private fun LiveRadioSection(
             },
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text(stringResource(R.string.radio_retry)) }
+    }
+    if (partialResults) {
+        Text(stringResource(R.string.radio_partial_results))
     }
     if (failed) {
         Text(stringResource(R.string.radio_failed))

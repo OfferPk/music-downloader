@@ -113,6 +113,7 @@ fun PreviewScreen(
             Spacer(modifier = Modifier.weight(1f))
             AssistChip(
                 onClick = { },
+                enabled = false,
                 label = { Text(stringResource(R.string.preview_streaming)) },
                 leadingIcon = {
                     Icon(
@@ -165,7 +166,9 @@ fun PreviewScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             // Seek bar.
-            var sliderPosition by remember { mutableStateOf<Float?>(null) }
+            var sliderPosition by remember(track.videoId) {
+                mutableStateOf<Float?>(null)
+            }
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
             val seekLabel = stringResource(R.string.content_seek)
@@ -190,7 +193,7 @@ fun PreviewScreen(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
                 onValueChangeFinished = {
-                    onSeek((sliderPosition ?: 0f).toLong())
+                    sliderPosition?.let { onSeek(it.toLong()) }
                     sliderPosition = null
                 },
                 valueRange = sliderRange,

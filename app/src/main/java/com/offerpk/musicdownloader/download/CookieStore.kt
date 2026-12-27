@@ -118,7 +118,31 @@ class CookieStore(context: Context) {
     fun fileForUrl(url: String): File? {
         val platform = CookiePlatform.forUrl(url) ?: return null
         if (!file.isFile) return null
-        return file.takeIf { summary().covers(platform) }
+        if (!summary().covers(platform)) return null
+        // v4.05: yt-dlp receives only this platform's lines,
+        // never the whole imported browser file.
+        val text = runCatching { file.readText() }
+            .getOrNull() ?: return null
+        val filtered = filterForPlatform(text, platform)
+        if (filtered.isBlank()) return null
+        return runCatching {
+            dir.mkdirs()
+            val out = File(
+                dir,
+                "cookies-" + platform.name.lowercase() + ".txt",
+            )
+            val tmp = File(dir, out.name + ".tmp")
+            tmp.writeText(filtered)
+            tmp.setReadable(true, true)
+            tmp.setWritable(true, true)
+            if (!tmp.renameTo(out)) {
+                tmp.delete()
+                return null
+            }
+            out.setReadable(true, true)
+            out.setWritable(true, true)
+            out
+        }.getOrNull()
     }
 
     /**
@@ -169,6 +193,17 @@ class CookieStore(context: Context) {
     fun clear(): Boolean {
         val gone = !file.exists() || file.delete()
         File(dir, "cookies.txt.tmp").delete()
+        CookiePlatform.entries.forEach { platform ->
+            File(
+                dir,
+                "cookies-" + platform.name.lowercase() + ".txt",
+            ).delete()
+            File(
+                dir,
+                "cookies-" + platform.name.lowercase() +
+                    ".txt.tmp",
+            ).delete()
+        }
         return gone && !file.exists()
     }
 
@@ -176,6 +211,41 @@ class CookieStore(context: Context) {
         /** A real browser export is a few KB; cap hard. */
         const val MAX_BYTES = 512 * 1024
         const val MAX_LINES = 4_000
+
+        /**
+         * v4.05: only [platform] cookie lines, header kept.
+         * Other domains never reach yt-dlp.
+         */
+        fun filterForPlatform(
+            text: String,
+            platform: CookiePlatform,
+        ): String {
+            val kept = mutableListOf<String>()
+            for (rawLine in text.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+                if (line.startsWith("#") &&
+                    !line.startsWith("#HttpOnly_")
+                ) {
+                    kept += rawLine
+                    continue
+                }
+                val data = line.removePrefix("#HttpOnly_")
+                val domain = data.split("\t")
+                    .firstOrNull()?.trim().orEmpty()
+                if (platform.ownsDomain(domain)) {
+                    kept += rawLine
+                }
+            }
+            return if (kept.any { !it.trim().startsWith("#") ||
+                    it.trim().startsWith("#HttpOnly_")
+                }
+            ) {
+                kept.joinToString("\n") + "\n"
+            } else {
+                ""
+            }
+        }
 
         /**
          * Parse a Netscape cookies.txt into a counts-only

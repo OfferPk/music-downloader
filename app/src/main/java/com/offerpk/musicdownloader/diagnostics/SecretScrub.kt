@@ -30,7 +30,8 @@ object SecretScrub {
     private val QUERY_SECRET = Regex(
         """(?i)([?&#](?:key|token|access_token|""" +
             """api[_-]?key|secret|password|auth|sig|""" +
-            """signature)=)""" +
+            """signature|pot|lsig|ip|expire|expires|""" +
+            """x-amz-signature|x-goog-signature)=)""" +
             """[^\s&#]+""",
     )
     private val USERINFO = Regex(

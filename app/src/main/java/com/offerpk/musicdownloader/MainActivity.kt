@@ -1228,7 +1228,7 @@ private fun MainScreen(
                 tab = Tab.LIBRARY
                 VoiceFeedback(
                     R.string.voice_done_section,
-                    command.category.label,
+                    argumentRes = command.category.labelRes,
                 )
             }
             VoiceCommand.OpenFavourites -> {
@@ -1242,7 +1242,7 @@ private fun MainScreen(
                 tab = Tab.LIBRARY
                 VoiceFeedback(
                     R.string.voice_done_section_favourites,
-                    command.category.label,
+                    argumentRes = command.category.labelRes,
                 )
             }
             VoiceCommand.FavouriteCurrent -> {

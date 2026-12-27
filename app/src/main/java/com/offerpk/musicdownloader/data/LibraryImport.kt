@@ -78,7 +78,11 @@ data class ImportCandidate(
         get() = ContentCategoryClassifier.classify(
             title,
             artist,
-            relativePath,
+            // v4.05: genre/album are explicit evidence; a
+            // generic title tagged Naat/Qawwali must not
+            // fall into Songs.
+            listOfNotNull(genre, album, relativePath)
+                .joinToString(" "),
         )
 }
 
@@ -166,6 +170,15 @@ object LibraryImportPlanner {
     fun songKey(song: Song): String =
         trackKey(song.title, song.uploader, song.durationSec)
 
+    /** v4.05: duplicate identity includes the section. */
+    fun candidateKey(
+        candidate: ImportCandidate,
+        category: ContentCategory,
+    ): String = category.name + "|" + candidateKey(candidate)
+
+    fun songKey(song: Song, category: ContentCategory): String =
+        category.name + "|" + songKey(song)
+
     /** Stable hash stored on imported rows for re-import dedupe. */
     fun importSourceHash(uri: String): String =
         MessageDigest.getInstance("SHA-256")
@@ -196,18 +209,34 @@ object LibraryImportPlanner {
         manualCategories: Map<String, ContentCategory> = emptyMap(),
         manualAll: ContentCategory? = null,
     ): ImportPlan {
-        val existingKeys = existing.mapTo(HashSet()) { songKey(it) }
+        val existingKeys = existing.mapNotNullTo(HashSet()) { song ->
+            ContentCategory.parseStrict(song.category)
+                ?.let { songKey(song, it) }
+        }
         // Base (title+artist) keys, for the duration-unknown case:
         // a candidate whose tag carried no duration still duplicates
         // a library track with the same title+artist, and the same
         // holds the other way round. When both durations are known
         // and differ, the full keys differ and nothing is skipped.
-        val existingBaseKeys = existing.mapTo(HashSet()) {
-            trackKey(it.title, it.uploader, 0L)
-        }
+        val existingBaseKeys =
+            existing.mapNotNullTo(HashSet()) { song ->
+                ContentCategory.parseStrict(song.category)
+                    ?.let {
+                        it.name + "|" + trackKey(
+                            song.title, song.uploader, 0L,
+                        )
+                    }
+            }
         val existingZeroDurationBaseKeys = existing
             .filter { it.durationSec <= 0L }
-            .mapTo(HashSet()) { trackKey(it.title, it.uploader, 0L) }
+            .mapNotNullTo(HashSet()) { song ->
+                ContentCategory.parseStrict(song.category)
+                    ?.let {
+                        it.name + "|" + trackKey(
+                            song.title, song.uploader, 0L,
+                        )
+                    }
+            }
         val existingUris = existing.mapTo(HashSet()) { it.filePath }
         val existingHashes = existing.mapNotNullTo(HashSet()) {
             it.sourceHash
@@ -220,26 +249,34 @@ object LibraryImportPlanner {
         val skipped = mutableListOf<SkippedImport>()
 
         for (candidate in candidates) {
+            val manual = manualCategories[candidate.uri] ?: manualAll
+            val targetCategory = manual ?: candidate.guessedCategory
+            fun scoped(key: String): String =
+                targetCategory.name + "|" + key
             val reason = when {
                 !isSupportedAudio(candidate.displayName, candidate.mimeType) ->
                     ImportSkipReason.UNSUPPORTED
                 candidate.sizeBytes <= 0L -> ImportSkipReason.EMPTY
                 candidate.uri in existingUris ||
                     importSourceHash(candidate.uri) in existingHashes ||
-                    candidateKey(candidate) in existingKeys ||
+                    candidateKey(candidate, targetCategory) in existingKeys ||
                     (candidate.durationSec <= 0L &&
-                        trackKey(candidate.title, candidate.artist, 0L) in
-                        existingBaseKeys) ||
-                    trackKey(candidate.title, candidate.artist, 0L) in
-                    existingZeroDurationBaseKeys ->
+                        scoped(
+                        trackKey(candidate.title, candidate.artist, 0L),
+                    ) in existingBaseKeys) ||
+                    scoped(
+                        trackKey(candidate.title, candidate.artist, 0L),
+                    ) in existingZeroDurationBaseKeys ->
                     ImportSkipReason.DUPLICATE_EXISTING
                 candidate.uri in seenUrisInScan ||
-                    candidateKey(candidate) in seenInScan ||
+                    candidateKey(candidate, targetCategory) in seenInScan ||
                     (candidate.durationSec <= 0L &&
-                        trackKey(candidate.title, candidate.artist, 0L) in
-                        seenBaseInScan) ||
-                    trackKey(candidate.title, candidate.artist, 0L) in
-                    seenZeroDurationBaseInScan ->
+                        scoped(
+                        trackKey(candidate.title, candidate.artist, 0L),
+                    ) in seenBaseInScan) ||
+                    scoped(
+                        trackKey(candidate.title, candidate.artist, 0L),
+                    ) in seenZeroDurationBaseInScan ->
                     ImportSkipReason.DUPLICATE_IN_SCAN
                 else -> null
             }
@@ -247,18 +284,19 @@ object LibraryImportPlanner {
                 skipped += SkippedImport(candidate, reason)
                 continue
             }
-            seenInScan += candidateKey(candidate)
-            seenBaseInScan +=
-                trackKey(candidate.title, candidate.artist, 0L)
+            seenInScan += candidateKey(candidate, targetCategory)
+            seenBaseInScan += scoped(
+                trackKey(candidate.title, candidate.artist, 0L),
+            )
             if (candidate.durationSec <= 0L) {
-                seenZeroDurationBaseInScan +=
-                    trackKey(candidate.title, candidate.artist, 0L)
+                seenZeroDurationBaseInScan += scoped(
+                    trackKey(candidate.title, candidate.artist, 0L),
+                )
             }
             seenUrisInScan += candidate.uri
-            val manual = manualCategories[candidate.uri] ?: manualAll
             importable += PlannedImport(
                 candidate = candidate,
-                category = manual ?: candidate.guessedCategory,
+                category = targetCategory,
                 manualCategory = manual != null,
             )
         }

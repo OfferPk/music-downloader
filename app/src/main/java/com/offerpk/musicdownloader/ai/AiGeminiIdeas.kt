@@ -187,6 +187,25 @@ object AiGeminiIdeasPolicy {
     const val STALE_DAYS = 14L
     const val MAX_REVIEW = 12
 
+    /**
+     * v4.05: review cap is per wanted category. A global
+     * takeLast(12) let one Songs batch evict every Naat /
+     * Qawwali review row.
+     */
+    fun retainReview(
+        items: List<AiReviewItem>,
+        maxPerCategory: Int = MAX_REVIEW,
+    ): List<AiReviewItem> {
+        if (maxPerCategory <= 0) return emptyList()
+        val keep = items.withIndex()
+            .groupBy { it.value.wantedCategory }
+            .values
+            .flatMap { rows -> rows.takeLast(maxPerCategory) }
+            .map { it.index }
+            .toSet()
+        return items.filterIndexed { i, _ -> i in keep }
+    }
+
     private val NOISE_WORDS = setOf(
         "official", "video", "audio", "lyrics", "lyric",
         "full", "song", "songs", "hd", "4k", "mp3",
@@ -931,8 +950,8 @@ class AiGeminiIdeasStore(context: Context) {
             .put(
                 "review",
                 JSONArray().apply {
-                    state.review
-                        .takeLast(AiGeminiIdeasPolicy.MAX_REVIEW)
+                    AiGeminiIdeasPolicy
+                        .retainReview(state.review)
                         .forEach { put(it.toJson()) }
                 },
             )
@@ -1244,7 +1263,7 @@ class AiGeminiIdeasStore(context: Context) {
             }
         }
 
-        private const val MAX_TOMBSTONES = 1000
+        private const val MAX_TOMBSTONES = 5000
         const val MAX_MUTED = 200
         const val MAX_DISMISSED = 500
     }
