@@ -129,6 +129,8 @@ data class RadioPage(
     val stations: List<RadioStation>,
     val hasMore: Boolean,
     val nextOffset: Int,
+    /** v4.05: some request plans failed; list may be partial. */
+    val partial: Boolean = false,
 )
 
 /** One cached station list, keyed by [RadioBrowseQuery.cacheKey]. */
@@ -136,6 +138,9 @@ data class RadioCacheEntry(
     val key: String,
     val savedAtMs: Long,
     val stations: List<RadioStation>,
+    /** v4.05: pagination survives a fresh-cache reopen. */
+    val hasMore: Boolean = false,
+    val nextOffset: Int = 0,
 )
 
 /** One directory request inside a browse: params + local filtering. */
@@ -584,6 +589,8 @@ object RadioBrowser {
                 JSONObject()
                     .put("key", entry.key)
                     .put("savedAt", entry.savedAtMs)
+                    .put("hasMore", entry.hasMore)
+                    .put("nextOffset", entry.nextOffset)
                     .put("stations", stations),
             )
         }
@@ -615,6 +622,9 @@ object RadioBrowser {
                 savedAtMs = row.optLong("savedAt", 0L)
                     .coerceAtLeast(0L),
                 stations = stations,
+                hasMore = row.optBoolean("hasMore", false),
+                nextOffset = row.optInt("nextOffset", 0)
+                    .coerceAtLeast(0),
             )
         }
         return entries.sortedByDescending { it.savedAtMs }
@@ -833,8 +843,11 @@ object RadioBrowser {
         }
         return RadioPage(
             stations = ordered.take(MAX_MERGED),
-            hasMore = hasMore,
+            // A failed plan may hold more stations: never
+            // claim the partial list is complete.
+            hasMore = hasMore || failedPlans > 0,
             nextOffset = query.safeOffset + PAGE_SIZE,
+            partial = failedPlans > 0,
         )
     }
 

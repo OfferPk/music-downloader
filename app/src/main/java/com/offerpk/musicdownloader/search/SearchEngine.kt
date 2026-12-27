@@ -12,6 +12,7 @@ import com.offerpk.musicdownloader.download.PodcastFetchPolicy
 import com.offerpk.musicdownloader.download.YoutubeClients
 import com.offerpk.musicdownloader.download.withNetworkTimeouts
 import com.offerpk.musicdownloader.playback.PreviewTrack
+import com.offerpk.musicdownloader.ui.ThumbnailUrlPolicy
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -517,7 +518,9 @@ IllegalStateException(NO_AUDIO_STREAM),
             val thumb = thumbnails.optJSONObject(i)
             i++
             if (thumb == null) continue
-            val url = thumb.optString("url").takeIf { it.isNotBlank() } ?: continue
+            val url = ThumbnailUrlPolicy.safe(
+                thumb.optString("url"),
+            ) ?: continue
             val width = thumb.optInt("width", 0)
             fallback = url
             if (width in 160..420) return url

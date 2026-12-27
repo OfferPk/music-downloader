@@ -1763,8 +1763,18 @@ object BackupFormat {
                                 c == '_' || c == '-'
                         }
                 },
+            // v4.05: 200 favourites encode to far more than
+            // 20k chars; the old cap silently dropped the
+            // whole list on restore. Decode + re-encode
+            // through the owning policy instead.
             radioFavourites = (obj.opt("radioFavourites") as? String)
-                ?.takeIf { it.length <= 20000 },
+                ?.takeIf { it.length <= 262_144 }?.let {
+                    com.offerpk.musicdownloader.playback
+                        .RadioBrowser.encodeStations(
+                            com.offerpk.musicdownloader.playback
+                                .RadioBrowser.decodeStations(it),
+                        )
+                },
             // Re-encoded through the owning policy: only known
             // catalog ids can ever be restored as hidden.
             default100HiddenIds =

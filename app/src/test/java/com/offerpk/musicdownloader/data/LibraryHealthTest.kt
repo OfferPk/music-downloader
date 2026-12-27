@@ -53,9 +53,9 @@ class LibraryHealthTest {
             songs, missingSongIds = setOf(2L, 99L), lyrics = emptyList(),
         )
         assertEquals(listOf(2L), report.missingSongs.map { it.id })
-        // Unknown category falls back to Songs for counting, and is
-        // also reported on its own so it is never hidden.
-        assertEquals(2, report.categoryCounts[ContentCategory.SONGS])
+        // v4.05: unknown category is not Songs; it is
+        // reported on its own so it is never hidden.
+        assertEquals(1, report.categoryCounts[ContentCategory.SONGS])
         assertEquals(1, report.categoryCounts[ContentCategory.NAAT])
         assertEquals(1, report.categoryCounts[ContentCategory.QAWWALI])
         assertEquals(1, report.unknownCategoryCount)

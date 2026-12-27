@@ -247,14 +247,14 @@ object AiSongsPolicy {
      * on a guess.
      */
     private val MOOD_KEYWORDS: Map<String, List<String>> = mapOf(
-        "punjabi" to listOf("punjabi", "bhangra"),
+        "punjabi" to listOf("punjabi", "bhangra", "پنجابی", "بھنگڑا"),
         "sad" to listOf(
             "sad", "dard", "judai", "bewafa", "heartbreak",
-            "alone", "rona", "tanha",
+            "alone", "rona", "tanha", "اداس", "درد", "جدائی", "بے وفا", "تنہا",
         ),
         "romantic" to listOf(
             "romantic", "love", "ishq", "mohabbat", "pyaar",
-            "pyar", "dil",
+            "pyar", "dil", "محبت", "عشق", "دل", "پیار",
         ),
         "party" to listOf(
             "party", "dance", "dj", "remix", "bass", "club",
@@ -264,7 +264,7 @@ object AiSongsPolicy {
             "chill", "lofi", "lo-fi", "slow", "acoustic",
             "unplugged", "sukoon",
         ),
-        "sufi" to listOf("sufi", "kalam", "kalaam"),
+        "sufi" to listOf("sufi", "kalam", "kalaam", "صوفی", "کلام"),
         "classic" to listOf(
             "old", "classic", "golden", "retro", "90s",
         ),
@@ -285,18 +285,62 @@ object AiSongsPolicy {
 
     /** Mood tokens present in free text, lower-cased. */
     fun moodsIn(text: String): Set<String> {
-        val lower = " ${text.lowercase()} "
-        return MOOD_KEYWORDS.entries
-            .filter { (_, words) ->
-                words.any { word ->
-                    lower.contains(" $word ") ||
-                        lower.contains(" $word-") ||
-                        lower.contains("-$word ")
+        // v4.05: Unicode tokens, so (Sad), Sad, and 【Romantic】
+        // count while saddle does not. Multi-word moods are
+        // checked as consecutive tokens.
+        val tokens = text.lowercase().split(TITLE_WORD_SPLIT)
+            .filter { it.isNotBlank() }
+        val tokenSet = tokens.toSet()
+        return MOOD_KEYWORDS.entries.filter { (_, words) ->
+            words.any { word ->
+                val parts = word.lowercase()
+                    .split(TITLE_WORD_SPLIT)
+                    .filter { it.isNotBlank() }
+                when {
+                    parts.size == 1 -> parts[0] in tokenSet
+                    parts.isEmpty() -> false
+                    else -> tokens.windowed(parts.size)
+                        .any { it == parts }
                 }
             }
-            .map { it.key }
-            .toSet()
+        }.map { it.key }.toSet()
     }
+
+    /**
+     * v4.05 retention: a plain takeLast(500) evicted the
+     * oldest REMOVED/DOWNLOADED rows first, so a deleted AI
+     * song could return and a kept song lost its AI tag.
+     * User-removed and downloaded rows are retained first,
+     * then queued, then failed; newest wins inside a class.
+     * The cap is far larger, and order is restored.
+     */
+    fun retainEntries(
+        entries: List<AiSongEntry>,
+        max: Int = MAX_RETAINED_ENTRIES,
+    ): List<AiSongEntry> {
+        if (max <= 0) return emptyList()
+        if (entries.size <= max) return entries
+        fun rank(e: AiSongEntry): Int = when {
+            e.status == AiSongStatus.REMOVED &&
+                e.removedReason != AiSongEntry.REASON_CLEANUP -> 0
+            e.status == AiSongStatus.DOWNLOADED -> 1
+            e.status == AiSongStatus.QUEUED -> 2
+            e.status == AiSongStatus.REMOVED -> 3
+            else -> 4
+        }
+        val keep = entries.withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<AiSongEntry>> {
+                    rank(it.value)
+                }.thenByDescending { it.index },
+            )
+            .take(max)
+            .map { it.index }
+            .toSet()
+        return entries.filterIndexed { i, _ -> i in keep }
+    }
+
+    const val MAX_RETAINED_ENTRIES = 5_000
 
     private fun titleWordsIn(text: String): Set<String> =
         text.lowercase()
@@ -1293,7 +1337,7 @@ class AiSongsStore(private val context: Context) {
                 .put(
                     "entries",
                     JSONArray().apply {
-                        state.entries.takeLast(MAX_ENTRIES).forEach {
+                        AiSongsPolicy.retainEntries(state.entries).forEach {
                             put(it.toJson())
                         }
                     },
@@ -1476,7 +1520,6 @@ class AiSongsStore(private val context: Context) {
             }
         }
 
-        private const val MAX_ENTRIES = 500
     }
 }
 

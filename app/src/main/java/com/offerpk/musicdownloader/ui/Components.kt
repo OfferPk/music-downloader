@@ -610,6 +610,26 @@ fun MiniPlayer(
     }
 }
 
+/** v4.05: remote artwork only from known image hosts. */
+object ThumbnailUrlPolicy {
+    fun safe(url: String?): String? {
+        val value = url?.trim().orEmpty()
+        if (!value.startsWith("https://", ignoreCase = true)) {
+            return null
+        }
+        val host = value.substringAfter("://")
+            .substringBefore("/").substringBefore("?")
+            .substringBefore(":").lowercase()
+        if (host.isBlank() || "@" in host) return null
+        val allowed = host == "ytimg.com" ||
+            host.endsWith(".ytimg.com") ||
+            host == "googleusercontent.com" ||
+            host.endsWith(".googleusercontent.com") ||
+            host == "ggpht.com" || host.endsWith(".ggpht.com")
+        return value.takeIf { allowed }
+    }
+}
+
 /** Remote thumbnail (a YouTube image URL), or a music-note placeholder. */
 @Composable
 fun RemoteArtwork(
@@ -627,9 +647,10 @@ fun RemoteArtwork(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (thumbnailUrl != null) {
+        val safeThumbnail = ThumbnailUrlPolicy.safe(thumbnailUrl)
+        if (safeThumbnail != null) {
             AsyncImage(
-                model = thumbnailUrl,
+                model = safeThumbnail,
                 contentDescription = null, // decorative; adjacent title is the label
                 modifier = Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop,

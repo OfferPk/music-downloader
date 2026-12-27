@@ -76,12 +76,35 @@ class PodcastCaptionFetcher(context: Context) {
     ): CaptionFetchResult.Found? = withContext(Dispatchers.IO) {
         val dir = cacheDir(videoId)
         val marker = File(dir, MARKER)
-        val caption = dir.listFiles()
-            ?.firstOrNull { it.name.endsWith(".vtt") }
-            ?: return@withContext null
         if (!marker.isFile) return@withContext null
-        val flags = runCatching { marker.readText().trim() }
+        val markerText = runCatching { marker.readText().trim() }
             .getOrDefault("")
+        // v4.05: marker carries the exact caption filename;
+        // legacy markers choose by language, never by
+        // filesystem order.
+        val flags = markerText.substringBefore("|").trim()
+        val markedName = markerText.substringAfter("|", "")
+            .trim().takeIf {
+                it.endsWith(".vtt") && "/" !in it &&
+                    "\\" !in it
+            }
+        val files = dir.listFiles()?.filter {
+            it.name.endsWith(".vtt")
+        } ?: emptyList()
+        val attempt = PodcastUrduPolicy.CAPTION_ATTEMPTS
+            .firstOrNull {
+                it.alreadyUrdu == flags.contains("urdu") &&
+                    it.manual == flags.contains("manual")
+            }
+        val caption = markedName?.let { name ->
+            files.firstOrNull { it.name == name }
+        } ?: attempt?.let {
+            PodcastUrduPolicy.chooseCaptionFileName(
+                files.map { f -> f.name }, it,
+            )?.let { chosen ->
+                files.firstOrNull { f -> f.name == chosen }
+            }
+        } ?: return@withContext null
         val sentences = runCatching {
             if (caption.length() > PodcastCaptions.MAX_CAPTION_BYTES) {
                 emptyList()
@@ -152,8 +175,10 @@ class PodcastCaptionFetcher(context: Context) {
                                     if (attempt.alreadyUrdu) {
                                         append("urdu ")
                                     }
-                                    if (attempt.manual) append("manual")
-                                }.trim(),
+                                    if (attempt.manual) {
+                                        append("manual")
+                                    }
+                                }.trim() + "|" + file.name,
                             )
                         }
                     }

@@ -747,7 +747,7 @@
     <string name="health_overview">جائزہ</string>
     <string name="health_total_songs">کل گانے: %1$d</string>
     <string name="health_category_count">%1$s: %2$d</string>
-    <string name="health_unknown_category">نامعلوم حصے والی قطاریں: %1$d (گانوں میں شمار)</string>
+    <string name="health_unknown_category">نامعلوم حصے والی قطاریں: %1$d (کسی حصے میں شمار نہیں)</string>
     <string name="health_missing">گمشدہ فائلیں</string>
     <string name="health_missing_none">کوئی گمشدہ فائل نہیں۔ ہر گانے کی آڈیو فون پر موجود ہے۔</string>
     <string name="health_missing_count">%1$d گانا/گانے جن کی آڈیو فائل اب فون پر نہیں:</string>
@@ -1737,6 +1737,7 @@
     <string name="radio_load_more">Aur station</string>
     <string name="radio_retry">Dobara koshish karein</string>
     <string name="radio_another_station">Doosra station</string>
+    <string name="radio_partial_results">کچھ اسٹیشن اس وقت نہیں مل سکے، اس لیے یہ فہرست نامکمل ہو سکتی ہے۔ براہ کرم دوبارہ کوشش کریں۔</string>
     <string name="radio_offline_cache">Internet jawab nahi de raha, is liye ye aap ki aakhri save shuda fehrist hai. Station mil jaye to pasandeeda bhi chalenge.</string>
     <string name="radio_offline_cache_age">Offline fehrist %1$d din purani hai — net aaye to dobara koshish karein.</string>
     <string name="radio_https_note">Sirf mehfooz (HTTPS) station dikhai dete hain, is liye kuch station nazar nahi aa sakte. Radio live stream hai — Library mein kuch save nahi hota.</string>

@@ -80,11 +80,17 @@ object LibraryHealthAnalyzer {
         // Duplicate titles are grouped inside one category only:
         // the same title in Songs and Naat is two sections' tracks,
         // never a cleanup candidate across the isolation boundary.
+        // v4.05: unknown rows are not Songs. They are
+        // counted separately and never grouped for cleanup
+        // with a real section.
         val groups = songs
-            .groupBy { song ->
-                ContentCategory.fromName(song.category) to
-                    LyricsMatch.normalize(song.title)
+            .mapNotNull { song ->
+                ContentCategory.parseStrict(song.category)
+                    ?.let { cat ->
+                        (cat to LyricsMatch.normalize(song.title)) to song
+                    }
             }
+            .groupBy({ it.first }, { it.second })
             .filterKeys { (_, normalised) -> normalised.isNotEmpty() }
             .filterValues { it.size > 1 }
             .map { (key, copies) ->
@@ -109,7 +115,9 @@ object LibraryHealthAnalyzer {
             )
 
         val categoryCounts = ContentCategory.entries.associateWith { cat ->
-            songs.count { ContentCategory.fromName(it.category) == cat }
+            songs.count {
+                ContentCategory.parseStrict(it.category) == cat
+            }
         }
         val knownNames = ContentCategory.entries.map { it.name }.toSet()
         val unknown = songs.count { it.category !in knownNames }
