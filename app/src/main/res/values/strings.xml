@@ -523,6 +523,7 @@
     <string name="backup_restore_interrupted">A restore was interrupted before it finished. What it had already merged is still here — nothing was rolled back or deleted. You can restore the same backup again to finish it.</string>
     <string name="backup_restore_interrupted_dismiss">Got it</string>
     <string name="backup_export_interrupted">The last backup export may not have finished, so that file may be incomplete. Export again to make a complete backup. Nothing was deleted.</string>
+    <string name="backup_export_encrypted_password_lost">The encrypted export was stopped because the password was lost while choosing the file. Nothing plain was written. Export again and enter the password.</string>
     <string name="backup_export_retry">Export Again</string>
     <string name="backup_export_interrupted_dismiss">Got it</string>
     <string name="trash_move_title">Move to trash?</string>

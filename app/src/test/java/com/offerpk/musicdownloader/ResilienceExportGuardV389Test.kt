@@ -385,7 +385,7 @@ class ResilienceExportGuardV389Test {
     @Test
     fun mediaSearchDedupeNormalizedBothForms() {
         val key = MediaSearchPolicy.dedupeKey("Play  Naat Sharif")
-        assertEquals("naat sharif", key)
+        assertEquals("NAAT|sharif", key)
         assertFalse(
             MediaSearchPolicy.shouldRunSearch(
                 key, 1_000L, "naat sharif", 2_000L,

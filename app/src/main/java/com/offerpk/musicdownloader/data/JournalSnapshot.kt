@@ -429,19 +429,35 @@ object JournalSnapshotPolicy {
                     sizeBytes = size,
                     modifiedMs = modified,
                     headerHash = obj.optString("headerHash")
-                        .takeIf {
-                            it.matches(Regex("[0-9a-f]{64}"))
-                        } ?: "",
+                        .also { hash ->
+                            // A malformed hash is tamper/
+                            // corruption, not "no hash"
+                            // (v3.90): reject the snapshot.
+                            require(
+                                hash.isEmpty() ||
+                                    hash.matches(
+                                        Regex("[0-9a-f]{64}"),
+                                    ),
+                            )
+                        },
                 )
             }
+            val operationId = root.optLong("operationId", 0L)
+            val startedAt = root.optLong("startedAtMs", 0L)
+            val completedAt = root.optLong("completedAtMs", 0L)
+            if (operationId <= 0L || startedAt <= 0L ||
+                completedAt < 0L ||
+                (completedAt in 1 until startedAt) ||
+                entries.isEmpty()
+            ) {
+                return null
+            }
             JournalSnapshot(
-                operationId = root.optLong("operationId", 0L),
+                operationId = operationId,
                 kind = kind,
                 state = state,
-                startedAtMs = root.optLong("startedAtMs", 0L),
-                completedAtMs = root.optLong(
-                    "completedAtMs", 0L,
-                ),
+                startedAtMs = startedAt,
+                completedAtMs = completedAt,
                 entries = entries,
             )
         } catch (_: Exception) {
@@ -473,10 +489,13 @@ class JournalSnapshotStore(private val dir: File) {
 
     fun read(kind: JournalSnapshotKind): JournalSnapshot? =
         JournalSnapshotPolicy.decode(
-            AiVault.read(
-                fileFor(kind),
-                JournalSnapshotPolicy::isValid,
-            ),
+            AiVault.read(fileFor(kind)) { raw ->
+                // Kind-aware (v3.90): a valid snapshot in
+                // the wrong kind's file quarantines like
+                // any corrupt file instead of silently
+                // rotating into .bak on the next write.
+                JournalSnapshotPolicy.decode(raw)?.kind == kind
+            },
         )?.takeIf { it.kind == kind }
 
     /**
@@ -489,8 +508,40 @@ class JournalSnapshotStore(private val dir: File) {
         return AiVault.write(
             fileFor(snapshot.kind),
             JournalSnapshotPolicy.encode(snapshot),
-            JournalSnapshotPolicy::isValid,
+        ) { raw ->
+            JournalSnapshotPolicy.decode(raw)?.kind ==
+                snapshot.kind
+        }
+    }
+
+    /**
+     * Boot guard (v3.90, fail-closed): blocked while
+     * IN_PROGRESS, and also when a snapshot file exists
+     * but cannot be trusted (corrupt main, kind
+     * mismatch, unreadable) — serving an old COMPLETED
+     * .bak must not let pending publishes resurrect a
+     * public copy in the wrong section.
+     */
+    fun guardBlocked(kind: JournalSnapshotKind): Boolean {
+        val file = fileFor(kind)
+        val bak = java.io.File(
+            file.parentFile, file.name + ".bak",
         )
+        if (file.isFile) {
+            val raw = runCatching { file.readText() }
+                .getOrNull()
+            if (raw == null ||
+                JournalSnapshotPolicy.decode(raw)?.kind != kind
+            ) {
+                return true
+            }
+        }
+        val snapshot = read(kind)
+        if (snapshot != null) {
+            return snapshot.state ==
+                JournalSnapshotState.IN_PROGRESS
+        }
+        return file.isFile || bak.isFile
     }
 
     /** State transition, written only when it changes. */
@@ -500,6 +551,17 @@ class JournalSnapshotStore(private val dir: File) {
         atMs: Long = System.currentTimeMillis(),
     ): Boolean {
         val current = read(kind) ?: return true
+        // Forward-only state machine (v3.90): a replayed
+        // or stale transition can never resurrect
+        // IN_PROGRESS from COMPLETED/ACKNOWLEDGED.
+        val allowed = when (current.state) {
+            JournalSnapshotState.IN_PROGRESS -> true
+            JournalSnapshotState.COMPLETED ->
+                state != JournalSnapshotState.IN_PROGRESS
+            JournalSnapshotState.ACKNOWLEDGED ->
+                state == JournalSnapshotState.ACKNOWLEDGED
+        }
+        if (!allowed) return false
         val next = current.copy(
             state = state,
             completedAtMs = if (

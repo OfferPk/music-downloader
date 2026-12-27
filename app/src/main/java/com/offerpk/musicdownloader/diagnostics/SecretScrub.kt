@@ -35,6 +35,19 @@ object SecretScrub {
         ).replace(out) {
             "${it.value.substringBefore('=')}=[removed]"
         }
+        // Quoted JSON / assignment secrets and Basic auth
+        // (v3.90): a refresh_token in a JSON error body or
+        // an Authorization: Basic header must not survive
+        // just because it is quoted or not Bearer.
+        out = Regex(
+            """(?i)(["']?(?:refresh_token|access_token|""" +
+                """client_secret|session|sessionid|api[_-]?key|""" +
+                """password|secret)["']?\s*[:=]\s*)""" +
+                """(?:"[^"]*"|'[^']*'|[^\s,;}&]+)""",
+        ).replace(out) { it.groupValues[1] + "[removed]" }
+        out = Regex(
+            """(?i)\bAuthorization\s*:\s*(?:Basic|Bearer)\s+\S+""",
+        ).replace(out, "Authorization: [removed]")
         // A Netscape cookies.txt line: domain, flag, path,
         // secure, expiry, name, value (tab-separated).
         out = Regex(

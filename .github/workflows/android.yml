@@ -16,6 +16,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -76,6 +77,21 @@ jobs:
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk music-downloader-arm64-v8a.apk
           cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk music-downloader-armeabi-v7a.apk
           ls -la music-downloader*.apk
+
+      # Badging assert (v3.90): each renamed file really
+      # is the package/version/ABI its name claims, so
+      # an arm64/v7a swap or stale APK cannot publish.
+      - name: Verify APK badging matches names
+        run: |
+          vc=$(grep -o 'versionCode = [0-9]*' app/build.gradle.kts | grep -o '[0-9]*')
+          vn=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
+          for spec in "music-downloader-debug.apk:" "music-downloader-arm64-v8a.apk:arm64-v8a" "music-downloader-armeabi-v7a.apk:armeabi-v7a"; do
+            apk="${spec%%:*}"; abi="${spec#*:}"
+            out="$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -E '^(package:|native-code:)')"
+            echo "$apk: $out"
+            echo "$out" | grep -q "package: name='com.offerpk.musicdownloader' versionCode='$vc' versionName='$vn'"
+            if [ -n "$abi" ]; then echo "$out" | grep -q "native-code: '$abi'"; fi
+          done
 
       # Record which key signed this build: every build must share one
       # signature, or Android refuses to install an update over the old
@@ -168,6 +184,7 @@ jobs:
   # fixes work from exact file:line, not totals.
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -271,6 +288,7 @@ jobs:
     needs: [build, update-proof, lint]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     # Serialize publishes so two quick pushes cannot interleave the

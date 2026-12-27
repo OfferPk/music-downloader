@@ -264,6 +264,9 @@ fun NetworkBackupSection(
     var pendingExportPassword by remember {
         mutableStateOf<CharArray?>(null)
     }
+    var pendingExportOperationId by remember {
+        mutableStateOf<Long?>(null)
+    }
     var pendingEncryptedText by remember { mutableStateOf<String?>(null) }
     var pendingEncryptedSize by remember { mutableStateOf(0L) }
     DisposableEffect(Unit) {
@@ -381,9 +384,31 @@ fun NetworkBackupSection(
         // cancelled. It is never kept for a later export.
         val password = pendingExportPassword
         pendingExportPassword = null
+        val operationId = pendingExportOperationId
+        pendingExportOperationId = null
         if (uri != null && backupManager != null) {
             scope.launch {
                 try {
+                    // Encrypted intent is on disk in the
+                    // marker (v3.90): if the password was
+                    // lost (process death/recreation while
+                    // the picker was open), abort — never
+                    // silently write a plain backup into
+                    // the encrypted-named file.
+                    val marker = withContext(Dispatchers.IO) {
+                        backupManager.exportInProgress()
+                    }
+                    if (marker?.kind ==
+                        RestoreJournalStore.ExportKind.ENCRYPTED &&
+                        password == null
+                    ) {
+                        summary = context.getString(
+                            R.string
+                                .backup_export_encrypted_password_lost,
+                        )
+                        interruptedExport = marker
+                        return@launch
+                    }
                     val text = if (password == null) {
                         backupManager.exportJson()
                     } else {
@@ -403,7 +428,9 @@ fun NetworkBackupSection(
                         }
                     }
                     withContext(Dispatchers.IO) {
-                        backupManager.clearExportInProgress()
+                        backupManager.clearExportInProgress(
+                            operationId ?: marker?.operationId,
+                        )
                     }
                     interruptedExport = null
                     Toast.makeText(
@@ -447,7 +474,7 @@ fun NetworkBackupSection(
             interruptedExport = null
             backupManager?.let { manager ->
                 scope.launch(Dispatchers.IO) {
-                    manager.clearExportInProgress()
+                    manager.clearExportInProgress(operationId)
                 }
             }
         }
@@ -1152,16 +1179,21 @@ fun NetworkBackupSection(
                             showExportDialog = true
                         } else {
                             exportBusy = true
-                            backupManager?.let { m ->
-                                scope.launch(Dispatchers.IO) {
-                                    m.markExportInProgress(
-                                        encrypted = false,
-                                    )
+                            val opId =
+                                System.currentTimeMillis()
+                            pendingExportOperationId = opId
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    backupManager
+                                        ?.markExportInProgress(
+                                            encrypted = false,
+                                            startedAtMs = opId,
+                                        )
                                 }
+                                exportLauncher.launch(
+                                    "music-downloader-backup.json",
+                                )
                             }
-                            exportLauncher.launch(
-                                "music-downloader-backup.json",
-                            )
                         }
                     },
                 ) {
@@ -1492,19 +1524,24 @@ fun NetworkBackupSection(
                                     // Marker before picker
                                     // (v3.89): kind only,
                                     // password never stored.
-                                    backupManager?.let { m ->
-                                        scope.launch(
+                                    val opId =
+                                        System.currentTimeMillis()
+                                    pendingExportOperationId = opId
+                                    scope.launch {
+                                        withContext(
                                             Dispatchers.IO,
                                         ) {
-                                            m.markExportInProgress(
-                                                encrypted = true,
-                                            )
+                                            backupManager
+                                                ?.markExportInProgress(
+                                                    encrypted = true,
+                                                    startedAtMs = opId,
+                                                )
                                         }
+                                        exportLauncher.launch(
+                                            "music-downloader-backup" +
+                                                "-encrypted.json",
+                                        )
                                     }
-                                    exportLauncher.launch(
-                                        "music-downloader-backup" +
-                                            "-encrypted.json",
-                                    )
                                 }
                             }
                         },
@@ -1525,16 +1562,21 @@ fun NetworkBackupSection(
                             confirm = ""
                             showExportDialog = false
                             exportBusy = true
-                            backupManager?.let { m ->
-                                scope.launch(Dispatchers.IO) {
-                                    m.markExportInProgress(
-                                        encrypted = false,
-                                    )
+                            val opId =
+                                System.currentTimeMillis()
+                            pendingExportOperationId = opId
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    backupManager
+                                        ?.markExportInProgress(
+                                            encrypted = false,
+                                            startedAtMs = opId,
+                                        )
                                 }
+                                exportLauncher.launch(
+                                    "music-downloader-backup.json",
+                                )
                             }
-                            exportLauncher.launch(
-                                "music-downloader-backup.json",
-                            )
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {

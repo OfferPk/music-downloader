@@ -37,6 +37,7 @@ data class ErrorHistoryEntry(
 object ErrorHistoryLogic {
 
     const val MAX_ENTRIES = 20
+    const val RESERVED_PER_OWNER = 2
     const val MAX_COUNT = 999
     const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 
@@ -100,7 +101,17 @@ object ErrorHistoryLogic {
                     )
                 }
             }
-        return merged.values.take(MAX_ENTRIES)
+        // Owner isolation (v3.90): reserve the newest
+        // entries of every owner present before filling
+        // the rest by recency, so one noisy owner (say
+        // 20 distinct download errors) cannot evict the
+        // backup/podcast evidence a support report needs.
+        val all = merged.values.toList()
+        val reserved = all.groupBy { it.owner }.values
+            .flatMap { it.take(RESERVED_PER_OWNER) }
+        val chosen = (reserved + all).distinct()
+            .take(MAX_ENTRIES)
+        return chosen.sortedByDescending { it.timestampMs }
     }
 
     /** Record one new failure at the front of [existing]. */

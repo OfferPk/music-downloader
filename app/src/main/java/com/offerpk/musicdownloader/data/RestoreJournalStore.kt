@@ -257,6 +257,7 @@ class RestoreJournalStore(
     data class ExportInProgress(
         val startedAtMs: Long,
         val kind: ExportKind,
+        val operationId: Long = startedAtMs,
     )
 
     private val exportMarkerFile: File
@@ -267,8 +268,9 @@ class RestoreJournalStore(
         startedAtMs: Long,
     ): Boolean {
         val text = JSONObject()
-            .put("v", 1)
+            .put("v", 2)
             .put("startedAtMs", startedAtMs)
+            .put("operationId", startedAtMs)
             .put("kind", kind.name)
             .toString()
         val existing = runCatching {
@@ -284,7 +286,15 @@ class RestoreJournalStore(
         }
     }
 
-    fun clearExportInProgress() {
+    fun clearExportInProgress(operationId: Long? = null) {
+        // Operation-scoped clear (v3.90): a late clear
+        // from a finished export must not erase a newer
+        // export's marker. Null = user dismiss, clears.
+        if (operationId != null &&
+            exportInProgress()?.operationId != operationId
+        ) {
+            return
+        }
         if (exportMarkerFile.isFile) {
             AiVault.delete(exportMarkerFile)
         }
@@ -300,21 +310,28 @@ class RestoreJournalStore(
         if (!file.isFile) return null
         val text = runCatching { file.readText() }.getOrNull()
         return text?.let { parseExportMarker(it) }
-            ?: ExportInProgress(0L, ExportKind.PLAIN)
+            ?: ExportInProgress(0L, ExportKind.ENCRYPTED)
     }
 
     private fun parseExportMarker(
         text: String,
     ): ExportInProgress? = try {
         val root = JSONObject(text)
-        if (root.optInt("v", 0) != 1) {
+        if (root.optInt("v", 0) !in 1..2) {
             null
         } else {
+            val started = root.optLong("startedAtMs", 0L)
             ExportInProgress(
-                startedAtMs = root.optLong("startedAtMs", 0L),
+                startedAtMs = started,
+                // Unknown kind never assumes PLAIN (v3.90):
+                // retry asks for a password instead of
+                // silently writing a plain backup.
                 kind = ExportKind.entries.firstOrNull {
                     it.name == root.optString("kind")
-                } ?: ExportKind.PLAIN,
+                } ?: ExportKind.ENCRYPTED,
+                operationId = root.optLong(
+                    "operationId", started,
+                ),
             )
         }
     } catch (e: Exception) {
@@ -328,10 +345,10 @@ class RestoreJournalStore(
      * move/restore may have half-changed.
      */
     fun anySnapshotInProgress(): Boolean =
-        JournalSnapshotKind.entries.any { kind ->
-            snapshotStore.read(kind)?.state ==
-                JournalSnapshotState.IN_PROGRESS
-        }
+        inProgress() != null ||
+            JournalSnapshotKind.entries.any { kind ->
+                snapshotStore.guardBlocked(kind)
+            }
 
     private fun parseMarker(text: String): InProgress? = try {
         val root = JSONObject(text)

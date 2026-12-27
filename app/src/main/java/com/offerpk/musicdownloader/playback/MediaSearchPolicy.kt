@@ -57,17 +57,15 @@ object MediaSearchPolicy {
      * twice — intent plus session item — in either form.
      */
     fun dedupeKey(query: String): String {
-        var key = query.trim().lowercase()
-            .replace(Regex("\\s+"), " ")
-        for (filler in listOf(
-            "play ", "chalao ", "chala do ", "چلاؤ ",
-        )) {
-            if (key.startsWith(filler)) {
-                key = key.removePrefix(filler).trim()
-                break
-            }
-        }
-        return key
+        // Same normalization as the search itself
+        // (v3.90): NFC/NFD, diacritics, Arabic-script
+        // variants and punctuation collapse, filler and
+        // the spoken section lift out via parseCarQuery,
+        // and the category stays in the key so a Songs
+        // command never dedupes a Naat command away.
+        val parsed = parseCarQuery(query)
+        val section = parsed.category?.name ?: "ANY"
+        return section + "|" + parsed.phrase
     }
 
     /**

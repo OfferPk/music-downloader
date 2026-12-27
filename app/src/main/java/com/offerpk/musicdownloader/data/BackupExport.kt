@@ -2941,8 +2941,8 @@ class BackupManager(
         RestoreJournalStore.ExportInProgress? =
         journalStore?.exportInProgress()
 
-    fun clearExportInProgress() {
-        journalStore?.clearExportInProgress()
+    fun clearExportInProgress(operationId: Long? = null) {
+        journalStore?.clearExportInProgress(operationId)
     }
 
     /**

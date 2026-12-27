@@ -265,9 +265,23 @@ object PlaylistShareCacheCleanup {
         val dir = java.io.File(cacheDir, "playlists")
         val files = runCatching { dir.listFiles() }
             .getOrNull() ?: return 0
+        // A symlinked playlists dir must not aim the
+        // sweep outside our own cache (v3.90).
+        if (runCatching {
+                java.nio.file.Files.isSymbolicLink(dir.toPath())
+            }.getOrDefault(true)
+        ) {
+            return 0
+        }
         val canonicalDir = runCatching {
             dir.canonicalFile
         }.getOrNull() ?: return 0
+        val canonicalCache = runCatching {
+            cacheDir.canonicalFile
+        }.getOrNull() ?: return 0
+        if (canonicalDir.parentFile != canonicalCache) {
+            return 0
+        }
         var removed = 0
         for (file in files) {
             val stale = runCatching {
@@ -278,8 +292,14 @@ object PlaylistShareCacheCleanup {
                     file.name.endsWith(".m3u", true) &&
                     file.canonicalFile.parentFile ==
                     canonicalDir &&
-                    file.lastModified() in 1 until
-                    (nowMs - MAX_AGE_MS)
+                    // Older than 24h, or future-dated by
+                    // more than a week (clock moved back):
+                    // titles/paths must not sit in cache
+                    // until the clock catches up (v3.90).
+                    (file.lastModified() in
+                        1..(nowMs - MAX_AGE_MS) ||
+                        file.lastModified() >
+                        nowMs + 7L * MAX_AGE_MS)
             }.getOrDefault(false)
             if (stale && runCatching { file.delete() }
                     .getOrDefault(false)
