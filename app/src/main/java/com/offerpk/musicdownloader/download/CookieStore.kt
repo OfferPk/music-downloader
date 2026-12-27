@@ -277,6 +277,34 @@ class CookieStore(context: Context) {
          * lines for the three supported platforms. Bank,
          * email and other browser cookies never persist.
          */
+        // google.com name allowlist (v4.10): only the
+        // YouTube login family may ride; Gmail/Drive and
+        // every other google.com cookie stays out.
+        private val GOOGLE_COOKIE_NAMES = setOf(
+            "SID", "HSID", "SSID", "APISID", "SAPISID",
+            "SIDCC", "LOGIN_INFO",
+        )
+
+        fun googleCookieNameAllowed(name: String): Boolean {
+            val clean = name.trim()
+            return clean in GOOGLE_COOKIE_NAMES ||
+                (clean.startsWith("__Secure-") &&
+                    ("PSID" in clean || "PAPISID" in clean))
+        }
+
+        /** One Netscape line may be kept for [platform]. */
+        fun lineAllowedForPlatform(
+            domain: String,
+            name: String,
+            platform: CookiePlatform,
+        ): Boolean {
+            if (!platform.ownsDomain(domain)) return false
+            val d = domain.trim().lowercase().removePrefix(".")
+            val google = d == "google.com" ||
+                d.endsWith(".google.com")
+            return !google || googleCookieNameAllowed(name)
+        }
+
         fun storedImportText(
             text: String,
             nowSec: Long,
@@ -299,8 +327,9 @@ class CookieStore(context: Context) {
                 val expiry = fields[4].trim().toLongOrNull()
                     ?: continue
                 if (expiry in 1 until nowSec) continue
+                val name = fields[5].trim()
                 if (CookiePlatform.entries.any {
-                        it.ownsDomain(domain)
+                        lineAllowedForPlatform(domain, name, it)
                     }
                 ) {
                     kept += rawLine
@@ -320,6 +349,7 @@ class CookieStore(context: Context) {
         fun filterForPlatform(
             text: String,
             platform: CookiePlatform,
+            nowSec: Long = System.currentTimeMillis() / 1000L,
         ): String {
             val kept = mutableListOf<String>()
             for (rawLine in text.lineSequence()) {
@@ -332,9 +362,21 @@ class CookieStore(context: Context) {
                     continue
                 }
                 val data = line.removePrefix("#HttpOnly_")
-                val domain = data.split("\t")
-                    .firstOrNull()?.trim().orEmpty()
-                if (platform.ownsDomain(domain)) {
+                val fields = data.split("\t")
+                val domain = fields.firstOrNull()
+                    ?.trim().orEmpty()
+                // v4.10: expired lines drop here too, not
+                // only at import; google.com is name-gated.
+                val expiry = fields.getOrNull(4)?.trim()
+                    ?.toLongOrNull()
+                if (expiry != null && expiry in 1 until nowSec) {
+                    continue
+                }
+                val name = fields.getOrNull(5)?.trim().orEmpty()
+                if (lineAllowedForPlatform(
+                        domain, name, platform,
+                    )
+                ) {
                     kept += rawLine
                 }
             }
@@ -402,8 +444,14 @@ class CookieStore(context: Context) {
                 ) {
                     soonest = expiry
                 }
+                // v4.10: a Gmail cookie must not claim
+                // YouTube coverage in the summary either.
                 CookiePlatform.entries
-                    .firstOrNull { it.ownsDomain(domain) }
+                    .firstOrNull {
+                        lineAllowedForPlatform(
+                            domain, fields[5].trim(), it,
+                        )
+                    }
                     ?.let { live[it] = (live[it] ?: 0) + 1 }
             }
             // A file that is mostly malformed is not a

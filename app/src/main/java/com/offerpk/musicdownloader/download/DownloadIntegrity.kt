@@ -373,48 +373,94 @@ object DownloadIntegrity {
     }
 
     /**
-     * Is auto-retrying this failure sensible? Permanent failures
-     * (private/login/unsupported/removed) would only loop; network,
-     * rate-limit and integrity failures can succeed on a retry,
-     * resuming the kept partial where one exists.
+     * Queue auto-retry delay for this failure, or null
+     * when auto-retry must not happen (v4.10). Classified
+     * by kind, not "retryable unless permanent": 429
+     * honours Retry-After and retries once; bot-check,
+     * postprocessing and save-path never auto-retry (the
+     * engines already tried their fallbacks; hammering
+     * again only deepens a block or repeats the same
+     * write failure). A 403/signature refusal keeps its
+     * proven queue retry (v3.54).
      */
-    fun isRetryableError(message: String?, details: String?): Boolean {
+    fun queueRetryDelayMs(
+        message: String?,
+        details: String?,
+        count: Int,
+        jitterFraction: Double = 0.0,
+    ): Long? {
+        if (count < 1 || count > 3) return null
         val combined = "${message.orEmpty()} ${details.orEmpty()}"
-            .lowercase()
-        // A full disk and a broken engine bundle fail the
-        // same way on every auto-retry (v3.36): the queue
-        // used to requeue both three times, burning the
-        // slot and data, before showing the real cause.
-        // v3.54: Chief's manual retry after a 403 worked;
-        // the app must do that retry itself. A refusal
-        // log may mention cookies/sign-in or "extraction
-        // failed", which the permanent/engine checks
-        // below used to read as never-retry.
-        if (YoutubeClients.isForbiddenOrSignatureError(
-                combined,
+        val lower = combined.lowercase()
+        if (YoutubeClients.isForbiddenOrSignatureError(combined)) {
+            return AntiBlockPolicy.queueRetryDelayMs(
+                count, jitterFraction,
             )
-        ) {
-            return true
         }
-        if (isStorageFailure(combined)) return false
+        if (isStorageFailure(lower)) return null
         if (EngineInitPolicy.isEngineBrokenError(combined)) {
-            return false
+            return null
         }
-        val permanent = listOf(
+        val permanentPhrases = listOf(
             "private", "login", "log in", "sign in", "cookies",
             "unsupported url", "not a tiktok video",
             "not a facebook video", "not a youtube link",
             "age-restricted", "age restricted", "copyright",
             "not available in your country", "geo-restricted",
             "geo restricted", "account terminated",
-            // The same permanent failures in the Urdu wording, so a
-            // localized message never turns a private/login failure
-            // into an auto-retry loop on an Urdu phone.
             "private hai", "login chahiye", "sign-in mangti",
-            "link facebook video ka nahi", "link tiktok video ka nahi",
-            "youtube link nahi lagta", "facebook video link nahi lagta",
+            "link facebook video ka nahi",
+            "link tiktok video ka nahi",
+            "youtube link nahi lagta",
+            "facebook video link nahi lagta",
             "tiktok link nahi lagta", "playlist private hai",
         )
-        return permanent.none { it in combined }
+        if (permanentPhrases.any { it in lower }) return null
+        return when (classifyDownloadError(combined)) {
+            DownloadErrorKind.RATE_LIMITED -> {
+                if (count > 1) {
+                    null
+                } else {
+                    val serverMs = AntiBlockPolicy
+                        .parseRetryAfterSec(combined)
+                        ?.let { (it * 1000L).coerceAtMost(120_000L) }
+                    maxOf(
+                        AntiBlockPolicy.queueRetryDelayMs(
+                            count, jitterFraction,
+                        ),
+                        serverMs ?: 20_000L,
+                    )
+                }
+            }
+            DownloadErrorKind.BOT_CHECK,
+            DownloadErrorKind.POSTPROCESSING,
+            DownloadErrorKind.SAVE_PATH,
+            DownloadErrorKind.STORAGE,
+            DownloadErrorKind.ENGINE_BROKEN,
+            DownloadErrorKind.AGE_RESTRICTED,
+            DownloadErrorKind.LOGIN_REQUIRED,
+            DownloadErrorKind.PLAYLIST_PRIVATE,
+            DownloadErrorKind.PRIVATE_VIDEO,
+            DownloadErrorKind.VIDEO_UNAVAILABLE,
+            -> null
+            DownloadErrorKind.FORBIDDEN,
+            DownloadErrorKind.FORMAT_UNAVAILABLE,
+            DownloadErrorKind.NETWORK,
+            DownloadErrorKind.GENERIC,
+            -> AntiBlockPolicy.queueRetryDelayMs(
+                count, jitterFraction,
+            )
+        }
     }
+
+    /**
+     * Is auto-retrying this failure sensible? Permanent
+     * failures (private/login/unsupported/removed) would
+     * only loop; network, rate-limit and integrity
+     * failures can succeed on a retry, resuming the kept
+     * partial where one exists. (v4.10: one decision
+     * function above; this is its boolean face.)
+     */
+    fun isRetryableError(message: String?, details: String?): Boolean =
+        queueRetryDelayMs(message, details, count = 1) != null
 }

@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.downloadStateIsForTrack
 import com.offerpk.musicdownloader.playback.PreviewTrack
 
 /**
@@ -111,21 +112,41 @@ fun PreviewScreen(
                 text = stringResource(R.string.preview_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 8.dp, end = 8.dp),
             )
-            Spacer(modifier = Modifier.weight(1f))
-            AssistChip(
-                onClick = { },
-                enabled = false,
-                label = { Text(stringResource(R.string.preview_streaming)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Cloud,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+            // Non-clickable status pill (v4.10): a disabled
+            // chip read as a broken button to TalkBack.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceVariant,
                     )
-                },
-            )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Cloud,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(
+                    text = stringResource(
+                        R.string.preview_streaming,
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
 
         // Scrollable middle: on a short screen the artwork / controls
@@ -364,7 +385,10 @@ fun PreviewScreen(
             ) {
                 Text(stringResource(R.string.preview_download_button))
             }
-            when (val s = downloadState) {
+            // v4.10: only this track's state shows here.
+            when (val s = downloadState.takeIf {
+                downloadStateIsForTrack(it, track.videoId)
+            }) {
                 // In the pinned bottom area, in normal flow:
                 // percent + bar under the Download button, so
                 // the play/pause controls above stay fully

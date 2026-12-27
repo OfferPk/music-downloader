@@ -186,6 +186,56 @@ object AiSongsPolicy {
     const val BATCH_INTERVAL_MS = 2L * 60 * 60 * 1000
     const val MAX_ATTEMPTS = 3
 
+    /** FAILED entry dobara eligible honay ki muddat (v4.10). */
+    const val FAILED_COOLDOWN_MS = 7L * 24 * 60 * 60 * 1000
+
+    /**
+     * Excluded ids for ONE category (v4.10): QUEUED /
+     * DOWNLOADED / user-REMOVED in that category only.
+     * Cleanup-removed is not dislike and never bans; a
+     * FAILED entry is eligible again after the cooldown
+     * instead of being banned forever; another section's
+     * entry never excludes this section's candidate.
+     */
+    fun excludedIdsForCategory(
+        entries: List<AiSongEntry>,
+        category: ContentCategory,
+        nowMs: Long,
+    ): Set<String> = entries
+        .filter { it.category == category }
+        .filter { entry ->
+            when (entry.status) {
+                AiSongStatus.QUEUED,
+                AiSongStatus.DOWNLOADED,
+                -> true
+                AiSongStatus.REMOVED ->
+                    entry.removedReason !=
+                        AiSongEntry.REASON_CLEANUP
+                AiSongStatus.FAILED -> {
+                    val since = maxOf(
+                        entry.addedAtMs, entry.removedAtMs,
+                    )
+                    since > 0L &&
+                        nowMs - since < FAILED_COOLDOWN_MS
+                }
+            }
+        }
+        .map { it.videoId }
+        .toSet()
+
+    /**
+     * Whole-artist block threshold (v4.10): one deleted
+     * song tombstones that song, never the whole artist
+     * forever. Block only on repeated deletes — three
+     * outright, or two when the artist's net taste
+     * weight is not positive.
+     */
+    fun dislikedArtistBlocked(
+        deleteCount: Int,
+        netArtistWeight: Double,
+    ): Boolean = deleteCount >= 3 ||
+        (deleteCount >= 2 && netArtistWeight <= 0.0)
+
     /**
      * Batch due truth (v3.82): after every app update a
      * fresh batch of five is due at once, then every
@@ -369,6 +419,7 @@ object AiSongsPolicy {
             val moods = mutableMapOf<String, Double>()
             val titleWords = mutableMapOf<String, Double>()
             val dislikedArtists = mutableSetOf<String>()
+            val artistDeleteCounts = mutableMapOf<String, Int>()
             val dislikedMoods = mutableSetOf<String>()
             // (videoId, category) truth (v3.70 Boundary):
             // taste signals never cross sections; a legacy
@@ -532,11 +583,33 @@ object AiSongsPolicy {
                 if (entry.artist.isNotBlank()) {
                     artists[entry.artist.trim()] =
                         (artists[entry.artist.trim()] ?: 0.0) - penalty
-                    dislikedArtists += AiGeminiIdeasPolicy.normalizeKey(entry.artist)
+                    val artistKey = AiGeminiIdeasPolicy
+                        .normalizeKey(entry.artist)
+                    if (artistKey.isNotBlank()) {
+                        artistDeleteCounts[artistKey] =
+                            (artistDeleteCounts[artistKey] ?: 0) + 1
+                    }
                 }
                 moodsIn(entry.title).forEach { mood ->
                     moods[mood] = (moods[mood] ?: 0.0) - penalty
                     dislikedMoods += mood
+                }
+            }
+            // v4.10: threshold, not one-delete-forever.
+            val netWeightByArtistKey = artists.entries
+                .groupBy {
+                    AiGeminiIdeasPolicy.normalizeKey(it.key)
+                }
+                .mapValues { (_, rows) ->
+                    rows.sumOf { it.value }
+                }
+            artistDeleteCounts.forEach { (key, count) ->
+                if (dislikedArtistBlocked(
+                        count,
+                        netWeightByArtistKey[key] ?: 0.0,
+                    )
+                ) {
+                    dislikedArtists += key
                 }
             }
             fun sorted(map: Map<String, Double>) =
@@ -1907,9 +1980,8 @@ object AiDailySongsManager {
                     key, geminiProfiles, totals,
                 )
             }.orEmpty()
-            val excluded = (libraryIds +
-                state.entries.map { it.videoId }.toSet())
-                .toMutableSet()
+            // v4.10: excluded is per-category (below), not
+            // every entry of any status/section forever.
             // Queue truth counts (v3.71): added is claimed
             // only for queue-accepted songs; waiting and
             // checking are reported as themselves.
@@ -1919,6 +1991,11 @@ object AiDailySongsManager {
             var checkingCount = 0
             var alreadyCount = 0
             for ((category, count) in allocation) {
+                val excluded = (libraryIds +
+                    AiSongsPolicy.excludedIdsForCategory(
+                        state.entries, category,
+                        System.currentTimeMillis(),
+                    )).toMutableSet()
                 val profile = profiles.first { it.category == category }
                 val query = AiSongsPolicy.ensureMoodQuery(
                     geminiQueries[category], profile,
@@ -1935,7 +2012,13 @@ object AiDailySongsManager {
                             it.durationSec,
                         )
                     } + state.entries
-                    .filter { it.category == category }
+                    // v4.10: same scope as excluded — a
+                    // cleanup/failed-old entry's fingerprint
+                    // does not ban the recording either.
+                    .filter {
+                        it.category == category &&
+                            it.videoId in excluded
+                    }
                     .map {
                         AiSongsPolicy.OwnedFingerprint(
                             it.title, it.artist,

@@ -53,11 +53,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.downloadStateShowsSpinnerFor
+import com.offerpk.musicdownloader.download.trackVideoId
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.search.SavedSearch
 import com.offerpk.musicdownloader.search.SavedSearchKind
@@ -458,6 +462,13 @@ fun SearchScreen(
 
         // Download progress, shared with the Download tab (one download
         // at a time, whichever tab started it).
+        // v4.10: Done/Error only for a track in these
+        // results (or an unkeyed summary); another tab's
+        // finished download never claims this screen.
+        val bannerTrackIds =
+            (state as? SearchUiState.Results)
+                ?.results?.map { it.videoId }?.toSet()
+                .orEmpty()
         when (val s = downloadState) {
             is DownloadState.Downloading -> DownloadProgressBar(
                 title = "${stringResource(
@@ -468,17 +479,27 @@ fun SearchScreen(
                     horizontal = 16.dp, vertical = 8.dp,
                 ),
             )
-            is DownloadState.Done -> Text(
+            is DownloadState.Done -> if (
+                s.trackVideoId() == null ||
+                s.trackVideoId() in bannerTrackIds
+            ) Text(
                 text = "${stringResource(R.string.download_done)}\n${s.title}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
-            is DownloadState.Error -> Text(
+            is DownloadState.Error -> if (
+                s.trackVideoId() == null ||
+                s.trackVideoId() in bannerTrackIds
+            ) Text(
                 text = s.message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Assertive },
             )
             else -> Unit
         }
@@ -605,8 +626,9 @@ fun SearchScreen(
                                 showStats = true,
                                 isDownloaded = downloaded,
                                 isDownloading =
-                                    downloadState is DownloadState.Downloading ||
-                                        downloadState is DownloadState.FetchingInfo,
+                                    downloadStateShowsSpinnerFor(
+                                        downloadState, result.videoId,
+                                    ),
                                 isPreviewLoading = previewLoadingId == result.videoId,
                                 onTap = {
                                     if (downloaded) {
@@ -803,10 +825,10 @@ fun SearchScreen(
                                     showStats = true,
                                     isDownloaded = downloaded,
                                     isDownloading =
-                                        downloadState is
-                                            DownloadState.Downloading ||
-                                            downloadState is
-                                                DownloadState.FetchingInfo,
+                                        downloadStateShowsSpinnerFor(
+                                            downloadState,
+                                            result.videoId,
+                                        ),
                                     isPreviewLoading =
                                         previewLoadingId == result.videoId,
                                     onTap = {

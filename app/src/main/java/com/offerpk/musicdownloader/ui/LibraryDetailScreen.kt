@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,11 +25,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -116,6 +120,7 @@ fun LibraryDetailScreen(
     var renameText by remember { mutableStateOf(library.name) }
     var showDelete by remember { mutableStateOf(false) }
     var showArtwork by remember { mutableStateOf(false) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
     var songForArtwork by remember { mutableStateOf<Song?>(null) }
     val alreadyInLibraryIds = remember(songs) { songs.map { it.id }.toSet() }
     var playlistSort by rememberSaveable { mutableStateOf(PlaylistSort.CUSTOM) }
@@ -253,73 +258,116 @@ fun LibraryDetailScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(
-                onClick = {
-                    // Export/share the list as plain text (titles,
-                    // artists, durations — never file paths).
-                    val intent = android.content.Intent(
-                        android.content.Intent.ACTION_SEND,
-                    ).apply {
-                        type = "text/plain"
-                        putExtra(
-                            android.content.Intent.EXTRA_SUBJECT,
-                            library.name,
-                        )
-                        putExtra(
-                            android.content.Intent.EXTRA_TEXT,
-                            PlaylistPolish.exportText(
-                                library.name,
-                                displayedSongs,
-                            ),
-                        )
-                    }
-                    context.startActivity(
-                        android.content.Intent.createChooser(intent, shareLabel),
+            // Header actions in one overflow menu (v4.10):
+            // four 48dp buttons left the title ~20dp at
+            // 360dp; the title now keeps the row.
+            Box {
+                IconButton(
+                    onClick = { showHeaderMenu = true },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = stringResource(
+                            R.string.content_more_options,
+                        ),
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
-                },
-                enabled = songs.isNotEmpty(),
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Share,
-                    contentDescription = shareLabel,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            IconButton(
-                onClick = { showArtwork = true },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Image,
-                    contentDescription = stringResource(
-                        R.string.artwork_playlist_button, library.name,
-                    ),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            IconButton(
-                onClick = {
-                    renameText = library.name
-                    showRename = true
-                },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Edit,
-                    contentDescription = stringResource(R.string.library_rename),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            IconButton(
-                onClick = { showDelete = true },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = stringResource(R.string.library_delete_library),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
+                }
+                DropdownMenu(
+                    expanded = showHeaderMenu,
+                    onDismissRequest = { showHeaderMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(shareLabel) },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Share, null)
+                        },
+                        enabled = songs.isNotEmpty(),
+                        onClick = {
+                            showHeaderMenu = false
+                            // Export/share the list as plain
+                            // text (titles, artists, durations
+                            // — never file paths).
+                            val intent = android.content.Intent(
+                                android.content.Intent.ACTION_SEND,
+                            ).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    android.content.Intent
+                                        .EXTRA_SUBJECT,
+                                    library.name,
+                                )
+                                putExtra(
+                                    android.content.Intent
+                                        .EXTRA_TEXT,
+                                    PlaylistPolish.exportText(
+                                        library.name,
+                                        displayedSongs,
+                                    ),
+                                )
+                            }
+                            context.startActivity(
+                                android.content.Intent
+                                    .createChooser(
+                                        intent, shareLabel,
+                                    ),
+                            )
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .artwork_playlist_button,
+                                    library.name,
+                                ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Image, null)
+                        },
+                        onClick = {
+                            showHeaderMenu = false
+                            showArtwork = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.library_rename,
+                                ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Edit, null)
+                        },
+                        onClick = {
+                            showHeaderMenu = false
+                            renameText = library.name
+                            showRename = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .library_delete_library,
+                                ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Delete, null)
+                        },
+                        onClick = {
+                            showHeaderMenu = false
+                            showDelete = true
+                        },
+                    )
+                }
             }
         }
 

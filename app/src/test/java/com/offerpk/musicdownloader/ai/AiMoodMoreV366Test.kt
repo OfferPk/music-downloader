@@ -106,6 +106,16 @@ class AiMoodMoreV366Test {
                 status = AiSongStatus.REMOVED,
                 addedAtMs = now,
             ),
+            // v4.10: one delete no longer bans the whole
+            // artist; the second delete crosses threshold.
+            AiSongEntry(
+                videoId = "gone2", title = "Sad Judai Two",
+                artist = "Hated Artist",
+                category = ContentCategory.SONGS,
+                day = "2026-12-26",
+                status = AiSongStatus.REMOVED,
+                addedAtMs = now,
+            ),
         )
         val profile = AiSongsPolicy.profiles(
             songs, entries, emptyList(), emptyMap(), nowMs = now,

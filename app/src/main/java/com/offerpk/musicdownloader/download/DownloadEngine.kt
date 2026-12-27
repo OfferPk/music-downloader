@@ -56,11 +56,15 @@ sealed interface DownloadState {
         val percent: Float,
         val downloadedBytes: Long,
         val status: String,
+        /** Track this progress belongs to (v4.10), if known. */
+        val videoId: String? = null,
     ) : DownloadState
     data class Done(
         val title: String,
         /** Facebook audio-only (v3.13): landed in the Library. */
         val audioOnly: Boolean = false,
+        /** Track that finished (v4.10), if a single track. */
+        val videoId: String? = null,
     ) : DownloadState
 
     /** Already in the library: UI asks Play / Download anyway / Cancel. */
@@ -121,8 +125,54 @@ sealed interface DownloadState {
         val details: String? = null,
         /** Preview shows Update Engine & Retry (v3.54). */
         val showUpdateEngineRetry: Boolean = false,
+        /** Track that failed (v4.10), if a single track. */
+        val videoId: String? = null,
     ) : DownloadState
 }
+
+/** YouTube video id from a watch/shorts/youtu.be URL (v4.10). */
+fun youtubeVideoIdFromUrl(url: String?): String? {
+    val raw = url?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val patterns = listOf(
+        Regex("[?&]v=([A-Za-z0-9_-]{6,})"),
+        Regex("youtu\\.be/([A-Za-z0-9_-]{6,})"),
+        Regex("/(?:shorts|live|embed)/([A-Za-z0-9_-]{6,})"),
+    )
+    return patterns.firstNotNullOfOrNull { it.find(raw)?.groupValues?.get(1) }
+}
+
+/** Track identity a state carries, or null when unkeyed (v4.10). */
+fun DownloadState.trackVideoId(): String? = when (this) {
+    is DownloadState.Downloading -> videoId
+    is DownloadState.Done -> videoId
+    is DownloadState.Error -> videoId
+    is DownloadState.FetchingInfo -> youtubeVideoIdFromUrl(url)
+    else -> null
+}
+
+/**
+ * True when [state] may be shown for [videoId] (v4.10): a
+ * keyed state only for its own track; an unkeyed state
+ * (playlist summary, engine-not-ready) cannot be proven to
+ * belong elsewhere, so it still shows.
+ */
+fun downloadStateIsForTrack(
+    state: DownloadState,
+    videoId: String,
+): Boolean {
+    val owner = state.trackVideoId() ?: return true
+    return owner == videoId
+}
+
+/** Row spinner only on the exact downloading track (v4.10). */
+fun downloadStateShowsSpinnerFor(
+    state: DownloadState,
+    videoId: String,
+): Boolean =
+    (state is DownloadState.Downloading ||
+        state is DownloadState.FetchingInfo) &&
+        state.trackVideoId() == videoId
 
 /**
  * Downloads YouTube audio on the device with yt-dlp (youtubedl-boom-lite).
@@ -1437,6 +1487,7 @@ class DownloadEngine(
             percent = -1f,
             downloadedBytes = 0L,
             status = context.getString(R.string.download_queued_status),
+            videoId = youtubeVideoIdFromUrl(url),
         )
         val added = DownloadQueue.enqueue(
             context,
@@ -1976,15 +2027,24 @@ context.getString(R.string.err_link_unreadable),
                 url, progressPrefix = null, gen = gen,
                 category = category, snapshot = snapshot,
             )
-            if (gen == generation) _state.value = DownloadState.Done(title)
+            if (gen == generation) {
+                _state.value = DownloadState.Done(
+                    title,
+                    videoId = youtubeVideoIdFromUrl(url),
+                )
+            }
         } catch (e: DownloadFailure) {
-            if (gen == generation) _state.value = e.toErrorState()
+            if (gen == generation) {
+                _state.value =
+                    e.toErrorState(youtubeVideoIdFromUrl(url))
+            }
         } catch (e: Exception) {
             // v4.07: see shared path — queue must never stick.
             if (gen == generation) {
                 _state.value = DownloadState.Error(
                     friendlyError(e),
                     SecretScrub.scrub(e.message.orEmpty()),
+                    videoId = youtubeVideoIdFromUrl(url),
                 )
             }
         }
@@ -2054,6 +2114,7 @@ context.getString(R.string.err_link_unreadable),
                     percent = -1f,
                     downloadedBytes = 0L,
                     status = "",
+                    videoId = entry.videoId,
                 )
                 return@forEachIndexed
             }
@@ -2062,6 +2123,7 @@ context.getString(R.string.err_link_unreadable),
                 percent = -1f,
                 downloadedBytes = 0L,
                 status = "",
+                videoId = entry.videoId,
             )
             try {
                 // An explicit chip category applies to the whole
@@ -2153,7 +2215,9 @@ context.getString(R.string.err_link_unreadable),
         )
     }
 
-    private fun DownloadFailure.toErrorState(): DownloadState.Error =
+    private fun DownloadFailure.toErrorState(
+        videoId: String? = null,
+    ): DownloadState.Error =
         DownloadState.Error(
             // Unknown cause: plain "download failed", never
             // a guessed connection blame (v3.36).
@@ -2186,6 +2250,7 @@ context.getString(R.string.err_link_unreadable),
                 raw = details,
                 maxChars = DETAILS_MAX_CHARS,
             ),
+            videoId = videoId,
         )
 
     /**
@@ -2798,8 +2863,10 @@ context.getString(R.string.err_link_unreadable),
                     // only new progress bytes, only on a counted
                     // connection (see recordProgressUsage).
                     recordProgressUsage(usageOwner, bytes)
-                    targetState.value =
-                        DownloadState.Downloading(progressTitle, percent, bytes, status)
+                    targetState.value = DownloadState.Downloading(
+                        progressTitle, percent, bytes, status,
+                        videoId = youtubeVideoIdFromUrl(url),
+                    )
                     onProgress?.invoke(percent)
                 }
             },
@@ -3204,6 +3271,7 @@ context.getString(R.string.err_file_missing_song),
             percent = -1f,
             downloadedBytes = 0L,
             status = "",
+            videoId = youtubeVideoIdFromUrl(url),
         )
         scope.launch {
             when (updateYtdlpForBlock()) {
@@ -3214,6 +3282,7 @@ context.getString(R.string.err_file_missing_song),
                                 .err_downloader_updating_try_again,
                         ),
                         showUpdateEngineRetry = true,
+                        videoId = youtubeVideoIdFromUrl(url),
                     )
                 else -> download(url)
             }

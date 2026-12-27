@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +55,7 @@ import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.downloadStateShowsSpinnerFor
 import com.offerpk.musicdownloader.download.DownloadViewModel
 import com.offerpk.musicdownloader.search.DiscoverCachePackInfo
 import com.offerpk.musicdownloader.search.DiscoverFreshness
@@ -147,6 +150,10 @@ fun DiscoverScreen(
     }
     val allEmpty = sections.isNotEmpty() && sections.none { it.loading || it.items.isNotEmpty() }
 
+    // v4.10: scroll survives rotation/process death.
+    val discoverListState = rememberSaveable(
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -170,6 +177,19 @@ fun DiscoverScreen(
                 )
             }
         }
+
+        // Refresh is never silent (v4.10): TalkBack hears
+        // it start; the always-composed node announces.
+        LiveStatusText(
+            text = if (isRefreshing) {
+                stringResource(R.string.v410_discover_refreshing)
+            } else {
+                ""
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        )
 
         // Header scrolls with the list (v3.99): at 360x640
         // with large font the fixed how/banner/switch/packs
@@ -384,7 +404,10 @@ fun DiscoverScreen(
             )
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = discoverListState,
+                modifier = Modifier.fillMaxSize(),
+            ) {
             item(key = "discover-header") {
                 Column { headerContent() }
             }
@@ -570,8 +593,10 @@ fun DiscoverScreen(
                             SearchResultRow(
                                 result = result,
                                 isDownloaded = downloaded,
-                                isDownloading = downloadState is DownloadState.Downloading ||
-                                    downloadState is DownloadState.FetchingInfo,
+                                isDownloading =
+                                    downloadStateShowsSpinnerFor(
+                                        downloadState, result.videoId,
+                                    ),
                                 isPreviewLoading = previewLoadingId == result.videoId,
                                 onTap = {
                                     if (downloaded) onPlayDownloaded(

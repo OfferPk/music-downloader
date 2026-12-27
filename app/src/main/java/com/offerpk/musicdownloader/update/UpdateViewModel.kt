@@ -747,7 +747,10 @@ class UpdateViewModel(
             } catch (e: WrongAssetBody) {
                 // The server sent a different file (v3.36):
                 // nothing was written and the kept .part is
-                // untouched, so Retry resumes honestly.
+                // untouched. v4.10: the remembered release
+                // is stale — forget it so Retry re-checks
+                // instead of fetching the wrong asset again.
+                lastRelease = null
                 _state.value = UpdateState.Failed(
                     context.getString(
                         R.string.err_update_server_refused,
@@ -1030,6 +1033,11 @@ class UpdateViewModel(
         // resumePendingDownload finds the final file and the
         // reuse path above offers it with no transfer.
         val check = validateApk(context, file, release)
+        // v4.10: size/checksum/version mismatch = stale
+        // release metadata; Retry must re-check fresh.
+        if (UpdateLogic.verdictMeansStaleRelease(check.verdict)) {
+            lastRelease = null
+        }
         clearPendingDownload()
         _downloadDialogHidden.value = false
         _state.value = if (check.verdict is UpdateLogic.ApkVerdict.Ok) {

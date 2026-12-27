@@ -673,12 +673,23 @@ object RadioBrowser {
             // Units differ: nextOffset is per-plan, kept is
             // merged. On truncation step back one whole page
             // (legacy entries: back to 0) so no station skips.
+            // v4.10: offset from the kept count, scaled
+            // to per-plan units (kept/total of the way).
+            // One page back from a far-advanced offset
+            // skipped every station between the kept list
+            // and that page; legacy entries (no pageStep)
+            // still restart at 0, never skip.
             nextOffset = if (
                 keptStations.size < entry.stations.size
             ) {
-                if (entry.pageStep > 0) {
-                    (entry.nextOffset - entry.pageStep)
-                        .coerceAtLeast(0)
+                if (entry.pageStep > 0 &&
+                    entry.stations.isNotEmpty()
+                ) {
+                    (keptStations.size.toLong() *
+                        entry.nextOffset /
+                        entry.stations.size)
+                        .toInt()
+                        .coerceIn(0, entry.nextOffset)
                 } else {
                     0
                 }
@@ -888,7 +899,15 @@ object RadioBrowser {
             // A failed plan may hold more stations: never
             // claim the partial list is complete.
             hasMore = hasMore || failedPlans > 0,
-            nextOffset = query.safeOffset + planLimit(plans.size),
+            // v4.10: a partial page does not advance the
+            // offset past the failed plan's stations; the
+            // next load-more retries this page (merge
+            // dedupes what already arrived).
+            nextOffset = if (failedPlans > 0) {
+                query.safeOffset
+            } else {
+                query.safeOffset + planLimit(plans.size)
+            },
             partial = failedPlans > 0,
             pageStep = planLimit(plans.size),
         )
