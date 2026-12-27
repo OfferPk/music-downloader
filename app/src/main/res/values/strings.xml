@@ -2103,4 +2103,7 @@
     <string name="backup_export_marker_failed">Export could not start safely, so nothing was written. Try again.</string>
     <string name="err_update_install_no_space">Not enough free space to install: Android needs about %1$s free for its install copy, this phone has %2$s free. The downloaded update is kept — free some space, then tap Retry. Nothing was deleted.</string>
     <string name="update_manual_install">Install from the downloaded file</string>
+    <string name="ai_key_saved_success">Key saved successfully — it stays encrypted on this phone only.</string>
+    <string name="ai_key_popup_ok_title">Done</string>
+    <string name="ai_key_popup_fail_title">Not done</string>
 </resources>
