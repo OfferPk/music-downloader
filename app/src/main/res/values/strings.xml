@@ -137,7 +137,7 @@
     <string name="update_retry">Retry</string>
 
     <string name="library_title">Your music</string>
-    <string name="library_play_all">Play all (shuffle)</string>
+    <string name="library_play_all">Play all</string>
     <string name="library_all">All songs</string>
     <string name="library_favourites">Favourites</string>
     <string name="library_empty">No songs yet.\nPaste a YouTube link on the Download tab and it will appear here.</string>
@@ -183,7 +183,7 @@
     <string name="library_no_libraries">No libraries yet.\nTap “New library” and give it your own name, then add songs to it.</string>
     <string name="library_no_libraries_short">No libraries yet — create one below.</string>
     <string name="library_card_count">%1$d songs</string>
-    <string name="library_card_play">Play this library</string>
+    <string name="library_card_play">Play %1$s</string>
     <string name="library_browse">Browse</string>
     <string name="browse_artist">Artist</string>
     <string name="browse_album">Album</string>

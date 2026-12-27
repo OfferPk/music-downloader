@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -2088,7 +2089,7 @@ private fun BrowseGroupCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clickable(onClick = onTap),
+            .clickable(role = Role.Button, onClick = onTap),
     ) {
         Row(
             modifier = Modifier
@@ -2161,7 +2162,7 @@ private fun LibraryCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clickable(onClick = onTap),
+            .clickable(role = Role.Button, onClick = onTap),
     ) {
         Row(
             modifier = Modifier
@@ -2210,7 +2211,10 @@ private fun LibraryCard(
             ) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(R.string.library_card_play),
+                    contentDescription = stringResource(
+                        R.string.library_card_play,
+                        item.library.name,
+                    ),
                     modifier = Modifier.size(28.dp),
                 )
             }
@@ -2251,7 +2255,10 @@ private fun AddToLibraryDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onPick(item.library.id) }
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) {
+                                        onPick(item.library.id)
+                                    }
                                     .padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -2660,7 +2667,7 @@ private fun SmartCollectionCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .semantics { selected = isSelected }
-            .clickable(onClick = onSelect),
+            .clickable(role = Role.Button, onClick = onSelect),
     ) {
         Row(
             modifier = Modifier

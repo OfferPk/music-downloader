@@ -340,6 +340,16 @@ object UpdateLogic {
     sealed interface ApkVerdict {
         data object Ok : ApkVerdict
         data class Bad(val message: LocalizedMessage) : ApkVerdict
+
+        /**
+         * Verification itself could not run (signer/hash
+         * unreadable, v4.14): not proof the file is bad, so
+         * the kept APK must not be deleted — retry instead
+         * of a full re-download on metered data.
+         */
+        data class Unverifiable(
+            val message: LocalizedMessage,
+        ) : ApkVerdict
     }
 
     /**
@@ -425,11 +435,18 @@ object UpdateLogic {
                 LocalizedMessage(R.string.err_update_size_mismatch),
             )
         cleanSha256(expectedSha256) != null &&
+            actualSha256 == null ->
+            ApkVerdict.Unverifiable(
+                LocalizedMessage(
+                    R.string.err_update_checksum_mismatch,
+                ),
+            )
+        cleanSha256(expectedSha256) != null &&
             cleanSha256(actualSha256) != cleanSha256(expectedSha256) ->
             ApkVerdict.Bad(
                 LocalizedMessage(R.string.err_update_checksum_mismatch),
             )
-        signerMatches == null -> ApkVerdict.Bad(
+        signerMatches == null -> ApkVerdict.Unverifiable(
             LocalizedMessage(R.string.err_update_signer_unreadable),
         )
         signerMatches != true -> ApkVerdict.Bad(

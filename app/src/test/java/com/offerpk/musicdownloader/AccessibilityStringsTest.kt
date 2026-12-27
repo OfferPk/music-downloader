@@ -323,10 +323,24 @@ class AccessibilityStringsTest {
             "new identical EN/UR strings: $identical",
             identical.size <= 88,
         )
-        val tumForm = ur.values.count {
-            Regex("\\b[Kk]aro\\b").containsMatchIn(it)
+        // v4.14: every tum-form imperative, not only karo.
+        // Quoted voice hints are commands the user speaks,
+        // not the app addressing Chief, so they are exempt
+        // only inside quotes.
+        val tumForm = ur.values.count { value ->
+            val unquoted = value.replace(
+                Regex("\"[^\"]*\""), " ",
+            )
+            Regex(
+                "\\b(?i)(karo|chalao|roko|lagao|bhejo|" +
+                    "chuno|kholo|dikhao|sunao|batao|dekho|" +
+                    "dohrao)\\b",
+            ).containsMatchIn(unquoted)
         }
-        assertEquals("Urdu tum-form karo must stay zero", 0, tumForm)
+        assertEquals(
+            "Urdu tum-form imperatives must stay zero",
+            0, tumForm,
+        )
         val longIdentical = identical.count {
             en[it].orEmpty().split(Regex("\\s+")).size >= 4
         }

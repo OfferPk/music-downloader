@@ -100,12 +100,14 @@ object VoiceCommandParser {
     )
 
     private val PAUSE = listOf(
-        "pause", "stop", "roko", "rok", "band", "ruk", "thahro",
+        "pause", "stop", "roko", "rokein", "rok", "band",
+        "ruk", "thahro",
         "thehro", "روکو", "بند", "رک",
     )
 
     private val PLAY = listOf(
-        "play", "resume", "chalao", "chala", "bajao", "baja",
+        "play", "resume", "chalao", "chalayein", "chala",
+        "bajao", "bajayein", "baja",
         "shuru", "start", "چلاؤ", "بجاؤ", "شروع",
     )
 

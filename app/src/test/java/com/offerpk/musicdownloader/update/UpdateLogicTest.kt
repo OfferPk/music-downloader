@@ -273,12 +273,15 @@ class UpdateLogicTest {
             (v as UpdateLogic.ApkVerdict.Bad).message.resId,
         )
         // v3.42: unreadable signer is its own honest message,
-        // never "signed differently".
+        // never "signed differently". v4.14: it is
+        // Unverifiable, not proven Bad, so the kept APK is
+        // not deleted on a transient read failure.
         val unknown = verdict(signer = null)
-        assertTrue(unknown is UpdateLogic.ApkVerdict.Bad)
+        assertTrue(unknown is UpdateLogic.ApkVerdict.Unverifiable)
         assertEquals(
             R.string.err_update_signer_unreadable,
-            (unknown as UpdateLogic.ApkVerdict.Bad).message.resId,
+            (unknown as UpdateLogic.ApkVerdict.Unverifiable)
+                .message.resId,
         )
     }
 
@@ -343,7 +346,8 @@ class UpdateLogicTest {
         )
         assertEquals(
             R.string.err_update_signer_unreadable,
-            (v as UpdateLogic.ApkVerdict.Bad).message.resId,
+            (v as UpdateLogic.ApkVerdict.Unverifiable)
+                .message.resId,
         )
     }
 
@@ -642,8 +646,13 @@ class UpdateLogicTest {
             R.string.err_update_checksum_mismatch,
             (shaBad as UpdateLogic.ApkVerdict.Bad).message.resId,
         )
-        // Unreadable file hash can never pass a published checksum.
-        assertTrue(fullVerdict(12345, null) is UpdateLogic.ApkVerdict.Bad)
+        // Unreadable file hash can never pass a published
+        // checksum; v4.14 it is Unverifiable (kept for retry),
+        // never Ok and never proven Bad.
+        assertTrue(
+            fullVerdict(12345, null)
+                is UpdateLogic.ApkVerdict.Unverifiable,
+        )
     }
 
     // --- Stale published version must not hide updates (v3.05) ---

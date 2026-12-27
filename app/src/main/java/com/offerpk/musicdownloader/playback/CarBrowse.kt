@@ -125,7 +125,8 @@ data class CarSearchQuery(
 private val VOICE_FILLER = setOf(
     "play", "playing", "track", "music",
     "please", "the", "a", "an", "me", "for",
-    "chalao", "chala", "chalado", "sunao", "suna", "lagao", "laga",
+    "chalao", "chalayein", "chala", "chalado", "sunao",
+    "sunayein", "suna", "lagao", "lagayein", "laga",
     "چلاؤ", "چلا", "سناؤ", "سنا", "لگاؤ", "لگا", "براہ", "مہربانی",
 ).map(::normalizeCarText).toSet() // compare in normalised form (ؤ -> و)
 
