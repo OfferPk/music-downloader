@@ -49,15 +49,21 @@ class PodcastUrduSpeaker(context: Context) {
     @Volatile private var currentUtteranceId: String? = null
 
     init {
-        tts = TextToSpeech(context.applicationContext) { status ->
+        tts = runCatching {
+            TextToSpeech(context.applicationContext) { status ->
             state = if (status != TextToSpeech.SUCCESS) {
                 State.UNAVAILABLE
             } else {
                 applyUrduVoice()
             }
-            readyCallback?.invoke(state)
+                readyCallback?.invoke(state)
+            }
+        }.getOrElse {
+            state = State.UNAVAILABLE
+            null
         }
-        tts?.setOnUtteranceProgressListener(
+        runCatching {
+            tts?.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
 
@@ -77,24 +83,28 @@ class PodcastUrduSpeaker(context: Context) {
                         onUtteranceDone?.invoke()
                     }
                 }
-            },
-        )
+                },
+            )
+        }
     }
 
     private fun applyUrduVoice(): State {
         val engine = tts ?: return State.UNAVAILABLE
-        val urduPk = Locale("ur", "PK")
-        val result = engine.setLanguage(urduPk)
-        if (result == TextToSpeech.LANG_MISSING_DATA ||
-            result == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            // Some engines carry generic "ur" without the PK tag.
-            val generic = engine.setLanguage(Locale("ur"))
-            if (generic == TextToSpeech.LANG_MISSING_DATA ||
-                generic == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                return State.VOICE_MISSING
-            }
+        // v4.00: only documented available results are READY.
+        // An unexpected/error result is never false-ready, and
+        // the system-default/Hindi voice is never selected.
+        fun available(result: Int): Boolean =
+            result == TextToSpeech.LANG_AVAILABLE ||
+                result == TextToSpeech.LANG_COUNTRY_AVAILABLE ||
+                result == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE
+        val result = runCatching {
+            engine.setLanguage(Locale("ur", "PK"))
+        }.getOrDefault(TextToSpeech.ERROR)
+        if (!available(result)) {
+            val generic = runCatching {
+                engine.setLanguage(Locale("ur"))
+            }.getOrDefault(TextToSpeech.ERROR)
+            if (!available(generic)) return State.VOICE_MISSING
         }
         // Prefer ur-PK, then generic ur, then another
         // country's Urdu (v3.99); first-listed used to let
@@ -111,8 +121,10 @@ class PodcastUrduSpeaker(context: Context) {
 
     /** Re-check after the user returns from voice-data install. */
     fun refreshVoice(): State {
-        if (state == State.VOICE_MISSING) {
-            state = applyUrduVoice()
+        if (state == State.VOICE_MISSING ||
+            state == State.UNAVAILABLE
+        ) {
+            if (tts != null) state = applyUrduVoice()
         }
         return state
     }
@@ -130,16 +142,20 @@ class PodcastUrduSpeaker(context: Context) {
     fun speak(index: Int, text: String, rate: Float): Boolean {
         val engine = tts ?: return false
         if (state != State.READY || text.isBlank()) return false
-        engine.setSpeechRate(rate.coerceIn(0.5f, 2.5f))
+        runCatching {
+            engine.setSpeechRate(rate.coerceIn(0.5f, 2.5f))
+        }
         speakingIndex = index
         val utteranceId = "urdu-${++utteranceSeq}-$index"
         currentUtteranceId = utteranceId
-        val result = engine.speak(
-            text,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            utteranceId,
-        )
+        val result = runCatching {
+            engine.speak(
+                text,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                utteranceId,
+            )
+        }.getOrDefault(TextToSpeech.ERROR)
         if (result != TextToSpeech.SUCCESS) {
             speakingIndex = -1
             currentUtteranceId = null
@@ -151,17 +167,23 @@ class PodcastUrduSpeaker(context: Context) {
     fun stop() {
         speakingIndex = -1
         currentUtteranceId = null
-        tts?.stop()
+        runCatching { tts?.stop() }
     }
 
     fun shutdown() {
         stop()
-        tts?.shutdown()
+        runCatching { tts?.shutdown() }
         tts = null
         state = State.UNAVAILABLE
     }
 
     companion object {
+        /** Pure TTS language-result classification (v4.00). */
+        fun languageAvailable(result: Int): Boolean =
+            result == TextToSpeech.LANG_AVAILABLE ||
+                result == TextToSpeech.LANG_COUNTRY_AVAILABLE ||
+                result == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE
+
         /** System screen that installs missing TTS voice data. */
         fun installVoiceIntent(): Intent =
             Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)

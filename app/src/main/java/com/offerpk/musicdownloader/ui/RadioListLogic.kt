@@ -29,6 +29,32 @@ import com.offerpk.musicdownloader.playback.RadioStation
  */
 object RadioListLogic {
 
+    /**
+     * Display-safe station title (v4.00). Directory data can
+     * carry control characters or replacement glyphs; strip
+     * them, and fall back to the station name when the raw
+     * title is blank or mostly unreadable. Urdu text is
+     * never transliterated or re-encoded here.
+     */
+    fun displayTitle(raw: String?, fallbackStationName: String): String {
+        fun clean(value: String): String = value
+            .filter { !it.isISOControl() && it != '\uFFFD' }
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val cleaned = clean(raw.orEmpty())
+        val rawVisible = raw.orEmpty().count { !it.isWhitespace() }
+        val bad = raw.orEmpty().count {
+            it.isISOControl() || it == '\uFFFD'
+        }
+        if (cleaned.isNotBlank() &&
+            (rawVisible == 0 || bad * 2 < rawVisible)
+        ) {
+            return cleaned
+        }
+        return clean(fallbackStationName).ifBlank { cleaned }
+    }
+
+
     /** Same station? Identity match or same stream URL. */
     fun isSameStation(a: RadioStation, b: RadioStation): Boolean =
         RadioBrowser.identity(a) == RadioBrowser.identity(b) ||

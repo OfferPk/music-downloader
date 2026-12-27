@@ -151,6 +151,28 @@ object DownloadQueueUx {
         failedGroups(jobs).values.flatten()
 
     /**
+     * Failed jobs by explicit category (v4.00), plus a null
+     * Auto bucket. Pair identity and busy-link rules are the
+     * same as [failedGroups]: retrying Naat can never touch
+     * a Songs row for the same link, and the other pair row
+     * stays in history for later.
+     */
+    fun failedByCategory(
+        jobs: List<Job>,
+    ): Map<ContentCategory?, List<Job>> {
+        val grouped = linkedMapOf<ContentCategory?, MutableList<Job>>()
+        failedGroups(jobs).values.flatten().forEach { job ->
+            grouped.getOrPut(job.category) { mutableListOf() }.add(job)
+        }
+        val ordered = linkedMapOf<ContentCategory?, List<Job>>()
+        ContentCategory.entries.forEach { category ->
+            grouped[category]?.let { ordered[category] = it }
+        }
+        grouped[null]?.let { ordered[null] = it }
+        return ordered
+    }
+
+    /**
      * Which of [targets] may enqueue right now (v3.44).
      * Enqueue refuses a second live copy of one owner+link, so
      * submitting both pair variants of a failed link (Naat/

@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.offerpk.musicdownloader"
-    compileSdk = 35
+    compileSdk = 36
 
     // Lint gate (v3.89): errors abort, warnings never
     // block. Explicit so a future AGP default change
@@ -17,14 +17,14 @@ android {
         abortOnError = true
         warningsAsErrors = false
     }
-    buildToolsVersion = "35.0.0"
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 202
-        versionName = "3.99"
+        targetSdk = 36
+        versionCode = 203
+        versionName = "4.00"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.

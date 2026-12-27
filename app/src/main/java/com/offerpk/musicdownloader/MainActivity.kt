@@ -1980,6 +1980,7 @@ private fun MainScreen(
                     cacheRoots = listOfNotNull(
                         app.cacheDir, app.externalCacheDir,
                     ),
+                    podcastDir = app.downloadEngine.podcastDir,
                     // Only the tracks ticked in the analyzer,
                     // through the existing delete path.
                     onDeleteSongs = { chosen ->

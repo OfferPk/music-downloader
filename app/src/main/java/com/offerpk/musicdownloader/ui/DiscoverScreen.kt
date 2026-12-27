@@ -124,9 +124,18 @@ fun DiscoverScreen(
                 networkState = discoverNetworkState(context)
             }
         }
-        manager?.registerDefaultNetworkCallback(callback)
+        val registered = runCatching {
+            manager?.registerDefaultNetworkCallback(callback)
+            manager != null
+        }.getOrDefault(false)
         networkState = discoverNetworkState(context)
-        onDispose { manager?.unregisterNetworkCallback(callback) }
+        onDispose {
+            if (registered) {
+                runCatching {
+                    manager?.unregisterNetworkCallback(callback)
+                }
+            }
+        }
     }
 
     // Trending keeps its header even when the filter leaves it empty,

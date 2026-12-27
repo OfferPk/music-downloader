@@ -136,7 +136,7 @@ object PodcastCaptions {
     )
 
     private fun normalize(word: String): String =
-        word.lowercase().trim('.', ',', '!', '?', ';', ':', '"', '\'')
+        word.lowercase().trim('.', ',', '!', '?', ';', ':', '"', '\'', '۔', '؟', '،', '؛')
 
     /**
      * Rolling-caption dedupe at word level: YouTube auto cues
@@ -181,7 +181,7 @@ object PodcastCaptions {
     }
 
     /**
-     * Cues -> sentences. A sentence ends at . ! ? … (not after a
+     * Cues -> sentences. A sentence ends at . ! ? … ۔ ؟ (not after a
      * known abbreviation-ish single letter), at a long silence
      * gap, or at [MAX_SENTENCE_WORDS]. Sentence end is capped at
      * the next sentence's start so times never overlap.
@@ -194,7 +194,7 @@ object PodcastCaptions {
         fun flush() {
             if (current.isEmpty()) return
             val text = current.joinToString(" ") { it.word }
-                .replace(Regex("""\s+([,.!?;:])"""), "$1")
+                .replace(Regex("""\s+([,.!?;:۔؟،؛])"""), "$1")
                 .trim()
             if (text.isNotEmpty()) {
                 sentences.add(
@@ -218,7 +218,9 @@ object PodcastCaptions {
             val endsSentence = word.word.endsWith('.') ||
                 word.word.endsWith('!') ||
                 word.word.endsWith('?') ||
-                word.word.endsWith('…')
+                word.word.endsWith('…') ||
+                word.word.endsWith('۔') ||
+                word.word.endsWith('؟')
             // "e.g." / "Mr." style single-letter stops do not end it.
             val singleLetterStop = word.word.length == 2 &&
                 word.word[0].isLetter() && word.word[1] == '.'

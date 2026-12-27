@@ -49,7 +49,7 @@ jobs:
           # The action's default package list ("tools platform-tools")
           # fails: the legacy "tools" package no longer exists in the
           # repository, so sdkmanager exits 1. Install only real packages.
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
 
       - name: Run unit tests
         timeout-minutes: 15
@@ -90,9 +90,10 @@ jobs:
           vn=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)
           for spec in "music-downloader-debug.apk:" "music-downloader-arm64-v8a.apk:arm64-v8a" "music-downloader-armeabi-v7a.apk:armeabi-v7a"; do
             apk="${spec%%:*}"; abi="${spec#*:}"
-            out="$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -E '^(package:|native-code:)')"
+            out="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|native-code:)')"
             echo "$apk: $out"
             echo "$out" | grep -q "package: name='com.offerpk.musicdownloader' versionCode='$vc' versionName='$vn'"
+            echo "$out" | grep -q "targetSdkVersion:'36'"
             if [ -n "$abi" ]; then echo "$out" | grep -q "native-code: '$abi'"; fi
           done
 
@@ -107,7 +108,7 @@ jobs:
         run: |
           signer=""
           for apk in music-downloader-debug.apk music-downloader-arm64-v8a.apk music-downloader-armeabi-v7a.apk; do
-            out="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")"
+            out="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk")"
             echo "$out"
             digest="$(printf '%s\n' "$out" | grep -i 'certificate SHA-256 digest' | head -1 | sed 's/.*: //')"
             test -n "$digest"
@@ -132,7 +133,7 @@ jobs:
           # v3.42: v1+v2+v3 all on (same certificate) so every
           # phone can read the archive signer.
           for apk in music-downloader-debug.apk music-downloader-arm64-v8a.apk music-downloader-armeabi-v7a.apk; do
-            out="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --min-sdk-version 21 -v "$apk")"
+            out="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --min-sdk-version 21 -v "$apk")"
             echo "$out" | grep -E "Verified using v(1|2|3) scheme"
             echo "$out" | grep -q "Verified using v1 scheme (JAR signing): true"
             echo "$out" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
@@ -204,7 +205,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
 
       - name: Run lint (gating on errors)
         timeout-minutes: 15

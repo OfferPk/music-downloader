@@ -2135,6 +2135,19 @@
     <string name="slider_db_state">%1$s dB</string>
     <string name="toggle_on_state">on</string>
     <string name="toggle_off_state">off</string>
-    <string name="backup_integrity_verified">File check: verified — this backup is unchanged since it was made.</string>
+    <string name="backup_integrity_verified">File check: verified — the check code matches this backup file.</string>
     <string name="backup_integrity_legacy">File check: older backup without a check code — it will still be read carefully.</string>
+    <string name="downloads_retry_category">Retry %1$s (%2$d)</string>
+    <string name="downloads_category_auto">Auto</string>
+    <string name="downloads_announce_done">%1$d download(s) finished: %2$s</string>
+    <string name="downloads_announce_failed">%1$d download(s) failed: %2$s</string>
+    <string name="downloads_feedback_retrying">Retrying %1$d download(s). Other categories were not touched.</string>
+    <string name="downloads_feedback_dismiss">Dismiss</string>
+    <string name="storage_analyzer_overview">Storage overview</string>
+    <string name="storage_analyzer_podcast">Podcast</string>
+    <string name="storage_analyzer_cache">Cache</string>
+    <string name="storage_analyzer_unknown_separate">Unknown-size tracks are shown separately and are not in this bar.</string>
+    <string name="pc_urdu_tts_checking">Checking the Urdu voice on this phone…</string>
+    <string name="pc_urdu_tts_unavailable">This phone has no speech engine, so Urdu is shown as text only and the original voice plays.</string>
+    <string name="pc_urdu_tts_install_failed">The voice install screen could not open. Open phone Settings, then Text-to-speech, and install Urdu voice data.</string>
 </resources>

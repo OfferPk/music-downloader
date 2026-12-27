@@ -157,7 +157,57 @@ data class SelectedDeletePlan(
     val canDelete: Boolean get() = tracks.isNotEmpty()
 }
 
+enum class StorageOverviewKind {
+    SONGS, NAAT, QAWWALI, PODCAST, CACHE,
+}
+
+data class StorageOverviewSegment(
+    val kind: StorageOverviewKind,
+    val bytes: Long,
+    val fraction: Float,
+)
+
 object StorageAnalyzer {
+
+    /**
+     * Stacked overview (v4.00): Songs/Naat/Qawwali measured
+     * library bytes + Podcast top-level files + cache.
+     * Unknown-size tracks are excluded (never guessed);
+     * this never feeds category totals or any delete plan.
+     */
+    fun overviewSegments(
+        report: StorageReport,
+        podcastBytes: Long,
+        cacheBytes: Long,
+    ): List<StorageOverviewSegment> {
+        val raw = listOf(
+            StorageOverviewKind.SONGS to
+                (report.categoryTotals[ContentCategory.SONGS]
+                    ?.bytes ?: 0L),
+            StorageOverviewKind.NAAT to
+                (report.categoryTotals[ContentCategory.NAAT]
+                    ?.bytes ?: 0L),
+            StorageOverviewKind.QAWWALI to
+                (report.categoryTotals[ContentCategory.QAWWALI]
+                    ?.bytes ?: 0L),
+            StorageOverviewKind.PODCAST to podcastBytes,
+            StorageOverviewKind.CACHE to cacheBytes,
+        ).map { (kind, bytes) -> kind to bytes.coerceAtLeast(0L) }
+        val total = raw.sumOf { it.second.toDouble() }
+        return raw.map { (kind, bytes) ->
+            StorageOverviewSegment(
+                kind = kind,
+                bytes = bytes,
+                fraction = if (total <= 0.0) {
+                    0f
+                } else {
+                    (bytes.toDouble() / total).toFloat()
+                        .coerceIn(0f, 1f)
+                },
+            )
+        }
+    }
+
 
     const val MB_BYTES: Long = 1024L * 1024L
     const val DAY_MS: Long = 24L * 60L * 60L * 1000L

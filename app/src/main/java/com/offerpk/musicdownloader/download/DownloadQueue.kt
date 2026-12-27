@@ -668,8 +668,12 @@ object DownloadQueue {
      */
     private fun persistFailedHistory() {
         val store = settings ?: return
-        val encoded = synchronized(lock) {
-            DownloadQueueUx.encodeFailed(
+        // v4.00: encode, compare, claim and write under the
+        // same lock. Publishing from several engines at once
+        // could otherwise write an older encoded list after a
+        // newer one and resurrect/lose a failed row.
+        synchronized(lock) {
+            val encoded = DownloadQueueUx.encodeFailed(
                 history.filter { it.status == JobStatus.FAILED }
                     .map {
                         DownloadQueueUx.FailedJob(
@@ -682,10 +686,10 @@ object DownloadQueue {
                         )
                     },
             )
-        }
-        if (encoded != lastPersistedFailed) {
-            lastPersistedFailed = encoded
-            store.failedDownloads = encoded
+            if (encoded != lastPersistedFailed) {
+                store.failedDownloads = encoded
+                lastPersistedFailed = encoded
+            }
         }
     }
 

@@ -2135,6 +2135,19 @@
     <string name="slider_db_state">%1$s ڈی بی</string>
     <string name="toggle_on_state">چالو</string>
     <string name="toggle_off_state">بند</string>
-    <string name="backup_integrity_verified">فائل کی جانچ: تصدیق شدہ — بننے کے بعد یہ فائل نہیں بدلی۔</string>
+    <string name="backup_integrity_verified">فائل کی جانچ: تصدیق شدہ — جانچ کا کوڈ اس بیک اپ فائل سے ملتا ہے۔</string>
     <string name="backup_integrity_legacy">فائل کی جانچ: پرانی فائل ہے، جانچ کوڈ نہیں — پھر بھی احتیاط سے پڑھی جائے گی۔</string>
+    <string name="downloads_retry_category">%1$s دوبارہ چلائیں (%2$d)</string>
+    <string name="downloads_category_auto">خودکار</string>
+    <string name="downloads_announce_done">%1$d ڈاؤن لوڈ مکمل ہوئے: %2$s</string>
+    <string name="downloads_announce_failed">%1$d ڈاؤن لوڈ ناکام ہوئے: %2$s</string>
+    <string name="downloads_feedback_retrying">%1$d ڈاؤن لوڈ دوبارہ چل رہے ہیں۔ دوسری اقسام کو ہاتھ نہیں لگایا گیا۔</string>
+    <string name="downloads_feedback_dismiss">بند کریں</string>
+    <string name="storage_analyzer_overview">ذخیرے کا خلاصہ</string>
+    <string name="storage_analyzer_podcast">پوڈکاسٹ</string>
+    <string name="storage_analyzer_cache">کیش</string>
+    <string name="storage_analyzer_unknown_separate">نامعلوم سائز والے گانے الگ دکھائے گئے ہیں اور اس پٹی میں شامل نہیں۔</string>
+    <string name="pc_urdu_tts_checking">اس فون کی اردو آواز جانچی جا رہی ہے…</string>
+    <string name="pc_urdu_tts_unavailable">اس فون میں بولنے والا نظام نہیں، اس لیے اردو صرف لکھی نظر آئے گی اور اصل آواز چلے گی۔</string>
+    <string name="pc_urdu_tts_install_failed">آواز انسٹال کرنے والی اسکرین نہیں کھل سکی۔ فون کی ترتیبات میں متن سے آواز کھول کر اردو آواز انسٹال کریں۔</string>
 </resources>
