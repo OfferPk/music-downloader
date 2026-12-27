@@ -1122,7 +1122,7 @@ object AiSongsPolicy {
         nowMs: Long,
     ): Boolean = ContentCategory.entries.none {
             lastStatus.endsWith("_" + it.name)
-        } &&
+        } && !lastStatus.endsWith("_PODCAST") &&
         (lastStatus.startsWith("search_failed") ||
         lastStatus.startsWith("no_candidates") ||
         lastStatus.startsWith("partial_") ||

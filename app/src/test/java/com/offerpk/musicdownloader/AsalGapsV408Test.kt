@@ -155,7 +155,10 @@ class AsalGapsV408Test {
         val parsed = BackupFormat.parse(json)
         assertTrue(parsed.integrityVerified)
         assertEquals(
-            merged, parsed.settings?.listeningHistory,
+            rows,
+            ListeningGoals.decodeHistory(
+                parsed.settings?.listeningHistory, today,
+            ),
         )
     }
 
