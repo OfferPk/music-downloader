@@ -85,6 +85,28 @@ object PodcastUrduPolicy {
         "-o" to outputTemplate,
     )
 
+    /**
+     * Which downloaded .vtt belongs to [attempt] (v3.98):
+     * yt-dlp may leave several language files; the old
+     * firstOrNull picked by filesystem order, so an Urdu
+     * attempt could read an English file and label it Urdu.
+     * Preference follows subLangs order exactly; a file whose
+     * language matches no requested code is never chosen.
+     */
+    fun chooseCaptionFileName(
+        names: List<String>,
+        attempt: CaptionAttempt,
+    ): String? {
+        val vtts = names.filter { it.endsWith(".vtt") }
+        for (lang in attempt.subLangs.split(",")) {
+            val code = lang.trim().lowercase()
+            vtts.firstOrNull { name ->
+                name.lowercase().endsWith(".$code.vtt")
+            }?.let { return it }
+        }
+        return null
+    }
+
     /** Rough ML Kit English+Urdu model size, shown before download. */
     const val MODEL_SIZE_MB = 30
 

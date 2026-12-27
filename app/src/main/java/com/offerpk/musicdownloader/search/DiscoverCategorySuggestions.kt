@@ -38,8 +38,12 @@ enum class DiscoverSeedKind { ARTIST, FAVOURITE, TRENDING }
 data class DiscoverSuggestionSeed(
     val category: ContentCategory,
     val kind: DiscoverSeedKind,
-    val title: String,
-    val subtitle: String?,
+    /** Artist (ARTIST) or liked title (FAVOURITE); the UI
+     *  builds the heading from string resources (v3.98) so
+     *  Urdu mode never shows an English heading. */
+    val titleArg: String? = null,
+    /** Uploader for FAVOURITE; null = category name subtitle. */
+    val subtitle: String? = null,
     val query: String,
 )
 
@@ -74,8 +78,8 @@ internal fun planDiscoverSuggestionSeeds(
                     DiscoverSuggestionSeed(
                         category = category,
                         kind = DiscoverSeedKind.ARTIST,
-                        title = "More from $artist",
-                        subtitle = category.label,
+                        titleArg = artist,
+                        subtitle = null,
                         query = "$artist " +
                             discoverCategoryQueryWord(category),
                     ),
@@ -95,7 +99,7 @@ internal fun planDiscoverSuggestionSeeds(
                         DiscoverSuggestionSeed(
                             category = category,
                             kind = DiscoverSeedKind.FAVOURITE,
-                            title = "Because you liked ${favourite.title}",
+                            titleArg = favourite.title,
                             subtitle = favourite.uploader,
                             query = "${favourite.title} " +
                                 "${favourite.uploader}$suffix",
@@ -111,11 +115,8 @@ internal fun planDiscoverSuggestionSeeds(
                 DiscoverSuggestionSeed(
                     category = category,
                     kind = DiscoverSeedKind.TRENDING,
-                    title = when (category) {
-                        ContentCategory.SONGS -> "New & trending"
-                        else -> "New & trending ${category.label}"
-                    },
-                    subtitle = category.label,
+                    titleArg = null,
+                    subtitle = null,
                     query = when (category) {
                         ContentCategory.SONGS -> "trending songs"
                         ContentCategory.NAAT -> "trending naat sharif"

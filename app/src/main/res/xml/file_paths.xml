@@ -26,4 +26,11 @@
     <!-- Pre-Android-10 imported songs copied under
          filesDir/Imported/<category>/ (v3.00). -->
     <files-path name="imported" path="Imported/" />
+    <!-- Internal rescue downloads (v3.98): when MediaStore
+         publish fails or the external folder is unusable the
+         song lives in filesDir/downloads/<category>/; without
+         this root Share File / external player threw in
+         getUriForFile for exactly those songs. -->
+    <files-path name="internal_downloads" path="downloads/" />
+    <files-path name="internal_legacy" path="MusicDownloader/" />
 </paths>

@@ -140,6 +140,13 @@ class UpdateViewModel(
 
     private var downloadJob: Job? = null
 
+    // v3.98 single-flight: downloadUpdate used to guard only on
+    // the Downloading state, which is set asynchronously inside
+    // the transfer — a fast double-tap started two transfers
+    // writing the same .part. This flag flips synchronously.
+    private val downloadStarting =
+        java.util.concurrent.atomic.AtomicBoolean(false)
+
     /** Verified APK kept after an installer-launch failure, so
      *  Retry re-opens the installer instead of re-downloading
      *  the whole update (v3.37). Cleared whenever the file is
@@ -341,6 +348,15 @@ class UpdateViewModel(
             if (result !is CheckResult.Unreachable) {
                 settings.lastUpdateCheck = System.currentTimeMillis()
             }
+            // v3.98: a download/install may have started while
+            // this check was on the network — never clobber it.
+            when (_state.value) {
+                is UpdateState.Downloading,
+                is UpdateState.ReadyToInstall,
+                is UpdateState.NeedsPermission,
+                is UpdateState.Installing -> return@launch
+                else -> Unit
+            }
             _state.value = when (result) {
                 is CheckResult.Newer -> {
                     lastRelease = result.release
@@ -427,15 +443,31 @@ class UpdateViewModel(
      */
     fun downloadUpdate(release: LatestRelease) {
         if (_state.value is UpdateState.Downloading) return
+        if (!downloadStarting.compareAndSet(false, true)) return
         keptInstallFile = null
         lastRelease = release
         _downloadDialogHidden.value = false
+        // Synchronous state too, so a check finishing in the
+        // same breath cannot clobber the download (v3.98).
+        _state.value = UpdateState.Downloading(
+            percent = null,
+            totalBytes = release.apkSizeBytes,
+            versionName = release.versionName,
+        )
         startDownload(release)
     }
 
     private fun startDownload(release: LatestRelease) {
+        // Superseding a transfer must also drop its socket:
+        // cancellation alone is cooperative and the old job
+        // could keep writing the .part under the new one.
+        activeConnection?.disconnect()
+        activeConnection = null
         downloadJob?.cancel()
         downloadJob = viewModelScope.launch(Dispatchers.IO) {
+            // Transfer is live and state is Downloading, which
+            // guards re-entry from here (v3.98).
+            downloadStarting.set(false)
             val context = getApplication<Application>()
             val file = updateFile(context, release)
             val part = partFile(context, release)

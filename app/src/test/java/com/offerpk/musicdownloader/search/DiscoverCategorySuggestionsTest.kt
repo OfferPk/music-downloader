@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.search
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.Song
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,7 +49,7 @@ class DiscoverCategorySuggestionsTest {
         assertEquals(1, seeds.size)
         assertEquals(ContentCategory.SONGS, seeds[0].category)
         assertEquals(DiscoverSeedKind.TRENDING, seeds[0].kind)
-        assertEquals("New & trending", seeds[0].title)
+        assertNull(seeds[0].titleArg)
     }
 
     @Test fun naatSectionsAreSeparateAndSearchedAsNaat() {
@@ -75,7 +76,7 @@ class DiscoverCategorySuggestionsTest {
         val favourite = naat.first { it.kind == DiscoverSeedKind.FAVOURITE }
         assertTrue(favourite.query.endsWith(" naat"))
         val trending = naat.first { it.kind == DiscoverSeedKind.TRENDING }
-        assertEquals("New & trending Naat", trending.title)
+        assertNull(trending.titleArg)
         assertEquals("trending naat sharif", trending.query)
         // The songs artist row is its own, searched as songs.
         val songsArtist = seeds.first {
@@ -170,7 +171,7 @@ class DiscoverCategorySuggestionsTest {
             it.category == ContentCategory.NAAT &&
                 it.kind == DiscoverSeedKind.FAVOURITE
         }
-        assertEquals("Because you liked New Naat", naatFav.title)
+        assertEquals("New Naat", naatFav.titleArg)
         val songFav = seeds.first {
             it.category == ContentCategory.SONGS &&
                 it.kind == DiscoverSeedKind.FAVOURITE

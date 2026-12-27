@@ -354,6 +354,11 @@ fun DownloadScreen(
                 }
             },
             label = { Text(stringResource(R.string.download_hint)) },
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                autoCorrectEnabled = false,
+                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+            ),
             singleLine = false,
             minLines = 1,
             maxLines = 4,

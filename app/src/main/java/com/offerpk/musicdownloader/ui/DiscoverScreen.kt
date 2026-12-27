@@ -55,6 +55,7 @@ import com.offerpk.musicdownloader.search.DiscoverFreshness
 import com.offerpk.musicdownloader.search.DiscoverNetworkState
 import com.offerpk.musicdownloader.search.DiscoverRefreshGate
 import com.offerpk.musicdownloader.search.DiscoverSection
+import com.offerpk.musicdownloader.search.DiscoverSeedKind
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SavedSearchPlanner
 import com.offerpk.musicdownloader.search.SearchViewModel
@@ -362,15 +363,43 @@ fun DiscoverScreen(
                             // category section (v3.14) keeps its
                             // own title ("More from …",
                             // "New & trending Naat", …).
-                            text = if (section.offlinePack) {
-                                section.category?.let { category ->
+                            text = when {
+                                section.offlinePack ->
+                                    section.category?.let { category ->
+                                        stringResource(
+                                            R.string.discover_pack_section_title,
+                                            stringResource(category.labelRes),
+                                        )
+                                    } ?: section.title
+                                section.kind ==
+                                    DiscoverSeedKind.ARTIST ->
                                     stringResource(
-                                        R.string.discover_pack_section_title,
-                                        category.label,
+                                        R.string.discover_more_from,
+                                        section.titleArg ?: "",
                                     )
-                                } ?: section.title
-                            } else {
-                                section.title
+                                section.kind ==
+                                    DiscoverSeedKind.FAVOURITE ->
+                                    stringResource(
+                                        R.string.discover_because_liked,
+                                        section.titleArg ?: "",
+                                    )
+                                section.kind ==
+                                    DiscoverSeedKind.TRENDING &&
+                                    section.category != null &&
+                                    section.category !=
+                                    ContentCategory.SONGS ->
+                                    stringResource(
+                                        R.string.discover_trending_title_category,
+                                        stringResource(
+                                            section.category.labelRes,
+                                        ),
+                                    )
+                                section.kind ==
+                                    DiscoverSeedKind.TRENDING ->
+                                    stringResource(
+                                        R.string.discover_trending_title,
+                                    )
+                                else -> section.title
                             },
                             style = MaterialTheme.typography.titleMedium,
                         )
@@ -384,7 +413,9 @@ fun DiscoverScreen(
                                 ContentCategory.SONGS ->
                                 stringResource(
                                     R.string.discover_trending_sub_category,
-                                    section.category?.label ?: "",
+                                    section.category?.let {
+                                        stringResource(it.labelRes)
+                                    } ?: "",
                                 )
                             section.isTrending -> stringResource(
                                 if (hindiUrduOnly) {
@@ -394,6 +425,9 @@ fun DiscoverScreen(
                                 },
                             )
                             else -> section.subtitle
+                                ?: section.category?.let {
+                                    stringResource(it.labelRes)
+                                }
                         }
                         subtitle?.let {
                             Text(

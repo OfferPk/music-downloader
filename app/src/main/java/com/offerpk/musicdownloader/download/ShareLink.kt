@@ -39,11 +39,22 @@ private val FB_WATCH_SHORT = Regex("fb\\.watch/([A-Za-z0-9_-]+)")
  * video.php?v=, /reel/, /<page>/videos/, /<page>/posts/,
  * /share/r|v/ and fb.watch forms, plus m.facebook.com variants.
  */
+/** Exact host match (v3.98): look-alike hosts that merely
+ *  contain a brand name (notyoutube.com, evil.com/youtube.com)
+ *  never count — the TikTok path already worked this way. */
+internal fun hostMatches(url: String, vararg domains: String): Boolean {
+    val afterScheme = url.substringAfter("://", url)
+    val host = afterScheme.substringBefore('/')
+        .substringBefore('?').substringBefore('#')
+        .substringAfter('@').substringBefore(':')
+        .lowercase().trimEnd('.')
+    return domains.any { d -> host == d || host.endsWith(".$d") }
+}
+
 fun extractFacebookUrl(text: String): String? {
     for (token in URL_TOKEN.findAll(text)) {
         val raw = token.value.trimEnd('.', ',', ')', ']', '!')
-        val lower = raw.lowercase()
-        if (!lower.contains("facebook.com") && !lower.contains("fb.watch")) continue
+        if (!hostMatches(raw, "facebook.com", "fb.watch")) continue
         val watchId = FB_WATCH_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: FB_VIDEO_PHP_ID.find(raw)?.groupValues?.getOrNull(1)
         if (watchId != null) return "https://www.facebook.com/watch/?v=$watchId"
@@ -69,8 +80,7 @@ fun extractFacebookUrl(text: String): String? {
 fun extractYouTubeUrl(text: String): String? {
     for (token in URL_TOKEN.findAll(text)) {
         val raw = token.value.trimEnd('.', ',', ')', ']', '!')
-        val lower = raw.lowercase()
-        if (!lower.contains("youtube.com") && !lower.contains("youtu.be")) continue
+        if (!hostMatches(raw, "youtube.com", "youtu.be")) continue
         val id = WATCH_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: SHORT_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: SHORTS_ID.find(raw)?.groupValues?.getOrNull(1)
@@ -101,11 +111,16 @@ fun extractYouTubeUrl(text: String): String? {
 fun extractYouTubePlaylistId(text: String): String? {
     for (token in URL_TOKEN.findAll(text)) {
         val raw = token.value.trimEnd('.', ',', ')', ']', '!')
-        val lower = raw.lowercase()
-        if (!lower.contains("youtube.com") && !lower.contains("youtu.be")) continue
+        if (!hostMatches(raw, "youtube.com", "youtu.be")) continue
         playlistIdIn(raw)?.let { return it }
     }
-    val noScheme = PLAYLIST_ID_NO_SCHEME.find(text)?.groupValues?.getOrNull(1)
+    val noSchemeMatch = PLAYLIST_ID_NO_SCHEME.find(text)
+    val noScheme = noSchemeMatch?.takeIf {
+        // The match must start at a host boundary, not inside
+        // a look-alike host name (v3.98).
+        val before = text.getOrNull(it.range.first - 1)
+        before == null || before in " \t\n(/\"'"
+    }?.groupValues?.getOrNull(1)
     return noScheme?.takeUnless { it == "WL" || it == "LL" }
 }
 
@@ -122,8 +137,7 @@ private fun playlistIdIn(url: String): String? =
 fun extractYouTubeVideoId(text: String): String? {
     for (token in URL_TOKEN.findAll(text)) {
         val raw = token.value.trimEnd('.', ',', ')', ']', '!')
-        val lower = raw.lowercase()
-        if (!lower.contains("youtube.com") && !lower.contains("youtu.be")) continue
+        if (!hostMatches(raw, "youtube.com", "youtu.be")) continue
         val id = WATCH_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: SHORT_ID.find(raw)?.groupValues?.getOrNull(1)
             ?: SHORTS_ID.find(raw)?.groupValues?.getOrNull(1)
@@ -210,7 +224,7 @@ private val IG_MEDIA_ID =
 fun extractInstagramUrl(text: String): String? {
     for (token in URL_TOKEN.findAll(text)) {
         val raw = token.value.trimEnd('.', ',', ')', ']', '!')
-        if (!raw.lowercase().contains("instagram.com")) continue
+        if (!hostMatches(raw, "instagram.com")) continue
         val media = IG_MEDIA_ID.find(raw)?.groupValues
         if (media != null && media.size >= 3) {
             val kind = if (media[1] == "reels") "reel" else media[1]

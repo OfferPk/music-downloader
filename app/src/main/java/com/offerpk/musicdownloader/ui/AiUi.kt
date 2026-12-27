@@ -233,6 +233,13 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                 label = { Text(stringResource(R.string.ai_key_label)) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
+                // v3.98: autocorrect/capitalize must never
+                // silently change a pasted key.
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
             FlowRow(

@@ -259,6 +259,10 @@
     <string name="discover_hindi_urdu_only">Hindi / Urdu songs only</string>
     <string name="discover_hindi_urdu_only_sub">Applies to New &amp; trending</string>
     <string name="discover_trending_sub">Most-loved songs — over 1M views</string>
+    <string name="discover_more_from">More from %1$s</string>
+    <string name="discover_because_liked">Because you liked %1$s</string>
+    <string name="discover_trending_title">New &amp; trending</string>
+    <string name="discover_trending_title_category">New &amp; trending %1$s</string>
     <string name="discover_trending_sub_hindi_urdu">Most-loved Hindi / Urdu songs — over 1M views</string>
     <string name="discover_trending_empty_hindi_urdu">No Hindi / Urdu songs over 1M views found. Turn the filter off to see all trending songs.</string>
     <string name="discover_trending_empty">No trending songs over 1M views right now — try again.</string>

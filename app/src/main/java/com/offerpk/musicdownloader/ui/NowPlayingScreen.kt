@@ -892,11 +892,14 @@ fun NowPlayingScreen(
                     onValueChange = { customMinutes = it.filter { c -> c.isDigit() } },
                     label = { Text(stringResource(R.string.sleep_custom_min)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 androidx.compose.material3.Button(
                     onClick = {
-                        customMinutes.toIntOrNull()?.takeIf { it > 0 }
+                        LibrarySearchText.parseLocalizedInt(customMinutes)?.takeIf { it > 0 }
                             ?.let { onSetSleepTimer(it) }
                     },
                 ) { Text(stringResource(R.string.sleep_set)) }

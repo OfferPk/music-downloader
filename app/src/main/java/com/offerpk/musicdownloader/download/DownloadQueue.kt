@@ -303,6 +303,11 @@ object DownloadQueue {
             ) {
                 return false
             }
+            // v3.98: a fresh manual enqueue earns a fresh
+            // auto-retry budget. Auto-retry itself requeues via
+            // pending.addLast directly, never through here, so
+            // its count keeps climbing within one failure run.
+            retryCounts.remove(pairKey(task))
             pending.addLast(task)
             val wanted = maxConcurrent.coerceIn(1, 3)
             while (workers < wanted) {
@@ -415,12 +420,18 @@ object DownloadQueue {
                 next
             }
             if (task == null) {
-                val moreWaiting = synchronized(lock) { pending.isNotEmpty() }
+                // v3.98: pending-check and workers-- in ONE lock.
+                // Split locks let an enqueue slip between them:
+                // it saw workers>=wanted, started no worker, and
+                // this worker then exited — job stranded forever.
+                val moreWaiting = synchronized(lock) {
+                    if (pending.isEmpty()) workers--
+                    pending.isNotEmpty()
+                }
                 if (moreWaiting) {
                     delay(500)
                     continue
                 }
-                synchronized(lock) { workers-- }
                 break
             }
             publishStatus()

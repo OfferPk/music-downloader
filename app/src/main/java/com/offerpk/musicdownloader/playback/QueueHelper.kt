@@ -22,8 +22,15 @@ import com.offerpk.musicdownloader.data.Song
  */
 
 /** Only [category]'s tracks, in the given order. */
-fun sectionSongs(songs: List<Song>, category: String): List<Song> =
-    songs.filter { it.category == category }
+fun sectionSongs(songs: List<Song>, category: String): List<Song> {
+    // v3.98 strict: a corrupt/blank/PODCAST category never
+    // forms its own section queue (parseStrict, v3.70 line).
+    val strict = ContentCategory.parseStrict(category)
+        ?: return emptyList()
+    return songs.filter {
+        ContentCategory.parseStrict(it.category) == strict
+    }
+}
 
 /**
  * The category a default/resume queue belongs to: the saved track's
@@ -34,11 +41,17 @@ fun sectionSongs(songs: List<Song>, category: String): List<Song> =
  * when Songs exist.
  */
 fun defaultQueueCategory(songs: List<Song>, preferredSongId: Long?): String? {
-    songs.firstOrNull { it.id == preferredSongId }?.let { return it.category }
+    songs.firstOrNull { it.id == preferredSongId }?.let {
+        ContentCategory.parseStrict(it.category)?.let { c ->
+            return c.name
+        }
+    }
     if (songs.any { it.category == ContentCategory.SONGS.name }) {
         return ContentCategory.SONGS.name
     }
-    return songs.firstOrNull()?.category
+    return songs.firstNotNullOfOrNull {
+        ContentCategory.parseStrict(it.category)?.name
+    }
 }
 
 /**
@@ -78,7 +91,10 @@ fun buildLazyQueue(
     smartShuffleEnabled: Boolean = true,
     seed: Long? = null,
 ): List<Song> {
-    val category = startSong?.category ?: songs.firstOrNull()?.category
+    val category = ContentCategory.parseStrict(startSong?.category)?.name
+        ?: songs.firstNotNullOfOrNull {
+            ContentCategory.parseStrict(it.category)?.name
+        }
         ?: return emptyList()
     val section = withoutStartOccurrence(
         sectionSongs(songs, category), startSong,
@@ -92,7 +108,10 @@ fun buildLazyQueue(
         smartShuffleEnabled, seed?.let { it * 31 + 17 },
         previous = favourites.lastOrNull() ?: startSong,
     )
-    return (startSong?.let { listOf(it) } ?: emptyList()) + favourites + rest
+    val start = startSong?.takeIf {
+        ContentCategory.parseStrict(it.category)?.name == category
+    }
+    return (start?.let { listOf(it) } ?: emptyList()) + favourites + rest
 }
 
 /**
@@ -120,14 +139,20 @@ fun buildOrderedSectionQueue(
     songs: List<Song>,
     startSong: Song? = null,
 ): List<Song> {
-    val category = startSong?.category ?: songs.firstOrNull()?.category
+    val category = ContentCategory.parseStrict(startSong?.category)?.name
+        ?: songs.firstNotNullOfOrNull {
+            ContentCategory.parseStrict(it.category)?.name
+        }
         ?: return emptyList()
     val section = withoutStartOccurrence(
         sectionSongs(songs, category), startSong,
     )
     val favourites = section.filter { it.isFavourite }
     val rest = section.filter { !it.isFavourite }
-    return (startSong?.let { listOf(it) } ?: emptyList()) + favourites + rest
+    val start = startSong?.takeIf {
+        ContentCategory.parseStrict(it.category)?.name == category
+    }
+    return (start?.let { listOf(it) } ?: emptyList()) + favourites + rest
 }
 
 /**
