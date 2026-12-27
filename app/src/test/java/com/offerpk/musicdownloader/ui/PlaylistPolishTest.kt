@@ -126,7 +126,7 @@ class PlaylistPolishTest {
         val text = PlaylistPolish.exportText("  Driving  ", songs)
         assertTrue(text.startsWith("Driving\n2 songs • 1:03:45"))
         assertTrue(text.contains("1. First — Singer A (3:45)"))
-        assertTrue(text.contains("2. Second (60:00)"))
+        assertTrue(text.contains("2. Second (1:00:00)"))
         assertFalse("export must not leak on-phone paths", text.contains("/music/"))
         assertFalse(text.contains("private-"))
     }

@@ -153,6 +153,20 @@ object UpdateLogic {
      * every redirect hop, so a redirect can never move the update
      * check to another host.
      */
+    /** v4.06: APK redirect hosts only (data-burn guard). */
+    fun isAllowedApkRedirectUrl(url: String): Boolean = try {
+        val uri = URI(url.trim())
+        uri.scheme.equals("https", ignoreCase = true) &&
+            (uri.host?.lowercase(Locale.US) ?: "") in setOf(
+                "github.com",
+                "release-assets.githubusercontent.com",
+                "objects.githubusercontent.com",
+            ) && uri.userInfo == null &&
+            (uri.port == -1 || uri.port == 443)
+    } catch (_: Exception) {
+        false
+    }
+
     fun isAllowedMetadataUrl(url: String): Boolean = try {
         val uri = URI(url.trim())
         uri.scheme.equals("https", ignoreCase = true) &&

@@ -429,7 +429,15 @@ object DownloadQueue {
                 // One active task per engine (shared state), up to
                 // maxConcurrent engines in parallel.
                 val busyOwners = activeTasks.map { it.owner }.toSet()
-                val next = pending.firstOrNull { it.owner !in busyOwners }
+                // v4.06: lowering maxConcurrent takes
+                // effect for the next task, not next batch.
+                val next = if (
+                    activeTasks.size >= maxConcurrent.coerceIn(1, 3)
+                ) {
+                    null
+                } else {
+                    pending.firstOrNull { it.owner !in busyOwners }
+                }
                 if (next != null) {
                     pending.remove(next)
                     activeTasks.add(next)

@@ -861,8 +861,9 @@ class UpdateViewModel(
                     val location = connection
                         .getHeaderField("Location")
                     if (location.isNullOrBlank() ||
-                        !location.startsWith("https://") ||
-                        ++redirects > 5
+                        !UpdateLogic.isAllowedApkRedirectUrl(
+                            location,
+                        ) || ++redirects > 5
                     ) {
                         return status
                     }

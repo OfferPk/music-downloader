@@ -72,6 +72,7 @@ fun MainBottomBar(
     durationMs: Long,
     onTogglePlayPause: () -> Unit,
     onMiniPlayerTap: () -> Unit,
+    onNext: (() -> Unit)? = null,
 ) {
     Column {
         if (currentSong != null) {
@@ -82,6 +83,7 @@ fun MainBottomBar(
                 durationMs = durationMs,
                 onTogglePlayPause = onTogglePlayPause,
                 onTap = onMiniPlayerTap,
+                onNext = onNext,
             )
         }
         // v2.66: label size follows the window (8sp on a 360dp

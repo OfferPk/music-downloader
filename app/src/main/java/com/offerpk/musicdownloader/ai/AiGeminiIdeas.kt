@@ -200,9 +200,32 @@ object AiGeminiIdeasPolicy {
         val keep = items.withIndex()
             .groupBy { it.value.wantedCategory }
             .values
-            .flatMap { rows -> rows.takeLast(maxPerCategory) }
+            .flatMap { rows ->
+                // v4.06: deferred rows Chief chose to keep
+                // survive newer rows in same category.
+                rows.sortedWith(
+                    compareByDescending<
+                        IndexedValue<AiReviewItem>> {
+                        it.value.deferredAtMs > 0L
+                    }.thenByDescending { it.index },
+                ).take(maxPerCategory)
+            }
             .map { it.index }
             .toSet()
+        return items.filterIndexed { i, _ -> i in keep }
+    }
+
+    /** v4.06: active mutes survive inactive baselines. */
+    fun retainMuted(
+        items: List<AiMutedSource>,
+        max: Int = 200,
+    ): List<AiMutedSource> {
+        if (items.size <= max) return items
+        val keep = items.withIndex().sortedWith(
+            compareByDescending<IndexedValue<AiMutedSource>> {
+                it.value.active
+            }.thenByDescending { it.value.atMs },
+        ).take(max.coerceAtLeast(0)).map { it.index }.toSet()
         return items.filterIndexed { i, _ -> i in keep }
     }
 
@@ -965,7 +988,7 @@ class AiGeminiIdeasStore(context: Context) {
             .put(
                 "muted",
                 JSONArray().apply {
-                    state.muted.takeLast(MAX_MUTED)
+                    AiGeminiIdeasPolicy.retainMuted(state.muted, MAX_MUTED)
                         .forEach { put(it.toJson()) }
                 },
             )
@@ -1265,6 +1288,6 @@ class AiGeminiIdeasStore(context: Context) {
 
         private const val MAX_TOMBSTONES = 5000
         const val MAX_MUTED = 200
-        const val MAX_DISMISSED = 500
+        const val MAX_DISMISSED = 2_000
     }
 }

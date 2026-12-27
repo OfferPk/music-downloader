@@ -2267,7 +2267,7 @@ context.getString(R.string.err_link_unreadable),
                 continue
             }
         }
-        return entries.distinctBy { it.videoId }
+        return entries.distinctBy { it.videoId }.take(200)
     }
 
     /**

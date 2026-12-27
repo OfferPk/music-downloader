@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -325,7 +326,11 @@ fun SongRow(
                 modifier = Modifier.size(26.dp),
             )
         }
-        if (showDelete && !selectionMode) {
+        // v4.06: narrow phone title keeps room; delete
+        // stays in the menu with same confirm path.
+        if (showDelete && !selectionMode &&
+            LocalConfiguration.current.screenWidthDp >= 400
+        ) {
             IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Filled.Delete,
@@ -541,6 +546,7 @@ fun MiniPlayer(
     durationMs: Long,
     onTogglePlayPause: () -> Unit,
     onTap: () -> Unit,
+    onNext: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -589,6 +595,20 @@ fun MiniPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (onNext != null) {
+                IconButton(
+                    onClick = onNext,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SkipNext,
+                        contentDescription = stringResource(
+                            R.string.content_next,
+                        ),
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
             }
             FilledIconButton(
                 onClick = onTogglePlayPause,

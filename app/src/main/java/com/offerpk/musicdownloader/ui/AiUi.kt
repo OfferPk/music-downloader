@@ -97,6 +97,8 @@ internal fun aiReasonRes(status: String): Int = when {
         R.string.ai_reason_none
     status.startsWith("added_") ||
         status.startsWith("mixed_") -> R.string.ai_reason_added
+    status.startsWith("partial_") ->
+        R.string.ai_reason_partial
     status.startsWith("already_queued") ->
         R.string.ai_reason_already
     status.startsWith("waiting_") ||
