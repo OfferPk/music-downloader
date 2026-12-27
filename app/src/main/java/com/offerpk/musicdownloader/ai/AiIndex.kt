@@ -513,13 +513,18 @@ class AiIndexStore(private val context: Context) {
             // section too; the move must carry both key
             // forms into the new section or the entry
             // returns there.
+            // v4.16: previous (v3.80-v4.14) form too —
+            // isDeleted honours all three, so the move
+            // must carry all three.
             val oldKeys = setOf(
                 AiIndexEntry.keyOf(name, artist, from),
+                AiIndexEntry.previousKeyOf(name, artist, from),
                 AiIndexEntry.legacyKeyOf(name, artist, from),
             )
             if (oldKeys.none { it in keys }) return@locked
             val newKeys = setOf(
                 AiIndexEntry.keyOf(name, artist, to),
+                AiIndexEntry.previousKeyOf(name, artist, to),
                 AiIndexEntry.legacyKeyOf(name, artist, to),
             )
             if (!keys.containsAll(newKeys)) {

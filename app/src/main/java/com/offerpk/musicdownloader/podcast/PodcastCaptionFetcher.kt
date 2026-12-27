@@ -110,6 +110,16 @@ class PodcastCaptionFetcher(context: Context) {
             }
         val savedAtMs = markerParts.getOrNull(2)
             ?.trim()?.toLongOrNull() ?: 0L
+        // v4.16: pre-v416 manual-English cache is stale
+        // for freshness (ur-orig now ranks first); it
+        // still serves as the offline stale fallback.
+        val markerVersion = markerParts.getOrNull(3)?.trim()
+        if (!allowStale && markerVersion != "v416" &&
+            flags.contains("manual") &&
+            !flags.contains("urdu")
+        ) {
+            return@withContext null
+        }
         if (!allowStale &&
             !PodcastUrduPolicy.captionCacheFresh(
                 savedAtMs, System.currentTimeMillis(),
@@ -276,7 +286,7 @@ class PodcastCaptionFetcher(context: Context) {
                                 }.trim() + "|" + target.name +
                                     "|" +
                                     System.currentTimeMillis() +
-                                    "|v409",
+                                    "|v416",
                             )
                         }
                     }

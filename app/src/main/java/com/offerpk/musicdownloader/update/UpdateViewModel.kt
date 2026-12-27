@@ -934,7 +934,14 @@ class UpdateViewModel(
                         // that is not the published APK must
                         // never truncate or append to the
                         // kept .part.
-                        if (!UpdateDownloadPolicy.bodyMatchesAsset(
+                        // v4.16: wrong-range 206 / 416 goes
+                        // to fresh restart below, never the
+                        // WrongAsset dead end.
+                        if (!UpdateDownloadPolicy
+                                .restartNeedsFreshRequest(
+                                    action, status,
+                                ) &&
+                            !UpdateDownloadPolicy.bodyMatchesAsset(
                                 httpStatus = status,
                                 contentLength =
                                     connection.contentLengthLong,

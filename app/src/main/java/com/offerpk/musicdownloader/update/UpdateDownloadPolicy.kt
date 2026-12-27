@@ -144,6 +144,9 @@ object UpdateDownloadPolicy {
         return match.groupValues[1].toLongOrNull()
     }
 
+    internal fun saturatingAdd(a: Long, b: Long): Long =
+        if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
+
     /**
      * True when [availableBytes] can hold the [remainingBytes]
      * still to fetch plus a safety margin, so the download
@@ -157,8 +160,12 @@ object UpdateDownloadPolicy {
         // remainder (should not happen; oversized parts are
         // discarded first) keeps the old margin demand.
         remainingBytes == 0L ||
-            availableBytes >= remainingBytes.coerceAtLeast(0L) +
-            SPACE_MARGIN_BYTES
+            // v4.16: saturating add — overflow must never
+            // read as "plenty of space".
+            availableBytes >= saturatingAdd(
+                remainingBytes.coerceAtLeast(0L),
+                SPACE_MARGIN_BYTES,
+            )
 
     /**
      * True when the server's answer will not change by
@@ -219,11 +226,15 @@ object UpdateDownloadPolicy {
                 val start = contentRangeStart(contentRangeHeader)
                 val total = contentRangeTotal(contentRangeHeader)
                 val end = contentRangeEnd(contentRangeHeader)
+                // v4.16: a partial 206 chunk of the same
+                // asset is lawful HTTP — accept any end
+                // inside the asset whose length agrees;
+                // the caller resumes for the rest.
                 start == existingBytes &&
                     total == expectedBytes &&
-                    end == expectedBytes - 1L &&
-                    contentLength ==
-                    expectedBytes - existingBytes
+                    end != null &&
+                    end in existingBytes until expectedBytes &&
+                    contentLength == end - existingBytes + 1L
             }
             else -> true
         }

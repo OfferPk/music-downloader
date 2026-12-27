@@ -183,15 +183,22 @@ object DownloadDataSaver {
             )
         }
         val extra = estimatedAdditionalBytes.coerceAtLeast(0L)
+        // v4.16: saturating sums — overflow must never
+        // wrap negative and read as budget available.
+        fun sat(a: Long, b: Long): Long =
+            if (a > Long.MAX_VALUE - b) Long.MAX_VALUE
+            else a + b
+        val dailyTotal = sat(dailyUsed, extra)
+        val monthlyTotal = sat(monthlyUsed, extra)
         val dailyFull = dailyBudget > 0L &&
-            dailyUsed + extra >= dailyBudget
+            dailyTotal >= dailyBudget
         val monthlyFull = monthlyBudget > 0L &&
-            monthlyUsed + extra >= monthlyBudget
+            monthlyTotal >= monthlyBudget
         val dailyWarn = dailyBudget > 0L &&
-            (dailyUsed + extra).toDouble() >=
+            dailyTotal.toDouble() >=
             dailyBudget.toDouble() * WARN_FRACTION
         val monthlyWarn = monthlyBudget > 0L &&
-            (monthlyUsed + extra).toDouble() >=
+            monthlyTotal.toDouble() >=
             monthlyBudget.toDouble() * WARN_FRACTION
         val scope = when {
             (dailyFull || dailyWarn) && (monthlyFull || monthlyWarn) ->
@@ -239,11 +246,15 @@ object DownloadDataSaver {
         return currentBytes - lastBytes
     }
 
+    // v4.16: Locale.US digits always — a locale change
+    // must not change the key and zero the counter.
     fun dayKey(year: Int, month: Int, day: Int): String =
-        "%04d-%02d-%02d".format(year, month, day)
+        "%04d-%02d-%02d".format(
+            java.util.Locale.US, year, month, day,
+        )
 
     fun monthKey(year: Int, month: Int): String =
-        "%04d-%02d".format(year, month)
+        "%04d-%02d".format(java.util.Locale.US, year, month)
 
     /** Zero the counters whose period has rolled over. */
     fun rollover(

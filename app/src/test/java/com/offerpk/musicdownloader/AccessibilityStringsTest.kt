@@ -308,7 +308,7 @@ class AccessibilityStringsTest {
 
     @Test
     fun identicalEnglishUrduRatchet() {
-        // 88 keys are legitimately identical today (brand,
+        // 65 keys are legitimately identical today (brand,
         // format labels, EN file itself Roman Urdu; v3.76
         // took the 34 identical tools_* titles to Urdu
         // script). The ratchet stops a NEW untranslated
@@ -321,7 +321,7 @@ class AccessibilityStringsTest {
         val identical = en.keys.filter { en[it] == ur[it] }
         assertTrue(
             "new identical EN/UR strings: $identical",
-            identical.size <= 88,
+            identical.size <= 65,
         )
         // v4.14: every tum-form imperative, not only karo.
         // Quoted voice hints are commands the user speaks,
@@ -352,7 +352,7 @@ class AccessibilityStringsTest {
         }
         assertTrue(
             "new long identical EN/UR strings",
-            longIdentical <= 11,
+            longIdentical <= 8,
         )
     }
 

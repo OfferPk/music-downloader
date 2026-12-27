@@ -625,6 +625,21 @@ object PodcastAiPolicy {
         return items.filterIndexed { i, _ -> i in keep }
     }
 
+    /** Shown-pick memory cap (v4.16): one place only. */
+    const val MAX_SEEN = 5_000
+
+    /**
+     * Append a shown pick to seen memory (v4.16). The UI
+     * used to cap at 500 while the store kept 5,000, so a
+     * merely-shown pick returned after 500 picks.
+     */
+    fun appendSeen(
+        seenIds: List<String>,
+        videoId: String,
+    ): List<String> =
+        (seenIds + videoId).filter { it.isNotBlank() }
+            .distinct().takeLast(MAX_SEEN)
+
     fun seenIds(
         feedback: List<PodcastFeedback>,
         storedSeenIds: Collection<String>,

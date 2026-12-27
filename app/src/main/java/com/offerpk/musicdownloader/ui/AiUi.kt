@@ -725,8 +725,9 @@ fun PodcastAiCard(
             } else {
                 state = state.copy(
                     today = pick,
-                    seenIds = (state.seenIds + pick.videoId)
-                        .distinct().takeLast(500),
+                    seenIds = PodcastAiPolicy.appendSeen(
+                        state.seenIds, pick.videoId,
+                    ),
                 )
                 saveFailed = !store.save(state).ok
                 recommendation = pick

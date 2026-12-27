@@ -1778,6 +1778,7 @@ private fun PodcastSubscriptionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
                     .toggleable(
                         value = subscription.autoDownload,
                         role = Role.Switch,
@@ -1801,6 +1802,7 @@ private fun PodcastSubscriptionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
                     .toggleable(
                         value = subscription.autoWifiOnly,
                         enabled = subscription.autoDownload,

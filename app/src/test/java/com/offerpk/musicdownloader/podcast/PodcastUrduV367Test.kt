@@ -147,13 +147,13 @@ class PodcastUrduV367Test {
     @Test
     fun captionAttemptsManualFirstNeverAutoTranslated() {
         val attempts = PodcastUrduPolicy.CAPTION_ATTEMPTS
-        // Manual Urdu, manual English, original Urdu auto
-        // (v4.15), then English auto.
+        // Manual Urdu, original Urdu auto (v4.16: before
+        // manual English), manual English, English auto.
         assertTrue(attempts[0].manual && attempts[0].alreadyUrdu)
-        assertTrue(attempts[1].manual && !attempts[1].alreadyUrdu)
-        assertFalse(attempts[2].manual)
-        assertEquals("ur-orig", attempts[2].subLangs)
-        assertTrue(attempts[2].alreadyUrdu)
+        assertFalse(attempts[1].manual)
+        assertEquals("ur-orig", attempts[1].subLangs)
+        assertTrue(attempts[1].alreadyUrdu)
+        assertTrue(attempts[2].manual && !attempts[2].alreadyUrdu)
         assertFalse(attempts[3].manual)
         // Auto attempts ask only for original-language
         // tracks, never YouTube's auto-translated Urdu

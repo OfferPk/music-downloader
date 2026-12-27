@@ -99,7 +99,7 @@ object BatchLinkIntake {
 
     private val CREDENTIALS = Regex("(?i)^https?://[^/\\s@]+@")
     private val SENSITIVE_PARAM = Regex(
-        "(?i)[?&](access_token|auth_token|password|passwd|secret|" +
+        "(?i)[?&#;](access_token|auth_token|password|passwd|secret|" +
             "api_key|apikey|session|sessionid|token|refresh_token|" +
             "id_token|authtoken|sig|signature)=",
     )

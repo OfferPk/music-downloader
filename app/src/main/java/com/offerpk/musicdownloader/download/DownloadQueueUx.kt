@@ -471,7 +471,13 @@ object DownloadQueueUx {
         // persistence, so a restart lost that retry.
         val seen = mutableSetOf<List<String?>>()
         return jobs.filter {
+            // v4.16: line-breaking owner/url never persists
+            // (it would resurrect as a wrong job); the live
+            // history row is untouched.
             it.url.isNotBlank() && it.owner.isNotBlank() &&
+                '|' !in it.owner &&
+                it.owner.none { c -> c == '\n' || c == '\r' } &&
+                it.url.none { c -> c == '\n' || c == '\r' } &&
                 seen.add(
                     listOf(
                         it.owner, it.url,
@@ -508,6 +514,16 @@ object DownloadQueueUx {
                 ) {
                     return@mapNotNull null
                 }
+                // v4.16: explicit unknown category fails
+                // closed, same rule as pending — a failed
+                // Naat must not retry as Auto/Songs.
+                if (p[2].isNotBlank() &&
+                    ContentCategory.entries.none {
+                        it.name == p[2]
+                    }
+                ) {
+                    return@mapNotNull null
+                }
                 return@mapNotNull FailedJob(
                     owner = p[1],
                     url = p[5],
@@ -520,6 +536,13 @@ object DownloadQueueUx {
             val parts = line.split("|", limit = 4)
             if (parts.size < 4 || parts[0].isBlank() ||
                 parts[3].isBlank()
+            ) {
+                return@mapNotNull null
+            }
+            if (parts[1].isNotBlank() &&
+                ContentCategory.entries.none {
+                    it.name == parts[1]
+                }
             ) {
                 return@mapNotNull null
             }

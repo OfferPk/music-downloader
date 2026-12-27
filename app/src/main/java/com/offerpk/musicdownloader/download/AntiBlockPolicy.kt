@@ -95,7 +95,12 @@ internal object AntiBlockPolicy {
             return if (serverSec > MAX_DELAY_MS / 1000L) {
                 null
             } else {
-                serverSec * 1000L
+                // v4.16: Retry-After is a minimum wait; a
+                // tiny hint never shortens our own backoff.
+                maxOf(
+                    baseDelayMs(kind, attempt),
+                    serverSec * 1000L,
+                ).coerceAtMost(MAX_DELAY_MS)
             }
         }
         val base = baseDelayMs(kind, attempt)

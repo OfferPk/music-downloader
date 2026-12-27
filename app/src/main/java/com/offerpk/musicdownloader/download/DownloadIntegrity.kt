@@ -364,7 +364,11 @@ object DownloadIntegrity {
         nowMs: Long,
         taskStartMs: Long,
     ): Boolean = when {
-        isPartFile(name) -> lastModifiedMs >= taskStartMs
+        // v4.16: upper bound too — a parallel engine's
+        // fresh .part (modified after this task ended,
+        // i.e. after nowMs snapshot) is never swept.
+        isPartFile(name) ->
+            lastModifiedMs in taskStartMs..nowMs
         isQuarantineFile(name) ->
             nowMs - lastModifiedMs > QUARANTINE_MAX_AGE_MS
         isOrphanTempFile(name) ->
@@ -392,15 +396,10 @@ object DownloadIntegrity {
         if (count < 1 || count > 3) return null
         val combined = "${message.orEmpty()} ${details.orEmpty()}"
         val lower = combined.lowercase()
-        if (YoutubeClients.isForbiddenOrSignatureError(combined)) {
-            return AntiBlockPolicy.queueRetryDelayMs(
-                count, jitterFraction,
-            )
-        }
+        // v4.16: storage/permanent verdicts first — a 403
+        // that also says private/login/storage must never
+        // auto-retry into a deeper block.
         if (isStorageFailure(lower)) return null
-        if (EngineInitPolicy.isEngineBrokenError(combined)) {
-            return null
-        }
         val permanentPhrases = listOf(
             "private", "login", "log in", "sign in", "cookies",
             "unsupported url", "not a tiktok video",
@@ -415,7 +414,28 @@ object DownloadIntegrity {
             "facebook video link nahi lagta",
             "tiktok link nahi lagta", "playlist private hai",
         )
-        if (permanentPhrases.any { it in lower }) return null
+        // v4.16: bare "cookies" hint beside a proven
+        // 403/signature refusal still retries (Chief
+        // phone case v3.54); private/login/storage do not.
+        val forbidden =
+            YoutubeClients.isForbiddenOrSignatureError(combined)
+        val phrases = if (forbidden) {
+            permanentPhrases - "cookies"
+        } else {
+            permanentPhrases
+        }
+        if (phrases.any { it in lower }) return null
+        if (forbidden) {
+            return AntiBlockPolicy.queueRetryDelayMs(
+                count, jitterFraction,
+            )
+        }
+        // Engine-broken after forbidden: "signature
+        // extraction failed" is a site refusal, not a
+        // broken bundle (proven 403 case).
+        if (EngineInitPolicy.isEngineBrokenError(combined)) {
+            return null
+        }
         return when (classifyDownloadError(combined)) {
             DownloadErrorKind.RATE_LIMITED -> {
                 if (count > 1) {
