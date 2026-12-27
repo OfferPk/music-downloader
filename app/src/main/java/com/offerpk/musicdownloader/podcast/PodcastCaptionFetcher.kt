@@ -54,6 +54,7 @@ class PodcastCaptionFetcher(context: Context) {
         }
         // Cached track from an earlier listen of the same video.
         readCached(videoId)?.let { return it }
+        val staleCache = readCached(videoId, allowStale = true)
         var lastError: String? = null
         for (attempt in PodcastUrduPolicy.CAPTION_ATTEMPTS) {
             val result = runAttempt(videoId, attempt)
@@ -67,12 +68,15 @@ class PodcastCaptionFetcher(context: Context) {
         // A hard failure on every attempt (offline, bot-check) is
         // reported as failed; a clean run with no file is the
         // honest "this video has no captions".
+        // Failed refresh keeps the previous usable cache.
+        if (staleCache != null) return staleCache
         return lastError?.let { CaptionFetchResult.Failed(it) }
             ?: CaptionFetchResult.NoCaptions
     }
 
     private suspend fun readCached(
         videoId: String,
+        allowStale: Boolean = false,
     ): CaptionFetchResult.Found? = withContext(Dispatchers.IO) {
         val dir = cacheDir(videoId)
         val marker = File(dir, MARKER)
@@ -83,11 +87,21 @@ class PodcastCaptionFetcher(context: Context) {
         // legacy markers choose by language, never by
         // filesystem order.
         val flags = markerText.substringBefore("|").trim()
-        val markedName = markerText.substringAfter("|", "")
-            .trim().takeIf {
+        val markerParts = markerText.split("|")
+        val markedName = markerParts.getOrNull(1)
+            ?.trim()?.takeIf {
                 it.endsWith(".vtt") && "/" !in it &&
                     "\\" !in it
             }
+        val savedAtMs = markerParts.getOrNull(2)
+            ?.trim()?.toLongOrNull() ?: 0L
+        if (!allowStale &&
+            !PodcastUrduPolicy.captionCacheFresh(
+                savedAtMs, System.currentTimeMillis(),
+            )
+        ) {
+            return@withContext null
+        }
         val files = dir.listFiles()?.filter {
             it.name.endsWith(".vtt")
         } ?: emptyList()
@@ -116,6 +130,7 @@ class PodcastCaptionFetcher(context: Context) {
             !PodcastUrduPolicy.captionUsableForAttempt(
                 flags.contains("urdu"),
                 sentences.map { it.text },
+                manual = flags.contains("manual"),
             )
         ) {
             // Mislabelled cached track: ignore it and let the
@@ -135,13 +150,19 @@ class PodcastCaptionFetcher(context: Context) {
         attempt: CaptionAttempt,
     ): CaptionFetchResult {
         val dir = cacheDir(videoId)
-        // Clear any partial file from a previous attempt so only
-        // this attempt's track can be read back. Cache only —
-        // never a library or episode file.
+        // Attempt in a temp sibling: a failed refetch must
+        // never destroy the previous usable cache (v4.09).
+        val attemptDir = File(
+            dir.parentFile,
+            videoId + "-attempt-" +
+                if (attempt.manual) "manual" else "auto",
+        ).apply { mkdirs() }
         withContext(Dispatchers.IO) {
-            dir.listFiles()?.forEach { it.delete() }
+            attemptDir.listFiles()?.forEach { it.delete() }
         }
-        val template = File(dir, "captions.%(ext)s").absolutePath
+        val template = File(
+            attemptDir, "captions.%(ext)s",
+        ).absolutePath
         var lastError: Throwable? = null
         for (client in YoutubeClients.ORDERED) {
             val outcome = withTimeoutOrNull(ATTEMPT_CAP_MS) {
@@ -152,7 +173,7 @@ class PodcastCaptionFetcher(context: Context) {
                 continue
             }
             val file = withContext(Dispatchers.IO) {
-                val files = dir.listFiles()
+                val files = attemptDir.listFiles()
                     ?.filter { it.length() > 0 } ?: emptyList()
                 PodcastUrduPolicy.chooseCaptionFileName(
                     files.map { it.name }, attempt,
@@ -178,10 +199,29 @@ class PodcastCaptionFetcher(context: Context) {
                     PodcastUrduPolicy.captionUsableForAttempt(
                         attempt.alreadyUrdu,
                         sentences.map { it.text },
+                        manual = attempt.manual,
                     )
                 ) {
                     withContext(Dispatchers.IO) {
                         runCatching {
+                            val target = File(dir, file.name)
+                            val tmp = File(
+                                dir, file.name + ".tmp",
+                            )
+                            file.copyTo(tmp, overwrite = true)
+                            if (!tmp.renameTo(target)) {
+                                tmp.copyTo(
+                                    target, overwrite = true,
+                                )
+                                tmp.delete()
+                            }
+                            dir.listFiles()?.forEach { old ->
+                                if (old.name.endsWith(".vtt") &&
+                                    old.name != target.name
+                                ) {
+                                    old.delete()
+                                }
+                            }
                             File(dir, MARKER).writeText(
                                 buildString {
                                     if (attempt.alreadyUrdu) {
@@ -190,7 +230,10 @@ class PodcastCaptionFetcher(context: Context) {
                                     if (attempt.manual) {
                                         append("manual")
                                     }
-                                }.trim() + "|" + file.name,
+                                }.trim() + "|" + target.name +
+                                    "|" +
+                                    System.currentTimeMillis() +
+                                    "|v409",
                             )
                         }
                     }

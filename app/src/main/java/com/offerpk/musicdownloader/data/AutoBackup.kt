@@ -97,7 +97,7 @@ object AutoBackupPlan {
     }
 
     private val nameFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
+        DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.US)
 
     /**
      * `music-downloader-auto-backup-20261217-235959.json` — sortable,
@@ -111,7 +111,7 @@ object AutoBackupPlan {
     // The optional " (n)" suffix is what some SAF providers append
     // when a file of the same name already exists in the folder.
     private val ownFileRegex = Regex(
-        """^music-downloader-auto-backup-\d{8}-\d{6}( \(\d+\))?\.json$""",
+        """^music-downloader-auto-backup-\d{8}-\d{6}(-\d{3})?( \(\d+\))?\.json$""",
     )
 
     /** True only for files this feature itself created. See header. */
@@ -135,12 +135,24 @@ object AutoBackupPlan {
     fun retentionDeletions(
         files: List<FolderFile>,
         keep: Int,
-    ): List<FolderFile> =
-        files
-            .filter { isOwnBackupFile(it.name) }
-            .sortedWith(
-                compareByDescending<FolderFile> { it.lastModified }
-                    .thenByDescending { it.name },
-            )
-            .drop(sanitizeKeep(keep))
+        justWrittenUri: String? = null,
+    ): List<FolderFile> {
+        fun nameStamp(file: FolderFile): String =
+            file.name.removePrefix(
+                "music-downloader-auto-backup-",
+            ).removeSuffix(".json")
+        fun suffix(file: FolderFile): Int =
+            Regex("""\((\d+)\)""").find(file.name)
+                ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val own = files.filter { isOwnBackupFile(it.name) }
+        val sorted = own.sortedWith(
+            compareByDescending<FolderFile> {
+                it.uri == justWrittenUri
+            }.thenByDescending { nameStamp(it) }
+                .thenByDescending { suffix(it) }
+                .thenByDescending { it.lastModified },
+        )
+        return sorted.drop(sanitizeKeep(keep))
+            .filter { it.uri != justWrittenUri }
+    }
 }

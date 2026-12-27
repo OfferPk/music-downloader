@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.playback.PreviewTrack
 
@@ -70,6 +71,8 @@ fun PreviewScreen(
     positionMs: Long,
     durationMs: Long,
     isDownloaded: Boolean,
+    otherDownloadedCategories: List<ContentCategory> = emptyList(),
+    intendedCategory: ContentCategory = ContentCategory.SONGS,
     downloadState: DownloadState,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -319,6 +322,27 @@ fun PreviewScreen(
 
         // Pinned at the bottom: always fully visible, never under the
         // navigation bar, on any screen height.
+        if (!isDownloaded &&
+            otherDownloadedCategories.isNotEmpty()
+        ) {
+            val otherLabels = mutableListOf<String>()
+            for (category in otherDownloadedCategories) {
+                otherLabels += stringResource(category.labelRes)
+            }
+            Text(
+                text = stringResource(
+                    R.string.preview_downloaded_other_category,
+                    otherLabels.joinToString(", "),
+                    stringResource(intendedCategory.labelRes),
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+            )
+        }
         if (isDownloaded) {
             Text(
                 text = stringResource(R.string.preview_already_downloaded),

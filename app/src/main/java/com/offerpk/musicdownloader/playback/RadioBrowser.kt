@@ -144,6 +144,7 @@ data class RadioCacheEntry(
     val hasMore: Boolean = false,
     val nextOffset: Int = 0,
     val pageStep: Int = 0,
+    val partial: Boolean = false,
 )
 
 /** One directory request inside a browse: params + local filtering. */
@@ -607,6 +608,7 @@ object RadioBrowser {
                     .put("hasMore", entry.hasMore)
                     .put("nextOffset", entry.nextOffset)
                     .put("pageStep", entry.pageStep)
+                    .put("partial", entry.partial)
                     .put("stations", stations),
             )
         }
@@ -643,6 +645,7 @@ object RadioBrowser {
                     .coerceAtLeast(0),
                 pageStep = row.optInt("pageStep", 0)
                     .coerceIn(0, PAGE_SIZE),
+                partial = row.optBoolean("partial", false),
             )
         }
         return entries.sortedByDescending { it.savedAtMs }
@@ -885,7 +888,7 @@ object RadioBrowser {
             // A failed plan may hold more stations: never
             // claim the partial list is complete.
             hasMore = hasMore || failedPlans > 0,
-            nextOffset = if (failedPlans > 0) query.safeOffset else query.safeOffset + planLimit(plans.size),
+            nextOffset = query.safeOffset + planLimit(plans.size),
             partial = failedPlans > 0,
             pageStep = planLimit(plans.size),
         )

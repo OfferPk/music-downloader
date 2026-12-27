@@ -52,6 +52,8 @@ import com.offerpk.musicdownloader.data.AutoBackupPlan
 import com.offerpk.musicdownloader.data.AutoBackupScheduler
 import com.offerpk.musicdownloader.data.AutoBackupStatus
 import com.offerpk.musicdownloader.data.BackupImportPolicy
+import com.offerpk.musicdownloader.data.BackupExportReadBackPolicy
+import com.offerpk.musicdownloader.data.BackupFormat
 import com.offerpk.musicdownloader.data.BackupManager
 import com.offerpk.musicdownloader.data.BoundedTextReader
 import com.offerpk.musicdownloader.data.BackupPreview
@@ -428,6 +430,33 @@ fun NetworkBackupSection(
                             )
                         stream.use {
                             it.write(text.toByteArray(Charsets.UTF_8))
+                        }
+                        val written = context.contentResolver
+                            .openInputStream(uri)?.use { input ->
+                                BoundedTextReader.read(
+                                    input,
+                                    BackupImportPolicy
+                                        .MAX_FILE_BYTES,
+                                )
+                            }
+                        val parseable = runCatching {
+                            if (password == null) {
+                                BackupFormat.parse(written ?: "")
+                            } else {
+                                BackupFormat.parse(
+                                    EncryptedBackupCrypto.decrypt(
+                                        written ?: "", password,
+                                    ),
+                                )
+                            }
+                        }.isSuccess
+                        if (!BackupExportReadBackPolicy.verify(
+                                text, written, parseable,
+                            )
+                        ) {
+                            throw IllegalStateException(
+                                "backup read-back mismatch",
+                            )
                         }
                     }
                     withContext(Dispatchers.IO) {
@@ -1909,6 +1938,20 @@ fun NetworkBackupSection(
                             preview.missingSongs,
                         ),
                     )
+                    if (preview
+                            .droppedUnknownCategorySongs > 0
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_unknown_category,
+                                preview
+                                    .droppedUnknownCategorySongs,
+                            ),
+                            color = MaterialTheme.colorScheme
+                                .error,
+                        )
+                    }
                     Text(
                         stringResource(
                             R.string.backup_preview_favourites,

@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -41,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,8 +101,17 @@ fun LibraryDetailScreen(
     playlistMessage: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    var showAddPicker by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var showAddPicker by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable(
+        stateSaver = listSaver<Set<Long>, Long>(
+            save = { it.toList() },
+            restore = { it.toSet() },
+        ),
+    ) { mutableStateOf<Set<Long>>(emptySet()) }
+    // Back closes picker first, selection kept (v4.09).
+    BackHandler(enabled = showAddPicker) {
+        showAddPicker = false
+    }
     var showRename by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf(library.name) }
     var showDelete by remember { mutableStateOf(false) }
@@ -650,6 +661,17 @@ private fun AddSongsPicker(
     val available = remember(allSongs, alreadyInLibrary) {
         allSongs.filter { it.id !in alreadyInLibrary }
     }
+    var pickerQuery by rememberSaveable { mutableStateOf("") }
+    var pickerCategory by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    val displayed = remember(
+        available, pickerQuery, pickerCategory,
+    ) {
+        AddSongsPickerLogic.filter(
+            available, pickerQuery, pickerCategory,
+        )
+    }
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -668,14 +690,72 @@ private fun AddSongsPicker(
                 Text(stringResource(R.string.library_cancel))
             }
         }
-        if (available.isEmpty()) {
+        OutlinedTextField(
+            value = pickerQuery,
+            onValueChange = { pickerQuery = it },
+            label = {
+                Text(stringResource(R.string.search_field_hint))
+            },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = pickerCategory == null,
+                onClick = { pickerCategory = null },
+                label = {
+                    Text(
+                        stringResource(
+                            R.string.saved_search_all_categories,
+                        ),
+                    )
+                },
+            )
+            com.offerpk.musicdownloader.data.ContentCategory
+                .entries.forEach { category ->
+                    FilterChip(
+                        selected = pickerCategory == category.name,
+                        onClick = {
+                            pickerCategory = category.name
+                        },
+                        label = {
+                            Text(
+                                stringResource(category.labelRes),
+                            )
+                        },
+                    )
+                }
+            Text(
+                text = stringResource(
+                    R.string.bulk_selected_count,
+                    selectedIds.size,
+                ),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        if (displayed.isEmpty()) {
             EmptyState(
                 icon = Icons.Filled.QueueMusic,
-                text = stringResource(R.string.library_add_none_left),
+                text = stringResource(
+                    if (available.isEmpty()) {
+                        R.string.library_add_none_left
+                    } else {
+                        R.string.library_no_match
+                    },
+                    pickerQuery.trim(),
+                ),
             )
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(available, key = { it.id }, contentType = { "pickerSong" }) { song ->
+                items(displayed, key = { it.id }, contentType = { "pickerSong" }) { song ->
                     val selectLabel = stringResource(
                         R.string.a11y_select_item,
                         song.title,
@@ -725,6 +805,19 @@ private fun AddSongsPicker(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(
+                                    com.offerpk.musicdownloader
+                                        .data.ContentCategory
+                                        .fromName(song.category)
+                                        .labelRes,
+                                ),
+                                style = MaterialTheme.typography
+                                    .labelMedium,
+                                color = MaterialTheme.colorScheme
+                                    .primary,
+                                maxLines = 1,
                             )
                         }
                     }

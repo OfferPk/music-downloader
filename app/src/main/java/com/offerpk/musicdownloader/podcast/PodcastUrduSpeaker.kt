@@ -47,6 +47,7 @@ class PodcastUrduSpeaker(context: Context) {
     var onUtteranceDone: (() -> Unit)? = null
     private var utteranceSeq = 0
     @Volatile private var failedIndex: Int = -1
+    @Volatile private var consecutiveErrors: Int = 0
 
     /** Sentence that finished speaking (v4.07): the same
      *  window must not re-speak it. Cleared on stop/seek. */
@@ -76,6 +77,7 @@ class PodcastUrduSpeaker(context: Context) {
 
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId == currentUtteranceId) {
+                        consecutiveErrors = 0
                         doneIndex = speakingIndex
                         speakingIndex = -1
                         currentUtteranceId = null
@@ -89,6 +91,14 @@ class PodcastUrduSpeaker(context: Context) {
                         // v4.06: do not retry same sentence
                         // every 250ms tick, volume flapping.
                         failedIndex = speakingIndex
+                        consecutiveErrors++
+                        if (PodcastUrduPolicy
+                                .voiceMissingAfterErrors(
+                                    consecutiveErrors,
+                                )
+                        ) {
+                            state = State.VOICE_MISSING
+                        }
                         speakingIndex = -1
                         currentUtteranceId = null
                         onUtteranceDone?.invoke()
@@ -128,10 +138,11 @@ class PodcastUrduSpeaker(context: Context) {
 
     /** Re-check after the user returns from voice-data install. */
     fun refreshVoice(): State {
-        if (state == State.VOICE_MISSING ||
-            state == State.UNAVAILABLE
-        ) {
-            if (tts != null) state = applyUrduVoice()
+        if (tts != null && state != State.STARTING) {
+            state = applyUrduVoice()
+            if (state == State.READY) {
+                consecutiveErrors = 0
+            }
         }
         return state
     }
@@ -167,6 +178,13 @@ class PodcastUrduSpeaker(context: Context) {
         }.getOrDefault(TextToSpeech.ERROR)
         if (result != TextToSpeech.SUCCESS) {
             failedIndex = index
+            consecutiveErrors++
+            if (PodcastUrduPolicy.voiceMissingAfterErrors(
+                    consecutiveErrors,
+                )
+            ) {
+                state = State.VOICE_MISSING
+            }
             speakingIndex = -1
             currentUtteranceId = null
             return false

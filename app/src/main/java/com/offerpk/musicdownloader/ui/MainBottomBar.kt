@@ -57,6 +57,7 @@ private fun NavLabel(text: String, fontSizeSp: Float) {
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
         fontSize = fontSizeSp.sp,
+        lineHeight = (fontSizeSp * 1.6f).sp,
         letterSpacing = 0.sp,
     )
 }

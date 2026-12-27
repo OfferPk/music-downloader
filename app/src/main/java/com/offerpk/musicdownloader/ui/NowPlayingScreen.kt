@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -68,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -137,6 +139,7 @@ private fun SecondaryToggleButton(
     active: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    stateLabel: String? = null,
     content: @Composable () -> Unit,
 ) {
     val onStateLabel = stringResource(R.string.toggle_on_state)
@@ -150,7 +153,7 @@ private fun SecondaryToggleButton(
             modifier = Modifier
                 .semantics {
                     selected = active
-                    stateDescription = if (active) {
+                    stateDescription = stateLabel ?: if (active) {
                         onStateLabel
                     } else {
                         offStateLabel
@@ -438,6 +441,9 @@ fun NowPlayingScreen(
         var queueSearchQuery by remember(song.id) {
             mutableStateOf("")
         }
+        BackHandler(enabled = queueSearchQuery.isNotEmpty()) {
+            queueSearchQuery = ""
+        }
         fun announceQueueMove(
             title: String,
             success: Boolean,
@@ -681,6 +687,15 @@ fun NowPlayingScreen(
                 active = repeatMode != Player.REPEAT_MODE_OFF,
                 onClick = onToggleRepeatAll,
                 modifier = Modifier.weight(1f),
+                stateLabel = stringResource(
+                    when (repeatMode) {
+                        Player.REPEAT_MODE_ONE ->
+                            R.string.a11y_repeat_one_next_off
+                        Player.REPEAT_MODE_ALL ->
+                            R.string.a11y_repeat_all_next_one
+                        else -> R.string.a11y_repeat_off_next_all
+                    },
+                ),
             ) {
                 Icon(
                     imageVector = if (repeatMode == Player.REPEAT_MODE_ONE) {
@@ -710,6 +725,13 @@ fun NowPlayingScreen(
                 active = song.isFavourite,
                 onClick = { onToggleFavourite(song) },
                 modifier = Modifier.weight(1f),
+                stateLabel = stringResource(
+                    if (song.isFavourite) {
+                        R.string.a11y_favourite_on_remove
+                    } else {
+                        R.string.a11y_favourite_off_add
+                    },
+                ),
             ) {
                 Icon(
                     imageVector = if (song.isFavourite) Icons.Filled.Favorite
@@ -881,7 +903,11 @@ fun NowPlayingScreen(
         }
 
         if (showSleepTimer) {
-            var customMinutes by remember { mutableStateOf("") }
+            var customMinutes by rememberSaveable {
+                mutableStateOf("")
+            }
+            val customValid =
+                SleepTimerPolicy.validCustomMinutes(customMinutes)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(
@@ -892,7 +918,25 @@ fun NowPlayingScreen(
             ) {
                 androidx.compose.material3.OutlinedTextField(
                     value = customMinutes,
-                    onValueChange = { customMinutes = it.filter { c -> c.isDigit() } },
+                    onValueChange = {
+                        customMinutes = it.filter { c ->
+                            c.isDigit() ||
+                                c in '۰'..'۹' || c in '٠'..'٩'
+                        }.take(4)
+                    },
+                    isError = customMinutes.isNotEmpty() &&
+                        customValid == null,
+                    supportingText = {
+                        if (customMinutes.isNotEmpty() &&
+                            customValid == null
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.sleep_custom_invalid,
+                                ),
+                            )
+                        }
+                    },
                     label = { Text(stringResource(R.string.sleep_custom_min)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -902,9 +946,9 @@ fun NowPlayingScreen(
                 )
                 androidx.compose.material3.Button(
                     onClick = {
-                        LibrarySearchText.parseLocalizedInt(customMinutes)?.takeIf { it > 0 }
-                            ?.let { onSetSleepTimer(it) }
+                        customValid?.let { onSetSleepTimer(it) }
                     },
+                    enabled = customValid != null,
                 ) { Text(stringResource(R.string.sleep_set)) }
             }
         }

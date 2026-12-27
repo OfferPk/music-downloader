@@ -232,11 +232,16 @@ class UpdateDownloadPolicyTest {
                 200, total, at56, total, null,
             ),
         )
-        // Chunked/unknown length still passes to the
-        // size cap + checksum guard.
-        assertTrue(
+        // v4.09: unknown-length 200 must not truncate
+        // kept resume bytes; from zero it may write.
+        assertFalse(
             UpdateDownloadPolicy.bodyMatchesAsset(
                 200, -1L, at56, total, null,
+            ),
+        )
+        assertTrue(
+            UpdateDownloadPolicy.bodyMatchesAsset(
+                200, -1L, 0L, total, null,
             ),
         )
     }

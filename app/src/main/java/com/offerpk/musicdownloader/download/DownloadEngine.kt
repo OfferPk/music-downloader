@@ -2369,7 +2369,9 @@ context.getString(R.string.err_link_unreadable),
                     options = YoutubeClients.attemptOptions(
                         clientIndex, previousRawError,
                         hasCookies =
-                            cookieStore.fileForUrl(url) != null,
+                            CookiePlatform.forUrl(url)?.let {
+                                cookieStore.hasCookiesFor(it)
+                            } ?: false,
                     ),
                     onInfoSuccess = {
                         fallbackClientIndex = clientIndex

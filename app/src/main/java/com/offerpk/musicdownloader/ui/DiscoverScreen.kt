@@ -62,6 +62,7 @@ import com.offerpk.musicdownloader.search.DiscoverSection
 import com.offerpk.musicdownloader.search.DiscoverSeedKind
 import com.offerpk.musicdownloader.search.DiscoverViewModel
 import com.offerpk.musicdownloader.search.SavedSearchPlanner
+import com.offerpk.musicdownloader.search.SearchResultsPolicy
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.search.discoverAgeHours
 import com.offerpk.musicdownloader.search.discoverAgeMinutes
@@ -79,7 +80,7 @@ fun DiscoverScreen(
     viewModel: DiscoverViewModel,
     searchViewModel: SearchViewModel,
     downloadViewModel: DownloadViewModel,
-    downloadedVideoIds: Set<String>,
+    downloadedCategoriesByVideoId: Map<String, Set<ContentCategory>>,
     onPlayDownloaded: (String, ContentCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -554,10 +555,17 @@ fun DiscoverScreen(
                 } else {
                     section.items.forEach { result ->
                         item(key = "${section.title}-${result.videoId}") {
-                            val downloaded = result.videoId in downloadedVideoIds
-                            val resultCategory = section.category
-                                ?: ContentCategoryClassifier
-                                    .classify(result.title, result.artist)
+                            val copyState =
+                                SearchResultsPolicy
+                                    .downloadedCopyState(
+                                        result,
+                                        downloadedCategoriesByVideoId,
+                                        section.category,
+                                    )
+                            val downloaded =
+                                copyState.isExactDownloaded
+                            val resultCategory =
+                                copyState.actionCategory
                             Column {
                             SearchResultRow(
                                 result = result,
@@ -595,6 +603,19 @@ fun DiscoverScreen(
                                     if (downloaded) {
                                         add(stringResource(R.string.discover_badge_downloaded))
                                     }
+                                    copyState.ownedCategories
+                                        .filter { it != resultCategory }
+                                        .forEach { other ->
+                                            add(
+                                                stringResource(
+                                                    R.string
+                                                        .downloaded_in_other_category,
+                                                    stringResource(
+                                                        other.labelRes,
+                                                    ),
+                                                ),
+                                            )
+                                        }
                                     add(stringResource(resultCategory.labelRes))
                                 },
                             )

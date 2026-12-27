@@ -303,17 +303,6 @@ fun LibraryScreen(
             restore = { it.toSet() },
         ),
     ) { mutableStateOf<Set<Long>>(emptySet()) }
-    // Ordered Back (v4.08): selection, then browse group.
-    BackHandler(
-        enabled = selectionMode || browseGroupKey != null,
-    ) {
-        if (selectionMode) {
-            selectionMode = false
-            selectedIds = emptySet()
-        } else {
-            browseGroupKey = null
-        }
-    }
     var showBulkAddToLibrary by remember { mutableStateOf(false) }
     var showBulkCategoryPicker by remember { mutableStateOf(false) }
     var pendingBulkCategory by remember {
@@ -382,6 +371,39 @@ fun LibraryScreen(
     }
     val shown = remember(base, debouncedQuery, sort) {
         LibraryListLogic.searchAndSort(base, debouncedQuery, sort)
+    }
+    // Select-all uses the branch's displayed list (v4.09).
+    var displayedForSelectAll by remember {
+        mutableStateOf<List<Song>>(emptyList())
+    }
+    LaunchedEffect(filter, shown) {
+        if (filter == LibraryFilter.ALL ||
+            filter == LibraryFilter.FAVOURITES
+        ) {
+            displayedForSelectAll = shown
+        } else if (filter == LibraryFilter.DEFAULT100 ||
+            filter == LibraryFilter.LIBRARIES
+        ) {
+            displayedForSelectAll = emptyList()
+        }
+    }
+    val backAction = LibraryBackPolicy.resolve(
+        selectionMode = selectionMode,
+        selectionVisible =
+            filter != LibraryFilter.DEFAULT100,
+        browseGroupOpen = browseGroupKey != null,
+        browseVisible = filter == LibraryFilter.BROWSE,
+    )
+    BackHandler(enabled = backAction != LibraryBackAction.NONE) {
+        when (backAction) {
+            LibraryBackAction.CLEAR_SELECTION -> {
+                selectionMode = false
+                selectedIds = emptySet()
+            }
+            LibraryBackAction.CLOSE_BROWSE_GROUP ->
+                browseGroupKey = null
+            LibraryBackAction.NONE -> Unit
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -958,17 +980,16 @@ fun LibraryScreen(
                                 selectedIds =
                                     LibraryBulkSelection.selectAllShown(
                                         selectedIds,
-                                        shown,
+                                        displayedForSelectAll,
                                     )
                             },
-                            enabled = shown.isNotEmpty() &&
-                                (filter == LibraryFilter.ALL ||
-                                    filter == LibraryFilter.FAVOURITES),
+                            enabled =
+                                displayedForSelectAll.isNotEmpty(),
                         ) {
                             Text(
                                 stringResource(
                                     R.string.bulk_select_all_shown,
-                                    shown.size,
+                                    displayedForSelectAll.size,
                                 ),
                             )
                         }
@@ -1104,13 +1125,24 @@ fun LibraryScreen(
                     filter, section, debouncedQuery, sort,
                     saver = LazyListState.Saver,
                 ) { LazyListState() }
-                val nearEnd by remember(listState, visibleSongs.size, shown.size) {
+                val pagingColumns = ResponsiveLayout.gridColumns(
+                    LocalConfiguration.current.screenWidthDp,
+                )
+                val totalRows =
+                    (visibleSongs.size + pagingColumns - 1) /
+                        pagingColumns
+                val nearEnd by remember(
+                    listState, totalRows,
+                    visibleSongs.size, shown.size,
+                ) {
                     derivedStateOf {
                         val lastVisible =
-                            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
-                                ?: 0
-                        visibleCount < shown.size &&
-                            lastVisible >= visibleSongs.size - 8
+                            listState.layoutInfo.visibleItemsInfo
+                                .lastOrNull()?.index ?: 0
+                        LibraryListLogic.shouldLoadMore(
+                            lastVisible, totalRows,
+                            visibleSongs.size, shown.size,
+                        )
                     }
                 }
                 LaunchedEffect(nearEnd) {
@@ -1355,6 +1387,9 @@ fun LibraryScreen(
                 }
                 val groupKey = browseGroupKey
                 if (groupKey == null) {
+                    LaunchedEffect(Unit) {
+                        displayedForSelectAll = emptyList()
+                    }
                     if (base.isEmpty()) {
                         EmptyState(
                             icon = Icons.Filled.MusicNote,
@@ -1416,6 +1451,9 @@ fun LibraryScreen(
                             base, browseDimension, groupKey,
                             debouncedQuery, sort,
                         )
+                    }
+                    LaunchedEffect(groupSongs) {
+                        displayedForSelectAll = groupSongs
                     }
                     Row(
                         modifier = Modifier
@@ -1625,6 +1663,24 @@ fun LibraryScreen(
                     publicCopyRunning = publicCopyRunning,
                     onCustomArtwork = { songForArtwork = it },
                     onEditMetadata = { songForMetadata = it },
+                    selectionMode = selectionMode,
+                    selectedIds = selectedIds,
+                    onToggleSelect = { song ->
+                        selectedIds =
+                            LibraryBulkSelection.toggle(
+                                selectedIds, song.id,
+                            )
+                    },
+                    onLongPressSelect = { song ->
+                        selectionMode = true
+                        selectedIds =
+                            LibraryBulkSelection.toggle(
+                                selectedIds, song.id,
+                            )
+                    },
+                    onDisplayedSongs = {
+                        displayedForSelectAll = it
+                    },
                 )
             }
             LibraryFilter.LIBRARIES -> {
@@ -2297,6 +2353,11 @@ private fun SmartCollectionsSection(
     publicCopyRunning: Set<Long> = emptySet(),
     onCustomArtwork: (Song) -> Unit = {},
     onEditMetadata: (Song) -> Unit = {},
+    selectionMode: Boolean = false,
+    selectedIds: Set<Long> = emptySet(),
+    onToggleSelect: (Song) -> Unit = {},
+    onLongPressSelect: (Song) -> Unit = {},
+    onDisplayedSongs: (List<Song>) -> Unit = {},
 ) {
     val stats = remember(songs, section) {
         SmartCollections.stats(songs, section)
@@ -2313,6 +2374,9 @@ private fun SmartCollectionsSection(
         mutableStateOf(SmartCollectionKind.RECENTLY_PLAYED)
     }
     val selected = collections.first { it.kind == selectedKind }
+    LaunchedEffect(selected.songs) {
+        onDisplayedSongs(selected.songs)
+    }
 
     // Smart playlists (v2.77): only the rules are stored
     // (SettingsStore); tracks are evaluated live from [songs]
@@ -2478,7 +2542,16 @@ private fun SmartCollectionsSection(
                 SongRow(
                     song = song,
                     isCurrent = song.id == currentSongId,
-                    onTap = { onSongTap(song, selected.songs, true) },
+                    onTap = {
+                        if (selectionMode) {
+                            onToggleSelect(song)
+                        } else {
+                            onSongTap(song, selected.songs, true)
+                        }
+                    },
+                    onLongPress = { onLongPressSelect(song) },
+                    selectionMode = selectionMode,
+                    isSelected = song.id in selectedIds,
                     onToggleFavourite = { onToggleFavourite(song) },
                     onDelete = { onDelete(song) },
                     onAddToLibrary = onAddToLibrary,

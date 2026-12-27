@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.StreamKind
 import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
@@ -325,7 +326,7 @@ context.getString(R.string.err_not_youtube_podcast_link),
                 .onFailure { error ->
                     _state.value = PodcastState.Error(
                         message = friendlyError(error),
-                        details = (error.message ?: "")
+                        details = SecretScrub.scrub(error.message ?: "")
                             .take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
                     )
                 }
@@ -383,7 +384,7 @@ context.getString(R.string.err_not_youtube_podcast_link),
                 .onFailure { err ->
                     _state.value = PodcastState.Error(
                         message = friendlyError(err),
-                        details = (err.message ?: "")
+                        details = SecretScrub.scrub(err.message ?: "")
                             .take(DETAILS_MAX_CHARS).takeIf { it.isNotBlank() },
                     )
                 }

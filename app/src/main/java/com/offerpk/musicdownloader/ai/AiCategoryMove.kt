@@ -45,6 +45,7 @@ object AiCategoryMove {
             AiGeminiIdeasStore(context)
                 .migrateTombstoneCategory(
                     song.title, song.uploader, from, to,
+                    song.durationSec,
                 )
         }
         step {

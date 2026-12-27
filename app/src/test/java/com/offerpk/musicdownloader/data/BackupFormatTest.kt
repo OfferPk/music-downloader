@@ -175,8 +175,10 @@ class BackupFormatTest {
             }
         """.trimIndent()
         val parsed = BackupFormat.parse(json)
-        assertNull(parsed.songs[0].category)
-        assertNull(parsed.songs[0].lyrics)
+        // v4.09: present-but-unknown category is dropped
+        // and counted, never filed as Songs.
+        assertTrue(parsed.songs.isEmpty())
+        assertEquals(1, parsed.droppedUnknownCategorySongs)
     }
 
     @Test fun settingsValidatedAndClamped() {

@@ -75,8 +75,14 @@ class ResponsiveLayoutTest {
         // Tablet: reaches the normal 12sp label size.
         assertEquals(12f, ResponsiveLayout.navLabelSp(840, 1f), 0.01f)
         assertEquals(12f, ResponsiveLayout.navLabelSp(1280, 1f), 0.01f)
-        // Large font never pushes the size below the readable floor.
-        assertTrue(ResponsiveLayout.navLabelSp(360, 2f) >= 7f)
+        // v4.09: fit wins over the old 7sp floor; selected
+        // label physically fits at large font.
+        assertTrue(
+            ResponsiveLayout.navLabelSp(360, 2f) * 2f <= 8.6f,
+        )
+        assertTrue(
+            ResponsiveLayout.navLabelSp(360, 1.3f) * 1.3f <= 8.6f,
+        )
         // v3.80 fit guarantee: physical width fits label box.
         assertTrue(
             ResponsiveLayout.navLabelSp(360, 1.15f) * 1.15f <= 8.6f,

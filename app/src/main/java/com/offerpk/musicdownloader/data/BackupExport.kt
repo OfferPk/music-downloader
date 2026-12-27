@@ -470,6 +470,8 @@ data class BackupData(
     val podcastSubscriptions: List<BackupPodcastSubscription>? = null,
     /** v3.96: true only when a present checksum verified. */
     val integrityVerified: Boolean = false,
+    /** Present-but-unknown category rows dropped (v4.09). */
+    val droppedUnknownCategorySongs: Int = 0,
 )
 
 /** What an import actually did, for showing the user a summary. */
@@ -815,6 +817,87 @@ object BackupPrivacyMerge {
             else -> backup
         }
     }
+}
+
+/** Field-level export round-trip truth (v4.09). */
+object BackupExportVerifier {
+    fun mismatchSection(
+        expected: BackupData,
+        parsed: BackupData,
+    ): String? {
+        if (parsed.droppedUnknownCategorySongs > 0) {
+            return "songs.category"
+        }
+        val parsedSongs = parsed.songs.associateBy {
+            it.videoId + "|" + (it.category ?: "")
+        }
+        if (parsedSongs.size != expected.songs.size) {
+            return "songs"
+        }
+        for (song in expected.songs) {
+            val other = parsedSongs[
+                song.videoId + "|" + (song.category ?: "")
+            ] ?: return "songs.identity"
+            if (other.title != song.title ||
+                other.uploader != song.uploader ||
+                other.category != song.category
+            ) return "songs.fields"
+            if ((song.lyrics?.syncedLrc.isNullOrBlank() !=
+                    other.lyrics?.syncedLrc.isNullOrBlank()) ||
+                (song.lyrics?.plainLyrics.isNullOrBlank() !=
+                    other.lyrics?.plainLyrics.isNullOrBlank()) ||
+                song.lyrics?.syncedLrc !=
+                other.lyrics?.syncedLrc ||
+                song.lyrics?.plainLyrics !=
+                other.lyrics?.plainLyrics
+            ) return "lyrics"
+            if (other.bookmarks.size != song.bookmarks.size) {
+                return "bookmarks"
+            }
+            if ((song.album.isNullOrBlank() !=
+                    other.album.isNullOrBlank()) ||
+                (song.genre.isNullOrBlank() !=
+                    other.genre.isNullOrBlank())
+            ) return "metadata"
+        }
+        val parsedLibraries = parsed.libraries
+            .associateBy { it.name.lowercase() }
+        if (parsedLibraries.size != expected.libraries.size) {
+            return "libraries"
+        }
+        for (library in expected.libraries) {
+            val other = parsedLibraries[
+                library.name.lowercase()
+            ] ?: return "libraries.identity"
+            if (other.songVideoIds !=
+                library.songVideoIds.distinct() ||
+                other.songKeys !=
+                library.songKeys.distinct()
+                    .filter { parseBackupSongKey(it) != null }
+            ) return "libraries.memberships"
+        }
+        val expectedSubs = expected.podcastSubscriptions
+            ?.map { it.url }?.toSet()
+        val parsedSubs = parsed.podcastSubscriptions
+            ?.map { it.url }?.toSet()
+        if (expectedSubs != null &&
+            expectedSubs != parsedSubs
+        ) return "podcastSubscriptions"
+        if (expected.settings?.radioFavourites != null &&
+            expected.settings.radioFavourites !=
+            parsed.settings?.radioFavourites
+        ) return "radioFavourites"
+        return null
+    }
+}
+
+object BackupExportReadBackPolicy {
+    fun verify(
+        expected: String,
+        actual: String?,
+        parseable: Boolean,
+    ): Boolean = actual != null &&
+        actual == expected && parseable
 }
 
 object BackupFormat {
@@ -1281,6 +1364,7 @@ object BackupFormat {
         }
 
         val songs = mutableListOf<BackupSong>()
+        var droppedUnknownCategorySongs = 0
         val seenVideoIds = mutableSetOf<String>()
         val songsArray = root.optJSONArray(KEY_SONGS) ?: JSONArray()
         for (i in 0 until minOf(
@@ -1293,10 +1377,19 @@ object BackupFormat {
             )
             // Identity is (videoId, category) (v3.81): the
             // same videoId in Songs and Naat is two songs.
-            val categoryName = BackupImportPolicy.strictString(
+            val rawCategory = BackupImportPolicy.strictString(
                 obj.opt(KEY_CATEGORY), 32,
-            ).takeIf { name ->
+            )
+            val categoryName = rawCategory.takeIf { name ->
                 ContentCategory.entries.any { it.name == name }
+            }
+            if (obj.has(KEY_CATEGORY) &&
+                categoryName == null
+            ) {
+                // Present-but-unknown is not v1-absent:
+                // drop + count, never file as Songs.
+                droppedUnknownCategorySongs++
+                continue
             }
             if (videoId.isEmpty() ||
                 !seenVideoIds.add(
@@ -1469,6 +1562,8 @@ object BackupFormat {
                 root.optJSONArray(KEY_PODCAST_SUBSCRIPTIONS),
             ),
             integrityVerified = root.has(KEY_INTEGRITY),
+            droppedUnknownCategorySongs =
+                droppedUnknownCategorySongs,
         )
     }
 
@@ -2043,18 +2138,17 @@ class BackupManager(
                 ),
             )
         }
-        val json = BackupFormat.toJson(
-            BackupData(
-                version = BackupFormat.VERSION,
-                exportedAt = System.currentTimeMillis(),
-                songs = songs,
-                libraries = libraries,
-                settings = settings?.let { snapshotSettings(it) },
-                podcastSubscriptions =
-                    podcastSubscriptionsProvider?.invoke(),
-            ),
+        val data = BackupData(
+            version = BackupFormat.VERSION,
+            exportedAt = System.currentTimeMillis(),
+            songs = songs,
+            libraries = libraries,
+            settings = settings?.let { snapshotSettings(it) },
+            podcastSubscriptions =
+                podcastSubscriptionsProvider?.invoke(),
         )
-        verifyExport(json, songs.size, libraries.size)
+        val json = BackupFormat.toJson(data)
+        verifyExport(json, data)
         return json
     }
 
@@ -2064,24 +2158,24 @@ class BackupManager(
      */
     private fun verifyExport(
         json: String,
-        expectedSongs: Int,
-        expectedLibraries: Int,
+        expected: BackupData,
     ) {
         if (json.length > BackupImportPolicy.MAX_JSON_CHARS ||
-            expectedSongs > BackupImportPolicy.MAX_SONGS ||
-            expectedLibraries > BackupImportPolicy.MAX_LIBRARIES
+            expected.songs.size > BackupImportPolicy.MAX_SONGS ||
+            expected.libraries.size >
+            BackupImportPolicy.MAX_LIBRARIES
         ) {
             throw IllegalStateException(
                 "Backup is too large to restore safely",
             )
         }
         val parsed = BackupFormat.parse(json)
-        if (!parsed.integrityVerified ||
-            parsed.songs.size != expectedSongs ||
-            parsed.libraries.size != expectedLibraries
-        ) {
+        val mismatch = BackupExportVerifier
+            .mismatchSection(expected, parsed)
+        if (!parsed.integrityVerified || mismatch != null) {
             throw IllegalStateException(
-                "Backup verification failed",
+                "Backup verification failed: " +
+                    (mismatch ?: "integrity"),
             )
         }
     }
@@ -2498,6 +2592,8 @@ class BackupManager(
             // preview never hides a download the user did not
             // ask for on this phone.
             integrityVerified = backup.integrityVerified,
+            droppedUnknownCategorySongs =
+                backup.droppedUnknownCategorySongs,
             podcastAutoDownloadToAdd =
                 backup.podcastSubscriptions?.let { carried ->
                     val existing = podcastSubscriptionsProvider

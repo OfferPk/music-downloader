@@ -118,8 +118,21 @@ object PodcastCaptions {
             ms.padEnd(3, '0').take(3).toLong()
 
     /** Strip tags/entities, collapse spaces. Speech text only. */
-    fun cleanText(raw: String): String = raw
-        .replace(TAG, " ")
+    fun cleanText(raw: String): String {
+        var text = raw.replace(TAG, " ")
+        text = Regex("""&#x([0-9a-fA-F]+);""").replace(text) {
+            it.groupValues[1].toIntOrNull(16)
+                ?.takeIf { code -> code in 32..0x10FFFF }
+                ?.let { code -> String(Character.toChars(code)) }
+                ?: " "
+        }
+        text = Regex("""&#(\d+);""").replace(text) {
+            it.groupValues[1].toIntOrNull()
+                ?.takeIf { code -> code in 32..0x10FFFF }
+                ?.let { code -> String(Character.toChars(code)) }
+                ?: " "
+        }
+        return text
         .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -128,6 +141,10 @@ object PodcastCaptions {
         .replace("&nbsp;", " ")
         .replace(Regex("""\s+"""), " ")
         .trim()
+        .replace(Regex("""^[\[(][^\])]{1,40}[\])]\s*"""), "")
+        .replace(Regex("""\s*[\[(][^\])]{1,40}[\])]$"""), "")
+        .trim()
+    }
 
     private data class TimedWord(
         val word: String,
@@ -151,7 +168,16 @@ object PodcastCaptions {
         for (cue in cues) {
             val cueWords = cue.text.split(' ').filter { it.isNotBlank() }
             if (cueWords.isEmpty()) continue
-            val maxOverlap = minOf(words.size, cueWords.size)
+            val gapFromPrevious = words.lastOrNull()?.let {
+                cue.startMs - it.endMs
+            } ?: 0L
+            val maxOverlap = if (
+                gapFromPrevious > GAP_ENDS_SENTENCE_MS
+            ) {
+                0
+            } else {
+                minOf(words.size, cueWords.size)
+            }
             var overlap = 0
             for (k in maxOverlap downTo 1) {
                 val tail = words.subList(words.size - k, words.size)

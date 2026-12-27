@@ -74,6 +74,8 @@ data class AiSongEntry(
      * or source penalty.
      */
     val removedReason: String = "",
+    /** When removed/deleted verdict happened (v4.09). */
+    val removedAtMs: Long = 0L,
 ) {
     companion object {
         const val ORIGIN_DAILY = "daily"
@@ -109,6 +111,8 @@ data class AiSongEntry(
                 origin = obj.optString("origin")
                     .ifBlank { ORIGIN_DAILY },
                 removedReason = obj.optString("removedReason"),
+                removedAtMs = obj.optLong("removedAtMs")
+                    .coerceAtLeast(0L),
             )
         }
     }
@@ -127,6 +131,7 @@ data class AiSongEntry(
         .put("reason", reason)
         .put("origin", origin)
         .put("removedReason", removedReason)
+        .put("removedAtMs", removedAtMs)
 
 }
 
@@ -384,10 +389,16 @@ object AiSongsPolicy {
             // category — the last batch's verdict must not
             // stay double-weighted for months, and a Naat
             // batch must not shrink Songs freshness.
-            fun freshBoost(entry: AiSongEntry?): Double =
+            fun freshBoost(
+                entry: AiSongEntry?,
+                verdictAtMs: Long = 0L,
+            ): Double =
                 if (entry != null &&
-                    nowMs - entry.addedAtMs in
-                    0..2L * 24 * 60 * 60 * 1000
+                    nowMs - maxOf(
+                        entry.addedAtMs,
+                        entry.removedAtMs,
+                        verdictAtMs,
+                    ) in 0..2L * 24 * 60 * 60 * 1000
                 ) {
                     2.0
                 } else {
@@ -485,9 +496,16 @@ object AiSongsPolicy {
             }
             // Removed/deleted AI songs teach dislike, fast:
             // that artist and that mood do not come back.
-            val libraryKeys = songs.map {
-                it.videoId to it.category
-            }.toSet()
+            val libraryKeys = songs
+                .filter { it.trashedAt == null }
+                .map { it.videoId to it.category }
+                .toSet()
+            val trashedAtByKey = songs
+                .filter { it.trashedAt != null }
+                .associate {
+                    (it.videoId to it.category) to
+                        (it.trashedAt ?: 0L)
+                }
             entries.filter { it.category == category }.forEach { entry ->
                 val deleted = entry.status ==
                     AiSongStatus.DOWNLOADED &&
@@ -505,11 +523,16 @@ object AiSongsPolicy {
                     return@forEach
                 }
                 val penalty = (if (deleted) 10.0 else 8.0) *
-                    freshBoost(entry)
+                    freshBoost(
+                        entry,
+                        trashedAtByKey[
+                            entry.videoId to category.name
+                        ] ?: 0L,
+                    )
                 if (entry.artist.isNotBlank()) {
                     artists[entry.artist.trim()] =
                         (artists[entry.artist.trim()] ?: 0.0) - penalty
-                    dislikedArtists += entry.artist.trim().lowercase()
+                    dislikedArtists += AiGeminiIdeasPolicy.normalizeKey(entry.artist)
                 }
                 moodsIn(entry.title).forEach { mood ->
                     moods[mood] = (moods[mood] ?: 0.0) - penalty
@@ -738,9 +761,19 @@ object AiSongsPolicy {
             ?: 0.0) >= 8.0 ||
             (profile.moods.firstOrNull()?.second ?: 0.0) >= 8.0
         fun artistMatch(result: SearchResult): Double =
-            artistWeights.entries.firstOrNull {
-                it.key.equals(result.artist.trim(), ignoreCase = true) ||
-                    result.title.contains(it.key, ignoreCase = true)
+            artistWeights.entries.firstOrNull { entry ->
+                val likedKey =
+                    AiGeminiIdeasPolicy.normalizeKey(entry.key)
+                AiGeminiIdeasPolicy.artistKeysMatch(
+                    likedKey,
+                    AiGeminiIdeasPolicy
+                        .normalizeKey(result.artist),
+                ) && likedKey.isNotBlank() ||
+                    AiGeminiIdeasPolicy.tokenBoundaryContains(
+                        AiGeminiIdeasPolicy
+                            .normalizeKey(result.title),
+                        likedKey,
+                    )
             }?.value ?: 0.0
         fun moodMatch(result: SearchResult): Double =
             moodsIn("${result.title} ${result.artist}")
@@ -829,8 +862,14 @@ object AiSongsPolicy {
                     return@filter false
                 }
                 // Deleted/removed style never returns.
-                if (result.artist.trim().lowercase() in
-                    profile.dislikedArtists
+                if (profile.dislikedArtists.any { disliked ->
+                        AiGeminiIdeasPolicy.artistKeysMatch(
+                            AiGeminiIdeasPolicy
+                                .normalizeKey(disliked),
+                            AiGeminiIdeasPolicy
+                                .normalizeKey(result.artist),
+                        )
+                    }
                 ) {
                     return@filter false
                 }
@@ -894,14 +933,9 @@ object AiSongsPolicy {
                 overflow += result
             }
         }
-        // Cap is on the first batchLimit picks: excess
-        // same-artist tracks are backfill only once the
-        // lead is full, never the 5th pick by default.
-        return if (lead.size >= batchLimit) {
-            lead + overflow
-        } else {
-            lead
-        }
+        // Soft cap orders picks, never truncates a short
+        // batch (v4.09): same-artist overflow backfills.
+        return lead + overflow
     }
 
     /**
@@ -1129,6 +1163,15 @@ object AiSongsPolicy {
         lastStatus.startsWith("already_queued")) &&
         lastAttemptAtMs > 0L &&
         nowMs - lastAttemptAtMs in 0 until SEARCH_BACKOFF_MS
+
+    /** v4.09: no persisted AI entry, no download queue. */
+    fun canQueueAfterEntrySave(saveOk: Boolean): Boolean =
+        saveOk
+
+    fun batchClockMayMark(
+        saveOk: Boolean,
+        markBatch: Boolean,
+    ): Boolean = saveOk && markBatch
 
     /** v4.06: partial batch keeps the 5-song duty alive. */
     fun batchComplete(
@@ -1449,6 +1492,8 @@ class AiSongsStore(private val context: Context) {
                                 status = AiSongStatus.REMOVED,
                                 removedReason =
                                 AiSongEntry.REASON_USER,
+                                removedAtMs =
+                                System.currentTimeMillis(),
                             )
                         } else {
                             it
@@ -1481,6 +1526,8 @@ class AiSongsStore(private val context: Context) {
                                 status = AiSongStatus.REMOVED,
                                 removedReason =
                                 AiSongEntry.REASON_CLEANUP,
+                                removedAtMs =
+                                System.currentTimeMillis(),
                             )
                         } else {
                             it
@@ -1602,7 +1649,7 @@ object AiDailySongsManager {
                 status: String,
                 markDay: Boolean = false,
                 markBatch: Boolean = false,
-            ) {
+            ): Boolean {
                 state = state.copy(
                     lastRunDay = if (markDay &&
                         forcedCategory == null
@@ -1635,7 +1682,7 @@ object AiDailySongsManager {
                         state.lastVersionCode
                     },
                 )
-                store.save(state)
+                return store.save(state).ok
             }
             // Batch due (v3.82): update install ke baad 5
             // lazmi, phir har 2 ghantay; daily hard cap nahi.
@@ -1682,9 +1729,16 @@ object AiDailySongsManager {
             }
             val songs = app.repository.getAllSongsOnce()
             val libraryIds = songs.map { it.videoId }.toSet()
-            val libraryKeys = songs.map {
-                it.videoId to it.category
-            }.toSet()
+            val libraryKeys = songs
+                .filter { it.trashedAt == null }
+                .map { it.videoId to it.category }
+                .toSet()
+            val trashedAtByKey = songs
+                .filter { it.trashedAt != null }
+                .associate {
+                    (it.videoId to it.category) to
+                        (it.trashedAt ?: 0L)
+                }
             // Mark landed downloads (videoId+category, so a
             // same-videoId song in another section never
             // marks this entry landed); exhausted queued
@@ -1997,7 +2051,19 @@ object AiDailySongsManager {
                         ),
                     )
                     state = state.copy(entries = state.entries + entry)
-                    store.save(state)
+                    if (!AiSongsPolicy.canQueueAfterEntrySave(
+                            store.save(state).ok,
+                        )
+                    ) {
+                        state = state.copy(
+                            entries = state.entries.filterNot {
+                                it.videoId == entry.videoId &&
+                                    it.category == entry.category
+                            },
+                        )
+                        searchFailed = true
+                        continue
+                    }
                     val outcome = app.downloadEngine.download(
                         result.watchUrl,
                         category = category,
@@ -2065,12 +2131,19 @@ object AiDailySongsManager {
             } else {
                 status
             }
-            finish(
+            val saved = finish(
                 finalStatus,
                 markDay = complete && landed > 0,
                 markBatch = complete && landed > 0,
             )
-            finalStatus
+            if (AiSongsPolicy.batchClockMayMark(
+                    saved, complete && landed > 0,
+                ) || saved
+            ) {
+                finalStatus
+            } else {
+                "save_failed"
+            }
         }
     }
 

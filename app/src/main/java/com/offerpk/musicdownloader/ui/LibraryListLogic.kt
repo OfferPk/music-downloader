@@ -108,6 +108,15 @@ internal object LibraryListLogic {
     fun nextVisibleCount(current: Int, total: Int): Int =
         minOf(total, current + PAGE_SIZE)
 
+    /** Row-index paging (v4.09): grid rows, not song count. */
+    fun shouldLoadMore(
+        lastVisibleRow: Int,
+        totalRows: Int,
+        visibleCount: Int,
+        totalCount: Int,
+    ): Boolean = visibleCount < totalCount && totalRows > 0 &&
+        lastVisibleRow >= totalRows - 8
+
     /** The slice of [shown] the lazy list should render now. */
     fun visiblePage(shown: List<Song>, visibleCount: Int): List<Song> =
         if (visibleCount >= shown.size) shown else shown.take(visibleCount)
@@ -119,4 +128,45 @@ internal fun naturalSortKey(text: String): String {
     return Regex("\\d+").replace(normalized) {
         it.value.padStart(12, '0')
     }
+}
+
+enum class LibraryBackAction { NONE, CLEAR_SELECTION, CLOSE_BROWSE_GROUP }
+
+/** Back only consumes a visible sub-state (v4.09). */
+object LibraryBackPolicy {
+    fun resolve(
+        selectionMode: Boolean,
+        selectionVisible: Boolean,
+        browseGroupOpen: Boolean,
+        browseVisible: Boolean,
+    ): LibraryBackAction = when {
+        selectionMode && selectionVisible ->
+            LibraryBackAction.CLEAR_SELECTION
+        browseGroupOpen && browseVisible ->
+            LibraryBackAction.CLOSE_BROWSE_GROUP
+        else -> LibraryBackAction.NONE
+    }
+}
+
+/** Add Songs picker display filter/search (v4.09). */
+object AddSongsPickerLogic {
+    fun filter(
+        songs: List<Song>,
+        query: String,
+        categoryName: String?,
+    ): List<Song> {
+        val tokens = LibrarySearchText.tokens(query)
+        return songs.filter { song ->
+            (categoryName == null || song.category == categoryName) &&
+                (tokens.isEmpty() ||
+                    LibrarySearchText.matches(song, tokens))
+        }
+    }
+}
+
+/** Custom sleep minutes: 1..1440 only (v4.09). */
+object SleepTimerPolicy {
+    fun validCustomMinutes(text: String): Int? =
+        LibrarySearchText.parseLocalizedInt(text.trim())
+            ?.takeIf { it in 1..1440 }
 }

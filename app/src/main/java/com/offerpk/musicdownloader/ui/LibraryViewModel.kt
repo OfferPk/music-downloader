@@ -1148,6 +1148,7 @@ class LibraryViewModel(
                             ContentCategory.entries.firstOrNull {
                                 it.name == song.category
                             },
+                            song.durationSec,
                         )
                 }
             }

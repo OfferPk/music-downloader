@@ -129,9 +129,17 @@ fun SearchScreen(
     // Downloaded songs matching what is typed: shown while idle
     // and when the online search fails (offline), so a song the
     // user already has is always one tap away.
-    val offlineMatches = remember(downloadedSongs, query) {
-        SearchResultsPolicy.offlineDownloadedMatches(downloadedSongs, query)
+    var offlineLimit by rememberSaveable(query) {
+        mutableStateOf(20)
     }
+    val offlinePage = remember(
+        downloadedSongs, query, offlineLimit,
+    ) {
+        SearchResultsPolicy.offlineDownloadedMatchesPage(
+            downloadedSongs, query, offlineLimit,
+        )
+    }
+    val offlineMatches = offlinePage.first
 
     BackHandler(
         enabled = state !is SearchUiState.Idle ||
@@ -317,7 +325,7 @@ fun SearchScreen(
 
         // Recent searches: one tap re-runs, Clear forgets them all.
         // Shown before a search (idle) so they never cover results.
-        if (state is SearchUiState.Idle && recentSearches.isNotEmpty()) {
+        if (state is SearchUiState.Idle && query.isBlank() && recentSearches.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -382,7 +390,7 @@ fun SearchScreen(
         // Saved searches + favourite artists: one tap re-runs with
         // the saved category restored; rename/delete touch only
         // the saved entry. Shown while idle, like recents.
-        if (state is SearchUiState.Idle && savedSearches.isNotEmpty()) {
+        if (state is SearchUiState.Idle && query.isBlank() && savedSearches.isNotEmpty()) {
             SavedSearchesSection(
                 savedSearches = savedSearches,
                 onRerun = { saved ->
@@ -534,6 +542,8 @@ fun SearchScreen(
                     // offer them offline without any search.
                     OfflineDownloadedList(
                         matches = offlineMatches,
+                        total = offlinePage.second,
+                        onShowMore = { offlineLimit += 20 },
                         onPlayDownloaded = onPlayDownloaded,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -578,13 +588,17 @@ fun SearchScreen(
                 } else {
                     LazyColumn(state = resultsListState, modifier = Modifier.fillMaxSize()) {
                         items(shown, key = { it.videoId }) { result ->
-                            val downloaded = result.videoId in downloadedVideoIds
+                            val copyState =
+                                SearchResultsPolicy
+                                    .downloadedCopyState(
+                                        result,
+                                        downloadedCategoriesByVideoId,
+                                        filters.category,
+                                    )
+                            val downloaded =
+                                copyState.isExactDownloaded
                             val resultCategory =
-                                SearchResultsPolicy.exactCategory(
-                                    result,
-                                    downloadedCategoriesByVideoId,
-                                    filters.category,
-                                )
+                                copyState.actionCategory
                             Column {
                             SearchResultRow(
                                 result = result,
@@ -623,6 +637,21 @@ fun SearchScreen(
                                             ),
                                         )
                                     }
+                                    copyState.ownedCategories
+                                        .filter {
+                                            it != resultCategory
+                                        }
+                                        .forEach { other ->
+                                            add(
+                                                stringResource(
+                                                    R.string
+                                                        .downloaded_in_other_category,
+                                                    stringResource(
+                                                        other.labelRes,
+                                                    ),
+                                                ),
+                                            )
+                                        }
                                     add(
                                         stringResource(
                                             resultCategory.labelRes,
@@ -716,6 +745,8 @@ fun SearchScreen(
                         }
                         OfflineDownloadedList(
                             matches = offlineMatches,
+                            total = offlinePage.second,
+                            onShowMore = { offlineLimit += 20 },
                             onPlayDownloaded = onPlayDownloaded,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -756,14 +787,17 @@ fun SearchScreen(
                         }
                         LazyColumn(state = cachedListState, modifier = Modifier.fillMaxSize()) {
                             items(cachedResults, key = { it.videoId }) { result ->
+                                val copyState =
+                                    SearchResultsPolicy
+                                        .downloadedCopyState(
+                                            result,
+                                            downloadedCategoriesByVideoId,
+                                            filters.category,
+                                        )
                                 val downloaded =
-                                    result.videoId in downloadedVideoIds
+                                    copyState.isExactDownloaded
                                 val resultCategory =
-                                    SearchResultsPolicy.exactCategory(
-                                        result,
-                                        downloadedCategoriesByVideoId,
-                                        filters.category,
-                                    )
+                                    copyState.actionCategory
                                 SearchResultRow(
                                     result = result,
                                     showStats = true,
@@ -801,6 +835,21 @@ fun SearchScreen(
                                                 ),
                                             )
                                         }
+                                        copyState.ownedCategories
+                                            .filter {
+                                                it != resultCategory
+                                            }
+                                            .forEach { other ->
+                                                add(
+                                                    stringResource(
+                                                        R.string
+                                                            .downloaded_in_other_category,
+                                                        stringResource(
+                                                            other.labelRes,
+                                                        ),
+                                                    ),
+                                                )
+                                            }
                                         add(
                                             resultCategory.labelRes.let {
                                                     stringResource(it)
@@ -836,13 +885,20 @@ fun SearchScreen(
 @Composable
 private fun OfflineDownloadedList(
     matches: List<Song>,
+    total: Int,
+    onShowMore: () -> Unit,
     onPlayDownloaded: (String, ContentCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier = modifier) {
         item {
             Text(
-                text = stringResource(R.string.search_offline_downloaded),
+                text = stringResource(
+                    R.string.search_offline_count,
+                    matches.size, total,
+                ) + " • " + stringResource(
+                    R.string.search_offline_downloaded,
+                ),
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(
                     start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp,
@@ -882,6 +938,18 @@ private fun OfflineDownloadedList(
                     ),
                 ),
             )
+        }
+        if (matches.size < total) {
+            item {
+                TextButton(onClick = onShowMore) {
+                    Text(
+                        stringResource(
+                            R.string.library_show_more,
+                            matches.size, total,
+                        ),
+                    )
+                }
+            }
         }
     }
 }

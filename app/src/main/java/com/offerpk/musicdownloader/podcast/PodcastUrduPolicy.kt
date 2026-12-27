@@ -238,7 +238,29 @@ object PodcastUrduPolicy {
     fun captionUsableForAttempt(
         alreadyUrdu: Boolean,
         texts: List<String>,
-    ): Boolean = !alreadyUrdu || urduTranslationUsable(texts)
+        manual: Boolean = false,
+    ): Boolean = !alreadyUrdu ||
+        if (manual) {
+            // Creator manual ur/ur-PK: mostly Urdu script is
+            // enough; specific-letter guard is for translated
+            // or mislabelled tracks (v4.09).
+            texts.isNotEmpty() &&
+                texts.count { isMostlyUrduScript(it) } * 2 >=
+                texts.size
+        } else {
+            urduTranslationUsable(texts)
+        }
+
+    const val CAPTION_CACHE_TTL_MS =
+        30L * 24 * 60 * 60 * 1000
+
+    fun captionCacheFresh(savedAtMs: Long, nowMs: Long): Boolean =
+        savedAtMs > 0L && nowMs >= savedAtMs &&
+            nowMs - savedAtMs <= CAPTION_CACHE_TTL_MS
+
+    fun voiceMissingAfterErrors(
+        consecutiveErrors: Int,
+    ): Boolean = consecutiveErrors >= 3
 
     /**
      * Should the Urdu voice start sentence [index] now?

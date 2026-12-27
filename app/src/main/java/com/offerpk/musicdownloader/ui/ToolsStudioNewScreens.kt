@@ -561,7 +561,7 @@ private fun LiveRadioSection(
             nextOffset = cachedEntry?.nextOffset ?: 0
             failed = false
             offlineCache = false
-            partialResults = false
+            partialResults = cachedEntry?.partial ?: false
             loading = cached.isEmpty()
             // v4.07: a superseded load-more must not leave
             // the button stuck on Loading forever.
@@ -618,6 +618,7 @@ private fun LiveRadioSection(
                                     hasMore = page.hasMore,
                                     nextOffset = page.nextOffset,
                                     pageStep = page.pageStep,
+                                    partial = page.partial,
                                 ),
                             ),
                         )
