@@ -888,7 +888,7 @@ fun NowPlayingScreen(
                     8.dp,
                     Alignment.CenterHorizontally,
                 ),
-                verticalAlignment = Alignment.CenterVertically,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 androidx.compose.material3.OutlinedTextField(
                     value = customMinutes,
@@ -1085,7 +1085,7 @@ fun NowPlayingScreen(
             }
             Spacer(modifier = Modifier.height(8.dp))
             if (upcoming.isNotEmpty()) FlowRow(
-                verticalAlignment = Alignment.CenterVertically,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(
