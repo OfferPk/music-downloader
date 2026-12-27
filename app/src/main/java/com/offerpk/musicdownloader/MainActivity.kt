@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.Library
 import com.offerpk.musicdownloader.download.DownloadState
 import com.offerpk.musicdownloader.download.DownloadViewModel
@@ -68,6 +69,7 @@ import com.offerpk.musicdownloader.playback.CarConnectSettings
 import com.offerpk.musicdownloader.playback.EXTRA_OPEN_CAR_MODE
 import com.offerpk.musicdownloader.playback.carOpenOnLaunch
 import com.offerpk.musicdownloader.search.DiscoverViewModel
+import com.offerpk.musicdownloader.search.SearchResultsPolicy
 import com.offerpk.musicdownloader.search.SearchUiState
 import com.offerpk.musicdownloader.search.SearchViewModel
 import com.offerpk.musicdownloader.ui.Default100ActionResult
@@ -993,6 +995,9 @@ private fun MainScreen(
     }
 
     val downloadedVideoIds = remember(songs) { songs.map { it.videoId }.toSet() }
+    val downloadedCategoriesByVideoId = remember(songs) {
+        SearchResultsPolicy.downloadedCategories(songs)
+    }
 
     // A resolved preview: hand it to the player, then clear the request.
     LaunchedEffect(previewRequest) {
@@ -1172,7 +1177,15 @@ private fun MainScreen(
         val copies = songs.filter { it.videoId == videoId }
         val song = copies.firstOrNull {
             it.category == category.name
-        } ?: copies.singleOrNull() ?: return
+        }
+        if (song == null) {
+            Toast.makeText(
+                app,
+                R.string.exact_copy_not_in_section,
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
         playerViewModel.playSong(song, songs)
         showNowPlaying = true
     }
@@ -1385,7 +1398,47 @@ private fun MainScreen(
                 isPlaying = isPlaying,
                 positionMs = positionMs,
                 durationMs = durationMs,
-                isDownloaded = track.videoId in downloadedVideoIds,
+                isDownloaded = run {
+                    val intended =
+                        if (track.videoId ==
+                            default100PreviewVideoId
+                        ) {
+                            ContentCategory.SONGS
+                        } else {
+                            ContentCategoryClassifier.classify(
+                                track.title, track.artist,
+                            )
+                        }
+                    intended in
+                        downloadedCategoriesByVideoId[
+                            track.videoId
+                        ].orEmpty()
+                },
+                otherDownloadedCategories =
+                    downloadedCategoriesByVideoId[track.videoId]
+                        .orEmpty()
+                        .filter {
+                            it != if (
+                                track.videoId ==
+                                default100PreviewVideoId
+                            ) {
+                                ContentCategory.SONGS
+                            } else {
+                                ContentCategoryClassifier.classify(
+                                    track.title, track.artist,
+                                )
+                            }
+                        },
+                intendedCategory =
+                    if (track.videoId ==
+                        default100PreviewVideoId
+                    ) {
+                        ContentCategory.SONGS
+                    } else {
+                        ContentCategoryClassifier.classify(
+                            track.title, track.artist,
+                        )
+                    },
                 downloadState = downloadState,
                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
                 onSeek = { playerViewModel.seekTo(it) },
@@ -2628,7 +2681,8 @@ private fun MainScreen(
                 viewModel = discoverViewModel,
                 searchViewModel = searchViewModel,
                 downloadViewModel = downloadViewModel,
-                downloadedVideoIds = downloadedVideoIds,
+                downloadedCategoriesByVideoId =
+                    downloadedCategoriesByVideoId,
                 onPlayDownloaded = { id, category ->
                     playDownloaded(id, category)
                 },

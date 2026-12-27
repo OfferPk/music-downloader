@@ -131,7 +131,9 @@ class AutoBackupWorker(
         }
         settings.autoBackupLastSuccessAt = now
         settings.autoBackupLastStatus = AutoBackupStatus.SUCCESS.name
-        pruneOldBackups(tree, settings.autoBackupKeep)
+        pruneOldBackups(
+            tree, settings.autoBackupKeep, file.uri.toString(),
+        )
     }
 
     /**
@@ -141,7 +143,11 @@ class AutoBackupWorker(
      * manual export or an audio file can never be deleted here.
      * A failed prune never fails the backup itself.
      */
-    private fun pruneOldBackups(tree: DocumentFile, keep: Int) {
+    private fun pruneOldBackups(
+        tree: DocumentFile,
+        keep: Int,
+        justWrittenUri: String? = null,
+    ) {
         runCatching {
             val children = tree.listFiles().toList()
             val plan = AutoBackupPlan.retentionDeletions(
@@ -155,6 +161,7 @@ class AutoBackupWorker(
                     )
                 },
                 keep,
+                justWrittenUri,
             )
             val byUri = children.associateBy { it.uri.toString() }
             plan.forEach { entry ->

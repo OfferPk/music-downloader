@@ -1853,6 +1853,7 @@ class UpdateViewModel(
                 actualSizeBytes = file.length(),
                 expectedSha256 = release.apkSha256,
                 actualSha256 = sha256Of(file),
+                expectedVersionCode = release.versionCode,
             ),
             versionName = "",
         )
@@ -1922,6 +1923,7 @@ class UpdateViewModel(
                 archiveSignerShort = UpdateLogic.shortSignerDigest(
                     archiveSigners.firstOrNull(),
                 ),
+                expectedVersionCode = release.versionCode,
             ),
             versionName = archive.versionName.orEmpty(),
         )

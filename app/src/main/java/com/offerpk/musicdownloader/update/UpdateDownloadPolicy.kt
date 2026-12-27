@@ -211,16 +211,19 @@ object UpdateDownloadPolicy {
     ): Boolean {
         if (expectedBytes <= 0L) return true
         return when (httpStatus) {
-            200 -> contentLength < 0L ||
-                contentLength == expectedBytes
+            // Unknown-length 200 may write only from zero;
+            // it must never truncate kept resume bytes.
+            200 -> contentLength == expectedBytes ||
+                (contentLength < 0L && existingBytes == 0L)
             206 -> {
+                val start = contentRangeStart(contentRangeHeader)
                 val total = contentRangeTotal(contentRangeHeader)
                 val end = contentRangeEnd(contentRangeHeader)
-                (total == null || total == expectedBytes) &&
-                    (end == null || end < expectedBytes) &&
-                    (contentLength < 0L ||
-                        contentLength <=
-                        expectedBytes - existingBytes)
+                start == existingBytes &&
+                    total == expectedBytes &&
+                    end == expectedBytes - 1L &&
+                    contentLength ==
+                    expectedBytes - existingBytes
             }
             else -> true
         }

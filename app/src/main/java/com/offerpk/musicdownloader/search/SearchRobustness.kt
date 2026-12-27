@@ -155,6 +155,50 @@ object SearchResultsPolicy {
      * exists, else the only stored copy. Never another
      * section's copy by accident.
      */
+    enum class DownloadedCopyKind { NOT_DOWNLOADED, EXACT, OTHER_CATEGORY }
+
+    data class DownloadedCopyState(
+        val kind: DownloadedCopyKind,
+        /** Category to play when EXACT, download into otherwise. */
+        val actionCategory: ContentCategory,
+        val ownedCategories: Set<ContentCategory>,
+    ) {
+        val isExactDownloaded: Boolean
+            get() = kind == DownloadedCopyKind.EXACT
+    }
+
+    /**
+     * v4.09: a copy in another section is not this section's
+     * downloaded copy. It must not invent a badge, dead-end a
+     * tap, or block downloading into the shown section.
+     */
+    fun downloadedCopyState(
+        result: SearchResult,
+        downloadedCategoriesByVideoId:
+            Map<String, Set<ContentCategory>>,
+        preferred: ContentCategory? = null,
+    ): DownloadedCopyState {
+        val owned = downloadedCategoriesByVideoId[result.videoId]
+            .orEmpty()
+        val classified = categoryOf(result)
+        val action = preferred ?: classified
+        return when {
+            owned.isEmpty() -> DownloadedCopyState(
+                DownloadedCopyKind.NOT_DOWNLOADED, action, owned,
+            )
+            action in owned -> DownloadedCopyState(
+                DownloadedCopyKind.EXACT, action, owned,
+            )
+            preferred == null && classified in owned ->
+                DownloadedCopyState(
+                    DownloadedCopyKind.EXACT, classified, owned,
+                )
+            else -> DownloadedCopyState(
+                DownloadedCopyKind.OTHER_CATEGORY, action, owned,
+            )
+        }
+    }
+
     fun exactCategory(
         result: SearchResult,
         downloadedCategoriesByVideoId:
@@ -224,5 +268,17 @@ object SearchResultsPolicy {
                     seen.add(it.videoId + "|" + it.category)
             }
             .take(maxResults.coerceAtLeast(0))
+    }
+
+    /** v4.09: offline matches with honest total for paging. */
+    fun offlineDownloadedMatchesPage(
+        songs: List<Song>,
+        query: String,
+        maxResults: Int = 20,
+    ): Pair<List<Song>, Int> {
+        val all = offlineDownloadedMatches(
+            songs, query, Int.MAX_VALUE,
+        )
+        return all.take(maxResults.coerceAtLeast(0)) to all.size
     }
 }

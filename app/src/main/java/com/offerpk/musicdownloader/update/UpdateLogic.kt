@@ -389,6 +389,7 @@ object UpdateLogic {
         actualSha256: String? = null,
         installedSignerShort: String = "",
         archiveSignerShort: String = "",
+        expectedVersionCode: Long = -1L,
     ): ApkVerdict = when {
         archivePackage == null || archiveVersionCode == null ->
             ApkVerdict.Bad(LocalizedMessage(R.string.err_update_file_damaged))
@@ -396,6 +397,13 @@ object UpdateLogic {
             ApkVerdict.Bad(LocalizedMessage(R.string.err_update_wrong_app))
         archiveVersionCode <= installedVersionCode ->
             ApkVerdict.Bad(LocalizedMessage(R.string.err_update_not_newer))
+        expectedVersionCode > 0L &&
+            archiveVersionCode != expectedVersionCode ->
+            ApkVerdict.Bad(
+                LocalizedMessage(
+                    R.string.err_update_version_mismatch,
+                ),
+            )
         // Exact published bytes first (v3.42): a damaged/mixed
         // download is a checksum problem, never a signing verdict.
         expectedSizeBytes > 0L && actualSizeBytes != expectedSizeBytes ->

@@ -45,7 +45,7 @@ object DownloadIntegrity {
 
     enum class Reason {
         OK, MISSING, EMPTY, TOO_SMALL, UNREADABLE,
-        NO_AUDIO, NO_VIDEO, TRUNCATED,
+        NO_AUDIO, NO_VIDEO, TRUNCATED, WRONG_DURATION,
     }
 
     /** What the platform probe could read from the file. */
@@ -205,6 +205,21 @@ object DownloadIntegrity {
             expectedDurationSec * 1000L - durationMs > 15_000L
         ) {
             return result(Reason.TRUNCATED)
+        }
+        // Readable header, impossible bytes (v4.09): a
+        // 20 KB file claiming 180 seconds cannot play it.
+        if (durationMs >= 20_000L) {
+            val floorPerSec = if (isVideo) 4_000L else 1_000L
+            if (sizeBytes < durationMs / 1000L * floorPerSec) {
+                return result(Reason.TRUNCATED)
+            }
+        }
+        if (expectedDurationSec >= 20L &&
+            durationMs > expectedDurationSec * 2_000L &&
+            durationMs - expectedDurationSec * 1000L >
+            120_000L
+        ) {
+            return result(Reason.WRONG_DURATION)
         }
         return result(Reason.OK)
     }

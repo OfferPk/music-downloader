@@ -328,6 +328,21 @@ class PodcastUrduController(
         // The user may have just installed Urdu voice data and
         // come back: re-check (throttled) so text-only mode
         // turns into speech without restarting the podcast.
+        if (ready.voiceReady &&
+            now - lastVoiceCheckMs > 60_000L
+        ) {
+            lastVoiceCheckMs = now
+            if (speaker.refreshVoice() !=
+                PodcastUrduSpeaker.State.READY
+            ) {
+                _state.value = ready.copy(
+                    voiceReady = false,
+                    voiceState = speaker.state,
+                )
+                restoreVolume()
+                return
+            }
+        }
         if (!ready.voiceReady && now - lastVoiceCheckMs > 5_000L) {
             lastVoiceCheckMs = now
             if (speaker.refreshVoice() ==

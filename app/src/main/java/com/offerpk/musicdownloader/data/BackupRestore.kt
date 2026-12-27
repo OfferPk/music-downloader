@@ -70,6 +70,7 @@ data class BackupPreview(
     val podcastAutoDownloadToAdd: Int = 0,
     /** v3.96: checksum verified, or legacy without one. */
     val integrityVerified: Boolean = false,
+    val droppedUnknownCategorySongs: Int = 0,
 ) {
     /** True when confirming would change nothing on this phone. */
     val changesNothing: Boolean

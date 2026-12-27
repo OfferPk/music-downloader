@@ -45,11 +45,13 @@ object AiCategoryMove {
             AiGeminiIdeasStore(context)
                 .migrateTombstoneCategory(
                     song.title, song.uploader, from, to,
+                    song.durationSec,
                 )
         }
         step {
             AiIndexStore(context).migrateDeletedCategory(
                 song.title, song.uploader, from, to,
+                    song.durationSec,
             )
         }
         return ok

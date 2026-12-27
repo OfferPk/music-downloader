@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.download
 import android.content.Context
 import android.net.Uri
 import java.io.File
+import java.util.UUID
 
 /** Platforms whose login cookies the app can use (v3.31). */
 enum class CookiePlatform {
@@ -126,6 +127,7 @@ class CookieStore(context: Context) {
      * holds no live cookie for that URL's platform.
      */
     fun fileForUrl(url: String): File? = synchronized(lock) {
+        sweepOldLeases()
         val platform = CookiePlatform.forUrl(url) ?: return null
         if (!file.isFile) return null
         if (!summary().covers(platform)) return null
@@ -137,20 +139,17 @@ class CookieStore(context: Context) {
         if (filtered.isBlank()) return null
         runCatching {
             dir.mkdirs()
+            // Unique lease per invocation (v4.09): parallel
+            // yt-dlp processes never share/overwrite one path,
+            // and a cleared cookie cannot resurrect into the
+            // deterministic file the UI reads as empty.
             val out = File(
                 dir,
-                "cookies-" + platform.name.lowercase() + ".txt",
+                leaseFileName(
+                    platform, UUID.randomUUID().toString(),
+                ),
             )
-            val tmp = File.createTempFile(
-                out.name + "-", ".tmp", dir,
-            )
-            tmp.writeText(filtered)
-            tmp.setReadable(true, true)
-            tmp.setWritable(true, true)
-            if (!tmp.renameTo(out)) {
-                tmp.delete()
-                return null
-            }
+            out.writeText(filtered)
             out.setReadable(true, true)
             out.setWritable(true, true)
             out
@@ -185,7 +184,15 @@ class CookieStore(context: Context) {
         val summary = parse(
             text, System.currentTimeMillis() / 1000,
         ) ?: return null
-        if (summary.total == 0) return null
+        if (summary.total == 0 || !summary.anyLive) {
+            return null
+        }
+        val storedText = storedImportText(
+            text, System.currentTimeMillis() / 1000,
+        ) ?: return null
+        val storedSummary = parse(
+            storedText, System.currentTimeMillis() / 1000,
+        ) ?: return null
         // Write beside, then rename over: a crash mid-import
         // never leaves a half-written cookies file behind.
         return runCatching {
@@ -193,7 +200,7 @@ class CookieStore(context: Context) {
             val tmp = File.createTempFile(
                 "cookies-", ".tmp", dir,
             )
-            tmp.writeText(text)
+            tmp.writeText(storedText)
             tmp.setReadable(true, true)
             tmp.setWritable(true, true)
             if (!tmp.renameTo(file)) {
@@ -211,8 +218,22 @@ class CookieStore(context: Context) {
                         platform.name.lowercase() + ".txt",
                 ).delete()
             }
-            summary
+            storedSummary
         }.getOrNull()
+    }
+
+    private fun sweepOldLeases(
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val cutoff = nowMs - LEASE_MAX_AGE_MS
+        dir.listFiles()?.forEach { candidate ->
+            if (candidate.name.startsWith("cookies-") &&
+                candidate.name.endsWith(".lease") &&
+                candidate.lastModified() in 1 until cutoff
+            ) {
+                candidate.delete()
+            }
+        }
     }
 
     /** Delete the imported cookies at once. True if gone. */
@@ -241,6 +262,56 @@ class CookieStore(context: Context) {
         /** A real browser export is a few KB; cap hard. */
         const val MAX_BYTES = 512 * 1024
         const val MAX_LINES = 4_000
+        const val LEASE_MAX_AGE_MS = 6L * 60 * 60 * 1000
+
+        fun leaseFileName(
+            platform: CookiePlatform,
+            unique: String,
+        ): String = "cookies-" +
+            platform.name.lowercase() + "-" +
+            unique.filter { it.isLetterOrDigit() || it == '-' } +
+            ".lease"
+
+        /**
+         * Import data-minimization (v4.09): store only live
+         * lines for the three supported platforms. Bank,
+         * email and other browser cookies never persist.
+         */
+        fun storedImportText(
+            text: String,
+            nowSec: Long,
+        ): String? {
+            val kept = mutableListOf(
+                "# Netscape HTTP Cookie File",
+            )
+            for (rawLine in text.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.isEmpty() ||
+                    (line.startsWith("#") &&
+                        !line.startsWith("#HttpOnly_"))
+                ) {
+                    continue
+                }
+                val data = line.removePrefix("#HttpOnly_")
+                val fields = data.split("\t")
+                if (fields.size < 7) continue
+                val domain = fields[0].trim()
+                val expiry = fields[4].trim().toLongOrNull()
+                    ?: continue
+                if (expiry in 1 until nowSec) continue
+                if (CookiePlatform.entries.any {
+                        it.ownsDomain(domain)
+                    }
+                ) {
+                    kept += rawLine
+                }
+            }
+            return if (kept.size > 1) {
+                kept.joinToString("\n") + "\n"
+            } else {
+                null
+            }
+        }
 
         /**
          * v4.05: only [platform] cookie lines, header kept.

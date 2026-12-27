@@ -295,6 +295,73 @@ object AiGeminiIdeasPolicy {
             kotlin.math.abs(durationA - durationB) <= 3L
     }
 
+    /** Whole-token sequence match, never substring (v4.09). */
+    fun tokenBoundaryContains(
+        haystackKey: String,
+        needleKey: String,
+    ): Boolean {
+        val haystack = haystackKey.split(' ')
+            .filter { it.isNotBlank() }
+        val needle = needleKey.split(' ')
+            .filter { it.isNotBlank() }
+        if (needle.isEmpty() || needle.size > haystack.size) {
+            return false
+        }
+        return (0..haystack.size - needle.size).any { start ->
+            haystack.subList(start, start + needle.size) == needle
+        }
+    }
+
+    fun artistKeysMatch(a: String, b: String): Boolean =
+        a.isBlank() || b.isBlank() || a == b ||
+            tokenBoundaryContains(a, b) ||
+            tokenBoundaryContains(b, a)
+
+    /** One tombstone identity incl. duration (v4.09). */
+    fun tombstoneIdentity(stone: AiTombstone): String =
+        listOf(
+            stone.titleKey, stone.artistKey,
+            stone.category?.name ?: "",
+            stone.durationSec.toString(),
+        ).joinToString("|")
+
+    /**
+     * Retention never silently evicts a deleted song at the
+     * old 5,000 cap; exact duplicates collapse, different
+     * durations stay. The vault byte cap remains the guard.
+     */
+    fun retainTombstones(
+        stones: List<AiTombstone>,
+        max: Int = 50_000,
+    ): List<AiTombstone> =
+        stones.distinctBy { tombstoneIdentity(it) }
+            .takeLast(max.coerceAtLeast(0))
+
+    fun tombstoneMatches(
+        stone: AiTombstone,
+        title: String,
+        artist: String,
+        durationSec: Long = 0L,
+        category: ContentCategory? = null,
+    ): Boolean {
+        val titleKey = normalizeKey(title)
+        if (titleKey.isBlank()) return false
+        val legacyTitleKey = legacyNormalizeKey(title)
+        val artistKey = normalizeKey(artist)
+        val legacyArtistKey = legacyNormalizeKey(artist)
+        return (stone.category == null || category == null ||
+            stone.category == category) &&
+            (stone.titleKey == titleKey ||
+                (legacyTitleKey.isNotBlank() &&
+                    stone.titleKey == legacyTitleKey)) &&
+            (artistKeysMatch(stone.artistKey, artistKey) ||
+                artistKeysMatch(stone.artistKey, legacyArtistKey)) &&
+            (stone.durationSec <= 0L || durationSec <= 0L ||
+                kotlin.math.abs(
+                    stone.durationSec - durationSec,
+                ) <= 3L)
+    }
+
     /**
      * Same song again? Title key must match, artist key must
      * match or be unknown on one side, and durations must be
@@ -306,32 +373,10 @@ object AiGeminiIdeasPolicy {
         durationSec: Long,
         tombstones: List<AiTombstone>,
         category: ContentCategory? = null,
-    ): Boolean {
-        val titleKey = normalizeKey(title)
-        if (titleKey.isBlank()) return false
-        val legacyTitleKey = legacyNormalizeKey(title)
-        val artistKey = normalizeKey(artist)
-        val legacyArtistKey = legacyNormalizeKey(artist)
-        return tombstones.any { stone ->
-            // Category scope (v3.69): a Songs tombstone never
-            // blocks a Naat; a legacy unscoped one still
-            // guards everywhere until it is re-scoped.
-            (stone.category == null || category == null ||
-                stone.category == category) &&
-                (stone.titleKey == titleKey ||
-                    (legacyTitleKey.isNotBlank() &&
-                        stone.titleKey == legacyTitleKey)) &&
-                (stone.artistKey.isBlank() ||
-                    artistKey.isBlank() ||
-                    stone.artistKey == artistKey ||
-                    stone.artistKey == legacyArtistKey ||
-                    stone.artistKey in artistKey ||
-                    artistKey in stone.artistKey) &&
-                (stone.durationSec <= 0L || durationSec <= 0L ||
-                    kotlin.math.abs(
-                        stone.durationSec - durationSec,
-                    ) <= 3L)
-        }
+    ): Boolean = tombstones.any { stone ->
+        tombstoneMatches(
+            stone, title, artist, durationSec, category,
+        )
     }
 
     /**
@@ -997,7 +1042,7 @@ class AiGeminiIdeasStore(context: Context) {
             .put(
                 "tombstones",
                 JSONArray().apply {
-                    state.tombstones.takeLast(MAX_TOMBSTONES)
+                    AiGeminiIdeasPolicy.retainTombstones(state.tombstones, MAX_TOMBSTONES)
                         .forEach { put(it.toJson()) }
                 },
             )
@@ -1122,9 +1167,9 @@ class AiGeminiIdeasStore(context: Context) {
         AiVault.locked {
             val state = load()
             if (state.tombstones.any {
-                    it.titleKey == stone.titleKey &&
-                        it.artistKey == stone.artistKey &&
-                        it.category == stone.category
+                    AiGeminiIdeasPolicy.tombstoneIdentity(it) ==
+                        AiGeminiIdeasPolicy
+                            .tombstoneIdentity(stone)
                 }
             ) {
                 return@locked
@@ -1144,22 +1189,20 @@ class AiGeminiIdeasStore(context: Context) {
         title: String,
         artist: String,
         category: ContentCategory?,
+        durationSec: Long = 0L,
     ) {
-        val titleKey = AiGeminiIdeasPolicy.normalizeKey(title)
-        val artistKey = AiGeminiIdeasPolicy.normalizeKey(artist)
-        if (titleKey.isBlank()) return
+        if (AiGeminiIdeasPolicy.normalizeKey(title)
+                .isBlank()
+        ) return
         AiVault.locked {
             val state = load()
             save(
                 state.copy(
                     tombstones = state.tombstones.filterNot { stone ->
-                        stone.titleKey == titleKey &&
-                            (stone.artistKey.isBlank() ||
-                                artistKey.isBlank() ||
-                                stone.artistKey == artistKey) &&
-                            (stone.category == null ||
-                                category == null ||
-                                stone.category == category)
+                        AiGeminiIdeasPolicy.tombstoneMatches(
+                            stone, title, artist,
+                            durationSec, category,
+                        )
                     },
                 ),
             )
@@ -1180,26 +1223,27 @@ class AiGeminiIdeasStore(context: Context) {
         artist: String,
         from: ContentCategory,
         to: ContentCategory,
+        durationSec: Long = 0L,
     ) {
         if (from == to) return
-        val titleKey = AiGeminiIdeasPolicy.normalizeKey(title)
-        val artistKey = AiGeminiIdeasPolicy.normalizeKey(artist)
-        if (titleKey.isBlank()) return
+        if (AiGeminiIdeasPolicy.normalizeKey(title)
+                .isBlank()
+        ) return
         AiVault.locked {
             val state = load()
             val moved = state.tombstones.map { stone ->
                 if (stone.category == from &&
-                    stone.titleKey == titleKey &&
-                    (stone.artistKey.isBlank() ||
-                        artistKey.isBlank() ||
-                        stone.artistKey == artistKey)
+                    AiGeminiIdeasPolicy.tombstoneMatches(
+                        stone, title, artist,
+                        durationSec, from,
+                    )
                 ) {
                     stone.copy(category = to)
                 } else {
                     stone
                 }
             }.distinctBy {
-                Triple(it.titleKey, it.artistKey, it.category)
+                AiGeminiIdeasPolicy.tombstoneIdentity(it)
             }
             if (moved != state.tombstones) {
                 save(state.copy(tombstones = moved))
@@ -1302,7 +1346,7 @@ class AiGeminiIdeasStore(context: Context) {
             }
         }
 
-        private const val MAX_TOMBSTONES = 5000
+        private const val MAX_TOMBSTONES = 50_000
         const val MAX_MUTED = 200
         const val MAX_DISMISSED = 2_000
     }
