@@ -2231,8 +2231,8 @@ fun AiDownloadsSection(
                                                             result,
                                                             section,
                                                         ) &&
-                                                    result.videoId
-                                                        !in ownedIds &&
+                                                    result.videoId !in
+                                                        ownedIds &&
                                                     AiGeminiIdeasPolicy
                                                         .gateBlock(
                                                             result.title,
