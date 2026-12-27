@@ -61,6 +61,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -472,15 +473,26 @@ fun NowPlayingScreen(
         }
         val sliderRange = 0f..SeekBarPolicy.rangeEnd(durationMs)
         val seekLabel = stringResource(R.string.content_seek)
-        val seekState = stringResource(
-            R.string.slider_time_state,
-            formatDurationMillis(
-                sliderPosition?.let {
-                    SeekBarPolicy.dragTargetMs(it, durationMs)
-                } ?: positionMs,
-            ),
-            formatDurationMillis(durationMs),
+        val effectivePositionMs = sliderPosition?.let {
+            SeekBarPolicy.dragTargetMs(it, durationMs)
+        } ?: positionMs
+        val remainingMs = SeekBarPolicy.remainingMs(
+            effectivePositionMs, durationMs,
         )
+        val seekState = if (remainingMs != null) {
+            stringResource(
+                R.string.slider_time_remaining_state,
+                formatDurationMillis(effectivePositionMs),
+                formatDurationMillis(durationMs),
+                formatDurationMillis(remainingMs),
+            )
+        } else {
+            stringResource(
+                R.string.slider_time_state,
+                formatDurationMillis(effectivePositionMs),
+                formatDurationMillis(durationMs),
+            )
+        }
         Slider(
             value = SeekBarPolicy.thumbValue(
                 sliderPosition, positionMs, durationMs,
@@ -525,9 +537,8 @@ fun NowPlayingScreen(
             Text(
                 // Remaining time once known ("-2:34"); plain
                 // duration while unknown, never made up.
-                text = SeekBarPolicy.remainingMs(
-                    positionMs, durationMs,
-                )?.let { "-" + formatDurationMillis(it) }
+                text = remainingMs
+                    ?.let { "-" + formatDurationMillis(it) }
                     ?: formatDurationMillis(durationMs),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -808,6 +819,7 @@ fun NowPlayingScreen(
 
         // Bookmarks / chapters / notes + A-B repeat (v2.79): seeks
         // and loops stay inside this track and section only.
+        key(song.id) {
         BookmarksPanel(
             bookmarks = bookmarks,
             positionMs = positionMs,
@@ -825,6 +837,7 @@ fun NowPlayingScreen(
             onSetLoopPointB = onSetLoopPointB,
             onClearLoop = onClearLoop,
         )
+        }
 
         // Sleep timer choices: pause playback after 15 / 30 / 60 minutes.
         // FlowRow (v2.66): chips wrap to a second line at large font

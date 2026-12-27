@@ -24,11 +24,13 @@ object SecretScrub {
     )
     private val COOKIES_ARG = Regex(
         """(?i)--(?:cookies(?:-from-browser)?|password|""" +
-            """video-password|username)(?:\s+|=)\S+""",
+            """video-password|username|api[-_]?key|token|""" +
+            """access[-_]?token)(?:\s+|=)\S+""",
     )
     private val QUERY_SECRET = Regex(
         """(?i)([?&#](?:key|token|access_token|""" +
-            """api[_-]?key|secret|password|auth)=)""" +
+            """api[_-]?key|secret|password|auth|sig|""" +
+            """signature)=)""" +
             """[^\s&#]+""",
     )
     private val USERINFO = Regex(
@@ -43,7 +45,8 @@ object SecretScrub {
     private val QUOTED_SECRET = Regex(
         """(?i)(["']?(?:refresh_token|access_token|""" +
             """client_secret|session|sessionid|api[_-]?key|""" +
-            """password|secret)["']?\s*[:=]\s*)""" +
+            """password|secret|token|auth|sig|signature|""" +
+            """key)["']?\s*[:=]\s*)""" +
             """(?:"[^"]*"|'[^']*'|[^\s,;}&]+)""",
     )
     private val AUTH_HEADER = Regex(

@@ -66,7 +66,8 @@ data class AiRecordEvent(
                 lastPlayPercent = obj.optInt(
                     "lastPlayPercent", -1,
                 ).coerceIn(-1, 100),
-                updatedAtMs = obj.optLong("updatedAtMs").coerceAtLeast(0L),
+                updatedAtMs = obj.optLong("updatedAtMs")
+                    .coerceIn(0L, System.currentTimeMillis()),
                 category = ContentCategory.parseStrict(
                     obj.optString("category"),
                 ),
@@ -271,7 +272,8 @@ class AiRecordStore(context: Context) {
                         ?.let { AiRecordEvent.fromJson(it) }
                         ?.let { add(it) }
                 }
-            }.sortedBy { it.updatedAtMs }
+            }.let { dedupeEvents(it) }
+                .sortedBy { it.updatedAtMs }
                 .takeLast(MAX_EVENTS)
         }.getOrDefault(emptyList())
     }
@@ -297,8 +299,11 @@ class AiRecordStore(context: Context) {
         category: ContentCategory?,
         change: (AiRecordEvent) -> AiRecordEvent,
     ) {
-        if (videoId.isBlank()) return
-        AiVault.locked { updateLocked(videoId, category, change) }
+        // v3.97: same id shape as fromJson, so a long or
+        // padded id cannot become a second event on reload.
+        val id = videoId.trim().take(128)
+        if (id.isBlank()) return
+        AiVault.locked { updateLocked(id, category, change) }
     }
 
     private fun updateLocked(
@@ -402,5 +407,30 @@ class AiRecordStore(context: Context) {
         }
 
         private const val MAX_EVENTS = 1000
+
+        /**
+         * v3.97: a hand-edited/corrupt file can carry two
+         * events for one (videoId, category); merge them
+         * (counts add) so a stale twin never wins the
+         * hisaab and nothing is deleted.
+         */
+        internal fun dedupeEvents(
+            events: List<AiRecordEvent>,
+        ): List<AiRecordEvent> {
+            val byKey = LinkedHashMap<Pair<String, ContentCategory?>, AiRecordEvent>()
+            for (event in events) {
+                val key = event.videoId to event.category
+                val prior = byKey[key]
+                byKey[key] = if (prior == null) {
+                    event
+                } else {
+                    AiRecordPolicy.mergeEvents(
+                        prior, event,
+                        event.category ?: ContentCategory.SONGS,
+                    ).copy(category = event.category)
+                }
+            }
+            return byKey.values.toList()
+        }
     }
 }

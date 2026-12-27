@@ -415,7 +415,7 @@ interface TrackBookmarkDao {
     suspend fun insert(bookmark: TrackBookmark): Long
 
     @Update
-    suspend fun update(bookmark: TrackBookmark)
+    suspend fun update(bookmark: TrackBookmark): Int
 
     /** Deletes this bookmark row only — never the song or its audio. */
     @Query("DELETE FROM track_bookmarks WHERE id = :id")
@@ -501,7 +501,10 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
         ) {
             return false
         }
-        dao.update(
+        // v3.97: deleted-while-editing is a false result,
+        // never a false success that closes the editor.
+        if (existing.none { it.id == bookmark.id }) return false
+        return dao.update(
             bookmark.copy(
                 positionMs = position,
                 endPositionMs = BookmarkPolicy.sanitizeEnd(
@@ -512,8 +515,7 @@ class TrackBookmarkRepository(private val dao: TrackBookmarkDao) {
                 kind = kind.name,
                 updatedAt = System.currentTimeMillis(),
             ),
-        )
-        return true
+        ) > 0
     }
 
     /** Deletes this bookmark row only — never the song or its audio. */

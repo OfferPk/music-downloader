@@ -2984,6 +2984,20 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // v3.97: network streams keep Wi-Fi awake with
+            // the screen off; library files stay LOCAL so
+            // the lock is never held for offline playback.
+            player.setWakeMode(
+                if (WakeModePolicy.isNetworkStream(
+                        mediaItem?.localConfiguration?.uri
+                            ?.toString(),
+                    )
+                ) {
+                    C.WAKE_MODE_NETWORK
+                } else {
+                    C.WAKE_MODE_LOCAL
+                },
+            )
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                 // A new queue/preview/podcast starts with a clean
                 // error streak (v3.01): the old queue's corrupt

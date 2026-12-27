@@ -361,7 +361,12 @@ def main(argv=None):
         # published code (the publish commit itself), but
         # then the name must match exactly. version.json is
         # never hand-edited in a PR.
-        if os.path.isfile(args.version_json):
+        if not os.path.isfile(args.version_json):
+            print(f"::error::{args.version_json} is missing; "
+                  "the published version file must always exist "
+                  "so the bump gate cannot be skipped.")
+            return 1
+        if True:
             codes = re.findall(
                 r"(?m)^\s*versionCode\s*=\s*(\d+)\s*$", gradle)
             try:
@@ -380,6 +385,28 @@ def main(argv=None):
                 return 1
             candidate = int(codes[0])
             if args.event == "pull_request":
+                # v3.97 jump gate: exactly one code step and
+                # one minor name step (or a major bump), so a
+                # typo cannot reorder every future update.
+                def _ver(name):
+                    parts = name.split(".")
+                    return (int(parts[0]), int(parts[1])) \
+                        if len(parts) == 2 and all(
+                            p.isdigit() for p in parts) else None
+                cand_ver = _ver(names[0])
+                pub_ver = _ver(published_name)
+                name_ok = cand_ver is not None and \
+                    pub_ver is not None and (
+                        (cand_ver[0] == pub_ver[0] and
+                         cand_ver[1] == pub_ver[1] + 1) or
+                        (cand_ver[0] == pub_ver[0] + 1 and
+                         cand_ver[1] == 0))
+                if candidate != published_code + 1 or not name_ok:
+                    print(f"::error::version {candidate}/"
+                          f"{names[0]} is not exactly one step "
+                          f"above published {published_code}/"
+                          f"{published_name}; bump by one.")
+                    return 1
                 if candidate <= published_code:
                     print(f"::error::versionCode {candidate} is "
                           f"not above published {published_code} "

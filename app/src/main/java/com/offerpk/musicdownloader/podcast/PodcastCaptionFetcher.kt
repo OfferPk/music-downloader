@@ -83,7 +83,11 @@ class PodcastCaptionFetcher(context: Context) {
         val flags = runCatching { marker.readText().trim() }
             .getOrDefault("")
         val sentences = runCatching {
-            PodcastCaptions.sentencesFrom(caption.readText())
+            if (caption.length() > PodcastCaptions.MAX_CAPTION_BYTES) {
+                emptyList()
+            } else {
+                PodcastCaptions.sentencesFrom(caption.readText())
+            }
         }.getOrDefault(emptyList())
         if (sentences.isEmpty()) {
             null
@@ -125,7 +129,15 @@ class PodcastCaptionFetcher(context: Context) {
             if (file != null) {
                 val sentences = withContext(Dispatchers.IO) {
                     runCatching {
-                        PodcastCaptions.sentencesFrom(file.readText())
+                        if (file.length() >
+                            PodcastCaptions.MAX_CAPTION_BYTES
+                        ) {
+                            emptyList()
+                        } else {
+                            PodcastCaptions.sentencesFrom(
+                                file.readText(),
+                            )
+                        }
                     }.getOrDefault(emptyList())
                 }
                 if (sentences.isNotEmpty()) {

@@ -461,7 +461,7 @@
     <string name="data_saver_action_pause">Naye Downloads Rok Do</string>
     <string name="data_saver_usage_measured">Naapa gaya istemal — aaj: %1$s · is mahinay: %2$s</string>
     <string name="data_saver_usage_note">Download progress se naapa gaya hai (takreeban): resume hone wala download apna purana hissa dobara gin sakta hai. Downloads screen ka total alag andaza (estimate) hai, naapa gaya istemal nahi.</string>
-    <string name="data_saver_budget_warning">Mobile data budget takreeban khatam hai (80% ya zyada). Downloads abhi bhi shuru honge.</string>
+    <string name="data_saver_budget_warning">Mobile data budget takreeban khatam hai (80%% ya zyada). Downloads abhi bhi shuru honge.</string>
     <string name="data_saver_budget_paused">Mobile data budget khatam — naye downloads rukay hue hain. Wi-Fi par, budget period reset hone par, ya Phir Bhi Abhi Download Karo se shuru honge.</string>
     <string name="data_saver_a11y_choice">Data saver choice: %1$s</string>
     <string name="backup_title">بیک اپ اور بحالی</string>
@@ -2118,6 +2118,7 @@
     <string name="ai_arc_row_label">%2$d میں سے %1$d، %3$s: %4$s، %5$s</string>
     <string name="ai_arc_play_count">آرک چلائیں (%1$d گانے)</string>
     <string name="slider_time_state">%2$s میں سے %1$s</string>
+    <string name="slider_time_remaining_state">%2$s میں سے %1$s، %3$s باقی</string>
     <string name="slider_time_range_state">%1$s سے %2$s تک</string>
     <string name="slider_db_state">%1$s ڈی بی</string>
     <string name="toggle_on_state">چالو</string>

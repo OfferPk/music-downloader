@@ -1287,11 +1287,23 @@ private fun PodcastNowPlayingCard(
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
             val seekLabel = stringResource(R.string.content_seek)
-            val seekState = stringResource(
-                R.string.slider_time_state,
-                formatDurationMillis(sliderValue.toLong()),
-                formatDurationMillis(durationMs),
+            val remainingMs = SeekBarPolicy.remainingMs(
+                sliderValue.toLong(), durationMs,
             )
+            val seekState = if (remainingMs != null) {
+                stringResource(
+                    R.string.slider_time_remaining_state,
+                    formatDurationMillis(sliderValue.toLong()),
+                    formatDurationMillis(durationMs),
+                    formatDurationMillis(remainingMs),
+                )
+            } else {
+                stringResource(
+                    R.string.slider_time_state,
+                    formatDurationMillis(sliderValue.toLong()),
+                    formatDurationMillis(durationMs),
+                )
+            }
             Slider(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
