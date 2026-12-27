@@ -394,7 +394,11 @@ object QueueSearchPolicy {
                     .filterNotNull()
                     .joinToString(separator = " "),
             )
-            words.all { word -> word in haystack }
+            words.all { word ->
+                // v4.12: Roman-Urdu aliases here too.
+                LibrarySearchText.expandToken(word)
+                    .any { it in haystack }
+            }
         }
     }
 

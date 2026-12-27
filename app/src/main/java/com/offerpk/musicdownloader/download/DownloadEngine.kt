@@ -297,6 +297,10 @@ class DownloadEngine(
     @Volatile
     private var generation = 0
 
+    /** Bumped on cancel; kills in-flight duplicate checks. */
+    @Volatile
+    private var duplicateCheckEpoch = 0
+
     /** The coroutine running the single download / whole playlist. */
     @Volatile
     private var activeJob: Job? = null
@@ -774,6 +778,7 @@ class DownloadEngine(
     }
 
     fun cancelCurrent() {
+        duplicateCheckEpoch++
         if (!DownloadQueue.cancel(OWNER)) {
             generation++
             activeJob?.cancel()
@@ -799,6 +804,7 @@ class DownloadEngine(
 
     /** Queue callback: cancel the download that is actually running. */
     private fun cancelActiveDownload() {
+        duplicateCheckEpoch++
         generation++
         // Cancelling the coroutine stops a playlist between songs;
         // cancelling the process job stops the song in flight.
@@ -1103,15 +1109,38 @@ class DownloadEngine(
         // outside the app is cleaned so re-download just works.
         val videoId = extractYouTubeVideoId(url)
         if (videoId != null && extractYouTubePlaylistId(url) == null) {
+            val epochAtStart = duplicateCheckEpoch
             scope.launch {
                 val existing = repository.getSongByVideoId(videoId)
+                // v4.12: a cancel during the check must not
+                // resurrect the job afterwards.
+                if (epochAtStart != duplicateCheckEpoch) {
+                    return@launch
+                }
                 when {
                     existing == null -> enqueueDownload(url, category, snapshot)
-                    repository.audioFileExists(existing) ->
-                        _state.value = DownloadState.Duplicate(
-                            existing.title, existing.id, url, category,
-                            encodedOptions,
-                        )
+                    repository.audioFileExists(existing) -> {
+                        if (DownloadQueueGuard
+                                .duplicateCheckMayPublish(
+                                    DownloadQueue.isBusy(OWNER),
+                                    epochAtStart,
+                                    duplicateCheckEpoch,
+                                )
+                        ) {
+                            _state.value = DownloadState.Duplicate(
+                                existing.title, existing.id, url,
+                                category, encodedOptions,
+                            )
+                        } else {
+                            // Busy: never overwrite the live
+                            // download; hold the link visibly
+                            // for after it finishes.
+                            saveHeldLink(
+                                OWNER, url, category,
+                                encodedOptions,
+                            )
+                        }
+                    }
                     else -> {
                         // The file is gone but the row stays
                         // (v2.94): deleting it here cascade-wiped
@@ -1481,14 +1510,25 @@ class DownloadEngine(
         }
         resetUsageTracker(OWNER)
         // One download at a time across all engines; this one waits
-        // in line if another is running.
-        _state.value = DownloadState.Downloading(
-            title = context.getString(R.string.download_queued_title),
-            percent = -1f,
-            downloadedBytes = 0L,
-            status = context.getString(R.string.download_queued_status),
-            videoId = youtubeVideoIdFromUrl(url),
-        )
+        // in line if another is running. v4.12: the queued
+        // placeholder must not overwrite a live job's
+        // progress on the shared state flow.
+        if (DownloadQueueGuard.queuedPlaceholderMayPublish(
+                DownloadQueue.isBusy(OWNER),
+            )
+        ) {
+            _state.value = DownloadState.Downloading(
+                title = context.getString(
+                    R.string.download_queued_title,
+                ),
+                percent = -1f,
+                downloadedBytes = 0L,
+                status = context.getString(
+                    R.string.download_queued_status,
+                ),
+                videoId = youtubeVideoIdFromUrl(url),
+            )
+        }
         val added = DownloadQueue.enqueue(
             context,
             DownloadQueue.Task(
@@ -2011,6 +2051,15 @@ context.getString(R.string.err_link_unreadable),
                 }
             } catch (_: CancellationException) {
                 // cancelCurrent() already put the state back to Idle.
+            } catch (e: Exception) {
+                // v4.12 terminal guarantee: no path leaves
+                // the queue waiting on a non-terminal state.
+                if (gen == generation) {
+                    _state.value = DownloadState.Error(
+                        friendlyError(e),
+                        SecretScrub.scrub(e.message.orEmpty()),
+                    )
+                }
             }
         }
     }
@@ -2103,7 +2152,16 @@ context.getString(R.string.err_link_unreadable),
                 index + 1,
                 entries.size,
             )
-            if (repository.getSongByVideoId(entry.videoId) != null) {
+            val alreadyOwned = try {
+                repository.getSongByVideoId(entry.videoId) != null
+            } catch (e: Exception) {
+                // v4.12: a DB hiccup on one entry counts
+                // that song failed, never kills the playlist.
+                if (e is CancellationException) throw e
+                failed++
+                return@forEachIndexed
+            }
+            if (alreadyOwned) {
                 skipped++
                 _state.value = DownloadState.Downloading(
                     title = context.getString(
@@ -2140,6 +2198,11 @@ context.getString(R.string.err_link_unreadable),
             } catch (_: DownloadFailure) {
                 // Private, removed or age-restricted song — count it
                 // and move on to the next one.
+                failed++
+            } catch (e: Exception) {
+                // v4.12: finish-path DB/MediaStore failure
+                // counts this song failed; playlist goes on.
+                if (e is CancellationException) throw e
                 failed++
             }
         }
@@ -2793,6 +2856,22 @@ context.getString(R.string.err_link_unreadable),
                 snapshot.quality.libraryLabel
             },
         )
+    }
+
+    /**
+     * Bounded info fetch for TikTok/Facebook (v4.12):
+     * same hard cap as YouTube; returns info or raw
+     * error text, never hangs the queue slot forever.
+     */
+    internal suspend fun fetchInfoBounded(
+        request: YoutubeDLRequest,
+        url: String,
+    ): Pair<VideoInfo?, String?> = try {
+        fetchInfo(request, url) to null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null to (e.message ?: "")
     }
 
     private suspend fun fetchInfo(

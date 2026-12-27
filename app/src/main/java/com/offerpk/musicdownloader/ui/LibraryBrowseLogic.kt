@@ -110,7 +110,10 @@ internal object LibraryBrowseLogic {
         if (tokens.isEmpty()) return groups
         return groups.filter { group ->
             val label = LibrarySearchText.normalize(group.label)
-            tokens.all { it in label } ||
+            tokens.all { token ->
+                LibrarySearchText.expandToken(token)
+                    .any { it in label }
+            } ||
                 tokens.joinToString("") in label.replace(" ", "")
         }
     }

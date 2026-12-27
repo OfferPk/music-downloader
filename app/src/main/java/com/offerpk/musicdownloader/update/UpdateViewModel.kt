@@ -1693,8 +1693,15 @@ class UpdateViewModel(
             installUpdate(kept)
             return
         }
-        val url = lastRelease?.apkUrl.orEmpty()
-        if (url.isBlank()) return
+        // v4.12: browser fallback only for a trusted
+        // pinned release; anything else re-checks instead
+        // of opening an unguarded URL.
+        val release = lastRelease
+        if (release == null || !isTrusted(release)) {
+            checkManually()
+            return
+        }
+        val url = release.apkUrl
         runCatching {
             getApplication<Application>().startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(url))

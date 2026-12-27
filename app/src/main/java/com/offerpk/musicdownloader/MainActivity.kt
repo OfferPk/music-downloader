@@ -1622,6 +1622,9 @@ private fun MainScreen(
                 .safeDrawingPadding()
                 .imePadding(),
         ) {
+            // v4.12: per-library state (selection, picker,
+            // sort) must never leak into another library.
+            androidx.compose.runtime.key(detailLibraryId) {
             LibraryDetailScreen(
             library = libraryForDetail,
             songs = detailSongs,
@@ -1658,6 +1661,7 @@ private fun MainScreen(
             onBack = { openLibraryId = null },
             playlistMessage = playlistMessage,
             )
+            }
         }
         return
     }

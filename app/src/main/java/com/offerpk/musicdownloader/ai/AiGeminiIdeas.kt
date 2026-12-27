@@ -669,6 +669,31 @@ object AiGeminiIdeasPolicy {
                 category.name + "|" + legacy in mutedKeys)
     }
 
+    /**
+     * Muted artist named in the TITLE (v4.12): a muted
+     * source re-uploaded by an unknown channel must not
+     * slip the gate. Scoped keys only count in their own
+     * category; legacy plain keys count everywhere.
+     */
+    fun isMutedInTitle(
+        title: String,
+        category: ContentCategory,
+        mutedKeys: Set<String>,
+    ): Boolean {
+        val titleKey = normalizeKey(title)
+        if (titleKey.isBlank()) return false
+        return mutedKeys.any { key ->
+            val scoped = key.startsWith(category.name + "|")
+            val artistKey = when {
+                scoped -> key.removePrefix(category.name + "|")
+                "|" in key -> return@any false
+                else -> key
+            }
+            artistKey.isNotBlank() &&
+                tokenBoundaryContains(titleKey, artistKey)
+        }
+    }
+
     /** Active muted keys (scoped + legacy) for gate checks. */
     fun activeMutedKeys(muted: List<AiMutedSource>): Set<String> =
         muted.filter { it.active }.map { entry ->
@@ -719,7 +744,9 @@ object AiGeminiIdeasPolicy {
         ) {
             return GateBlock.TOMBSTONE
         }
-        if (isMutedSource(artist, category, mutedKeys)) {
+        if (isMutedSource(artist, category, mutedKeys) ||
+            isMutedInTitle(title, category, mutedKeys)
+        ) {
             return GateBlock.MUTED_SOURCE
         }
         if (userChoseCategory) return null

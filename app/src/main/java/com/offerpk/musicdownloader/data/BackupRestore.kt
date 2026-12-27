@@ -362,6 +362,22 @@ fun effectiveBackupSettings(
             "radioFavourites",
             current.radioFavourites, backup.radioFavourites,
         ) as? String,
+        // v4.12: union fields must pass through effective
+        // too — preview/journal used the raw backup while
+        // apply union-merged, so preview lied and undo
+        // could never match what landed.
+        savedSearches = BackupPrivacyMerge.effective(
+            "savedSearches",
+            current.savedSearches, backup.savedSearches,
+        ) as? String,
+        smartPlaylists = BackupPrivacyMerge.effective(
+            "smartPlaylists",
+            current.smartPlaylists, backup.smartPlaylists,
+        ) as? String,
+        listeningGoals = BackupPrivacyMerge.effective(
+            "listeningGoals",
+            current.listeningGoals, backup.listeningGoals,
+        ) as? String,
     )
 }
 

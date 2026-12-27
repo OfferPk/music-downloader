@@ -11,6 +11,7 @@ import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.update.UpdateChecker
 import java.io.File
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -136,7 +137,20 @@ class FacebookVideoEngine(
     private val gate = DownloadQueueGuard.CancelGate()
 
     /** For the MediaStore publish copy after a download (IO work). */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // v4.12 terminal guarantee: a finish-path exception
+    // ends as Error, never a stuck non-terminal state
+    // (and never an uncaught crash).
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            CoroutineExceptionHandler { _, error ->
+                if (!DownloadQueueGuard.isTerminal(_state.value)) {
+                    _state.value = DownloadState.Error(
+                        message = friendlyError(error),
+                        details = errorDetails(error.message, false, null),
+                    )
+                }
+            },
+    )
 
     /**
      * Save folders chosen by write probe (R1, v3.52): the
@@ -785,23 +799,26 @@ context.getString(R.string.err_not_facebook_link),
         )
             .addOption("--no-playlist")
             .withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
-        YoutubeDL.getInfo(
-            request = infoRequest,
-            onSuccess = { info ->
-                if (gate.isCurrent(gen)) {
-                    startDownload(
-                        url, info, merged = true, gen = gen,
-                        category = category, mode = mode,
-                        quality = quality, attempt = attempt,
+        // v4.12: hard info cap like YouTube.
+        scope.launch {
+            val (info, rawError) = downloadEngine
+                .fetchInfoBounded(infoRequest, url)
+            if (!gate.isCurrent(gen)) return@launch
+            if (info != null) {
+                startDownload(
+                    url, info, merged = true, gen = gen,
+                    category = category, mode = mode,
+                    quality = quality, attempt = attempt,
+                )
+            } else {
+                val raw = rawError ?: ""
+                if (!maybeRetry(
+                        raw, url, category, snapshot,
+                        attempt, gen,
                     )
-                }
-            },
-            onError = { error ->
-                if (!gate.isCurrent(gen)) return@getInfo
-                val raw = error.message ?: ""
-                if (!maybeRetry(raw, url, category, snapshot, attempt, gen)) {
+                ) {
                     _state.value = DownloadState.Error(
-                        message = friendlyError(error),
+                        message = friendlyErrorMessage(raw),
                         details = errorDetails(
                             raw,
                             snapshot.mode ==
@@ -810,8 +827,8 @@ context.getString(R.string.err_not_facebook_link),
                         ),
                     )
                 }
-            },
-        )
+            }
+        }
     }
 
     /**

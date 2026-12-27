@@ -90,6 +90,24 @@ object DownloadQueue {
     private var workers = 0
     /** Max parallel downloads (distinct engines), set from Settings. */
     var maxConcurrent: Int = 2
+        set(value) {
+            field = value
+            // v4.12: raising the cap wakes queued jobs now,
+            // not at the next enqueue.
+            refreshWorkers()
+        }
+
+    /** Spawn workers up to the cap while jobs wait. */
+    fun refreshWorkers() {
+        synchronized(lock) {
+            if (pending.isEmpty()) return
+            val wanted = maxConcurrent.coerceIn(1, 3)
+            while (workers < wanted) {
+                workers++
+                runner = scope.launch { runLoop() }
+            }
+        }
+    }
     /** Auto-retry failed jobs up to 3 times with backoff. */
     var autoRetry: Boolean = false
     // Pair identity (v3.44): auto-retry budget and cancelled

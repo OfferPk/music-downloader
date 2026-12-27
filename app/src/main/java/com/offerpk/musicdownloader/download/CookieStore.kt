@@ -128,6 +128,10 @@ class CookieStore(context: Context) {
      */
     fun fileForUrl(url: String): File? = synchronized(lock) {
         sweepOldLeases()
+        // v4.12: leases from a previous process are dead
+        // credentials — first use in this process sweeps
+        // every lease not created by this process.
+        sweepForeignLeases()
         val platform = CookiePlatform.forUrl(url) ?: return null
         if (!file.isFile) return null
         if (!summary().covers(platform)) return null
@@ -152,6 +156,7 @@ class CookieStore(context: Context) {
             out.writeText(filtered)
             out.setReadable(true, true)
             out.setWritable(true, true)
+            liveLeases.add(out.name)
             out
         }.getOrNull()
     }
@@ -222,6 +227,32 @@ class CookieStore(context: Context) {
         }.getOrNull()
     }
 
+    private fun sweepForeignLeases() {
+        if (foreignSwept) return
+        foreignSwept = true
+        dir.listFiles()?.forEach { candidate ->
+            if (candidate.name.startsWith("cookies-") &&
+                candidate.name.endsWith(".lease") &&
+                candidate.name !in liveLeases
+            ) {
+                candidate.delete()
+            }
+        }
+    }
+
+    /** Delete one lease after its process finished. */
+    fun releaseLease(file: File?) {
+        if (file == null) return
+        synchronized(lock) {
+            liveLeases.remove(file.name)
+            if (file.name.startsWith("cookies-") &&
+                file.name.endsWith(".lease")
+            ) {
+                file.delete()
+            }
+        }
+    }
+
     private fun sweepOldLeases(
         nowMs: Long = System.currentTimeMillis(),
     ) {
@@ -238,6 +269,11 @@ class CookieStore(context: Context) {
 
     /** Delete the imported cookies at once. True if gone. */
     fun clear(): Boolean = synchronized(lock) {
+        // v4.12: a running yt-dlp may write its jar back
+        // after Clear; forgetting live leases lets the
+        // next sweep delete that resurrection.
+        liveLeases.clear()
+        foreignSwept = false
         var gone = !file.exists() || file.delete()
         dir.listFiles()?.forEach { candidate ->
             if (candidate.name == "cookies.txt.tmp" ||
@@ -258,11 +294,14 @@ class CookieStore(context: Context) {
 
     companion object {
         private val sharedLock = Any()
+        private val liveLeases = mutableSetOf<String>()
+        @Volatile
+        private var foreignSwept = false
 
         /** A real browser export is a few KB; cap hard. */
         const val MAX_BYTES = 512 * 1024
         const val MAX_LINES = 4_000
-        const val LEASE_MAX_AGE_MS = 6L * 60 * 60 * 1000
+        const val LEASE_MAX_AGE_MS = 30L * 60 * 1000
 
         fun leaseFileName(
             platform: CookiePlatform,

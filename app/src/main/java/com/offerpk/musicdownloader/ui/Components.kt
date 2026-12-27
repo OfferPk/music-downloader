@@ -320,10 +320,13 @@ fun SongRow(
                 )
             }
             Text(
-                text = formatDuration(song.durationSec) +
-                    (song.album?.takeIf { it.isNotBlank() }
-                        ?.let { " • $it" } ?: "") +
-                    (song.qualityLabel?.let { " • $it" } ?: ""),
+                // v4.12: unknown duration is not "0:00".
+                text = listOfNotNull(
+                    song.durationSec.takeIf { it > 0 }
+                        ?.let { formatDuration(it) },
+                    song.album?.takeIf { it.isNotBlank() },
+                    song.qualityLabel,
+                ).joinToString(" • "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -858,11 +861,12 @@ fun SearchResultRow(
             } else {
                 null
             }
-            val subtitle = if (viewsText != null) {
-                "${result.artist} • $viewsText • ${formatDuration(result.durationSec)}"
-            } else {
-                "${result.artist} • ${formatDuration(result.durationSec)}"
-            }
+            val subtitle = listOfNotNull(
+                result.artist,
+                viewsText,
+                result.durationSec.takeIf { it > 0 }
+                    ?.let { formatDuration(it) },
+            ).joinToString(" • ")
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,

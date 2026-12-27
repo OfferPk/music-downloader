@@ -2204,17 +2204,44 @@ fun AiDownloadsSection(
                                         // Common gate (v3.69):
                                         // category truth +
                                         // tombstone + mute.
+                                        val ownedIds =
+                                            AiSongsStore(context)
+                                                .load().entries
+                                                .filter {
+                                                    it.category ==
+                                                        section
+                                                }
+                                                .map { it.videoId }
+                                                .toSet()
                                         val best = results
                                             .firstOrNull { result ->
-                                                AiGeminiIdeasPolicy
-                                                    .gateBlock(
+                                                // v4.12: must BE
+                                                // the index song,
+                                                // sane length, not
+                                                // already owned in
+                                                // this section.
+                                                AiIndexPolicy
+                                                    .matchesEntry(
+                                                        item,
                                                         result.title,
                                                         result.artist,
-                                                        result.durationSec,
-                                                        section,
-                                                        ideas.tombstones,
-                                                        mutedKeys,
-                                                    ) == null
+                                                    ) &&
+                                                    AiSongsPolicy
+                                                        .passesDurationLiveGate(
+                                                            result,
+                                                            section,
+                                                        ) &&
+                                                    result.videoId !in
+                                                        ownedIds &&
+                                                    AiGeminiIdeasPolicy
+                                                        .gateBlock(
+                                                            result.title,
+                                                            result.artist,
+                                                            result.durationSec,
+                                                            section,
+                                                            ideas.tombstones,
+                                                            mutedKeys,
+                                                        ) == null
                                             }
                                         if (best == null) {
                                             gateStatusRes =
