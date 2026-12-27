@@ -202,7 +202,8 @@ object UpdateLogic {
     ): Boolean =
         isAllowedApkUrl(apkUrl) &&
             cleanSha256(apkSha256) != null &&
-            apkSizeBytes > 0L
+            // v4.16: sane upper bound, fail-closed.
+            apkSizeBytes in 1L..2_147_483_648L
 
     /**
      * What the user must be told BEFORE an update download
@@ -281,7 +282,15 @@ object UpdateLogic {
     fun percent(doneBytes: Long, totalBytes: Long): Int? {
         if (totalBytes <= 0L) return null
         val done = doneBytes.coerceIn(0L, totalBytes)
-        return ((done * 100L) / totalBytes).toInt().coerceIn(0, 100)
+        // v4.16: divide first on huge totals so done*100
+        // cannot overflow-wrap to a false 0%.
+        return if (totalBytes > Long.MAX_VALUE / 100L) {
+            ((done / (totalBytes / 100L)).toInt())
+                .coerceIn(0, 100)
+        } else {
+            ((done * 100L) / totalBytes).toInt()
+                .coerceIn(0, 100)
+        }
     }
 
     /** "12.4 MB" / "820 KB" / "512 B" — one decimal, never negative. */

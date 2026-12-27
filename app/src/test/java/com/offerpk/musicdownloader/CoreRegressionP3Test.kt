@@ -188,16 +188,17 @@ class CoreRegressionP3Test {
     }
 
     @Test fun failedDecodeKeepsRowWithUnknownCategory() {
-        // A hand-edited/unknown category drops to auto-classify,
-        // never the whole failed link; a pipe inside the URL
-        // still round-trips because the URL stays last.
+        // v4.16: explicit unknown category fails closed
+        // (never auto-classify into Songs); known rows and
+        // a pipe inside the URL still round-trip.
         val decoded = DownloadQueueUx.decodeFailed(
             "youtube|BOGUS|some error|https://x/a|b\n" +
+                "youtube|SONGS|some error|https://x/a|b\n" +
                 "facebook|NAAT||https://x/2\n" +
                 "broken-line",
         )
         assertEquals(2, decoded.size)
-        assertNull(decoded[0].category)
+        assertEquals(ContentCategory.SONGS, decoded[0].category)
         assertEquals("https://x/a|b", decoded[0].url)
         assertEquals(ContentCategory.NAAT, decoded[1].category)
     }

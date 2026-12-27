@@ -443,6 +443,6 @@ class PodcastAiStore(context: Context) {
         }
 
         private const val MAX_FEEDBACK = 2_000
-        private const val MAX_SEEN = 5_000
+        private const val MAX_SEEN = PodcastAiPolicy.MAX_SEEN
     }
 }

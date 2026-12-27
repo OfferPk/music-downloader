@@ -127,11 +127,22 @@ internal object PendingPublish {
         current: List<Entry>,
         clearedPaths: Set<String>,
         failed: List<Entry>,
+        snapshot: List<Entry> = emptyList(),
     ): List<Entry> {
+        // v4.16: identity is the whole entry (atMs
+        // included), not just the path. A path cleared by
+        // the pass but re-recorded DURING it (newer atMs)
+        // is a new failure and survives; only the exact
+        // snapshot entry the pass cleared is removed.
         val failedPaths = failed.map { it.privatePath }.toSet()
+        val clearedEntries = snapshot.filter {
+            it.privatePath in clearedPaths
+        }.toSet()
         val kept = current.filter {
-            it.privatePath !in clearedPaths ||
-                it.privatePath in failedPaths
+            it !in clearedEntries &&
+                (it.privatePath !in clearedPaths ||
+                    it.privatePath in failedPaths ||
+                    snapshot.isNotEmpty())
         }
         val present = kept.map { it.privatePath }.toSet()
         return (kept + failed.filter {
@@ -140,7 +151,18 @@ internal object PendingPublish {
     }
 
     internal fun encode(entries: List<Entry>): String =
-        entries.joinToString("\n") { entry ->
+        entries.filter { entry ->
+            // v4.16: a tab/newline field can never
+            // round-trip; skip persistence, never corrupt
+            // the neighbouring entries.
+            listOf(
+                entry.privatePath,
+                entry.categoryFolder.orEmpty(),
+                entry.engine,
+            ).none { field ->
+                field.any { it == '\t' || it == '\n' || it == '\r' }
+            }
+        }.joinToString("\n") { entry ->
             listOf(
                 entry.privatePath,
                 if (entry.isVideo) "1" else "0",
@@ -165,7 +187,8 @@ internal object PendingPublish {
                     atMs = parts[4].toLongOrNull() ?: 0L,
                 )
             }
-        }
+        }.distinctBy { it.privatePath }
+            .takeLast(MAX_ENTRIES)
     }
 
     /**
@@ -208,6 +231,7 @@ internal object PendingPublish {
                     context,
                     mergeAfterReconcile(
                         entries(context), cleared, remaining,
+                        snapshot = pending,
                     ),
                 )
             }

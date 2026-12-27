@@ -59,15 +59,20 @@ object PodcastUrduPolicy {
      */
     val CAPTION_ATTEMPTS: List<CaptionAttempt> = listOf(
         CaptionAttempt("ur,ur-PK", manual = true, alreadyUrdu = true),
-        CaptionAttempt(
-            "en,en-US,en-GB,en-orig",
-            manual = true,
-            alreadyUrdu = false,
-        ),
+        // v4.16: original Urdu auto captions before manual
+        // English — ur-orig exists only when the spoken
+        // language is Urdu, so English podcasts lose
+        // nothing but one attempt, and Urdu podcasts stop
+        // round-tripping through English translation.
         CaptionAttempt(
             "ur-orig",
             manual = false,
             alreadyUrdu = true,
+        ),
+        CaptionAttempt(
+            "en,en-US,en-GB,en-orig",
+            manual = true,
+            alreadyUrdu = false,
         ),
         CaptionAttempt(
             "en-orig,en",

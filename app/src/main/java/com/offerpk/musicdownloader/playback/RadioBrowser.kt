@@ -112,7 +112,9 @@ data class RadioBrowseQuery(
     val search: String = "",
     val offset: Int = 0,
 ) {
-    val trimmedSearch: String get() = search.trim()
+    // v4.16: query capped so a pasted essay cannot bloat
+    // cache keys / request plans.
+    val trimmedSearch: String get() = search.trim().take(120)
     val safeOffset: Int get() = offset.coerceAtLeast(0)
 
     /** Stable identity of the first page, for the station cache. */
@@ -120,7 +122,10 @@ data class RadioBrowseQuery(
         get() = listOf(
             countryCode?.uppercase() ?: "ALL",
             category.name,
-            trimmedSearch.lowercase(),
+            // v4.16: Urdu/Arabic spelling, spacing and
+            // locale fold to one cache key (offline hit).
+            com.offerpk.musicdownloader.ui.LibrarySearchText
+                .normalize(trimmedSearch),
         ).joinToString("|")
 }
 

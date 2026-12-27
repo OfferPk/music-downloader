@@ -183,7 +183,8 @@ class AsalGapsV409Test {
                 206, 50, 50, 100, "bytes 50-99/*",
             ),
         )
-        assertFalse(
+        // v4.16: partial 206 chunk of same asset is lawful.
+        assertTrue(
             UpdateDownloadPolicy.bodyMatchesAsset(
                 206, 49, 50, 100, "bytes 50-98/100",
             ),
