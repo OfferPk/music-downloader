@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -200,7 +202,7 @@ fun StorageAnalyzerScreen(
             ) {
                 ContentCategory.entries.forEach { category ->
                     BreakdownRow(
-                        label = category.label,
+                        label = stringResource(category.labelRes),
                         total = currentReport.categoryTotals[category]
                             ?: StorageTotal(),
                         report = currentReport,
@@ -279,24 +281,24 @@ fun StorageAnalyzerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                selectedIds = if (checked) {
-                                    selectedIds - track.songId
-                                } else {
-                                    selectedIds + track.songId
-                                }
-                            }
+                            // One TalkBack stop (v3.99).
+                            .toggleable(
+                                value = checked,
+                                role = Role.Checkbox,
+                                onValueChange = { tick ->
+                                    selectedIds = if (tick) {
+                                        selectedIds + track.songId
+                                    } else {
+                                        selectedIds - track.songId
+                                    }
+                                },
+                            )
+                            .semantics(mergeDescendants = true) {}
                             .padding(vertical = 4.dp),
                     ) {
                         Checkbox(
                             checked = checked,
-                            onCheckedChange = { tick ->
-                                selectedIds = if (tick) {
-                                    selectedIds + track.songId
-                                } else {
-                                    selectedIds - track.songId
-                                }
-                            },
+                            onCheckedChange = null,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -305,7 +307,9 @@ fun StorageAnalyzerScreen(
                                     .bodyMedium,
                             )
                             Text(
-                                text = "${track.category.label} · " +
+                                text = stringResource(
+                                    track.category.labelRes,
+                                ) + " · " +
                                     "${track.format} · " +
                                     formatFileSize(
                                         track.knownSizeBytes ?: 0L,

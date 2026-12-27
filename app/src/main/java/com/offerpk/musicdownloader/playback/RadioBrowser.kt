@@ -756,6 +756,7 @@ object RadioBrowser {
         val plans = requestPlans(query)
         var workingMirror = 0
         var anySuccess = false
+        var failedPlans = 0
         var hasMore = false
         var merged: List<RadioStation> = emptyList()
         var lastFailure: Exception? = null
@@ -779,7 +780,11 @@ object RadioBrowser {
                     lastFailure = e
                 }
             }
-            val page = parsed ?: continue
+            if (parsed == null) {
+                failedPlans++
+                continue
+            }
+            val page = parsed
             anySuccess = true
             if (page.rawCount >= PAGE_SIZE) hasMore = true
             val kept = if (plan.localCategoryFilter) {
@@ -792,6 +797,17 @@ object RadioBrowser {
             merged = mergeStations(merged, kept)
         }
         if (!anySuccess) {
+            throw IOException(
+                "Radio stations could not load", lastFailure,
+            )
+        }
+        // v3.99: one plan answering empty while every other
+        // plan failed on all mirrors is a failure, not "no
+        // stations" — the caller keeps its cached list and
+        // shows the error instead of wiping the screen.
+        // A genuinely empty answer with no failures stays an
+        // honest empty page; non-empty partial results pass.
+        if (merged.isEmpty() && failedPlans > 0) {
             throw IOException(
                 "Radio stations could not load", lastFailure,
             )

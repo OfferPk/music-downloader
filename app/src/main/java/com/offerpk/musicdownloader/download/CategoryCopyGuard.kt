@@ -73,12 +73,24 @@ object CategoryCopyGuard {
         if (!source.isFile) return source
         val parent = target.parentFile ?: return source
         if (!parent.exists() && !parent.mkdirs()) return source
-        val temp = File(parent, target.name + ".moving")
+        // Unique temp (v3.99): two engines moving onto the
+        // same target at once used to clobber one shared
+        // ".moving" file; verify size AND header hash, so a
+        // same-length corrupt copy never replaces the song.
+        val temp = File(
+            parent,
+            target.name + ".moving-" +
+                java.util.UUID.randomUUID().toString(),
+        )
         val moved = runCatching {
-            source.copyTo(temp, overwrite = true)
+            source.copyTo(temp, overwrite = false)
             check(temp.length() == source.length()) {
                 "category copy size mismatch"
             }
+            check(
+                JournalSnapshotPolicy.headerHashOf(temp) ==
+                    JournalSnapshotPolicy.headerHashOf(source),
+            ) { "category copy hash mismatch" }
             check(temp.renameTo(target)) { "category rename failed" }
             source.delete()
         }.isSuccess
@@ -267,28 +279,64 @@ object CategoryCopyGuard {
             if (!targetDir.exists() && !targetDir.mkdirs()) {
                 return null
             }
-            val destName = DuplicateSafety.uniqueName(
-                file.name,
-                targetDir.list()?.toList() ?: emptyList(),
-            )
-            val dest = File(targetDir, destName)
-            if (file.renameTo(dest)) {
-                return if (dest.isFile) destName else null
+            // Claim the destination name first (v3.99): a
+            // file created between uniqueName and renameTo
+            // used to be overwritten by POSIX rename, against
+            // the never-overwrite promise. createNewFile is
+            // the atomic claim; retry with the next free name.
+            var dest: File? = null
+            var destName = ""
+            repeat(50) {
+                if (dest != null) return@repeat
+                val candidateName = DuplicateSafety.uniqueName(
+                    file.name,
+                    targetDir.list()?.toList() ?: emptyList(),
+                )
+                val candidate = File(targetDir, candidateName)
+                if (candidate.createNewFile()) {
+                    dest = candidate
+                    destName = candidateName
+                }
             }
+            val claimed = dest ?: return null
+            // Rename onto our own empty claim only; if the
+            // rename refuses, fall through to verified copy
+            // into the claimed file.
+            val sourceLength = file.length()
+            if (file.renameTo(claimed) &&
+                claimed.length() == sourceLength &&
+                !file.isFile
+            ) {
+                return destName
+            }
+            if (!file.isFile) {
+                // Rename landed but reported oddly; the claim
+                // now holds the bytes.
+                return if (claimed.length() == sourceLength) {
+                    destName
+                } else {
+                    null
+                }
+            }
+            val dest2 = claimed
             // Cross-filesystem or rename refused: copy, verify
             // byte-complete, only then remove the source. A
             // short copy is removed and the source kept, so
             // the audio is never lost to a half-finished move.
             val copied = file.inputStream().use { input ->
-                dest.outputStream().use { output ->
+                dest2.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
-            if (copied == file.length() && dest.length() == file.length()) {
+            if (copied == file.length() &&
+                dest2.length() == file.length() &&
+                JournalSnapshotPolicy.headerHashOf(dest2) ==
+                JournalSnapshotPolicy.headerHashOf(file)
+            ) {
                 file.delete()
-                if (dest.isFile) destName else null
+                if (dest2.isFile) destName else null
             } else {
-                dest.delete()
+                dest2.delete()
                 null
             }
         } catch (_: Exception) {

@@ -258,11 +258,20 @@ object DownloadQueue {
      * job must never touch the other's — or the running job
      * that shares its engine state (see onRemovedFromQueue).
      */
-    fun removeQueued(owner: String, url: String): Boolean {
+    fun removeQueued(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ): Boolean {
         var removed: Task? = null
         synchronized(lock) {
+            // Pair-exact (v3.99): cancelling the Naat card
+            // never removes the Songs variant of the link.
             val task = pending.firstOrNull {
-                it.owner == owner && it.url == url
+                it.owner == owner && it.url == url &&
+                    it.category == category &&
+                    it.options == options
             }
             if (task != null) { pending.remove(task); removed = task }
             if (removed == null) {
@@ -270,7 +279,9 @@ object DownloadQueue {
                 // (v2.95): cancelling it stops the retry; the
                 // failed row stays in history for manual retry.
                 val waiting = retryWaiting.firstOrNull {
-                    it.owner == owner && it.url == url
+                    it.owner == owner && it.url == url &&
+                        it.category == category &&
+                        it.options == options
                 }
                 if (waiting != null) {
                     retryWaiting.remove(waiting)
@@ -296,9 +307,10 @@ object DownloadQueue {
         appContext = context.applicationContext
         synchronized(lock) {
             val existing = (activeTasks + pending + retryWaiting)
-                .map { it.owner to it.url }
+                .map { pairKey(it) }
             if (QueueDedupe.isAlreadyQueued(
                     existing, task.owner, task.url,
+                    task.category?.name, task.options,
                 )
             ) {
                 return false
@@ -320,13 +332,18 @@ object DownloadQueue {
         return true
     }
 
-    /** True while [owner] already has [url] active or queued. */
-    fun isQueued(owner: String, url: String): Boolean =
+    /** True while this exact pair is active or queued (v3.99). */
+    fun isQueued(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ): Boolean =
         synchronized(lock) {
             QueueDedupe.isAlreadyQueued(
                 (activeTasks + pending + retryWaiting)
-                    .map { it.owner to it.url },
-                owner, url,
+                    .map { pairKey(it) },
+                owner, url, category?.name, options,
             )
         }
 
@@ -572,12 +589,14 @@ object DownloadQueue {
                     synchronized(lock) { retryWaiting.add(task) }
                     publishStatus()
                     delay(count * 5_000L)
-                    val cancelled = synchronized(lock) {
+                    // One lock section (v3.99): a cancel landing
+                    // between the check and the requeue used to
+                    // resurrect a job the user just cancelled.
+                    synchronized(lock) {
                         retryWaiting.remove(task)
-                        retryCancelled.remove(pairKey(task))
-                    }
-                    if (!cancelled) {
-                        synchronized(lock) { pending.addLast(task) }
+                        val cancelled =
+                            retryCancelled.remove(pairKey(task))
+                        if (!cancelled) pending.addLast(task)
                     }
                     publishStatus()
                 }

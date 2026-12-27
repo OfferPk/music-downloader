@@ -1458,15 +1458,15 @@ class UpdateViewModel(
         ).apply {
             setAppPackageName(context.packageName)
             setSize(file.length())
-            // Self-update (v3.77): ask Android not to
-            // park the session behind a confirmation
-            // that may never surface; if the system
-            // still wants one, the receiver launches
-            // it exactly as before.
+            // Scanner audit (v3.99): the user ALWAYS
+            // confirms the install. No silent-update
+            // permission, no silent-install flag —
+            // the receiver launches Android's confirmation
+            // exactly as before.
             if (Build.VERSION.SDK_INT >= 31) {
                 setRequireUserAction(
                     PackageInstaller.SessionParams
-                        .USER_ACTION_NOT_REQUIRED,
+                        .USER_ACTION_REQUIRED,
                 )
             }
         }

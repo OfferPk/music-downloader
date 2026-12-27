@@ -301,6 +301,64 @@ fun countSettingsPresent(backup: BackupSettings): Int =
     backupSettingsFields(backup).count { it.second != null }
 
 /**
+ * The settings a restore will REALLY apply (v3.99): privacy
+ * fields pass through [BackupPrivacyMerge] against the
+ * phone's current values, radio favourites union-merge.
+ * Preview counting, the undo journal and applySettings all
+ * use this one result, so preview never promises a change
+ * the merge will not make and undo can match what landed.
+ */
+fun effectiveBackupSettings(
+    current: BackupSettings,
+    backup: BackupSettings,
+): BackupSettings {
+    fun bool(name: String, cur: Boolean?, inc: Boolean?): Boolean? =
+        BackupPrivacyMerge.effective(name, cur, inc) as? Boolean
+    return backup.copy(
+        wifiOnlyDownloads = bool(
+            "wifiOnlyDownloads",
+            current.wifiOnlyDownloads, backup.wifiOnlyDownloads,
+        ),
+        discoverWifiOnlyRefresh = bool(
+            "discoverWifiOnlyRefresh",
+            current.discoverWifiOnlyRefresh,
+            backup.discoverWifiOnlyRefresh,
+        ),
+        scheduleRequireWifi = bool(
+            "scheduleRequireWifi",
+            current.scheduleRequireWifi, backup.scheduleRequireWifi,
+        ),
+        aiDailySongsEnabled = bool(
+            "aiDailySongsEnabled",
+            current.aiDailySongsEnabled, backup.aiDailySongsEnabled,
+        ),
+        aiDailyWifiOnly = bool(
+            "aiDailyWifiOnly",
+            current.aiDailyWifiOnly, backup.aiDailyWifiOnly,
+        ),
+        aiPodcastAutoNetworkEnabled = bool(
+            "aiPodcastAutoNetworkEnabled",
+            current.aiPodcastAutoNetworkEnabled,
+            backup.aiPodcastAutoNetworkEnabled,
+        ),
+        aiIndexAutoNetworkEnabled = bool(
+            "aiIndexAutoNetworkEnabled",
+            current.aiIndexAutoNetworkEnabled,
+            backup.aiIndexAutoNetworkEnabled,
+        ),
+        aiAutoNetworkWifiOnly = bool(
+            "aiAutoNetworkWifiOnly",
+            current.aiAutoNetworkWifiOnly,
+            backup.aiAutoNetworkWifiOnly,
+        ),
+        radioFavourites = BackupPrivacyMerge.effective(
+            "radioFavourites",
+            current.radioFavourites, backup.radioFavourites,
+        ) as? String,
+    )
+}
+
+/**
  * Journal encoding (one JSON document, stored by
  * [RestoreJournalStore]). Hand-edited or corrupt journals
  * decode to null — undo simply becomes unavailable, nothing

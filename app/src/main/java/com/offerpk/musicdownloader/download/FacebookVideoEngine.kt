@@ -379,11 +379,23 @@ class FacebookVideoEngine(
      * legacy folder/root.
      */
     /** True while this engine already holds a different link. */
-    private fun holdsOtherLink(url: String): Boolean =
+    private fun holdsOtherLink(
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+    ): Boolean =
         when (val state = _state.value) {
-            is DownloadState.QueuedForWifi -> state.url != url
-            is DownloadState.QueuedForBudget -> state.url != url
-            is DownloadState.QueuedForSchedule -> state.url != url
+            // Pair identity (v3.99): same link, other
+            // category/snapshot = other job, never overwrite.
+            is DownloadState.QueuedForWifi ->
+                state.url != url || state.category != category ||
+                    state.options != options
+            is DownloadState.QueuedForBudget ->
+                state.url != url || state.category != category ||
+                    state.options != options
+            is DownloadState.QueuedForSchedule ->
+                state.url != url || state.category != category ||
+                    state.options != options
             else -> false
         }
 
@@ -424,7 +436,7 @@ context.getString(R.string.err_not_facebook_link),
             }
             return ShareDownloadOutcome.NOT_STARTED
         }
-        if (DownloadQueue.isQueued(OWNER, url)) {
+        if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): same window/quiet/Wi-Fi/
@@ -435,7 +447,7 @@ context.getString(R.string.err_not_facebook_link),
                 downloadEngine.scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
                 val held = !DownloadQueue.isBusy(OWNER) &&
-                    !holdsOtherLink(url)
+                    !holdsOtherLink(url, category, encodedOptions)
                 if (held) {
                     _state.value = DownloadState.QueuedForSchedule(
                         url, category,
@@ -471,7 +483,7 @@ context.getString(R.string.err_not_facebook_link),
             )
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url)
+                !holdsOtherLink(url, category, encodedOptions)
             if (held) {
                 _state.value = DownloadState.QueuedForWifi(
                     url, category, encodedOptions,
@@ -495,7 +507,7 @@ context.getString(R.string.err_not_facebook_link),
             BudgetDecision.PAUSE
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
-                !holdsOtherLink(url)
+                !holdsOtherLink(url, category, encodedOptions)
             if (held) {
                 _state.value = DownloadState.QueuedForBudget(
                     url, category, encodedOptions,

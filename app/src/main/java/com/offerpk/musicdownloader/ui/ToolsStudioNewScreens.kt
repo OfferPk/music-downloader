@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -661,6 +662,7 @@ private fun LiveRadioSection(
     Text(
         text = stringResource(R.string.tools_radio_title),
         style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.semantics { heading() },
     )
     Text(
         text = stringResource(R.string.radio_https_note),
@@ -959,6 +961,7 @@ private fun LiveRadioSection(
                 text = stringResource(R.string.radio_favourites) +
                     " (" + shownFavourites.size + ")",
                 style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
             )
         }
         items(
@@ -1222,7 +1225,11 @@ private fun AmbientSection(settings: SettingsStore) {
             .filter { it.value > 0 }
             .joinToString(",") { "${it.key.name}=${it.value}" }
     }
-    Text(stringResource(R.string.tools_ambient_title))
+    Text(
+        text = stringResource(R.string.tools_ambient_title),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+    )
     Text(stringResource(R.string.ambient_note))
     val labels = listOf(
         AmbientSound.RAIN to R.string.ambient_rain,

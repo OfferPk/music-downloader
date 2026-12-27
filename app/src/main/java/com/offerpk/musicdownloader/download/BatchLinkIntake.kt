@@ -260,14 +260,16 @@ object BatchLinkIntake {
     }
 
     private fun platformOf(host: String): BatchPlatform = when {
-        host == "youtu.be" || host.endsWith("youtube.com") ->
+        // Exact host or a real subdomain only (v3.99, same as
+        // TikTok since v3.67): notyoutube.com is a web link,
+        // never YouTube — the preview reason stays truthful.
+        hostMatches(host, "youtube.com", "youtu.be") ->
             BatchPlatform.YOUTUBE
-        host == "fb.watch" || host.endsWith("facebook.com") ->
+        hostMatches(host, "facebook.com", "fb.watch") ->
             BatchPlatform.FACEBOOK
-        // Exact host or a real subdomain only: a look-alike
-        // like evil-tiktok.com is not TikTok (v3.67).
         TikTokLink.isTikTokHost(host) -> BatchPlatform.TIKTOK
-        host.endsWith("instagram.com") -> BatchPlatform.INSTAGRAM
+        hostMatches(host, "instagram.com") ->
+            BatchPlatform.INSTAGRAM
         else -> BatchPlatform.WEB
     }
 
@@ -277,7 +279,11 @@ object BatchLinkIntake {
         val authority = afterScheme.substringBefore('/')
             .substringBefore('?').substringBefore('#')
         val hostPort = authority.substringAfterLast('@')
-        val host = hostPort.substringBefore(':').lowercase()
+        val host = if (hostPort.startsWith("[")) {
+            hostPort.substringBefore(']').lowercase() + "]"
+        } else {
+            hostPort.substringBefore(':').lowercase()
+        }
         return host.takeIf { it.isNotEmpty() }
     }
 
@@ -289,16 +295,10 @@ object BatchLinkIntake {
             .substringBefore('?').substringBefore('#').lowercase()
     }
 
-    private fun isLocalOrPrivateHost(host: String): Boolean {
-        if (host == "localhost" || host.endsWith(".local") ||
-            host == "::1" || host == "0.0.0.0"
-        ) return true
-        val parts = host.split('.').map { it.toIntOrNull() }
-        if (parts.size != 4 || parts.any { it == null }) return false
-        val a = parts[0]!!; val b = parts[1]!!
-        return a == 127 || a == 10 || (a == 192 && b == 168) ||
-            (a == 172 && b in 16..31) || (a == 169 && b == 254)
-    }
+    // v3.99: shared guard — encoded inet_aton forms, CGNAT
+    // and IPv6 literals count as private too, on every path.
+    private fun isLocalOrPrivateHost(host: String): Boolean =
+        PrivateHostGuard.isPrivateOrLocalHost(host)
 
     /**
      * Generic web link with tracking parameters and fragment removed,

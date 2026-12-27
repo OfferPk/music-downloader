@@ -55,6 +55,16 @@ fun UpdateDialog(
                             s.release.versionName,
                         ),
                     )
+                    // Scanner truth first (v3.99): outside
+                    // Play, Android may warn harmful/unknown;
+                    // More details > Install anyway, only
+                    // for this in-app update, never uninstall.
+                    Text(
+                        text = stringResource(
+                            R.string.update_scanner_note,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     // v3.22: size first, before any tap. The
                     // APK is ~71 MB; nobody should learn that
                     // from their data package at 56%.
@@ -207,17 +217,25 @@ fun UpdateDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.update_ready_title)) },
             text = {
-                Text(
-                    if (s.versionName.isNotBlank()) {
-                        stringResource(
-                            R.string.update_ready_body_version,
-                            s.versionName,
-                            installedVersionName,
-                        )
-                    } else {
-                        stringResource(R.string.update_ready_body)
-                    },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        if (s.versionName.isNotBlank()) {
+                            stringResource(
+                                R.string.update_ready_body_version,
+                                s.versionName,
+                                installedVersionName,
+                            )
+                        } else {
+                            stringResource(R.string.update_ready_body)
+                        },
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.update_scanner_note,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             },
             confirmButton = {
                 Button(onClick = { onInstall(s.file) }) {

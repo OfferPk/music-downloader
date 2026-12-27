@@ -96,11 +96,15 @@ class PodcastUrduSpeaker(context: Context) {
                 return State.VOICE_MISSING
             }
         }
-        // Prefer an installed Urdu voice when the engine lists one.
+        // Prefer ur-PK, then generic ur, then another
+        // country's Urdu (v3.99); first-listed used to let
+        // ur-IN beat the Pakistani voice. Hindi never.
         runCatching {
-            engine.voices
-                ?.firstOrNull { it.locale.language == "ur" }
-                ?.let { engine.voice = it }
+            val voices = engine.voices?.toList().orEmpty()
+            val index = PodcastUrduPolicy.chooseUrduVoiceIndex(
+                voices.map { it.locale.toLanguageTag() },
+            )
+            if (index >= 0) engine.voice = voices[index]
         }
         return State.READY
     }

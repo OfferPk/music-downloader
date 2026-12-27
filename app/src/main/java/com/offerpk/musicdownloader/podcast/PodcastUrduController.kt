@@ -246,6 +246,16 @@ class PodcastUrduController(
             }
         }
         if (!current(gen, id)) return
+        // Verdict before Ready/cache (v3.99): mostly-English
+        // output is a failure the user can retry, never
+        // "Urdu" on screen and never cached poison.
+        if (!PodcastUrduPolicy.urduTranslationUsable(translated)) {
+            urduTexts = emptyList()
+            _state.value = PodcastUrduState.Fallback(
+                PodcastUrduPolicy.Fallback.FAILED,
+            )
+            return
+        }
         urduTexts = translated
         sessionCache[id] = CachedUrdu(sentences, urduTexts, manualCaptions)
         publishReady(currentText = null)

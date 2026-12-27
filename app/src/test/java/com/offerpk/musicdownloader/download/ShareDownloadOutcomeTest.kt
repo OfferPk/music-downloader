@@ -53,10 +53,10 @@ class ShareDownloadOutcomeTest {
     }
 
     @Test
-    fun queueDedupeMatchesOwnerAndUrlOnly() {
+    fun queueDedupeMatchesPairIdentity() {
         val existing = listOf(
-            "youtube" to "https://youtu.be/abc",
-            "tiktok" to "https://vt.tiktok.com/xyz",
+            listOf("youtube", "https://youtu.be/abc", null, null),
+            listOf("tiktok", "https://vt.tiktok.com/xyz", null, null),
         )
         assertTrue(
             QueueDedupe.isAlreadyQueued(
@@ -77,7 +77,7 @@ class ShareDownloadOutcomeTest {
         // Blank URLs never dedupe (legacy tasks).
         assertFalse(
             QueueDedupe.isAlreadyQueued(
-                listOf("youtube" to ""), "youtube", "",
+                listOf(listOf("youtube", "", null, null)), "youtube", "",
             ),
         )
     }

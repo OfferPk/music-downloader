@@ -64,12 +64,22 @@ class ShareStartGate {
     fun tryBegin(): Boolean = started.compareAndSet(false, true)
 }
 
-/** Same owner + same non-blank URL already in the queue? */
+/**
+ * Same pair already in the queue? Pair identity (v3.99):
+ * owner + url + category + options — the same link queued
+ * as Songs must not silently refuse the explicit Naat copy,
+ * while the exact same pair still refuses. A null category
+ * (auto-classify) is its own pair, as in retry/held identity.
+ */
 object QueueDedupe {
     fun isAlreadyQueued(
-        existing: List<Pair<String, String>>,
+        existing: List<List<String?>>,
         owner: String,
         url: String,
+        category: String? = null,
+        options: String? = null,
     ): Boolean = url.isNotBlank() &&
-        existing.any { it.first == owner && it.second == url }
+        existing.any {
+            it == listOf(owner, url, category, options)
+        }
 }

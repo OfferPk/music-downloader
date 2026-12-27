@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
@@ -38,7 +40,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -157,6 +161,10 @@ fun DiscoverScreen(
             }
         }
 
+        // Header scrolls with the list (v3.99): at 360x640
+        // with large font the fixed how/banner/switch/packs
+        // stack left almost no room for the songs.
+        val headerContent: @Composable () -> Unit = {
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -183,7 +191,11 @@ fun DiscoverScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    // Announced when it appears (v3.99).
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
             ) {
                 Text(
                     text = stringResource(bannerText),
@@ -264,12 +276,12 @@ fun DiscoverScreen(
                                 text = if (pack.itemCount == 0) {
                                     stringResource(
                                         R.string.discover_pack_empty,
-                                        pack.category.label,
+                                        stringResource(pack.category.labelRes),
                                     )
                                 } else {
                                     stringResource(
                                         R.string.discover_pack_row,
-                                        pack.category.label,
+                                        stringResource(pack.category.labelRes),
                                         pack.itemCount,
                                         formatDiscoverCacheSize(
                                             pack.sizeBytes,
@@ -334,9 +346,17 @@ fun DiscoverScreen(
             }
         }
 
+        }
+
         if ((allEmpty || (sections.isEmpty() && refreshGate != null)) &&
             !isRefreshing
         ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+            headerContent()
             EmptyState(
                 icon = Icons.Filled.Explore,
                 text = stringResource(
@@ -350,10 +370,14 @@ fun DiscoverScreen(
                 ),
                 actionLabel = stringResource(R.string.search_retry),
                 onAction = { viewModel.refresh(networkState) },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
             )
+            }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
+            item(key = "discover-header") {
+                Column { headerContent() }
+            }
             visibleSections.forEach { section ->
                 item(key = "header-${section.title}") {
                     Column(modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
@@ -402,6 +426,7 @@ fun DiscoverScreen(
                                 else -> section.title
                             },
                             style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
                         )
                         val subtitle = when {
                             // Naat/Qawwali trending rows name their
@@ -480,7 +505,9 @@ fun DiscoverScreen(
                                         stringResource(
                                             R.string
                                                 .discover_category_trending_empty,
-                                            section.category?.label ?: "",
+                                            section.category?.let {
+                                                stringResource(it.labelRes)
+                                            } ?: "",
                                         )
                                     } else {
                                         stringResource(
@@ -554,7 +581,7 @@ fun DiscoverScreen(
                                     if (downloaded) {
                                         add(stringResource(R.string.discover_badge_downloaded))
                                     }
-                                    add(resultCategory.label)
+                                    add(stringResource(resultCategory.labelRes))
                                 },
                             )
                             // Favourite this channel/artist locally,
