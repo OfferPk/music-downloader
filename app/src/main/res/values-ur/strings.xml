@@ -344,7 +344,7 @@
     <string name="duplicate_play">Abhi Chalao</string>
     <string name="duplicate_anyway">Phir Bhi Download</string>
     <string name="storage_title">اسٹوریج اور ڈاؤن لوڈ</string>
-    <string name="storage_breakdown">Music Library %1$s · TikTok folder %2$s · Videos %3$s · Cache %4$s</string>
+    <string name="storage_breakdown">میوزک لائبریری %1$s · ٹک ٹاک فولڈر %2$s · ویڈیوز %3$s · کیش %4$s</string>
     <string name="storage_leftovers">Bachi hui files: %1$d partial (%2$s) · %3$d quarantined (%4$s) · %5$d temp (%6$s). Partial aur quarantined files 7 din baad, temp files 1 din baad khud saaf hoti hain. Songs aur videos kabhi khud delete nahi hote.</string>
     <string name="storage_scanning">Storage check ho raha hai…</string>
     <string name="storage_clear_cache">Cache Saaf Karo</string>
@@ -363,7 +363,7 @@
     <string name="common_back_arrow">واپس</string>
     <string name="content_clear_search">Search saaf karo</string>
     <string name="content_seek">Gaane ki position</string>
-    <string name="content_sleep_timer">Sleep timer</string>
+    <string name="content_sleep_timer">نیند کا وقت بند کرنے والا</string>
     <string name="menu_trim_ringtone">Trim / Ringtone lagao</string>
     <string name="menu_move_to_category">%1$s mein bhejo</string>
     <string name="downloads_title">Downloads</string>
@@ -423,7 +423,7 @@
     <string name="pc_start_over">شروع سے چلائیں</string>
     <string name="pc_speed">رفتار</string>
     <string name="eq_title">Equalizer</string>
-    <string name="eq_on">Equalizer on</string>
+    <string name="eq_on">ایکولائزر آن ہے</string>
     <string name="eq_band">Equalizer band %1$s</string>
     <string name="eq_bass_boost">Bass Boost</string>
     <string name="eq_reset">Reset</string>
@@ -449,7 +449,7 @@
     <string name="lyrics_none">Is gaane ke lyrics nahi mile. Paste / Edit se apne lyrics dal dein — woh offline save rahenge.</string>
     <string name="lyrics_paste_title">Lyrics Paste / Edit Karo</string>
     <string name="lyrics_save">Save Karo</string>
-    <string name="lyrics_line_seek">Lyrics line: %1$s</string>
+    <string name="lyrics_line_seek">بولوں کی سطر: %1$s</string>
     <string name="lyrics_custom_saved">Aap ke apne lyrics — Refresh inhein nahi badlega.</string>
     <string name="lyrics_timing">Timing %1$s</string>
     <string name="lyrics_timing_earlier">Pehle</string>
@@ -479,7 +479,7 @@
     <string name="data_saver_usage_note">Download progress se naapa gaya hai (takreeban): resume hone wala download apna purana hissa dobara gin sakta hai. Downloads screen ka total alag andaza (estimate) hai, naapa gaya istemal nahi.</string>
     <string name="data_saver_budget_warning">Mobile data budget takreeban khatam hai (80%% ya zyada). Downloads abhi bhi shuru honge.</string>
     <string name="data_saver_budget_paused">Mobile data budget khatam — naye downloads rukay hue hain. Wi-Fi par, budget period reset hone par, ya Phir Bhi Abhi Download Karo se shuru honge.</string>
-    <string name="data_saver_a11y_choice">Data saver choice: %1$s</string>
+    <string name="data_saver_a11y_choice">ڈیٹا بچانے کا انتخاب: %1$s</string>
     <string name="backup_title">بیک اپ اور بحالی</string>
     <string name="backup_note">Playlists, favourites, categories, lyrics aur saari settings ek JSON file mein — saada, ya password se band. Restore se pehle preview aata hai, merge mehfooz hota hai aur undo bhi ho sakta hai — kuch overwrite ya delete nahi hota.</string>
     <string name="backup_export">بیک اپ ایکسپورٹ کریں</string>
@@ -1047,7 +1047,7 @@
     <string name="auto_backup_need_folder">Pehle folder chunein, phir automatic backup shuru ho sakta hai.</string>
     <string name="auto_backup_run_now">Abhi Backup Karo</string>
     <string name="auto_backup_started">Automatic backup shuru ho gaya…</string>
-    <string name="a11y_auto_backup_frequency">Automatic backup: %1$s</string>
+    <string name="a11y_auto_backup_frequency">خودکار بیک اپ: %1$s</string>
     <string name="a11y_auto_backup_keep">Aakhri %1$d automatic backups rakho</string>
     <string name="eq_auto_title">Output ke hisaab se automatic EQ</string>
     <string name="eq_auto_output">Speaker, wired aur Bluetooth/car ke liye auto preset</string>
@@ -1169,7 +1169,7 @@
     <string name="bulk_metadata_library_only_note">In mein se %1$d mp3 nahi hain (ya file maujood nahi), is liye sirf un ki library values badlengi; un ki files waisi hi rahengi.</string>
     <string name="bulk_metadata_confirm">%1$d tracks par lagayein</string>
     <string name="bulk_metadata_result">%1$d tracks ka artist/album theek ho gaya (%2$d file tags likhe gaye, %3$d sirf library, %4$d pehle se theek thay, %5$d fail hue aur waisay hi chhor diye gaye).</string>
-    <string name="transition_title">Track transition</string>
+    <string name="transition_title">گانے کی تبدیلی</string>
     <string name="transition_off">Off</string>
     <string name="transition_gapless">Gapless</string>
     <string name="transition_crossfade">Crossfade</string>
@@ -1177,7 +1177,7 @@
     <string name="transition_seconds">کراس فیڈ کی لمبائی: %1$d سیکنڈ</string>
     <string name="transition_allow_naat_qawwali">Naat aur Qawwali mein crossfade allow karein</string>
     <string name="transition_naat_qawwali_note">Default off hai, ehtiram ki wajah se: Naat aur Qawwali normal tareeqay se badlenge jab tak aap ye on na karein. Crossfade sections ke darmiyan kabhi nahi hoga.</string>
-    <string name="loudness_title">Volume levelling</string>
+    <string name="loudness_title">آواز برابر کرنا</string>
     <string name="loudness_global">Track volume barabar karein</string>
     <string name="loudness_note">Har download shuda track background mein measure hota hai aur takreeban ek jaisi awaz par chalta hai, taake har track par volume na badalna pare. Tez awaz wale tracks neeche aate hain, halki awaz wale thora upar jate hain, safety cap ke sath taake awaz phate nahi. Jo track abhi measure nahi hua woh bilkul pehle ki tarah chalega. Aapki files kabhi nahi badalti.</string>
     <string name="loudness_category">%1$s ki awaz barabar karein</string>
@@ -1263,7 +1263,7 @@
     <string name="scheduler_minus_60">−1h</string>
     <string name="scheduler_plus_60">+1h</string>
     <string name="scheduler_a11y_time">%1$s: %2$s. Waqt badalne ke liye minus aur plus button istemal karein.</string>
-    <string name="scheduler_a11y_choice">Scheduler choice: %1$s</string>
+    <string name="scheduler_a11y_choice">وقت مقرر کرنے کا انتخاب: %1$s</string>
     <string name="scheduler_status_now">Scheduler is waqt naye downloads roke hue hai: %1$s</string>
     <string name="scheduler_status_open">Is waqt scheduler window khuli hai.</string>
     <string name="downloads_schedule_waiting_body">Download scheduler ne is download ko roka hua hai, is liye ye abhi shuru nahi hua aur data istemal nahi ho raha. Jab is ki window aur shartein poori hongi to ye khud shuru ho jayega, aur app band ho ya phone restart ho jaye to bhi ye save rehta hai. Ya abhi phir bhi shuru karein:</string>
@@ -2161,4 +2161,12 @@
     <string name="v404_skip_time_invalid">وقت منٹ:سیکنڈ میں لکھیں، مثلاً 1:30۔ محفوظ ترتیب تبدیل نہیں ہوئی۔</string>
     <string name="v404_search_results_count">تلاش کے %1$d نتائج</string>
     <string name="v404_library_search_label">لائبریری تلاش کریں</string>
+    <string name="repeat_badge_off">دہرانا: بند</string>
+    <string name="repeat_badge_finished">مکمل بار چل گیا ✓</string>
+    <string name="repeat_badge_infinite">دہرانا: لامحدود</string>
+    <string name="repeat_badge_infinite_played">دہرانا: لامحدود · %1$d بار چلا</string>
+    <string name="repeat_badge_count">دہرانا: %1$d/%2$d</string>
+    <string name="a11y_now_playing">اب چل رہا ہے</string>
+    <string name="a11y_preview_loading">جھلک لوڈ ہو رہی ہے: %1$s</string>
+    <string name="a11y_download_loading">ڈاؤن لوڈ جاری ہے: %1$s</string>
 </resources>

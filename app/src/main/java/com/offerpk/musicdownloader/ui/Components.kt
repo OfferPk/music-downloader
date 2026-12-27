@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -153,6 +154,7 @@ fun SongRow(
     } else {
         ""
     }
+    val nowPlayingLabel = stringResource(R.string.a11y_now_playing)
     var showSkipBoost by remember { mutableStateOf(false) }
     // A hairline under each row (inset to the text column) so dense
     // lists stay scannable while scrolling fast in the car.
@@ -187,6 +189,15 @@ fun SongRow(
                     )
                 } else {
                     Modifier.clickable(onClick = onTap)
+                },
+            )
+            .then(
+                if (isCurrent) {
+                    Modifier.semantics {
+                        stateDescription = nowPlayingLabel
+                    }
+                } else {
+                    Modifier
                 },
             )
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -262,6 +273,13 @@ fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (isCurrent) {
+                    Text(
+                        text = "▶",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 if (isAiDownload) {
                     val aiLabel = stringResource(
                         R.string.ai_download_tag,
@@ -942,10 +960,17 @@ fun SearchResultRow(
             )
         } else {
             if (isPreviewLoading) {
+                val loadingLabel = stringResource(
+                    R.string.a11y_preview_loading, result.title,
+                )
                 CircularProgressIndicator(
                     modifier = Modifier
                         .size(48.dp)
-                        .padding(12.dp),
+                        .padding(12.dp)
+                        .semantics {
+                            contentDescription = loadingLabel
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
             } else {
                 IconButton(onClick = onPreview, modifier = Modifier.size(48.dp)) {
@@ -959,10 +984,17 @@ fun SearchResultRow(
                 }
             }
             if (isDownloading) {
+                val loadingLabel = stringResource(
+                    R.string.a11y_download_loading, result.title,
+                )
                 CircularProgressIndicator(
                     modifier = Modifier
                         .size(48.dp)
-                        .padding(12.dp),
+                        .padding(12.dp)
+                        .semantics {
+                            contentDescription = loadingLabel
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
             } else {
                 IconButton(onClick = onDownload, modifier = Modifier.size(48.dp)) {

@@ -244,6 +244,14 @@ object AiGeminiIdeasPolicy {
      */
     fun normalizeKey(text: String): String =
         text.lowercase()
+            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() && it !in NOISE_WORDS }
+            .joinToString(" ")
+
+    /** Pre-v4.08 key, kept only to match old tombstones/mutes. */
+    fun legacyNormalizeKey(text: String): String =
+        text.lowercase()
             .replace(Regex("[^a-z0-9\\u0600-\\u06FF ]"), " ")
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it !in NOISE_WORDS }
@@ -301,17 +309,22 @@ object AiGeminiIdeasPolicy {
     ): Boolean {
         val titleKey = normalizeKey(title)
         if (titleKey.isBlank()) return false
+        val legacyTitleKey = legacyNormalizeKey(title)
         val artistKey = normalizeKey(artist)
+        val legacyArtistKey = legacyNormalizeKey(artist)
         return tombstones.any { stone ->
             // Category scope (v3.69): a Songs tombstone never
             // blocks a Naat; a legacy unscoped one still
             // guards everywhere until it is re-scoped.
             (stone.category == null || category == null ||
                 stone.category == category) &&
-                stone.titleKey == titleKey &&
+                (stone.titleKey == titleKey ||
+                    (legacyTitleKey.isNotBlank() &&
+                        stone.titleKey == legacyTitleKey)) &&
                 (stone.artistKey.isBlank() ||
                     artistKey.isBlank() ||
                     stone.artistKey == artistKey ||
+                    stone.artistKey == legacyArtistKey ||
                     stone.artistKey in artistKey ||
                     artistKey in stone.artistKey) &&
                 (stone.durationSec <= 0L || durationSec <= 0L ||
@@ -469,8 +482,11 @@ object AiGeminiIdeasPolicy {
     ): Boolean {
         val key = sourceKey(artist)
         if (key.isBlank()) return false
-        return key in mutedKeys ||
-            scopedSourceKey(artist, category) in mutedKeys
+        val legacy = legacyNormalizeKey(artist)
+        return key in mutedKeys || legacy in mutedKeys ||
+            scopedSourceKey(artist, category) in mutedKeys ||
+            (legacy.isNotBlank() &&
+                category.name + "|" + legacy in mutedKeys)
     }
 
     /** Active muted keys (scoped + legacy) for gate checks. */

@@ -420,6 +420,8 @@ data class BackupSettings(
     val savedSearches: String? = null,
     val smartPlaylists: String? = null,
     val listeningGoals: String? = null,
+    /** Aggregate seconds/day/section only; no titles or ids. */
+    val listeningHistory: String? = null,
     val boostSpeakerDb: Float? = null,
     val boostHeadphoneDb: Float? = null,
     val boostCarDb: Float? = null,
@@ -797,6 +799,18 @@ object BackupPrivacyMerge {
                                     .RadioBrowser.MAX_FAVOURITES,
                             ),
                     )
+            }
+            name == "listeningHistory" -> {
+                val now = java.util.Calendar.getInstance()
+                ListeningGoals.mergeEncodedHistory(
+                    current as? String,
+                    backup as? String,
+                    ListeningGoals.epochDay(
+                        now.get(java.util.Calendar.YEAR),
+                        now.get(java.util.Calendar.MONTH) + 1,
+                        now.get(java.util.Calendar.DAY_OF_MONTH),
+                    ),
+                )
             }
             else -> backup
         }
@@ -1218,6 +1232,9 @@ object BackupFormat {
         settings.savedSearches?.let { obj.put("savedSearches", it) }
         settings.smartPlaylists?.let { obj.put("smartPlaylists", it) }
         settings.listeningGoals?.let { obj.put("listeningGoals", it) }
+        settings.listeningHistory?.let {
+            obj.put("listeningHistory", it)
+        }
         return obj
     }
 
@@ -1841,6 +1858,21 @@ object BackupFormat {
                         ListeningGoals.decodeConfigs(it),
                     )
                 },
+            listeningHistory =
+                (obj.opt("listeningHistory") as? String)
+                    ?.takeIf { it.length <= 100_000 }?.let {
+                        val now = java.util.Calendar.getInstance()
+                        ListeningGoals.mergeEncodedHistory(
+                            null, it,
+                            ListeningGoals.epochDay(
+                                now.get(java.util.Calendar.YEAR),
+                                now.get(java.util.Calendar.MONTH) + 1,
+                                now.get(
+                                    java.util.Calendar.DAY_OF_MONTH,
+                                ),
+                            ),
+                        )
+                    },
         )
     }
 }
@@ -2011,7 +2043,7 @@ class BackupManager(
                 ),
             )
         }
-        return BackupFormat.toJson(
+        val json = BackupFormat.toJson(
             BackupData(
                 version = BackupFormat.VERSION,
                 exportedAt = System.currentTimeMillis(),
@@ -2021,6 +2053,45 @@ class BackupManager(
                 podcastSubscriptions =
                     podcastSubscriptionsProvider?.invoke(),
             ),
+        )
+        verifyExport(json, songs.size, libraries.size)
+        return json
+    }
+
+    /**
+     * v4.08: never hand out a backup our own importer would
+     * reject or silently truncate. Counts must round-trip.
+     */
+    private fun verifyExport(
+        json: String,
+        expectedSongs: Int,
+        expectedLibraries: Int,
+    ) {
+        if (json.length > BackupImportPolicy.MAX_JSON_CHARS ||
+            expectedSongs > BackupImportPolicy.MAX_SONGS ||
+            expectedLibraries > BackupImportPolicy.MAX_LIBRARIES
+        ) {
+            throw IllegalStateException(
+                "Backup is too large to restore safely",
+            )
+        }
+        val parsed = BackupFormat.parse(json)
+        if (!parsed.integrityVerified ||
+            parsed.songs.size != expectedSongs ||
+            parsed.libraries.size != expectedLibraries
+        ) {
+            throw IllegalStateException(
+                "Backup verification failed",
+            )
+        }
+    }
+
+    private fun todayEpochDay(): Long {
+        val now = java.util.Calendar.getInstance()
+        return ListeningGoals.epochDay(
+            now.get(java.util.Calendar.YEAR),
+            now.get(java.util.Calendar.MONTH) + 1,
+            now.get(java.util.Calendar.DAY_OF_MONTH),
         )
     }
 
@@ -2141,6 +2212,9 @@ class BackupManager(
                 ),
             smartPlaylists = SmartPlaylistRules.encode(
                 SmartPlaylistRules.decode(store.smartPlaylists),
+            ),
+            listeningHistory = ListeningGoals.mergeEncodedHistory(
+                store.listeningHistory, null, todayEpochDay(),
             ),
             listeningGoals = ListeningGoals.encodeConfigs(
                 ListeningGoals.decodeConfigs(store.listeningGoals),
@@ -3636,6 +3710,7 @@ class BackupManager(
             "savedSearches" -> store.savedSearches = string()
             "smartPlaylists" -> store.smartPlaylists = string()
             "listeningGoals" -> store.listeningGoals = string()
+            "listeningHistory" -> store.listeningHistory = string()
             else -> Unit
         }
     }

@@ -617,6 +617,7 @@ private fun LiveRadioSection(
                                     stations = merged,
                                     hasMore = page.hasMore,
                                     nextOffset = page.nextOffset,
+                                    pageStep = page.pageStep,
                                 ),
                             ),
                         )

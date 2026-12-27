@@ -283,6 +283,7 @@ fun backupSettingsFields(
     "savedSearches" to settings.savedSearches,
     "smartPlaylists" to settings.smartPlaylists,
     "listeningGoals" to settings.listeningGoals,
+    "listeningHistory" to settings.listeningHistory,
 )
 
 /** How many fields [backup] carries that differ from [current]. */
@@ -351,6 +352,10 @@ fun effectiveBackupSettings(
             current.aiAutoNetworkWifiOnly,
             backup.aiAutoNetworkWifiOnly,
         ),
+        listeningHistory = BackupPrivacyMerge.effective(
+            "listeningHistory",
+            current.listeningHistory, backup.listeningHistory,
+        ) as? String,
         radioFavourites = BackupPrivacyMerge.effective(
             "radioFavourites",
             current.radioFavourites, backup.radioFavourites,

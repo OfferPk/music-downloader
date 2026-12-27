@@ -1084,8 +1084,9 @@ fun NowPlayingScreen(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            if (upcoming.isNotEmpty()) Row(
-                verticalAlignment = Alignment.CenterVertically,
+            if (upcoming.isNotEmpty()) FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = stringResource(
@@ -1097,7 +1098,7 @@ fun NowPlayingScreen(
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 androidx.compose.material3.TextButton(
                     onClick = { showSaveQueue = true },

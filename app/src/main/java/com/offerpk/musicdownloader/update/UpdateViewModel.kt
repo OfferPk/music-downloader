@@ -595,12 +595,14 @@ class UpdateViewModel(
                 return@launch
             }
 
-            settings.updateDownloadId = OWN_DOWNLOAD_ID
-            settings.updateDownloadVersionCode = release.versionCode
-            settings.updateDownloadVersionName = release.versionName
-            settings.updateDownloadUrl = release.apkUrl
-            settings.updateDownloadSha256 = release.apkSha256
-            settings.updateDownloadSizeBytes = release.apkSizeBytes
+            settings.saveUpdateDownload(
+                OWN_DOWNLOAD_ID,
+                release.versionCode,
+                release.versionName,
+                release.apkUrl,
+                release.apkSha256,
+                release.apkSizeBytes,
+            )
             _state.value = UpdateState.Downloading(
                 percent = UpdateLogic.percent(
                     alreadyHave, release.apkSizeBytes,
@@ -1795,12 +1797,7 @@ class UpdateViewModel(
     )
 
     private fun clearPendingDownload() {
-        settings.updateDownloadId = -1L
-        settings.updateDownloadVersionCode = -1L
-        settings.updateDownloadVersionName = ""
-        settings.updateDownloadUrl = ""
-        settings.updateDownloadSha256 = ""
-        settings.updateDownloadSizeBytes = -1L
+        settings.clearUpdateDownload()
     }
 
     /** The server body is not the published asset (v3.36). */

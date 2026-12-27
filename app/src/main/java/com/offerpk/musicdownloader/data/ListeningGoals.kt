@@ -385,6 +385,17 @@ object ListeningGoals {
             ).joinToString("\t")
         }
 
+    /** Backup merge: per day+section max, never overwrite down. */
+    fun mergeEncodedHistory(
+        current: String?,
+        backup: String?,
+        todayEpochDay: Long,
+    ): String = encodeHistory(
+        decodeHistory(current, todayEpochDay) +
+            decodeHistory(backup, todayEpochDay),
+        todayEpochDay,
+    )
+
     fun decodeHistory(
         stored: String?,
         todayEpochDay: Long,

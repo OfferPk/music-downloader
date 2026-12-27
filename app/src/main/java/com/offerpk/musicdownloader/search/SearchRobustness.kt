@@ -136,25 +136,65 @@ object SearchResultsPolicy {
     fun categoryOf(result: SearchResult): ContentCategory =
         ContentCategoryClassifier.classify(result.title, result.artist)
 
+    /** Every stored section for each videoId (v4.08 exact copy). */
+    fun downloadedCategories(
+        songs: List<Song>,
+    ): Map<String, Set<ContentCategory>> = songs
+        .filter { it.videoId.isNotBlank() }
+        .groupBy { it.videoId }
+        .mapValues { (_, copies) ->
+            copies.map {
+                ContentCategory.fromName(it.category)
+            }.toSet()
+        }
+
+    /**
+     * Exact section for a downloaded result: the caller's
+     * preferred section (filter/Discover section) when that
+     * copy exists, else the classified section when that copy
+     * exists, else the only stored copy. Never another
+     * section's copy by accident.
+     */
+    fun exactCategory(
+        result: SearchResult,
+        downloadedCategoriesByVideoId:
+            Map<String, Set<ContentCategory>>,
+        preferred: ContentCategory? = null,
+    ): ContentCategory {
+        val owned = downloadedCategoriesByVideoId[result.videoId]
+            .orEmpty()
+        if (preferred != null && preferred in owned) {
+            return preferred
+        }
+        val classified = categoryOf(result)
+        if (classified in owned) return classified
+        return owned.singleOrNull() ?: classified
+    }
+
     /**
      * Apply [filters] to already de-duplicated [results].
-     * [downloadedCategoryByVideoId] carries the stored category of
+     * [downloadedCategoriesByVideoId] carries the stored category of
      * downloaded songs, which wins over the title classifier: the
      * user may have moved a song to another section by hand.
      */
     fun filter(
         results: List<SearchResult>,
         filters: SearchFilters,
-        downloadedCategoryByVideoId: Map<String, ContentCategory>,
+        downloadedCategoriesByVideoId: Map<String, Set<ContentCategory>>,
     ): List<SearchResult> {
         if (!filters.isActive) return results
         return results.filter { result ->
-            val downloadedCategory = downloadedCategoryByVideoId[result.videoId]
-            if (filters.downloadedOnly && downloadedCategory == null) {
+            val owned = downloadedCategoriesByVideoId[result.videoId]
+                .orEmpty()
+            if (filters.downloadedOnly && owned.isEmpty()) {
                 return@filter false
             }
             val wanted = filters.category ?: return@filter true
-            (downloadedCategory ?: categoryOf(result)) == wanted
+            if (owned.isNotEmpty()) {
+                wanted in owned
+            } else {
+                categoryOf(result) == wanted
+            }
         }
     }
 
@@ -175,11 +215,14 @@ object SearchResultsPolicy {
             RecentSearches.normalize(query),
         )
         if (words.isEmpty()) return emptyList()
-        val seenIds = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
         return songs
             .filter { song -> LibrarySearchText.matches(song, words) }
             .sortedByDescending { it.dateAdded }
-            .filter { it.videoId.isNotBlank() && seenIds.add(it.videoId) }
+            .filter {
+                it.videoId.isNotBlank() &&
+                    seen.add(it.videoId + "|" + it.category)
+            }
             .take(maxResults.coerceAtLeast(0))
     }
 }

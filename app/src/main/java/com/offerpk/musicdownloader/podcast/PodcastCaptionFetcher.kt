@@ -112,7 +112,14 @@ class PodcastCaptionFetcher(context: Context) {
                 PodcastCaptions.sentencesFrom(caption.readText())
             }
         }.getOrDefault(emptyList())
-        if (sentences.isEmpty()) {
+        if (sentences.isEmpty() ||
+            !PodcastUrduPolicy.captionUsableForAttempt(
+                flags.contains("urdu"),
+                sentences.map { it.text },
+            )
+        ) {
+            // Mislabelled cached track: ignore it and let the
+            // attempt chain fetch manual/auto English instead.
             null
         } else {
             CaptionFetchResult.Found(
@@ -167,7 +174,12 @@ class PodcastCaptionFetcher(context: Context) {
                         }
                     }.getOrDefault(emptyList())
                 }
-                if (sentences.isNotEmpty()) {
+                if (sentences.isNotEmpty() &&
+                    PodcastUrduPolicy.captionUsableForAttempt(
+                        attempt.alreadyUrdu,
+                        sentences.map { it.text },
+                    )
+                ) {
                     withContext(Dispatchers.IO) {
                         runCatching {
                             File(dir, MARKER).writeText(
@@ -188,7 +200,9 @@ class PodcastCaptionFetcher(context: Context) {
                         manual = attempt.manual,
                     )
                 }
-                // A track file with no speech in it is no track.
+                // Empty or mislabelled track: try the next
+                // attempt (manual/auto English), never cache it
+                // as Urdu and never stop the chain here.
                 return CaptionFetchResult.NoCaptions
             }
             // No file: either this track does not exist (clean

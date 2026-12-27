@@ -3,7 +3,11 @@ package com.offerpk.musicdownloader.ui
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.horizontalScroll
@@ -101,7 +105,10 @@ private enum class LibraryFilter {
     DEFAULT100,
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalLayoutApi::class,
+)
 @Composable
 fun LibraryScreen(
     songs: List<Song>,
@@ -131,7 +138,9 @@ fun LibraryScreen(
     onMoveCategory: (Song, com.offerpk.musicdownloader.data.ContentCategory) -> Unit = { _, _ -> },
     onCopyPublic: (Song) -> Unit = {},
     publicCopyRunning: Set<Long> = emptySet(),
-    repeatBadge: String = "Repeat: Off",
+    repeatState:
+        com.offerpk.musicdownloader.playback.RepeatCounterState =
+        com.offerpk.musicdownloader.playback.RepeatCounterState(),
     onRepeatTarget: (Int) -> Unit = {},
     onAutoSortExisting: () -> Unit = {},
     autoSortRunning: Boolean = false,
@@ -294,6 +303,17 @@ fun LibraryScreen(
             restore = { it.toSet() },
         ),
     ) { mutableStateOf<Set<Long>>(emptySet()) }
+    // Ordered Back (v4.08): selection, then browse group.
+    BackHandler(
+        enabled = selectionMode || browseGroupKey != null,
+    ) {
+        if (selectionMode) {
+            selectionMode = false
+            selectedIds = emptySet()
+        } else {
+            browseGroupKey = null
+        }
+    }
     var showBulkAddToLibrary by remember { mutableStateOf(false) }
     var showBulkCategoryPicker by remember { mutableStateOf(false) }
     var pendingBulkCategory by remember {
@@ -552,7 +572,34 @@ fun LibraryScreen(
                     Text(stringResource(R.string.library_one_by_one))
                 }
                 Button(onClick = { showRepeatPicker = true }) {
-                    Text(repeatBadge)
+                    Text(
+                        when {
+                            repeatState.finished ->
+                                stringResource(
+                                    R.string.repeat_badge_finished,
+                                )
+                            repeatState.target == -1 &&
+                                repeatState.completed > 0 ->
+                                stringResource(
+                                    R.string
+                                        .repeat_badge_infinite_played,
+                                    repeatState.completed,
+                                )
+                            repeatState.target == -1 ->
+                                stringResource(
+                                    R.string.repeat_badge_infinite,
+                                )
+                            repeatState.target > 0 ->
+                                stringResource(
+                                    R.string.repeat_badge_count,
+                                    repeatState.completed,
+                                    repeatState.target,
+                                )
+                            else -> stringResource(
+                                R.string.repeat_badge_off,
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -877,7 +924,12 @@ fun LibraryScreen(
                         vertical = 8.dp,
                     ),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
                         IconButton(onClick = {
                             selectionMode = false
                             selectedIds = emptySet()
@@ -1040,13 +1092,18 @@ fun LibraryScreen(
                 // receive the full shown list, so the queue is
                 // exactly as before. Any scope change restarts at
                 // the first page.
-                var visibleCount by remember(filter, section, debouncedQuery, sort) {
+                var visibleCount by rememberSaveable(
+                    filter, section, debouncedQuery, sort,
+                ) {
                     mutableIntStateOf(LibraryListLogic.PAGE_SIZE)
                 }
                 val visibleSongs = remember(shown, visibleCount) {
                     LibraryListLogic.visiblePage(shown, visibleCount)
                 }
-                val listState = rememberLazyListState()
+                val listState = rememberSaveable(
+                    filter, section, debouncedQuery, sort,
+                    saver = LazyListState.Saver,
+                ) { LazyListState() }
                 val nearEnd by remember(listState, visibleSongs.size, shown.size) {
                     derivedStateOf {
                         val lastVisible =

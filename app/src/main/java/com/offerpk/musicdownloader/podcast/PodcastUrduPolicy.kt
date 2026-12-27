@@ -220,6 +220,26 @@ object PodcastUrduPolicy {
         return found
     }
 
+    /** Display index: null in a silence gap / after the end. */
+    fun currentSentenceIndexAt(
+        sentences: List<CaptionSentence>,
+        positionMs: Long,
+    ): Int {
+        val index = sentenceIndexAt(sentences, positionMs)
+        if (index < 0) return -1
+        return if (positionMs < sentences[index].endMs) {
+            index
+        } else {
+            -1
+        }
+    }
+
+    /** A track labelled Urdu must really read as Urdu. */
+    fun captionUsableForAttempt(
+        alreadyUrdu: Boolean,
+        texts: List<String>,
+    ): Boolean = !alreadyUrdu || urduTranslationUsable(texts)
+
     /**
      * Should the Urdu voice start sentence [index] now?
      * Only while playing, only inside (or just before) its video

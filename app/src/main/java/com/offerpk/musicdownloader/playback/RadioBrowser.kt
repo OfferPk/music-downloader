@@ -131,6 +131,8 @@ data class RadioPage(
     val nextOffset: Int,
     /** v4.05: some request plans failed; list may be partial. */
     val partial: Boolean = false,
+    /** Per-plan offset step that produced this page. */
+    val pageStep: Int = 0,
 )
 
 /** One cached station list, keyed by [RadioBrowseQuery.cacheKey]. */
@@ -141,6 +143,7 @@ data class RadioCacheEntry(
     /** v4.05: pagination survives a fresh-cache reopen. */
     val hasMore: Boolean = false,
     val nextOffset: Int = 0,
+    val pageStep: Int = 0,
 )
 
 /** One directory request inside a browse: params + local filtering. */
@@ -603,6 +606,7 @@ object RadioBrowser {
                     .put("savedAt", entry.savedAtMs)
                     .put("hasMore", entry.hasMore)
                     .put("nextOffset", entry.nextOffset)
+                    .put("pageStep", entry.pageStep)
                     .put("stations", stations),
             )
         }
@@ -637,6 +641,8 @@ object RadioBrowser {
                 hasMore = row.optBoolean("hasMore", false),
                 nextOffset = row.optInt("nextOffset", 0)
                     .coerceAtLeast(0),
+                pageStep = row.optInt("pageStep", 0)
+                    .coerceIn(0, PAGE_SIZE),
             )
         }
         return entries.sortedByDescending { it.savedAtMs }
@@ -661,13 +667,23 @@ object RadioBrowser {
             stations = keptStations,
             // v4.06: cached offset must not skip stations
             // that truncation dropped from the cache.
+            // Units differ: nextOffset is per-plan, kept is
+            // merged. On truncation step back one whole page
+            // (legacy entries: back to 0) so no station skips.
             nextOffset = if (
                 keptStations.size < entry.stations.size
             ) {
-                minOf(entry.nextOffset, keptStations.size)
+                if (entry.pageStep > 0) {
+                    (entry.nextOffset - entry.pageStep)
+                        .coerceAtLeast(0)
+                } else {
+                    0
+                }
             } else {
                 entry.nextOffset
             },
+            hasMore = entry.hasMore ||
+                keptStations.size < entry.stations.size,
         )
         if (trimmed.stations.isEmpty()) return entries
         return (listOf(trimmed) + entries.filter { it.key != entry.key })
@@ -871,6 +887,7 @@ object RadioBrowser {
             hasMore = hasMore || failedPlans > 0,
             nextOffset = if (failedPlans > 0) query.safeOffset else query.safeOffset + planLimit(plans.size),
             partial = failedPlans > 0,
+            pageStep = planLimit(plans.size),
         )
     }
 

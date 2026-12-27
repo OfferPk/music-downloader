@@ -92,7 +92,8 @@ class AsalGapsV406Test {
         val out = RadioBrowser.upsertCache(
             emptyList(), entry, maxStations = 4)
         assertEquals(4, out[0].stations.size)
-        assertEquals(4, out[0].nextOffset)
+        // Legacy entry has no pageStep: back to 0, never skip.
+        assertEquals(0, out[0].nextOffset)
     }
     @Test fun searchRomanUrduAlias() {
         assertTrue("دل" in LibrarySearchText.expandToken("dil"))
