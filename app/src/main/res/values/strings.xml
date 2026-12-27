@@ -320,6 +320,7 @@
     <string name="storage_analyzer_more_tracks">+ %1$d more track(s) in this exact selection</string>
     <string name="bookmarks_action_named">%1$s bookmark %2$s %3$s</string>
     <string name="queue_clear">Clear queue</string>
+    <string name="queue_clear_confirm">%1$d upcoming song(s) will leave Up Next. Songs stay in your library.</string>
     <string name="queue_edit_refused">That queue change was refused — the queue is unchanged.</string>
     <string name="now_playing_skip_back_10">Back 10 seconds</string>
     <string name="now_playing_skip_forward_10">Forward 10 seconds</string>
@@ -2085,6 +2086,7 @@
     <string name="ai_reason_added">New AI songs were added to the queue.</string>
     <string name="ai_reason_waiting">AI songs are waiting in the download queue.</string>
     <string name="ai_reason_already">Those songs were already in the queue.</string>
+    <string name="ai_reason_partial">Only some songs arrived; the rest will be tried again soon.</string>
     <string name="ai_reason_next">Next batch in about 2-3 hours. Tap Try again for 5 now.</string>
     <string name="ai_reason_backoff">Search just failed; resting a little. Tap Try again.</string>
     <string name="ai_reason_trying">Trying now…</string>

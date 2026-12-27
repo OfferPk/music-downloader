@@ -14,7 +14,7 @@ class FormatTest {
     fun duration() {
         assertEquals("0:00", formatDuration(0))
         assertEquals("3:45", formatDuration(225))
-        assertEquals("62:05", formatDuration(3725))
+        assertEquals("1:02:05", formatDuration(3725))
         assertEquals("0:00", formatDuration(-5))
         assertEquals("1:30", formatDurationMillis(90_500))
     }

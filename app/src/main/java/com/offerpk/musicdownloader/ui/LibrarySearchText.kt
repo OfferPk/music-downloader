@@ -95,6 +95,24 @@ internal object LibrarySearchText {
      * (ZWNJ compounds and joined typing). An empty token
      * list matches everything, like a blank search box.
      */
+    // v4.06: common Roman-Urdu <-> Urdu-script words, so
+    // "dil" finds دل and دل finds "Dil". Matching only;
+    // stored titles never change.
+    private val ALIASES = mapOf(
+        "dil" to "دل", "mohabbat" to "محبت", "ishq" to "عشق",
+        "naat" to "نعت", "qawwali" to "قوالی", "gaana" to "گانا",
+        "gana" to "گانا", "sad" to "اداس", "udaas" to "اداس",
+        "punjabi" to "پنجابی", "sufi" to "صوفی", "allah" to "اللہ",
+        "muhammad" to "محمد", "madina" to "مدینہ",
+        "makkah" to "مکہ", "ramzan" to "رمضان",
+        "eid" to "عید", "dua" to "دعا", "hamd" to "حمد",
+    )
+    private val ALIASES_REVERSE =
+        ALIASES.entries.associate { it.value to it.key }
+
+    fun expandToken(token: String): Set<String> =
+        setOfNotNull(token, ALIASES[token], ALIASES_REVERSE[token])
+
     fun matches(song: Song, queryTokens: List<String>): Boolean {
         if (queryTokens.isEmpty()) return true
         val haystack = normalize(
@@ -106,7 +124,7 @@ internal object LibrarySearchText {
                 song.releaseYear?.toString(),
             ).joinToString(" "),
         )
-        if (queryTokens.all { it in haystack }) return true
+        if (queryTokens.all { tok -> expandToken(tok).any { it in haystack } }) return true
         val compactQuery = queryTokens.joinToString("")
         return compactQuery.isNotEmpty() &&
             compactQuery in haystack.replace(" ", "")

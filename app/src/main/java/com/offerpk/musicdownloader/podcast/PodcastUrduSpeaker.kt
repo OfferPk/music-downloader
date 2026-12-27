@@ -46,6 +46,7 @@ class PodcastUrduSpeaker(context: Context) {
      * instead of leaving it ducked between sentences. */
     var onUtteranceDone: (() -> Unit)? = null
     private var utteranceSeq = 0
+    @Volatile private var failedIndex: Int = -1
     @Volatile private var currentUtteranceId: String? = null
 
     init {
@@ -78,6 +79,9 @@ class PodcastUrduSpeaker(context: Context) {
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     if (utteranceId == currentUtteranceId) {
+                        // v4.06: do not retry same sentence
+                        // every 250ms tick, volume flapping.
+                        failedIndex = speakingIndex
                         speakingIndex = -1
                         currentUtteranceId = null
                         onUtteranceDone?.invoke()
@@ -138,6 +142,8 @@ class PodcastUrduSpeaker(context: Context) {
     fun speak(index: Int, text: String, rate: Float): Boolean {
         val engine = tts ?: return false
         if (state != State.READY || text.isBlank()) return false
+        if (index == failedIndex) return false
+        if (index != failedIndex) failedIndex = -1
         runCatching {
             engine.setSpeechRate(rate.coerceIn(0.5f, 2.5f))
         }
@@ -153,6 +159,7 @@ class PodcastUrduSpeaker(context: Context) {
             )
         }.getOrDefault(TextToSpeech.ERROR)
         if (result != TextToSpeech.SUCCESS) {
+            failedIndex = index
             speakingIndex = -1
             currentUtteranceId = null
             return false

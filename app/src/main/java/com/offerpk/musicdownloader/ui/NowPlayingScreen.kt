@@ -414,6 +414,7 @@ fun NowPlayingScreen(
         var showSleepTimer by remember { mutableStateOf(false) }
         var showSkipBoost by remember { mutableStateOf(false) }
         var showSaveQueue by remember { mutableStateOf(false) }
+        var showClearQueue by remember { mutableStateOf(false) }
         // Queue edit refused (v3.75): shown, never silent.
         // Keyed by song so a refusal/announcement for one
         // track never lingers over the next (v3.76).
@@ -1117,13 +1118,70 @@ fun NowPlayingScreen(
                     Text(stringResource(R.string.autodj_one_tap))
                 }
                 androidx.compose.material3.TextButton(
-                    onClick = {
-                        val cleared = onClearUpcoming()
-                        queueEditRefused = !cleared
-                        if (cleared) queueMovedAnnouncement = null
-                    },
+                    onClick = { showClearQueue = true },
                 ) {
                     Text(stringResource(R.string.queue_clear))
+                }
+                if (showClearQueue) {
+                    val upcomingCount =
+                        (queue.size - currentIndex - 1)
+                            .coerceAtLeast(0)
+                    AlertDialog(
+                        onDismissRequest = {
+                            showClearQueue = false
+                        },
+                        title = {
+                            Text(
+                                stringResource(
+                                    R.string.queue_clear,
+                                ),
+                            )
+                        },
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.queue_clear_confirm,
+                                    upcomingCount,
+                                ),
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3
+                                .TextButton(
+                                    onClick = {
+                                        showClearQueue = false
+                                        val cleared =
+                                            onClearUpcoming()
+                                        queueEditRefused =
+                                            !cleared
+                                        if (cleared) {
+                                            queueMovedAnnouncement =
+                                                null
+                                        }
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.queue_clear,
+                                        ),
+                                    )
+                                }
+                        },
+                        dismissButton = {
+                            androidx.compose.material3
+                                .TextButton(
+                                    onClick = {
+                                        showClearQueue = false
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.queue_history_cancel,
+                                        ),
+                                    )
+                                }
+                        },
+                    )
                 }
             }
             if (queueEditRefused) {

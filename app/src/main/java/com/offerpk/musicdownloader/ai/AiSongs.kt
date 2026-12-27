@@ -1120,9 +1120,18 @@ object AiSongsPolicy {
         nowMs: Long,
     ): Boolean = (lastStatus.startsWith("search_failed") ||
         lastStatus.startsWith("no_candidates") ||
+        lastStatus.startsWith("partial_") ||
         lastStatus.startsWith("already_queued")) &&
         lastAttemptAtMs > 0L &&
         nowMs - lastAttemptAtMs in 0 until SEARCH_BACKOFF_MS
+
+    /** v4.06: partial batch keeps the 5-song duty alive. */
+    fun batchComplete(
+        landed: Int,
+        already: Int,
+        remaining: Int,
+    ): Boolean = remaining <= 0 ||
+        landed + already >= remaining
 
     fun batchStatus(
         queued: Int,
@@ -2030,12 +2039,23 @@ object AiDailySongsManager {
             // checking a song marks the 2-hour clock.
             val landed = queuedCount + waitingCount +
                 checkingCount
-            finish(
-                status,
-                markDay = landed > 0,
-                markBatch = landed > 0,
+            val complete = AiSongsPolicy.batchComplete(
+                landed, alreadyCount, remaining,
             )
-            status
+            val finalStatus = if (
+                !complete && landed > 0 &&
+                forcedCategory == null
+            ) {
+                "partial_${landed}_of_$remaining"
+            } else {
+                status
+            }
+            finish(
+                finalStatus,
+                markDay = complete && landed > 0,
+                markBatch = complete && landed > 0,
+            )
+            finalStatus
         }
     }
 

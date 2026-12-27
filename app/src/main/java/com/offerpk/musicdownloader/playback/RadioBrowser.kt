@@ -642,9 +642,20 @@ object RadioBrowser {
         maxEntries: Int = 8,
         maxStations: Int = PAGE_SIZE * 2,
     ): List<RadioCacheEntry> {
+        val keptStations =
+            mergeStations(emptyList(), entry.stations)
+                .take(maxStations.coerceAtLeast(0))
         val trimmed = entry.copy(
-            stations = mergeStations(emptyList(), entry.stations)
-                .take(maxStations.coerceAtLeast(0)),
+            stations = keptStations,
+            // v4.06: cached offset must not skip stations
+            // that truncation dropped from the cache.
+            nextOffset = if (
+                keptStations.size < entry.stations.size
+            ) {
+                minOf(entry.nextOffset, keptStations.size)
+            } else {
+                entry.nextOffset
+            },
         )
         if (trimmed.stations.isEmpty()) return entries
         return (listOf(trimmed) + entries.filter { it.key != entry.key })
@@ -846,7 +857,7 @@ object RadioBrowser {
             // A failed plan may hold more stations: never
             // claim the partial list is complete.
             hasMore = hasMore || failedPlans > 0,
-            nextOffset = query.safeOffset + PAGE_SIZE,
+            nextOffset = if (failedPlans > 0) query.safeOffset else query.safeOffset + PAGE_SIZE,
             partial = failedPlans > 0,
         )
     }

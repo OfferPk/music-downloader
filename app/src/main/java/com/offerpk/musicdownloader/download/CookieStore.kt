@@ -27,9 +27,13 @@ enum class CookiePlatform {
 
     /** True when [url]'s host belongs to this platform. */
     fun ownsUrl(url: String): Boolean {
-        val host = url.substringAfter("://", "")
-            .substringBefore("/").substringBefore("?")
-            .substringBefore(":").lowercase()
+        // v4.06: real URI host; userinfo spoof
+        // (youtube.com:443@evil) is not YouTube.
+        val uri = runCatching { java.net.URI(url.trim()) }
+            .getOrNull() ?: return false
+        if (uri.userInfo != null) return false
+        val host = uri.host?.lowercase()?.trimEnd('.')
+            ?: return false
         if (host.isBlank()) return false
         return when (this) {
             YOUTUBE -> ownsDomain(host) || host == "youtu.be"

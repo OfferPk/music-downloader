@@ -2297,6 +2297,7 @@ private fun MainScreen(
                 positionMs = positionMs,
                 durationMs = durationMs,
                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
+                onNext = { playerViewModel.next() },
                 onMiniPlayerTap = {
                     overlayReturnToHub = false
                     showNowPlaying = true

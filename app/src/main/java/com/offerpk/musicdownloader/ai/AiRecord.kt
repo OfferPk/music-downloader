@@ -108,6 +108,50 @@ data class AiRecordTotals(
 
 object AiRecordPolicy {
 
+    /**
+     * v4.06: strong taste signals survive neutral floods.
+     * Per-category quota first, then global cap; kept/liked/
+     * full/early-skip rank above neutral, newest in class.
+     */
+    fun retainEvents(
+        events: List<AiRecordEvent>,
+        max: Int = 5_000,
+    ): List<AiRecordEvent> {
+        if (max <= 0) return emptyList()
+        if (events.size <= max) {
+            return events.sortedBy { it.updatedAtMs }
+        }
+        fun rank(e: AiRecordEvent): Int = when {
+            e.kept || e.likedPlays > 0 || e.fullPlays > 0 -> 3
+            e.earlySkips > 0 || e.skips > 0 -> 2
+            e.lastPlayPercent >= 0 -> 1
+            else -> 0
+        }
+        val perCategory = (max / 4).coerceAtLeast(1)
+        val keep = mutableSetOf<Int>()
+        events.withIndex().groupBy { it.value.category }
+            .values.forEach { rows ->
+                rows.sortedWith(
+                    compareByDescending<IndexedValue<AiRecordEvent>> {
+                        rank(it.value)
+                    }.thenByDescending { it.value.updatedAtMs },
+                ).take(perCategory).forEach { keep += it.index }
+            }
+        if (keep.size < max) {
+            events.withIndex()
+                .filter { it.index !in keep }
+                .sortedWith(
+                    compareByDescending<IndexedValue<AiRecordEvent>> {
+                        rank(it.value)
+                    }.thenByDescending { it.value.updatedAtMs },
+                ).take(max - keep.size)
+                .forEach { keep += it.index }
+        }
+        return events.filterIndexed { i, _ -> i in keep }
+            .sortedBy { it.updatedAtMs }
+    }
+
+
     fun rows(
         entries: List<AiSongEntry>,
         songs: List<Song>,
@@ -273,8 +317,7 @@ class AiRecordStore(context: Context) {
                         ?.let { add(it) }
                 }
             }.let { dedupeEvents(it) }
-                .sortedBy { it.updatedAtMs }
-                .takeLast(MAX_EVENTS)
+                .let { AiRecordPolicy.retainEvents(it, MAX_EVENTS) }
         }.getOrDefault(emptyList())
     }
 
@@ -284,7 +327,7 @@ class AiRecordStore(context: Context) {
         val root = JSONObject().put(
             "events",
             JSONArray().apply {
-                events.sortedBy { it.updatedAtMs }.takeLast(MAX_EVENTS).forEach {
+                AiRecordPolicy.retainEvents(events, MAX_EVENTS).forEach {
                     put(it.toJson())
                 }
             },
@@ -406,7 +449,7 @@ class AiRecordStore(context: Context) {
             return root.optJSONArray("events") != null
         }
 
-        private const val MAX_EVENTS = 1000
+        private const val MAX_EVENTS = 5_000
 
         /**
          * v3.97: a hand-edited/corrupt file can carry two

@@ -49,7 +49,7 @@ class AsalGapsV394Test {
             ),
         )
         val ai = src(base + "ai/AiSongs.kt")
-        assertTrue(ai.contains("markBatch = landed > 0"))
+        assertTrue(ai.contains("markBatch = complete && landed > 0"))
     }
 
     @Test fun manualInstallGuardAndFilesDirStatFs() {
