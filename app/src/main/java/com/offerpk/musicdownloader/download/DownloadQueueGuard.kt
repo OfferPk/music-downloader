@@ -99,6 +99,25 @@ object DownloadQueueGuard {
     fun queuedPlaceholderMayPublish(engineBusy: Boolean): Boolean =
         !engineBusy
 
+    /** Coroutine generation tag for finish work (v4.13). */
+    class GenerationElement(val generation: Int) :
+        kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+        companion object Key :
+            kotlin.coroutines.CoroutineContext.Key<GenerationElement>
+    }
+
+    /**
+     * A stale finish exception must never terminal the
+     * next job on the shared state flow.
+     */
+    fun exceptionMayPublish(
+        generation: Int?,
+        currentGeneration: Int,
+        state: DownloadState,
+    ): Boolean = generation != null &&
+        generation == currentGeneration &&
+        !isTerminal(state)
+
     /**
      * Clear a dismissible state (Done/Error/held/Duplicate) to
      * Idle, but only the exact state observed: if another
@@ -142,6 +161,8 @@ object DownloadQueueGuard {
 
         /** True while [gen] is still the live attempt. */
         fun isCurrent(gen: Int): Boolean = gen == generation
+
+        fun currentGeneration(): Int = generation
 
         /**
          * Store [job] via [assign] only if [gen] is still

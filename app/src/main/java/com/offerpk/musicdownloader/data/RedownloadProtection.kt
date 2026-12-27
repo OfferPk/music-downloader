@@ -102,3 +102,65 @@ object RedownloadProtection {
         )
     }
 }
+
+/**
+ * Exact-category copy identity (v4.13). One videoId may
+ * intentionally live in Songs and Naat at once; a
+ * LIMIT-1 row must never be merged/moved into the
+ * other section.
+ */
+object ExactCategoryCopyPolicy {
+    fun exactCopy(
+        copies: List<Song>,
+        categoryName: String,
+    ): Song? = copies.firstOrNull {
+        it.category == categoryName
+    }
+
+    /** Duplicate dialog row: explicit section exact only. */
+    fun duplicateCopy(
+        copies: List<Song>,
+        explicitCategoryName: String?,
+    ): Song? = if (explicitCategoryName != null) {
+        exactCopy(copies, explicitCategoryName)
+    } else {
+        // Deterministic auto choice: a sole Naat/Qawwali
+        // copy is preserved, otherwise Songs, otherwise
+        // the first known section in enum order.
+        val nonSongs = copies.filter {
+            it.category == "NAAT" || it.category == "QAWWALI"
+        }
+        if (nonSongs.size == 1 && copies.size == 1) {
+            nonSongs.first()
+        } else {
+            listOf("SONGS", "NAAT", "QAWWALI")
+                .firstNotNullOfOrNull { exactCopy(copies, it) }
+                ?: copies.firstOrNull()
+        }
+    }
+
+    fun hasOtherLiveCategory(
+        copies: List<Song>,
+        categoryName: String,
+    ): Boolean = copies.any { it.category != categoryName }
+
+    /**
+     * Playlist skip truth: exact section when explicit,
+     * and the file must really exist. A stale row is
+     * repaired by download, never skipped forever.
+     */
+    fun playlistOwned(
+        copies: List<Song>,
+        explicitCategoryName: String?,
+        fileExists: (Song) -> Boolean,
+    ): Boolean {
+        val relevant = if (explicitCategoryName != null) {
+            copies.filter {
+                it.category == explicitCategoryName
+            }
+        } else {
+            copies
+        }
+        return relevant.any(fileExists)
+    }
+}

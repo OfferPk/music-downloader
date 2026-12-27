@@ -216,19 +216,27 @@ class CookieStore(context: Context) {
             file.setWritable(true, true)
             // Old platform-filtered copies must not survive a
             // replacement import (v4.08 credential truth).
-            CookiePlatform.entries.forEach { platform ->
-                File(
-                    dir,
-                    "cookies-" +
-                        platform.name.lowercase() + ".txt",
-                ).delete()
+            // v4.13: live leases from the old account are
+            // invalidated too; a running process writing
+            // its jar back is swept as foreign next use.
+            liveLeases.clear()
+            foreignSwept = false
+            dir.listFiles()?.forEach { candidate ->
+                if (candidate.name.startsWith("cookies-") &&
+                    candidate.name != file.name
+                ) {
+                    candidate.delete()
+                }
             }
             storedSummary
         }.getOrNull()
     }
 
     private fun sweepForeignLeases() {
-        if (foreignSwept) return
+        // v4.13: every use, not once. Live leases are
+        // tracked under the shared lock, so any other
+        // lease is previous-process, cleared, replaced,
+        // or written back after release.
         foreignSwept = true
         dir.listFiles()?.forEach { candidate ->
             if (candidate.name.startsWith("cookies-") &&
@@ -260,6 +268,7 @@ class CookieStore(context: Context) {
         dir.listFiles()?.forEach { candidate ->
             if (candidate.name.startsWith("cookies-") &&
                 candidate.name.endsWith(".lease") &&
+                candidate.name !in liveLeases &&
                 candidate.lastModified() in 1 until cutoff
             ) {
                 candidate.delete()

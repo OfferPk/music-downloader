@@ -1393,16 +1393,20 @@ class AiGeminiIdeasStore(context: Context) {
         ) return
         AiVault.locked {
             val state = load()
-            val moved = state.tombstones.map { stone ->
+            // v4.13: keep the old-section tombstone AND
+            // add the target-section copy. Replacing it
+            // let the deleted recording return in the
+            // section it was moved from.
+            val moved = state.tombstones.flatMap { stone ->
                 if (stone.category == from &&
                     AiGeminiIdeasPolicy.tombstoneMatches(
                         stone, title, artist,
                         durationSec, from,
                     )
                 ) {
-                    stone.copy(category = to)
+                    listOf(stone, stone.copy(category = to))
                 } else {
-                    stone
+                    listOf(stone)
                 }
             }.distinctBy {
                 AiGeminiIdeasPolicy.tombstoneIdentity(it)

@@ -549,6 +549,19 @@ object PodcastAiPolicy {
             channelWeights.entries.firstOrNull {
                 it.key.equals(item.channel.trim(), ignoreCase = true)
             }?.let { value += it.value * 2.0 }
+            // v4.13: offline uses the same dislike truth
+            // as online ranking.
+            profile.dislikedChannels.firstOrNull {
+                it.first.equals(
+                    item.channel.trim(), ignoreCase = true,
+                )
+            }?.let { value += it.second * 2.0 }
+            topicsIn("${item.title} ${item.channel}")
+                .forEach { topic ->
+                    profile.dislikedTopics.firstOrNull {
+                        it.first == topic
+                    }?.let { value += it.second * 2.0 }
+                }
             val minutes = item.durationMs / 60_000.0
             value -= abs(minutes - profile.preferredMinutes) / 60.0
             return value
@@ -561,6 +574,13 @@ object PodcastAiPolicy {
                     0.0
                 }
                 item.id.isNotBlank() && item.id !in seenIds &&
+                    profile.skippedEpisodes.none { skipped ->
+                        AiGeminiIdeasPolicy.sameFingerprint(
+                            item.title, item.channel,
+                            item.durationMs / 1000L,
+                            skipped.first, skipped.second, 0L,
+                        )
+                    } &&
                     !item.played && ratio < 0.2 &&
                     item.durationMs >= MIN_OFFLINE_SEC * 1000L &&
                     ContentCategoryClassifier.classifyForAi(

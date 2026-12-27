@@ -88,6 +88,10 @@ import com.offerpk.musicdownloader.search.SearchResult
 import com.offerpk.musicdownloader.search.SearchResultStats
 import java.io.File
 
+internal object RowActionPolicy {
+    fun removeInline(widthDp: Int): Boolean = widthDp >= 400
+}
+
 /**
  * One row in the library: artwork, title, artist + length, heart, delete.
  *
@@ -158,6 +162,9 @@ fun SongRow(
         ""
     }
     val nowPlayingLabel = stringResource(R.string.a11y_now_playing)
+    val rowPlayLabel = stringResource(R.string.a11y_row_play, song.title)
+    val rowSelectLabel = stringResource(R.string.a11y_row_select, song.title)
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
     var showSkipBoost by remember { mutableStateOf(false) }
     // A hairline under each row (inset to the text column) so dense
     // lists stay scannable while scrolling fast in the car.
@@ -187,11 +194,13 @@ fun SongRow(
                         }
                 } else if (onLongPress != null) {
                     Modifier.combinedClickable(
+                        onClickLabel = rowPlayLabel,
+                        onLongClickLabel = rowSelectLabel,
                         onClick = onTap,
                         onLongClick = onLongPress,
                     )
                 } else {
-                    Modifier.clickable(onClick = onTap)
+                    Modifier.clickable(onClickLabel = rowPlayLabel, onClick = onTap)
                 },
             )
             .then(
@@ -366,7 +375,9 @@ fun SongRow(
                 )
             }
         }
-        if (onRemoveFromLibrary != null && !selectionMode) {
+        if (onRemoveFromLibrary != null && !selectionMode &&
+            RowActionPolicy.removeInline(screenWidthDp)
+        ) {
             IconButton(onClick = { onRemoveFromLibrary(song) }, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Filled.RemoveCircleOutline,
@@ -379,7 +390,7 @@ fun SongRow(
                 )
             }
         }
-        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null || onEditMetadata != null)) {
+        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null || onEditMetadata != null || onRemoveFromLibrary != null)) {
             Box {
                 IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
                     Icon(
@@ -476,6 +487,12 @@ fun SongRow(
                                 )
                             }
                     }
+                    if (onRemoveFromLibrary != null &&
+                        !RowActionPolicy.removeInline(screenWidthDp)
+                    ) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.library_remove_from_library)) },
+                        onClick = { showMenu = false; onRemoveFromLibrary(song) },
+                    )
                     if (showDelete) DropdownMenuItem(
                         text = { Text(stringResource(R.string.content_delete)) },
                         onClick = { showMenu = false; onDelete() },
@@ -823,11 +840,15 @@ fun SearchResultRow(
     badges: List<String> = emptyList(),
 ) {
     // Same hairline divider as SongRow — one list look everywhere.
+    val searchRowLabel = stringResource(
+        if (isDownloaded) R.string.a11y_search_row_play else R.string.a11y_search_row_preview,
+        result.title,
+    )
     Column(modifier = modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onTap)
+            .clickable(onClickLabel = searchRowLabel, onClick = onTap)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

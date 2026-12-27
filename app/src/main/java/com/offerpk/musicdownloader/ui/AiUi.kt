@@ -610,6 +610,7 @@ fun PodcastAiCard(
     // Auto fetch held back by the privacy switches / Wi-Fi
     // gate: said plainly, with Try again as the manual door.
     var autoBlocked by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
 
     suspend fun generate() {
         if (loading) return
@@ -727,7 +728,7 @@ fun PodcastAiCard(
                     seenIds = (state.seenIds + pick.videoId)
                         .distinct().takeLast(500),
                 )
-                store.save(state)
+                saveFailed = !store.save(state).ok
                 recommendation = pick
             }
         } finally {
@@ -798,6 +799,15 @@ fun PodcastAiCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (saveFailed) {
+                Text(
+                    text = stringResource(
+                        R.string.pc_ai_save_failed,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             val pick = recommendation
             when {
                 loading -> Row(
@@ -864,7 +874,7 @@ fun PodcastAiCard(
                                 .height(56.dp),
                             onClick = {
                                 val state = store.load()
-                                store.save(
+                                saveFailed = !store.save(
                                     state.copy(
                                         feedback = state.feedback +
                                             PodcastFeedback(
@@ -877,7 +887,7 @@ fun PodcastAiCard(
                                                 System.currentTimeMillis(),
                                             ),
                                     ),
-                                )
+                                ).ok
                                 onListen(pick.watchUrl)
                             },
                         ) {
@@ -911,7 +921,14 @@ fun PodcastAiCard(
                                     skipsDay = today,
                                     skipsToday = skips,
                                 )
-                                store.save(state)
+                                if (!store.save(state).ok) {
+                                    // v4.13: never claim Skip
+                                    // worked or regenerate the
+                                    // same pick from stale state.
+                                    saveFailed = true
+                                    return@OutlinedButton
+                                }
+                                saveFailed = false
                                 recommendation = null
                                 if (decision.mayReplace) {
                                     scope.launch { generate() }

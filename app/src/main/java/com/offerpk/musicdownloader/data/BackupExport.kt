@@ -1206,9 +1206,19 @@ object BackupExportVerifier {
         if (expectedSubs != null &&
             expectedSubs != parsedSubs
         ) return "podcastSubscriptions"
+        // v4.13: compare decoded stations, not raw text.
+        // Empty/legacy favourites canonicalize to "[]"
+        // on parse; raw identity made every backup fail
+        // for a phone with no radio favourites.
         if (expected.settings?.radioFavourites != null &&
-            expected.settings.radioFavourites !=
-            parsed.settings?.radioFavourites
+            com.offerpk.musicdownloader.playback.RadioBrowser
+                .decodeStations(
+                    expected.settings.radioFavourites,
+                ) !=
+            com.offerpk.musicdownloader.playback.RadioBrowser
+                .decodeStations(
+                    parsed.settings?.radioFavourites.orEmpty(),
+                )
         ) return "radioFavourites"
         return null
     }
@@ -2627,7 +2637,16 @@ class BackupManager(
                 store.downloadScheduleConfig().requireCharging,
             scheduleScope = store.downloadScheduleConfig().scope.name,
             themeStudio = store.themeStudioRaw,
-            radioFavourites = store.radioFavouritesRaw,
+            // v4.13: canonicalize like parse does, so an
+            // empty or legacy list cannot block export.
+            radioFavourites =
+                com.offerpk.musicdownloader.playback.RadioBrowser
+                    .encodeStations(
+                        com.offerpk.musicdownloader.playback
+                            .RadioBrowser.decodeStations(
+                                store.radioFavouritesRaw,
+                            ),
+                    ),
             ambientVolumes = store.ambientVolumesRaw,
             default100HiddenIds = store.default100HiddenIdsRaw,
             boostSpeakerDb = store.boostSpeakerDb,

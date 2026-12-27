@@ -7,6 +7,7 @@ import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.ExactCategoryCopyPolicy
 import com.offerpk.musicdownloader.data.RedownloadProtection
 import com.offerpk.musicdownloader.data.SongRepository
 import com.offerpk.musicdownloader.update.UpdateChecker
@@ -124,6 +125,9 @@ class FacebookVideoEngine(
     @Volatile
     private var currentJob: Job? = null
 
+    @Volatile
+    private var currentCookieRequest: YoutubeDLRequest? = null
+
     /** When the running download started (v3.36 cancel scope). */
     @Volatile
     private var activeDownloadStartedAtMs = 0L
@@ -142,8 +146,15 @@ class FacebookVideoEngine(
     // (and never an uncaught crash).
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO +
-            CoroutineExceptionHandler { _, error ->
-                if (!DownloadQueueGuard.isTerminal(_state.value)) {
+            CoroutineExceptionHandler { context, error ->
+                val gen = context[
+                    DownloadQueueGuard.GenerationElement.Key
+                ]?.generation
+                if (DownloadQueueGuard.exceptionMayPublish(
+                        gen, gate.currentGeneration(),
+                        _state.value,
+                    )
+                ) {
                     _state.value = DownloadState.Error(
                         message = friendlyError(error),
                         details = errorDetails(error.message, false, null),
@@ -355,6 +366,13 @@ class FacebookVideoEngine(
         DownloadQueueGuard.resetStateIfUnchanged(_state)
     }
 
+    private fun releaseCurrentCookies() {
+        currentCookieRequest?.let {
+            downloadEngine.releaseCookies(it)
+        }
+        currentCookieRequest = null
+    }
+
     fun cancelCurrent() {
         if (!DownloadQueue.cancel(OWNER)) {
             // Invalidate + take the job atomically (v2.98),
@@ -365,6 +383,7 @@ class FacebookVideoEngine(
                 taken
             }
             job?.cancel()
+            releaseCurrentCookies()
             _state.value = DownloadState.Idle
             // Explicit cancel: THIS download's partials go
             // at once (v3.36 — other kept resume bytes in
@@ -383,6 +402,7 @@ class FacebookVideoEngine(
             taken
         }
         job?.cancel()
+        releaseCurrentCookies()
         _state.value = DownloadState.Idle
     }
 
@@ -537,12 +557,22 @@ context.getString(R.string.err_not_facebook_link),
             }
         }
         downloadEngine.resetUsageTracker(OWNER)
-        _state.value = DownloadState.Downloading(
-            title = context.getString(R.string.download_queued_title),
-            percent = -1f,
-            downloadedBytes = 0L,
-            status = context.getString(R.string.download_queued_status),
-        )
+        val placeholderPublished =
+            DownloadQueueGuard.queuedPlaceholderMayPublish(
+                DownloadQueue.isBusy(OWNER),
+            )
+        if (placeholderPublished) {
+            _state.value = DownloadState.Downloading(
+                title = context.getString(
+                    R.string.download_queued_title,
+                ),
+                percent = -1f,
+                downloadedBytes = 0L,
+                status = context.getString(
+                    R.string.download_queued_status,
+                ),
+            )
+        }
         val added = DownloadQueue.enqueue(
             context,
             DownloadQueue.Task(
@@ -571,6 +601,11 @@ context.getString(R.string.err_not_facebook_link),
                 options = encodedOptions,
             ),
         )
+        if (!added && placeholderPublished &&
+            !DownloadQueue.isBusy(OWNER)
+        ) {
+            _state.value = DownloadState.Idle
+        }
         return if (added) {
             ShareDownloadOutcome.QUEUED
         } else {
@@ -800,7 +835,9 @@ context.getString(R.string.err_not_facebook_link),
             .addOption("--no-playlist")
             .withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
         // v4.12: hard info cap like YouTube.
-        scope.launch {
+        scope.launch(
+            DownloadQueueGuard.GenerationElement(gen),
+        ) {
             val (info, rawError) = downloadEngine
                 .fetchInfoBounded(infoRequest, url)
             if (!gate.isCurrent(gen)) return@launch
@@ -856,7 +893,9 @@ context.getString(R.string.err_not_facebook_link),
             retryAfterSec = AntiBlockPolicy.parseRetryAfterSec(raw),
         ) ?: return false
         _state.value = DownloadState.FetchingInfo(url)
-        scope.launch {
+        scope.launch(
+            DownloadQueueGuard.GenerationElement(gen),
+        ) {
             delay(delayMs)
             if (gate.isCurrent(gen)) {
                 beginDownload(url, category, snapshot, attempt + 1)
@@ -997,6 +1036,7 @@ context.getString(R.string.err_not_facebook_link),
             // Deterministic name: <title>-<videoId>.<ext>.
             .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
         request.withNetworkTimeouts(NetworkTimeouts.Kind.DOWNLOAD)
+        currentCookieRequest = request
         downloadEngine.applyDataSaverSpeedLimit(request)
         val job = YoutubeDL.download(
             request = request,
@@ -1009,9 +1049,12 @@ context.getString(R.string.err_not_facebook_link),
             },
             onStartProcess = { },
             onEndProcess = { response ->
+                downloadEngine.releaseCookies(request)
                 if (!gate.isCurrent(gen)) return@download
                 if (response.exitCode == 0) {
-                    scope.launch {
+                    scope.launch(
+                        DownloadQueueGuard.GenerationElement(gen),
+                    ) {
                         // Integrity gate before publish/Done: exit
                         // code 0 does not prove the mp4 is whole (a
                         // bad merge can leave an unreadable file).
@@ -1205,6 +1248,7 @@ message = context.getString(
                 }
             },
             onError = { error ->
+                downloadEngine.releaseCookies(request)
                 if (!gate.isCurrent(gen)) return@download
                 val raw = error.message ?: ""
                 if (!audioOnly && merged &&
@@ -1242,6 +1286,7 @@ message = context.getString(
         // orphaned past its own cancellation.
         if (!gate.registerIfCurrent(gen, job) { currentJob = it }) {
             job.cancel()
+            releaseCurrentCookies()
         }
     }
 
@@ -1330,12 +1375,20 @@ message = context.getString(
             )
         val libraryId =
             FacebookDownloadOptions.libraryVideoId(facebookId)
-        val existing = repository.getSongByVideoId(libraryId)
+        val existingCopies =
+            repository.getSongsByVideoId(libraryId)
+        val soleNonSongs = existingCopies
+            .filter { it.category != "SONGS" }
+            .takeIf { it.size == 1 && existingCopies.size == 1 }
+            ?.first()
         val resolvedCategory = TikTokLibrary.resolveCategory(
             explicit = category,
-            existingCategoryName = existing?.category,
+            existingCategoryName = soleNonSongs?.category,
             title = title,
             uploader = info.uploader ?: "",
+        )
+        val existing = ExactCategoryCopyPolicy.exactCopy(
+            existingCopies, resolvedCategory.name,
         )
         val sectionDir = SaveFolderPolicy.categoryDir(
             audioDir, resolvedCategory,
@@ -1367,26 +1420,32 @@ message = context.getString(
                     .lastFailureEvidence,
             )
         }
-        CategoryCopyGuard.relocatePrivateCopies(
-            categoryDirs = ContentCategory.entries.map {
-                File(audioDir, it.folder)
-            },
-            correctDir = sectionDir,
-            quarantineDir = File(
-                audioDir, CategoryCopyGuard.QUARANTINE_FOLDER,
-            ),
-            idToken = facebookId,
-            keepPath = finalFile.absolutePath,
-        )
-        MediaStorePublisher.relocateStaleCategoryCopies(
-            context = context,
-            isVideo = false,
-            idToken = facebookId,
-            correctSubfolder = resolvedCategory.folder,
-            categoryFolders =
-                ContentCategory.entries.map { it.folder },
-            keepPath = null,
-        )
+        if (!ExactCategoryCopyPolicy.hasOtherLiveCategory(
+                existingCopies, resolvedCategory.name,
+            )
+        ) {
+            CategoryCopyGuard.relocatePrivateCopies(
+                categoryDirs = ContentCategory.entries.map {
+                    File(audioDir, it.folder)
+                },
+                correctDir = sectionDir,
+                quarantineDir = File(
+                    audioDir,
+                    CategoryCopyGuard.QUARANTINE_FOLDER,
+                ),
+                idToken = facebookId,
+                keepPath = finalFile.absolutePath,
+            )
+            MediaStorePublisher.relocateStaleCategoryCopies(
+                context = context,
+                isVideo = false,
+                idToken = facebookId,
+                correctSubfolder = resolvedCategory.folder,
+                categoryFolders =
+                    ContentCategory.entries.map { it.folder },
+                keepPath = null,
+            )
+        }
         if (!gate.isCurrent(gen)) return null
         val addError = runCatching {
             repository.addSong(
@@ -1423,8 +1482,11 @@ message = context.getString(
             fileLength = finalFile.length(),
             integrityOk = true,
             safeMoveSizeMatch = safeMoveSizeMatch,
-            libraryRowPresent =
-                repository.getSongByVideoId(libraryId) != null,
+            libraryRowPresent = ExactCategoryCopyPolicy
+                .exactCopy(
+                    repository.getSongsByVideoId(libraryId),
+                    resolvedCategory.name,
+                ) != null,
         )
         return doneBlock?.let {
             IllegalStateException(

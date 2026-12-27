@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -86,8 +87,8 @@ fun LyricsSheet(
     var lyrics by remember(song.id) { mutableStateOf<TrackLyrics?>(null) }
     var loading by remember(song.id) { mutableStateOf(true) }
     var fontSize by rememberSaveable { mutableStateOf(16) }
-    var showPaste by remember { mutableStateOf(false) }
-    var pasteText by remember { mutableStateOf("") }
+    var showPaste by rememberSaveable(song.id) { mutableStateOf(false) }
+    var pasteText by rememberSaveable(song.id) { mutableStateOf("") }
     var globalOffsetMs by remember(song.id) {
         mutableLongStateOf(settings.lyricsGlobalOffsetMs)
     }
@@ -95,21 +96,32 @@ fun LyricsSheet(
     var syncSavedOffsetMs by remember(song.id) {
         mutableStateOf<Long?>(null)
     }
-    var showAlternateDialog by remember(song.id) { mutableStateOf(false) }
-    var alternateText by remember(song.id) { mutableStateOf("") }
-    var alternateKind by remember(song.id) {
-        mutableStateOf(LyricsAlternateKind.TRANSLATION)
+    var showAlternateDialog by rememberSaveable(song.id) { mutableStateOf(false) }
+    var alternateText by rememberSaveable(song.id) { mutableStateOf("") }
+    var alternateKindName by rememberSaveable(song.id) {
+        mutableStateOf(LyricsAlternateKind.TRANSLATION.name)
     }
-    var alternateLanguage by remember(song.id) {
+    val alternateKind: LyricsAlternateKind = runCatching {
+        LyricsAlternateKind.valueOf(alternateKindName)
+    }.getOrDefault(LyricsAlternateKind.TRANSLATION)
+    var alternateLanguageName by rememberSaveable(song.id) {
         mutableStateOf(
-            settings.lyricsAlternateLanguageTag?.let {
+            (settings.lyricsAlternateLanguageTag?.let {
                 LyricsAlternateLanguage.fromTag(it)
             } ?: LyricsAlternateLanguage.defaultForUiLanguage(
                 Locale.getDefault().language,
-            ),
+            )).name,
         )
     }
-    var alternateVisible by remember(song.id) {
+    val alternateLanguage: LyricsAlternateLanguage =
+        runCatching {
+            LyricsAlternateLanguage.valueOf(alternateLanguageName)
+        }.getOrDefault(
+            LyricsAlternateLanguage.defaultForUiLanguage(
+                Locale.getDefault().language,
+            ),
+        )
+    var alternateVisible by rememberSaveable(song.id) {
         mutableStateOf(settings.lyricsAlternateVisible)
     }
     var alternateError by remember(song.id) {
@@ -250,10 +262,10 @@ fun LyricsSheet(
                     }
                     TextButton(onClick = {
                         alternateText = alternate?.text ?: ""
-                        alternateKind = alternate?.kind
-                            ?: LyricsAlternateKind.TRANSLATION
-                        alternateLanguage = alternate?.language
-                            ?: alternateLanguage
+                        alternateKindName = (alternate?.kind
+                            ?: LyricsAlternateKind.TRANSLATION).name
+                        alternateLanguageName = (alternate?.language
+                            ?: alternateLanguage).name
                         alternateError = null
                         showAlternateDialog = true
                     }) {
@@ -325,10 +337,45 @@ fun LyricsSheet(
                         ),
                     )
                     val listState = rememberLazyListState()
-                    LaunchedEffect(active) {
-                        if (active >= 0 && !syncMode) {
-                            listState.animateScrollToItem(maxOf(0, active - 2))
+                    var followPaused by rememberSaveable(song.id) {
+                        mutableStateOf(false)
+                    }
+                    var autoScrolling by remember(song.id) {
+                        mutableStateOf(false)
+                    }
+                    LaunchedEffect(listState.isScrollInProgress) {
+                        if (listState.isScrollInProgress &&
+                            !autoScrolling
+                        ) {
+                            followPaused = true
                         }
+                    }
+                    LaunchedEffect(active, followPaused) {
+                        if (active >= 0 && !syncMode &&
+                            !followPaused
+                        ) {
+                            autoScrolling = true
+                            try {
+                                listState.animateScrollToItem(
+                                    maxOf(0, active - 2),
+                                )
+                            } finally {
+                                autoScrolling = false
+                            }
+                        }
+                    }
+                    if (followPaused) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { followPaused = false },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string.lyrics_follow,
+                                    ),
+                                )
+                            },
+                        )
                     }
                     // This song's profile (or the default it follows).
                     FlowRow(
@@ -506,6 +553,9 @@ fun LyricsSheet(
                     // under its original, smaller and muted, and is
                     // never tappable. Extra alternate lines trail at
                     // the end instead of being dropped.
+                    val activeLineLabel = stringResource(
+                        R.string.lyrics_active_line,
+                    )
                     val pairs = remember(lines, alternate, alternateVisible) {
                         LyricsTranslation.pairLines(
                             lines.map { it.text },
@@ -569,6 +619,10 @@ fun LyricsSheet(
                                             }
                                             .semantics {
                                                 contentDescription = lineLabel
+                                                if (index == active) {
+                                                    stateDescription =
+                                                        activeLineLabel
+                                                }
                                             }
                                             .padding(vertical = 6.dp),
                                     )
@@ -761,8 +815,8 @@ fun LyricsSheet(
                             selected = alternateKind ==
                                 LyricsAlternateKind.TRANSLATION,
                             onClick = {
-                                alternateKind =
-                                    LyricsAlternateKind.TRANSLATION
+                                alternateKindName =
+                                    LyricsAlternateKind.TRANSLATION.name
                             },
                             label = {
                                 Text(
@@ -777,8 +831,8 @@ fun LyricsSheet(
                             selected = alternateKind ==
                                 LyricsAlternateKind.TRANSLITERATION,
                             onClick = {
-                                alternateKind =
-                                    LyricsAlternateKind.TRANSLITERATION
+                                alternateKindName =
+                                    LyricsAlternateKind.TRANSLITERATION.name
                             },
                             label = {
                                 Text(
@@ -795,8 +849,8 @@ fun LyricsSheet(
                             selected = alternateLanguage ==
                                 LyricsAlternateLanguage.ENGLISH,
                             onClick = {
-                                alternateLanguage =
-                                    LyricsAlternateLanguage.ENGLISH
+                                alternateLanguageName =
+                                    LyricsAlternateLanguage.ENGLISH.name
                             },
                             label = {
                                 Text(
@@ -811,8 +865,8 @@ fun LyricsSheet(
                             selected = alternateLanguage ==
                                 LyricsAlternateLanguage.ROMAN_URDU,
                             onClick = {
-                                alternateLanguage =
-                                    LyricsAlternateLanguage.ROMAN_URDU
+                                alternateLanguageName =
+                                    LyricsAlternateLanguage.ROMAN_URDU.name
                             },
                             label = {
                                 Text(

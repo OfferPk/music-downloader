@@ -2183,4 +2183,11 @@
     <string name="a11y_repeat_one_next_off">Repeating one. Tap to turn repeat off.</string>
     <string name="a11y_favourite_on_remove">Favourite. Tap to remove from favourites.</string>
     <string name="a11y_favourite_off_add">Not favourite. Tap to add to favourites.</string>
+    <string name="pc_ai_save_failed">This choice could not be saved on the phone. Please try again.</string>
+    <string name="lyrics_follow">Follow</string>
+    <string name="lyrics_active_line">Current line</string>
+    <string name="a11y_row_play">Play %1$s</string>
+    <string name="a11y_row_select">Select %1$s</string>
+    <string name="a11y_search_row_preview">Preview %1$s</string>
+    <string name="a11y_search_row_play">Play downloaded %1$s</string>
 </resources>
