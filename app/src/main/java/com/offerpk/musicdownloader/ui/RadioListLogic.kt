@@ -170,7 +170,14 @@ object RadioPlaybackPolicy {
     /** Cache younger than this reopens with no fetch at all. */
     const val CACHE_FRESH_MS = 30L * 60L * 1000L
 
-    fun cacheIsFresh(savedAtMs: Long, nowMs: Long): Boolean =
-        savedAtMs > 0L && nowMs >= savedAtMs &&
+    fun cacheIsFresh(
+        savedAtMs: Long,
+        nowMs: Long,
+        partial: Boolean = false,
+    ): Boolean =
+        // v4.10: a partial list is never "fresh" — reopen
+        // refetches instead of serving the incomplete page
+        // for the whole freshness window.
+        !partial && savedAtMs > 0L && nowMs >= savedAtMs &&
             nowMs - savedAtMs < CACHE_FRESH_MS
 }

@@ -570,6 +570,7 @@ private fun LiveRadioSection(
                 RadioPlaybackPolicy.cacheIsFresh(
                     cacheSavedAtMs,
                     System.currentTimeMillis(),
+                    partial = cachedEntry?.partial ?: false,
                 )
             ) {
                 inFlightKey = null
@@ -1032,7 +1033,10 @@ private fun LiveRadioSection(
     if (loadMoreFailed) {
         Text(stringResource(R.string.radio_load_more_failed))
     }
-    if (hasMore && shownStations.isNotEmpty()) {
+    // v4.10: load-more follows hasMore alone; a filter
+    // hiding every shown station must not hide the way
+    // to fetch more.
+    if (hasMore) {
         OutlinedButton(
             onClick = {
                 load(

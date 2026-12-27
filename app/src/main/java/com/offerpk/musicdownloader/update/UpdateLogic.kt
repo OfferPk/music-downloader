@@ -377,6 +377,20 @@ object UpdateLogic {
      * signer digests so a screenshot proves which key each side
      * has. The signing identity itself is unchanged.
      */
+    /**
+     * Verdicts that mean the remembered release itself is
+     * stale (v4.10): the published size/checksum/version
+     * no longer matches what arrived, so Retry must
+     * re-check for a fresh release instead of re-downloading
+     * the same wrong asset forever.
+     */
+    fun verdictMeansStaleRelease(verdict: ApkVerdict): Boolean =
+        verdict is ApkVerdict.Bad && verdict.message.resId in setOf(
+            R.string.err_update_size_mismatch,
+            R.string.err_update_checksum_mismatch,
+            R.string.err_update_version_mismatch,
+        )
+
     fun apkVerdict(
         archivePackage: String?,
         archiveVersionCode: Long?,

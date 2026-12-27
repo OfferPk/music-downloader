@@ -459,157 +459,184 @@ object DownloadQueue {
                 }
                 break
             }
-            publishStatus()
-            // When this task started writing (v3.36): a
-            // cancel may only sweep partials touched from
-            // here on, never another song's kept resume.
-            val taskStartMs = System.currentTimeMillis()
-            // Terminal guard (v2.96): engines share one state flow,
-            // so a leftover Done/Error/Idle from the previous task
-            // of the same engine must not finish this task before
-            // it even starts (the second same-source download used
-            // to look instantly complete while really running
-            // orphaned). The watcher only accepts a terminal state
-            // after this task has shown a non-terminal state, or a
-            // brand-new terminal instance.
-            val watcher = DownloadQueueGuard.TerminalWatcher(
-                task.state.value,
-            )
-            var startFailed = false
+            // Per-task containment (v4.10): a Throwable
+            // anywhere in this task's handling must not
+            // kill the worker, leak the workers count, or
+            // leave the owner busy forever. Cancellation
+            // still propagates after cleanup.
             try {
-                task.start()
-            } catch (_: Exception) {
-                // Never leave the queue stuck on a task that failed to
-                // start: cancelling puts its state to Idle, which the
-                // wait below reads as finished.
-                startFailed = true
-                // Isolated: a throwing cancel must not kill
-                // this worker and strand the queue.
-                runCatching { task.cancelActive() }
-            }
-            val terminal = task.state.first { state ->
                 publishStatus()
-                watcher.accept(state, force = startFailed)
-            }
-            synchronized(lock) {
-                if (terminal is DownloadState.Done) {
-                    // v3.54: a success clears the same
-                    // job's older Failed entry (pair
-                    // identity), so a song that downloaded
-                    // on retry does not keep showing a
-                    // stale failure beside it. A different
-                    // category/options row stays.
-                    history.removeAll {
-                        it.status == JobStatus.FAILED &&
-                            it.owner == task.owner &&
-                            it.url == task.url &&
-                            it.category == task.category &&
-                            it.options == task.options
-                    }
-                }
-                history.add(
-                    0,
-                    Snapshot(
-                        task.owner, task.label, task.url,
-                        when (terminal) {
-                            is DownloadState.Done -> JobStatus.DONE
-                            is DownloadState.Error -> JobStatus.FAILED
-                            else -> JobStatus.CANCELLED
-                        },
-                        terminal,
-                        task.category,
-                        task.options,
-                    ),
+                // When this task started writing (v3.36): a
+                // cancel may only sweep partials touched from
+                // here on, never another song's kept resume.
+                val taskStartMs = System.currentTimeMillis()
+                // Terminal guard (v2.96): engines share one state flow,
+                // so a leftover Done/Error/Idle from the previous task
+                // of the same engine must not finish this task before
+                // it even starts (the second same-source download used
+                // to look instantly complete while really running
+                // orphaned). The watcher only accepts a terminal state
+                // after this task has shown a non-terminal state, or a
+                // brand-new terminal instance.
+                val watcher = DownloadQueueGuard.TerminalWatcher(
+                    task.state.value,
                 )
-                while (history.size > 50) history.removeAt(history.lastIndex)
-            }
-            publishStatus()
-            if (terminal is DownloadState.Error) {
-                // Persistent diagnostics history (v2.46): record the
-                // failure so it survives process death. The store
-                // scrubs links/paths/tokens before storage and caps
-                // the history; recording runs off the main thread and
-                // must never break the queue.
-                val ctx = appContext
-                if (ctx != null) {
-                    scope.launch(Dispatchers.IO) {
-                        runCatching {
-                            ErrorHistoryStore.record(
-                                ctx,
-                                task.owner,
-                                terminal.message,
-                                terminal.details,
-                            )
+                var startFailed = false
+                try {
+                    task.start()
+                } catch (_: Exception) {
+                    // Never leave the queue stuck on a task that failed to
+                    // start: cancelling puts its state to Idle, which the
+                    // wait below reads as finished.
+                    startFailed = true
+                    // Isolated: a throwing cancel must not kill
+                    // this worker and strand the queue.
+                    runCatching { task.cancelActive() }
+                }
+                val terminal = task.state.first { state ->
+                    publishStatus()
+                    watcher.accept(state, force = startFailed)
+                }
+                synchronized(lock) {
+                    if (terminal is DownloadState.Done) {
+                        // v3.54: a success clears the same
+                        // job's older Failed entry (pair
+                        // identity), so a song that downloaded
+                        // on retry does not keep showing a
+                        // stale failure beside it. A different
+                        // category/options row stays.
+                        history.removeAll {
+                            it.status == JobStatus.FAILED &&
+                                it.owner == task.owner &&
+                                it.url == task.url &&
+                                it.category == task.category &&
+                                it.options == task.options
+                        }
+                    }
+                    history.add(
+                        0,
+                        Snapshot(
+                            task.owner, task.label, task.url,
+                            when (terminal) {
+                                is DownloadState.Done -> JobStatus.DONE
+                                is DownloadState.Error -> JobStatus.FAILED
+                                else -> JobStatus.CANCELLED
+                            },
+                            terminal,
+                            task.category,
+                            task.options,
+                        ),
+                    )
+                    while (history.size > 50) history.removeAt(history.lastIndex)
+                }
+                publishStatus()
+                if (terminal is DownloadState.Error) {
+                    // Persistent diagnostics history (v2.46): record the
+                    // failure so it survives process death. The store
+                    // scrubs links/paths/tokens before storage and caps
+                    // the history; recording runs off the main thread and
+                    // must never break the queue.
+                    val ctx = appContext
+                    if (ctx != null) {
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                ErrorHistoryStore.record(
+                                    ctx,
+                                    task.owner,
+                                    terminal.message,
+                                    terminal.details,
+                                )
+                            }
                         }
                     }
                 }
-            }
-            if (terminal is DownloadState.Done && task.url.isNotBlank()) {
-                // A success clears the auto-retry budget, so a much
-                // later failure of the same link retries afresh.
-                synchronized(lock) { retryCounts.remove(pairKey(task)) }
-            }
-            if (terminal !is DownloadState.Done) {
-                // The short wait lets the killed yt-dlp process
-                // actually stop writing before anything is swept or
-                // the next download starts in the same folder.
-                delay(PART_CLEANUP_DELAY_MS)
-                val now = System.currentTimeMillis()
-                withContext(Dispatchers.IO) {
-                    if (terminal is DownloadState.Idle) {
-                        // Cancelled by the user: remove THIS
-                        // task's half-written .part files now
-                        // (v3.36 — other songs' kept resume
-                        // bytes in the same folders survive).
-                        sweepCancelPartFiles(
-                            task.cleanupDirs, taskStartMs, now,
+                if (terminal is DownloadState.Done && task.url.isNotBlank()) {
+                    // A success clears the auto-retry budget, so a much
+                    // later failure of the same link retries afresh.
+                    synchronized(lock) { retryCounts.remove(pairKey(task)) }
+                }
+                if (terminal !is DownloadState.Done) {
+                    // The short wait lets the killed yt-dlp process
+                    // actually stop writing before anything is swept or
+                    // the next download starts in the same folder.
+                    delay(PART_CLEANUP_DELAY_MS)
+                    val now = System.currentTimeMillis()
+                    withContext(Dispatchers.IO) {
+                        if (terminal is DownloadState.Idle) {
+                            // Cancelled by the user: remove THIS
+                            // task's half-written .part files now
+                            // (v3.36 — other songs' kept resume
+                            // bytes in the same folders survive).
+                            sweepCancelPartFiles(
+                                task.cleanupDirs, taskStartMs, now,
+                            )
+                        } else {
+                            // Failed: KEEP the .part files. A retry (auto
+                            // or manual) or a process-death restore
+                            // resumes them via yt-dlp --continue instead
+                            // of starting from zero. Only week-old
+                            // quarantined corrupt files are swept here.
+                            sweepPartFiles(task.cleanupDirs, partCutoffMs = 0L, nowMs = now)
+                        }
+                    }
+                }
+                synchronized(lock) { activeTasks.remove(task) }
+                // Auto-retry: requeue failed jobs, max 3, backoff.
+                // Permanent failures (private/login/unsupported) are not
+                // retried — they would only loop; network and integrity
+                // failures resume the kept .part on the next attempt.
+                if (terminal is DownloadState.Error && autoRetry &&
+                    task.url.isNotBlank()
+                ) {
+                    // v4.10: kind-classified decision; 429
+                    // honours Retry-After, bot-check /
+                    // postprocessing / save-path never loop.
+                    val count = synchronized(lock) {
+                        (retryCounts[pairKey(task)] ?: 0) + 1
+                    }
+                    val retryDelayMs = DownloadIntegrity
+                        .queueRetryDelayMs(
+                            terminal.message, terminal.details,
+                            count,
+                            kotlin.random.Random.nextDouble(),
                         )
-                    } else {
-                        // Failed: KEEP the .part files. A retry (auto
-                        // or manual) or a process-death restore
-                        // resumes them via yt-dlp --continue instead
-                        // of starting from zero. Only week-old
-                        // quarantined corrupt files are swept here.
-                        sweepPartFiles(task.cleanupDirs, partCutoffMs = 0L, nowMs = now)
+                    if (retryDelayMs != null) {
+                        synchronized(lock) {
+                            retryCounts[pairKey(task)] = count
+                        }
+                        // Visible + persisted during the backoff
+                        // (v2.95), and cancellable: a user cancel in
+                        // the window stops the retry instead of the
+                        // job resurrecting seconds later.
+                        synchronized(lock) { retryWaiting.add(task) }
+                        publishStatus()
+                        delay(retryDelayMs)
+                        // One lock section (v3.99): a cancel landing
+                        // between the check and the requeue used to
+                        // resurrect a job the user just cancelled.
+                        synchronized(lock) {
+                            retryWaiting.remove(task)
+                            val cancelled =
+                                retryCancelled.remove(pairKey(task))
+                            if (!cancelled) pending.addLast(task)
+                        }
+                        publishStatus()
                     }
                 }
-            }
-            synchronized(lock) { activeTasks.remove(task) }
-            // Auto-retry: requeue failed jobs, max 3, backoff.
-            // Permanent failures (private/login/unsupported) are not
-            // retried — they would only loop; network and integrity
-            // failures resume the kept .part on the next attempt.
-            if (terminal is DownloadState.Error && autoRetry &&
-                task.url.isNotBlank() &&
-                DownloadIntegrity.isRetryableError(terminal.message, terminal.details)
-            ) {
-                val count = synchronized(lock) {
-                    val key = pairKey(task)
-                    val next = (retryCounts[key] ?: 0) + 1
-                    retryCounts[key] = next
-                    next
+                publishStatus()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Contained: finally below frees the owner;
+                // the worker picks the next task.
+                runCatching { task.cancelActive() }
+            } finally {
+                synchronized(lock) {
+                    activeTasks.remove(task)
+                    retryWaiting.remove(task)
                 }
-                if (count <= 3) {
-                    // Visible + persisted during the backoff
-                    // (v2.95), and cancellable: a user cancel in
-                    // the window stops the retry instead of the
-                    // job resurrecting seconds later.
-                    synchronized(lock) { retryWaiting.add(task) }
-                    publishStatus()
-                    delay(AntiBlockPolicy.queueRetryDelayMs(count, kotlin.random.Random.nextDouble()))
-                    // One lock section (v3.99): a cancel landing
-                    // between the check and the requeue used to
-                    // resurrect a job the user just cancelled.
-                    synchronized(lock) {
-                        retryWaiting.remove(task)
-                        val cancelled =
-                            retryCancelled.remove(pairKey(task))
-                        if (!cancelled) pending.addLast(task)
-                    }
-                    publishStatus()
-                }
+                publishStatus()
             }
-            publishStatus()
         }
         // Foreground protection (v2.96): an idle worker leaving
         // must not null the status while another worker is still

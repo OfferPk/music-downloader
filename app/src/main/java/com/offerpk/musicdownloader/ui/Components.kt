@@ -331,14 +331,15 @@ fun SongRow(
             Icon(
                 imageVector = if (song.isFavourite) Icons.Filled.Favorite
                 else Icons.Filled.FavoriteBorder,
-                contentDescription = stringResource(
-                    if (song.isFavourite) {
-                        R.string.content_favourite_song
-                    } else {
-                        R.string.content_not_favourite_song
-                    },
-                    song.title,
-                ),
+                // Action label, not just state (v4.10).
+                contentDescription = song.title + ". " +
+                    stringResource(
+                        if (song.isFavourite) {
+                            R.string.a11y_favourite_on_remove
+                        } else {
+                            R.string.a11y_favourite_off_add
+                        },
+                    ),
                 tint = if (song.isFavourite) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(26.dp),

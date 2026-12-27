@@ -219,8 +219,16 @@ class PodcastUrduController(
                     // mislabelled English/Roman/Arabic track
                     // falls through to honest translation.
                     val texts = result.sentences.map { it.text }
+                    // v4.10: same verdict the fetcher used —
+                    // a creator's manual Urdu track is not
+                    // re-judged by the strict translated-text
+                    // letter guard here.
                     if (PodcastUrduPolicy
-                            .urduTranslationUsable(texts)
+                            .captionUsableForAttempt(
+                                alreadyUrdu = true,
+                                texts = texts,
+                                manual = result.manual,
+                            )
                     ) {
                         urduTexts = texts
                         sessionCache[id] = CachedUrdu(

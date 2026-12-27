@@ -249,6 +249,93 @@ object AiGeminiIdeasPolicy {
             .filter { it.isNotBlank() && it !in NOISE_WORDS }
             .joinToString(" ")
 
+    // Tombstone-only extra noise (v4.10): a slowed/reverb/
+    // live/cover re-upload of a deleted song is the same
+    // song for the tombstone, but these words stay meaningful
+    // for ordinary fingerprint/mute keys, so they are NOT
+    // added to NOISE_WORDS.
+    private val TOMBSTONE_NOISE_WORDS = setOf(
+        "slowed", "reverb", "sped", "live", "cover",
+        "karaoke", "instrumental",
+    )
+
+    private fun stripTombstoneNoise(key: String): String =
+        key.split(' ')
+            .filter {
+                it.isNotBlank() && it !in TOMBSTONE_NOISE_WORDS
+            }
+            .joinToString(" ")
+
+    /**
+     * Canonical tombstone title key (v4.10): normalized,
+     * tombstone noise stripped, and a leading artist
+     * prefix ("Artist - Song") removed so the same
+     * deleted song matches with or without the prefix.
+     */
+    fun tombstoneTitleKey(title: String, artist: String): String {
+        var tokens = stripTombstoneNoise(normalizeKey(title))
+            .split(' ').filter { it.isNotBlank() }
+        val artistTokens = stripTombstoneNoise(
+            normalizeKey(artist),
+        ).split(' ').filter { it.isNotBlank() }
+        if (artistTokens.isNotEmpty() &&
+            tokens.size > artistTokens.size &&
+            tokens.subList(0, artistTokens.size) == artistTokens
+        ) {
+            tokens = tokens.drop(artistTokens.size)
+        }
+        return tokens.joinToString(" ")
+    }
+
+    /** Canonical form of a stored tombstone title key. */
+    private fun canonicalStoredTitleKey(
+        titleKey: String,
+        artistKey: String,
+    ): String {
+        var tokens = stripTombstoneNoise(titleKey)
+            .split(' ').filter { it.isNotBlank() }
+        val artistTokens = stripTombstoneNoise(artistKey)
+            .split(' ').filter { it.isNotBlank() }
+        if (artistTokens.isNotEmpty() &&
+            tokens.size > artistTokens.size &&
+            tokens.subList(0, artistTokens.size) == artistTokens
+        ) {
+            tokens = tokens.drop(artistTokens.size)
+        }
+        return tokens.joinToString(" ")
+    }
+
+    /**
+     * Duration tolerance (v4.10): exact title+artist earns
+     * a wider window (slowed/sped re-uploads shift length);
+     * anything less exact keeps the tight 3s rule.
+     */
+    fun durationWithinTolerance(
+        durationA: Long,
+        durationB: Long,
+        exactTitleArtist: Boolean,
+        variantNoise: Boolean = false,
+    ): Boolean {
+        if (durationA <= 0L || durationB <= 0L) return true
+        val diff = kotlin.math.abs(durationA - durationB)
+        // Plain exact title keeps the tight rule: a plain
+        // 270s upload is a different recording from the
+        // deleted 240s one (v4.09). Only a variant-marked
+        // title (slowed/sped/live...) earns the wider
+        // window its tempo shift explains.
+        if (!exactTitleArtist || !variantNoise) return diff <= 3L
+        val wider = maxOf(
+            15L,
+            (maxOf(durationA, durationB) * 0.25).toLong(),
+        )
+        return diff <= wider
+    }
+
+    /** Title carries a slowed/sped/live-style variant mark. */
+    fun hasTombstoneNoise(title: String): Boolean =
+        normalizeKey(title).split(' ')
+            .any { it in TOMBSTONE_NOISE_WORDS }
+
     /** Pre-v4.08 key, kept only to match old tombstones/mutes. */
     fun legacyNormalizeKey(text: String): String =
         text.lowercase()
@@ -263,7 +350,7 @@ object AiGeminiIdeasPolicy {
         durationSec: Long,
         category: ContentCategory? = null,
     ): AiTombstone = AiTombstone(
-        titleKey = normalizeKey(title),
+        titleKey = tombstoneTitleKey(title, artist),
         artistKey = normalizeKey(artist),
         durationSec = durationSec.coerceAtLeast(0L),
         category = category,
@@ -291,8 +378,11 @@ object AiGeminiIdeasPolicy {
         if (keyA == "|" || keyA != fingerprintKey(titleB, artistB)) {
             return false
         }
-        return durationA <= 0L || durationB <= 0L ||
-            kotlin.math.abs(durationA - durationB) <= 3L
+        return durationWithinTolerance(
+            durationA, durationB, exactTitleArtist = true,
+            variantNoise = hasTombstoneNoise(titleA) ||
+                hasTombstoneNoise(titleB),
+        )
     }
 
     /** Whole-token sequence match, never substring (v4.09). */
@@ -349,17 +439,34 @@ object AiGeminiIdeasPolicy {
         val legacyTitleKey = legacyNormalizeKey(title)
         val artistKey = normalizeKey(artist)
         val legacyArtistKey = legacyNormalizeKey(artist)
+        // v4.10 canonical: noise/prefix variants of the
+        // same deleted song match; stored old keys are
+        // canonicalised too, legacy comparison kept.
+        val canonicalTitle = tombstoneTitleKey(title, artist)
+        val canonicalStone = canonicalStoredTitleKey(
+            stone.titleKey, stone.artistKey,
+        )
+        val titleMatches = stone.titleKey == titleKey ||
+            (canonicalTitle.isNotBlank() &&
+                canonicalStone == canonicalTitle) ||
+            (legacyTitleKey.isNotBlank() &&
+                stone.titleKey == legacyTitleKey)
+        val artistMatches =
+            artistKeysMatch(stone.artistKey, artistKey) ||
+                artistKeysMatch(stone.artistKey, legacyArtistKey)
+        val exactTitleArtist = canonicalTitle.isNotBlank() &&
+            canonicalStone == canonicalTitle &&
+            stone.artistKey.isNotBlank() &&
+            stone.artistKey == artistKey
         return (stone.category == null || category == null ||
             stone.category == category) &&
-            (stone.titleKey == titleKey ||
-                (legacyTitleKey.isNotBlank() &&
-                    stone.titleKey == legacyTitleKey)) &&
-            (artistKeysMatch(stone.artistKey, artistKey) ||
-                artistKeysMatch(stone.artistKey, legacyArtistKey)) &&
-            (stone.durationSec <= 0L || durationSec <= 0L ||
-                kotlin.math.abs(
-                    stone.durationSec - durationSec,
-                ) <= 3L)
+            titleMatches &&
+            artistMatches &&
+            durationWithinTolerance(
+                stone.durationSec, durationSec,
+                exactTitleArtist,
+                variantNoise = hasTombstoneNoise(title),
+            )
     }
 
     /**

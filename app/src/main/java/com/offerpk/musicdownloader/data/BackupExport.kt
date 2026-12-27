@@ -819,6 +819,269 @@ object BackupPrivacyMerge {
     }
 }
 
+
+/**
+ * Export snapshot hifazat (v4.10): one odd row — a duplicate
+ * (videoId, category), a playlist name twice, a title past
+ * the import cap — must never block the whole backup. The
+ * snapshot is deduped (richest row wins, favourite/play
+ * count merged) and every field clamped to exactly what
+ * [BackupFormat.parse] accepts, so the round-trip verifier
+ * still proves the file restores. Nothing is invented:
+ * unknown category becomes absent (legacy), never Songs.
+ */
+object BackupExportSnapshot {
+
+    private fun clean(value: String?, max: Int): String =
+        value.orEmpty().replace("\u0000", "").trim().take(max)
+
+    private fun cleanOrNull(value: String?, max: Int): String? =
+        clean(value, max).takeIf { it.isNotEmpty() }
+
+    private fun richness(song: BackupSong): Int =
+        (if (song.isFavourite) 4 else 0) +
+            (if (song.lyrics != null) 4 else 0) +
+            song.bookmarks.size.coerceAtMost(4) +
+            (if (song.album.isNullOrBlank()) 0 else 1) +
+            (if (song.genre.isNullOrBlank()) 0 else 1) +
+            (if (song.qualityLabel.isNullOrBlank()) 0 else 1) +
+            (if (song.durationSec > 0L) 1 else 0) +
+            (if (song.customArtworkFileName.isNullOrBlank()) 0 else 1)
+
+    private fun sanitizeSong(song: BackupSong): BackupSong? {
+        val videoId = clean(
+            song.videoId, BackupImportPolicy.MAX_ID_CHARS,
+        )
+        if (videoId.isEmpty()) return null
+        val durationSec = song.durationSec
+            .coerceIn(0L, 7L * 24 * 3600)
+        val durationMs = durationSec * 1000L
+        val lyrics = song.lyrics?.let { raw ->
+            fun text(value: String?): String? = value
+                ?.replace("\u0000", "")
+                ?.take(BackupImportPolicy.MAX_LYRICS_CHARS)
+                ?.takeIf { it.isNotBlank() }
+            val synced = text(raw.syncedLrc)
+            val plain = text(raw.plainLyrics)
+            if (synced == null && plain == null) {
+                null
+            } else {
+                val alternate = raw.alternate()
+                BackupLyrics(
+                    syncedLrc = synced,
+                    plainLyrics = plain,
+                    isCustom = raw.isCustom,
+                    offsetMs = LyricsOffset.clamp(raw.offsetMs),
+                    hasOffsetProfile = raw.hasOffsetProfile ||
+                        raw.offsetMs != 0L,
+                    alternateLyrics = alternate?.text
+                        ?.take(BackupImportPolicy.MAX_LYRICS_CHARS),
+                    alternateKind = alternate?.kind?.name,
+                    alternateLanguage = alternate?.language?.tag,
+                    alternateOriginalChecksum =
+                        alternate?.originalChecksum,
+                )
+            }
+        }
+        val bookmarks = mutableListOf<BackupBookmark>()
+        for (mark in song.bookmarks) {
+            if (bookmarks.size >= BookmarkPolicy.MAX_PER_TRACK) break
+            if (mark.positionMs < 0L) continue
+            val markCategory = ContentCategory.parseStrict(
+                mark.category.trim(),
+            ) ?: continue
+            val position = BookmarkPolicy.clampPosition(
+                mark.positionMs, durationMs,
+            )
+            val candidate = BackupBookmark(
+                positionMs = position,
+                endPositionMs = BookmarkPolicy.sanitizeEnd(
+                    position, mark.endPositionMs, durationMs,
+                ),
+                title = BookmarkPolicy.sanitizeTitle(mark.title),
+                note = BookmarkPolicy.sanitizeNote(mark.note),
+                kind = BookmarkKind.fromName(
+                    mark.kind.trim(),
+                ).name,
+                category = markCategory.name,
+                createdAt = mark.createdAt.coerceIn(
+                    0L, BackupImportPolicy.MAX_TIMESTAMP_MS,
+                ),
+                updatedAt = mark.updatedAt.coerceIn(
+                    0L, BackupImportPolicy.MAX_TIMESTAMP_MS,
+                ),
+            )
+            val duplicate = bookmarks.any { existing ->
+                existing.kind == candidate.kind &&
+                    existing.title.equals(
+                        candidate.title, ignoreCase = true,
+                    ) &&
+                    kotlin.math.abs(
+                        existing.positionMs - candidate.positionMs,
+                    ) <= BookmarkPolicy.DUPLICATE_WINDOW_MS
+            }
+            if (!duplicate) bookmarks += candidate
+        }
+        return song.copy(
+            videoId = videoId,
+            title = clean(
+                song.title, BackupImportPolicy.MAX_TITLE_CHARS,
+            ),
+            uploader = clean(song.uploader, 256),
+            category = song.category?.trim()
+                ?.let { ContentCategory.parseStrict(it)?.name },
+            favoritedAt = song.favoritedAt?.takeIf {
+                it in 1..BackupImportPolicy.MAX_TIMESTAMP_MS
+            },
+            durationSec = durationSec,
+            qualityLabel = cleanOrNull(song.qualityLabel, 64),
+            lyrics = lyrics,
+            playCount = song.playCount.coerceIn(0, 1_000_000),
+            lastPlayedAt = song.lastPlayedAt?.takeIf {
+                it in 1..BackupImportPolicy.MAX_TIMESTAMP_MS
+            },
+            customArtworkFileName = CustomArtwork
+                .sanitizedBackupFileName(
+                    song.customArtworkFileName.orEmpty(),
+                    CustomArtwork.Owner.SONG,
+                ),
+            album = cleanOrNull(
+                song.album, MetadataEditor.MAX_TEXT_LENGTH,
+            ),
+            releaseYear = song.releaseYear?.takeIf {
+                it in MetadataEditor.MIN_YEAR..MetadataEditor.MAX_YEAR
+            },
+            genre = cleanOrNull(
+                song.genre, MetadataEditor.MAX_TEXT_LENGTH,
+            ),
+            bookmarks = bookmarks.sortedBy { it.positionMs },
+            skipStartMs = song.skipStartMs?.takeIf { it >= 0L }
+                ?.let {
+                    if (durationMs > 0L) it.coerceAtMost(durationMs)
+                    else it
+                },
+            skipEndMs = song.skipEndMs?.takeIf { it > 0L }
+                ?.let {
+                    if (durationMs > 0L) it.coerceAtMost(durationMs)
+                    else it
+                },
+            skipUpdatedAt = song.skipUpdatedAt?.takeIf {
+                it in 1..BackupImportPolicy.MAX_TIMESTAMP_MS
+            },
+            boostSpeakerDb = song.boostSpeakerDb
+                ?.takeIf { it.isFinite() }?.coerceIn(0f, 6f),
+            boostHeadphoneDb = song.boostHeadphoneDb
+                ?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
+            boostCarDb = song.boostCarDb
+                ?.takeIf { it.isFinite() }?.coerceIn(0f, 10f),
+            djBpm = song.djBpm
+                ?.takeIf { it.isFinite() && it in 60f..180f },
+            djEnergy = song.djEnergy
+                ?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
+            djConfidence = song.djConfidence
+                ?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
+            djAnalyzedAt = song.djAnalyzedAt?.takeIf {
+                it in 1..BackupImportPolicy.MAX_TIMESTAMP_MS
+            },
+        )
+    }
+
+    fun sanitize(data: BackupData): BackupData {
+        val byKey = LinkedHashMap<String, BackupSong>()
+        for (raw in data.songs) {
+            val song = sanitizeSong(raw) ?: continue
+            val key = song.videoId + "|" + (song.category ?: "")
+            val existing = byKey[key]
+            byKey[key] = when {
+                existing == null -> song
+                richness(song) > richness(existing) -> song.copy(
+                    isFavourite = song.isFavourite ||
+                        existing.isFavourite,
+                    playCount = maxOf(
+                        song.playCount, existing.playCount,
+                    ),
+                )
+                else -> existing.copy(
+                    isFavourite = existing.isFavourite ||
+                        song.isFavourite,
+                    playCount = maxOf(
+                        existing.playCount, song.playCount,
+                    ),
+                )
+            }
+        }
+        val librariesByName =
+            LinkedHashMap<String, BackupLibrary>()
+        for (raw in data.libraries) {
+            val name = clean(
+                raw.name, BackupImportPolicy.MAX_NAME_CHARS,
+            )
+            if (name.isEmpty()) continue
+            val ids = raw.songVideoIds
+                .map {
+                    clean(it, BackupImportPolicy.MAX_ID_CHARS)
+                }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(BackupImportPolicy.MAX_IDS_PER_LIBRARY)
+            val keys = raw.songKeys
+                .map {
+                    clean(
+                        it,
+                        BackupImportPolicy.MAX_ID_CHARS + 16,
+                    )
+                }
+                .filter { parseBackupSongKey(it) != null }
+                .distinct()
+                .take(BackupImportPolicy.MAX_IDS_PER_LIBRARY)
+            val library = BackupLibrary(
+                name = name,
+                songVideoIds = ids,
+                customArtworkFileName = CustomArtwork
+                    .sanitizedBackupFileName(
+                        raw.customArtworkFileName.orEmpty(),
+                        CustomArtwork.Owner.PLAYLIST,
+                    ),
+                songKeys = keys,
+            )
+            val existing = librariesByName[name.lowercase()]
+            librariesByName[name.lowercase()] =
+                if (existing == null) {
+                    library
+                } else {
+                    existing.copy(
+                        songVideoIds = (
+                            existing.songVideoIds +
+                                library.songVideoIds
+                            ).distinct().take(
+                            BackupImportPolicy.MAX_IDS_PER_LIBRARY,
+                        ),
+                        songKeys = (
+                            existing.songKeys + library.songKeys
+                            ).distinct().take(
+                            BackupImportPolicy.MAX_IDS_PER_LIBRARY,
+                        ),
+                        customArtworkFileName =
+                            existing.customArtworkFileName
+                                ?: library.customArtworkFileName,
+                    )
+                }
+        }
+        return data.copy(
+            exportedAt = data.exportedAt.coerceIn(
+                0L, BackupImportPolicy.MAX_TIMESTAMP_MS,
+            ),
+            songs = byKey.values.toList()
+                .take(BackupImportPolicy.MAX_SONGS),
+            libraries = librariesByName.values.toList()
+                .take(BackupImportPolicy.MAX_LIBRARIES),
+            podcastSubscriptions = data.podcastSubscriptions
+                ?.distinctBy { it.url },
+            droppedUnknownCategorySongs = 0,
+        )
+    }
+}
+
 /** Field-level export round-trip truth (v4.09). */
 object BackupExportVerifier {
     fun mismatchSection(
@@ -2138,14 +2401,18 @@ class BackupManager(
                 ),
             )
         }
-        val data = BackupData(
-            version = BackupFormat.VERSION,
-            exportedAt = System.currentTimeMillis(),
-            songs = songs,
-            libraries = libraries,
-            settings = settings?.let { snapshotSettings(it) },
-            podcastSubscriptions =
-                podcastSubscriptionsProvider?.invoke(),
+        // v4.10: odd rows deduped/clamped at snapshot, so
+        // one duplicate or long title never blocks backup.
+        val data = BackupExportSnapshot.sanitize(
+            BackupData(
+                version = BackupFormat.VERSION,
+                exportedAt = System.currentTimeMillis(),
+                songs = songs,
+                libraries = libraries,
+                settings = settings?.let { snapshotSettings(it) },
+                podcastSubscriptions =
+                    podcastSubscriptionsProvider?.invoke(),
+            ),
         )
         val json = BackupFormat.toJson(data)
         verifyExport(json, data)

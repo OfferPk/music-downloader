@@ -262,6 +262,7 @@
 
     <string name="discover_title">دریافت</string>
     <string name="discover_refresh">تجاویز تازہ کریں</string>
+    <string name="v410_discover_refreshing">تجاویز تازہ ہو رہی ہیں…</string>
     <string name="discover_how">تجاویز یوٹیوب کی تلاش سے آتی ہیں، ان گلوکاروں اور گانوں کی بنیاد پر جو آپ کے پاس پہلے سے ہیں۔ نہ سرور، نہ اکاؤنٹ — آپ کی موسیقی کے بارے میں کچھ بھی کبھی آپ کے فون سے باہر نہیں جاتا۔</string>
     <string name="discover_error">اس وقت تجاویز لوڈ نہیں ہو سکیں۔\nاپنا کنکشن چیک کریں اور ”دوبارہ کوشش کریں“ دبائیں۔</string>
     <string name="discover_hindi_urdu_only">صرف ہندی / اردو گانے</string>
