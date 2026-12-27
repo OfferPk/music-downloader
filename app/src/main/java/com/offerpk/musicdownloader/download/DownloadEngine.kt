@@ -565,7 +565,15 @@ class DownloadEngine(
                 perDownloadKbPerSec =
                     settings.downloadPerDownloadSpeedLimitKbPerSec,
                 activeDownloads =
-                    DownloadQueue.activeCount() + extraActive,
+                    DownloadQueue.activeCount() + extraActive +
+                        // v4.18: a podcast episode outside the
+                        // queue still shares the global cap.
+                        if (extraActive == 0 &&
+                            (_podcastDownloadState.value is
+                                DownloadState.FetchingInfo ||
+                                _podcastDownloadState.value is
+                                DownloadState.Downloading)
+                        ) 1 else 0,
                 metered = isMeteredConnection(),
                 wifiUnlimited = settings.wifiUnlimitedDataSaver,
             )

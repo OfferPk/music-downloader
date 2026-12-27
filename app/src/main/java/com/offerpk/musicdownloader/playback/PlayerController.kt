@@ -143,6 +143,33 @@ object QueueSyncPolicy {
         )
     }
 
+    /**
+     * v4.18: display rows follow fresh library truth by id
+     * (favourite/title/artist/album), while queue order,
+     * category and file path stay exactly as queued.
+     */
+    fun freshDisplay(
+        queue: List<Song>,
+        fresh: List<Song>,
+    ): List<Song> {
+        if (queue.isEmpty() || fresh.isEmpty()) return queue
+        val byId = fresh.associateBy { it.id }
+        return queue.map { shown ->
+            val now = byId[shown.id] ?: return@map shown
+            shown.copy(
+                title = now.title,
+                uploader = now.uploader,
+                isFavourite = now.isFavourite,
+                favoritedAt = now.favoritedAt,
+                album = now.album,
+                releaseYear = now.releaseYear,
+                genre = now.genre,
+                thumbnailPath = now.thumbnailPath,
+                customArtworkPath = now.customArtworkPath,
+            )
+        }
+    }
+
     /** Listening time left in the queue; see [remaining]. */
     data class Remaining(
         val totalSeconds: Long,
@@ -400,6 +427,20 @@ class PlayerController(
 
     /** Fallback repeat mode chosen before the controller connected. */
     private var desiredRepeatFallback: Int? = null
+
+    /** v4.18: favourite heart / titles never show stale. */
+    fun refreshDisplayFromLibrary(fresh: List<Song>) {
+        val merged = QueueSyncPolicy.freshDisplay(_queue.value, fresh)
+        if (merged != _queue.value) _queue.value = merged
+        _currentSong.value?.let { current ->
+            val one = QueueSyncPolicy.freshDisplay(
+                listOf(current), fresh,
+            ).firstOrNull()
+            if (one != null && one != current) {
+                _currentSong.value = one
+            }
+        }
+    }
 
     /** Watches library deletes so the queue never keeps a deleted song. */
     private var deleteWatcherJob: Job? = null

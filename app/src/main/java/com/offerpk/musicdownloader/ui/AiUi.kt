@@ -657,21 +657,10 @@ fun PodcastAiCard(
             )
             val urdu = Locale.getDefault().language == "ur"
             val app = context.applicationContext as? MusicApp
-            // Real library (v3.94): emptyList made every
-            // downloaded AI song look deleted to Gemini.
-            val librarySongs = app?.repository
-                ?.getAllSongsOnce().orEmpty()
-            val recordSummary = AiRecordPolicy.summaryForGemini(
-                AiRecordPolicy.totals(
-                    AiRecordPolicy.rows(
-                        AiSongsStore(context).load().entries,
-                        librarySongs,
-                        AiRecordStore(context).load(),
-                    ),
-                ),
-            )
+            // v4.18: podcast prompt carries podcast profile
+            // only; AI-song counts are cross-taste noise here.
             val geminiPlan = GeminiKeyStore(context).read()?.let { key ->
-                GeminiPodcastClient.plan(key, profile, urdu, recordSummary)
+                GeminiPodcastClient.plan(key, profile, urdu)
             }
             val query = geminiPlan?.query
                 ?: PodcastAiPolicy.localQuery(profile)
@@ -2259,6 +2248,13 @@ fun AiDownloadsSection(
                                                             section,
                                                             ideas.tombstones,
                                                             mutedKeys,
+                                                            // v4.18: visible index
+                                                            // entry is category-
+                                                            // confirmed; unknown
+                                                            // title must not block
+                                                            // exact song, explicit
+                                                            // wrong category does.
+                                                            unknownAllowed = true,
                                                         ) == null
                                             }
                                         if (best == null) {

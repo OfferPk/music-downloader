@@ -525,6 +525,7 @@
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes to add: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">Podcast subscriptions to add: %1$d</string>
     <string name="backup_preview_podcast_auto_download">Of those, %1$d will auto-download new episodes after restore.</string>
+    <string name="backup_preview_radio_overflow">%1$d radio favourites are over the limit and will not be added; your current favourites stay.</string>
     <string name="backup_preview_podcast_undo_note">Podcast subscriptions added by restore are not removed by Undo — unsubscribe them yourself if you do not want them.</string>
     <string name="default100_card_action">%1$s: %2$s by %3$s</string>
     <string name="backup_preview_playlists">Playlists in backup: %1$d (new: %2$d, songs to link: %3$d)</string>
@@ -1848,7 +1849,7 @@
     <string name="autodj_one_tap">Auto-DJ</string>
 
     <string name="ai_settings_title">AI — Gemini and daily songs</string>
-    <string name="ai_settings_desc">Add your own Gemini API key. It stays encrypted on this phone only — never in backup, logs or screenshots. Gemini only ever sees an aggregate summary (top artists, moods, topics and counts) — never your library list, song titles, ids or files. Without a key, recommendations use your local listening style.</string>
+    <string name="ai_settings_desc">Add your own Gemini API key. It stays encrypted on this phone only — never in backup, logs or screenshots. Gemini only ever sees aggregate mood, genre, topic and counts — never artist or channel names, your library list, song titles, ids or files. Without a key, recommendations use your local listening style.</string>
     <string name="ai_key_label">Gemini API key</string>
     <string name="ai_key_saved">Key saved on this phone</string>
     <string name="ai_key_not_saved">No key saved yet</string>

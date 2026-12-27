@@ -139,6 +139,10 @@ class UpdateViewModel(
         getApplication<Application>().getString(resId)
 
     private var downloadJob: Job? = null
+    // v4.18: cancel/supersede generation; a stale transfer
+    // finishing late must not resurrect state or files.
+    private val downloadGeneration =
+        java.util.concurrent.atomic.AtomicInteger(0)
     private val checkGeneration =
         java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -454,7 +458,10 @@ class UpdateViewModel(
      * it is complete (size + SHA-256 verified after).
      */
     fun downloadUpdate(release: LatestRelease) {
-        if (_state.value is UpdateState.Downloading) return
+        if (_state.value is UpdateState.Downloading ||
+            _state.value is UpdateState.Installing ||
+            _state.value is UpdateState.ReadyToInstall
+        ) return
         if (!downloadStarting.compareAndSet(false, true)) return
         keptInstallFile = null
         lastRelease = release
@@ -476,6 +483,7 @@ class UpdateViewModel(
         activeConnection?.disconnect()
         activeConnection = null
         downloadJob?.cancel()
+        val generation = downloadGeneration.incrementAndGet()
         downloadJob = viewModelScope.launch(Dispatchers.IO) {
             // Transfer is live and state is Downloading, which
             // guards re-entry from here (v3.98).
@@ -639,7 +647,7 @@ class UpdateViewModel(
                 totalBytes = release.apkSizeBytes,
                 versionName = release.versionName,
             )
-            runResumableDownload(release, file, part)
+            runResumableDownload(release, file, part, generation)
         }
     }
 
@@ -717,6 +725,7 @@ class UpdateViewModel(
         release: LatestRelease,
         file: File,
         part: File,
+        generation: Int,
     ) {
         val context = getApplication<Application>()
         var attempt = 0
@@ -724,7 +733,7 @@ class UpdateViewModel(
             currentCoroutineContext().ensureActive()
             val existing = if (part.exists()) part.length() else 0L
             if (existing == release.apkSizeBytes && existing > 0L) {
-                finishDownloaded(release, file, part)
+                finishDownloaded(release, file, part, generation)
                 return
             }
             attempt++
@@ -733,7 +742,7 @@ class UpdateViewModel(
                     transferOnce(release, part, existing)
                 val nowHave = if (part.exists()) part.length() else 0L
                 if (nowHave == release.apkSizeBytes) {
-                    finishDownloaded(release, file, part)
+                    finishDownloaded(release, file, part, generation)
                     return
                 }
                 // A permanent refusal (v3.36) will not change
@@ -1062,7 +1071,11 @@ class UpdateViewModel(
         release: LatestRelease,
         file: File,
         part: File,
+        generation: Int,
     ) {
+        // v4.18: cancelled/superseded transfer finishing
+        // late must not rename or publish state.
+        if (generation != downloadGeneration.get()) return
         val context = getApplication<Application>()
         file.delete()
         if (!part.renameTo(file)) {
@@ -1109,6 +1122,10 @@ class UpdateViewModel(
             UpdateLogic.ApkVerdict.Unverifiable
         ) {
             clearPendingDownload()
+        }
+        if (generation != downloadGeneration.get()) {
+            if (_state.value is UpdateState.Idle) file.delete()
+            return
         }
         _downloadDialogHidden.value = false
         _state.value = when (val verdict = check.verdict) {
@@ -1224,6 +1241,7 @@ class UpdateViewModel(
 
     /** Stop a running APK download and forget it completely. */
     fun cancelDownload() {
+        downloadGeneration.incrementAndGet()
         keptInstallFile = null
         val context = getApplication<Application>()
         downloadJob?.cancel()

@@ -116,6 +116,14 @@ interface SongDao {
     )
     suspend fun setFavourite(id: Long, favourite: Boolean, now: Long)
 
+    /** v4.18 atomic toggle; stale snapshots cannot re-write. */
+    @Query(
+        "UPDATE songs SET isFavourite = NOT isFavourite, " +
+            "favoritedAt = CASE WHEN NOT isFavourite " +
+            "THEN :now ELSE NULL END WHERE id = :id",
+    )
+    suspend fun toggleFavourite(id: Long, now: Long)
+
     /** Exact favourite + timestamp (restore undo, v3.08). */
     @Query(
         "UPDATE songs SET isFavourite = :favourite, " +

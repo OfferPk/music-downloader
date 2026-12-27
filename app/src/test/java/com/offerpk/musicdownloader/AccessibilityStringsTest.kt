@@ -335,14 +335,15 @@ class AccessibilityStringsTest {
                 "\\b(?i)(karo|chalao|roko|lagao|bhejo|" +
                     "chuno|kholo|dikhao|sunao|batao|dekho|" +
                     "dohrao|rakho|hatao|jao|badlo|dalo|" +
-                    "suno|likho|banao|aao)\\b",
+                    "suno|likho|banao|aao|lao|kar do|de do|le lo|sun lo)\\b",
             ).containsMatchIn(unquoted) ||
                 // v4.15: Urdu-script tum-forms too — the
                 // app must teach aap-form voice commands.
                 Regex(
                     "(چلاؤ|روکو|کھولو|دکھاؤ|کرو|لگاؤ|" +
                         "بھیجو|چنو|سناؤ|بتاؤ|دیکھو|بجاؤ|ڈالو|" +
-                        "رکھو|ہٹاؤ|جاؤ|بدلو|سنو|لکھو|بناؤ)",
+                        "رکھو|ہٹاؤ|جاؤ|بدلو|سنو|لکھو|بناؤ|لاؤ|کر دو|دے دو)" +
+                        "(?![\\u0600-\\u06FF])",
                 ).containsMatchIn(unquoted)
         }
         assertEquals(

@@ -67,6 +67,15 @@ import com.offerpk.musicdownloader.playback.carSectionCounts
 import com.offerpk.musicdownloader.playback.carVisibleSongs
 import com.offerpk.musicdownloader.playback.initialCarState
 
+private fun carTalkBack(
+    label: com.offerpk.musicdownloader.playback.CarLabel,
+): String =
+    if (java.util.Locale.getDefault().language == "ur") {
+        label.romanUrdu
+    } else {
+        label.english
+    }
+
 /**
  * Car mode dashboard (v2.75): the phone companion to Android
  * Auto. One section at a time (Songs / Naat / Qawwali tabs), that
@@ -345,8 +354,8 @@ fun CarModeScreen(
                     val count = sectionTotals[category] ?: 0
                     val tabModifier = Modifier
                         .weight(1f)
-                        .height(
-                            CarControlSizes.SECTION_TAB_HEIGHT_DP.dp,
+                        .heightIn(
+                            min = CarControlSizes.SECTION_TAB_HEIGHT_DP.dp,
                         )
                         .semantics {
                             this.selected = selected
@@ -354,7 +363,7 @@ fun CarModeScreen(
                             // (v3.74): TalkBack hears section
                             // and how many tracks, one stop.
                             contentDescription =
-                                label.english + ", " + count
+                                carTalkBack(label) + ", " + count
                         }
                     val tabContent: @Composable () -> Unit = {
                         Column(
@@ -366,6 +375,7 @@ fun CarModeScreen(
                                     sectionStringRes(category),
                                 ),
                                 fontSize = 20.sp,
+                                lineHeight = 30.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
@@ -405,10 +415,10 @@ fun CarModeScreen(
                     val label = CarLabels.listName(state.section, kind)
                     val tabModifier = Modifier
                         .weight(1f)
-                        .height(CarControlSizes.LIST_TAB_HEIGHT_DP.dp)
+                        .heightIn(min = CarControlSizes.LIST_TAB_HEIGHT_DP.dp)
                         .semantics {
                             this.selected = selected
-                            contentDescription = label.english +
+                            contentDescription = carTalkBack(label) +
                                 ", " + counts.countFor(kind)
                         }
                     val tabContent: @Composable () -> Unit = {
@@ -421,6 +431,7 @@ fun CarModeScreen(
                                     listKindStringRes(kind),
                                 ),
                                 fontSize = 17.sp,
+                                lineHeight = 26.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
@@ -509,7 +520,7 @@ fun CarModeScreen(
                         min = CarControlSizes.TRACK_ROW_MIN_HEIGHT_DP.dp,
                     )
                     .semantics {
-                        contentDescription = trackLabel.english
+                        contentDescription = carTalkBack(trackLabel)
                         this.selected = isCurrent
                     }
                     .clickable(role = Role.Button) {
@@ -750,9 +761,9 @@ private fun CarNowPlayingCard(
                     enabled = canPlayList,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(CarControlSizes.PLAY_BUTTON_DP.dp)
+                        .heightIn(min = CarControlSizes.PLAY_BUTTON_DP.dp)
                         .semantics {
-                            contentDescription = playListLabel.english
+                            contentDescription = carTalkBack(playListLabel)
                         },
                 ) {
                     Icon(
@@ -796,11 +807,11 @@ private fun CarNowPlayingCard(
             )
             val repeatModifier = Modifier
                 .fillMaxWidth()
-                .height(
-                    CarControlSizes.REPEAT_BUTTON_HEIGHT_DP.dp,
+                .heightIn(
+                    min = CarControlSizes.REPEAT_BUTTON_HEIGHT_DP.dp,
                 )
                 .semantics {
-                    contentDescription = repeatLabel.english
+                    contentDescription = carTalkBack(repeatLabel)
                     selected =
                         repeatMode != Player.REPEAT_MODE_OFF
                 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -421,6 +422,7 @@ fun LibraryImportDialog(
                                             .selectable(
                                                 selected = mode == entry,
                                                 onClick = { mode = entry },
+                                                role = Role.RadioButton,
                                             )
                                             .padding(vertical = 4.dp),
                                         verticalAlignment =
@@ -428,7 +430,7 @@ fun LibraryImportDialog(
                                     ) {
                                         RadioButton(
                                             selected = mode == entry,
-                                            onClick = { mode = entry },
+                                            onClick = null,
                                         )
                                         Column(
                                             modifier = Modifier

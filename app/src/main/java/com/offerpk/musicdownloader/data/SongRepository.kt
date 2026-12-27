@@ -55,7 +55,7 @@ class SongRepository(private val dao: SongDao) {
     suspend fun updateSong(song: Song) = dao.update(song)
 
     suspend fun toggleFavourite(song: Song) {
-        dao.setFavourite(song.id, !song.isFavourite, System.currentTimeMillis())
+        dao.toggleFavourite(song.id, System.currentTimeMillis())
     }
 
     /** Sets the favourite flag outright (backup import restores it). */

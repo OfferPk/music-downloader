@@ -810,6 +810,9 @@ class PlayerViewModel(
         }
     }
 
+    fun refreshDisplayFromLibrary(songs: List<Song>) =
+        controller.refreshDisplayFromLibrary(songs)
+
     /** Reload the queue-history rows against today's library. */
     fun refreshQueueHistory(songs: List<Song>) {
         _queueHistory.value = settings

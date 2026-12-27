@@ -10,6 +10,11 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.SettingsStore
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.content.Intent
+import android.content.IntentFilter
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -64,7 +69,7 @@ object DownloadScheduleWork {
         val settings = SettingsStore(context)
         val config = settings.downloadScheduleConfig()
         val workManager = WorkManager.getInstance(context)
-        if (!config.enabled || !hasHeldJobs(settings)) {
+        if (!config.enabled || !hasHeldJobs(settings, config)) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
             return
         }
@@ -79,6 +84,8 @@ object DownloadScheduleWork {
         // when the settings change (sync runs again then).
         val wakeDelay = DownloadScheduler.wakeDelaySeconds(
             until, config.requireWifi, config.requireCharging,
+            wifiPresent = hasUnmeteredInternet(context),
+            chargingPresent = isCharging(context),
         )
         if (wakeDelay == null) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
@@ -117,8 +124,44 @@ object DownloadScheduleWork {
      * episode store is read directly so this also works before
      * the podcast manager has initialised.
      */
-    private fun hasHeldJobs(settings: SettingsStore): Boolean {
-        if (settings.pendingDownloads.isNotBlank()) return true
-        return PodcastDownloadManager.hasScheduleWaitingEpisode()
+    private fun hasHeldJobs(
+        settings: SettingsStore,
+        config: ScheduleConfig,
+    ): Boolean {
+        // v4.18: overflow schedule-held links live in
+        // heldDownloads, not pendingDownloads; missing them
+        // cancelled the wake and stranded the download.
+        val songHeld = settings.pendingDownloads.isNotBlank() ||
+            settings.heldDownloads.isNotBlank()
+        return DownloadScheduler.heldInScope(
+            config, songHeld,
+            PodcastDownloadManager.hasScheduleWaitingEpisode(),
+        )
     }
+
+    private fun hasUnmeteredInternet(context: Context): Boolean =
+        try {
+            val manager = context.getSystemService(
+                ConnectivityManager::class.java,
+            )
+            val caps = manager?.activeNetwork?.let {
+                manager.getNetworkCapabilities(it)
+            }
+            caps != null && caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET,
+            ) && caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            )
+        } catch (_: Exception) { false }
+
+    private fun isCharging(context: Context): Boolean = try {
+        val intent = context.registerReceiver(
+            null, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+        )
+        val status = intent?.getIntExtra(
+            BatteryManager.EXTRA_STATUS, -1,
+        ) ?: -1
+        status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+    } catch (_: Exception) { false }
 }

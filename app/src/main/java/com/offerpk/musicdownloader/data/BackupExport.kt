@@ -283,6 +283,30 @@ data class BackupPodcastSubscription(
     val addedAtMs: Long = 0L,
 )
 
+/**
+ * v4.18: restore can only make auto-download MORE
+ * restrictive; a backup never brings mobile-data
+ * auto-download onto this phone.
+ */
+fun restrictiveBackupSubscription(
+    sub: BackupPodcastSubscription,
+): BackupPodcastSubscription =
+    if (sub.autoDownload) sub.copy(autoWifiOnly = true) else sub
+
+/** v4.18: favourites over the cap, counted not silent. */
+fun radioFavouritesOverflow(
+    currentEncoded: String?,
+    backupEncoded: String?,
+): Int {
+    if (backupEncoded.isNullOrBlank()) return 0
+    val radio = com.offerpk.musicdownloader.playback.RadioBrowser
+    val merged = radio.mergeStations(
+        radio.decodeStations(currentEncoded.orEmpty()),
+        radio.decodeStations(backupEncoded),
+    )
+    return (merged.size - radio.MAX_FAVOURITES).coerceAtLeast(0)
+}
+
 /** Cap on subscriptions one backup may carry (hand-edited guard). */
 const val MAX_BACKUP_PODCAST_SUBSCRIPTIONS = 500
 
@@ -3001,6 +3025,10 @@ class BackupManager(
                     podcastSubscriptionsToAdd(existing, carried)
                         .count { it.autoDownload }
                 } ?: 0,
+            radioFavouritesOverflow = radioFavouritesOverflow(
+                settings?.radioFavouritesRaw,
+                backupSettings?.radioFavourites,
+            ),
         )
     }
 

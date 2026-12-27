@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -161,6 +162,18 @@ fun NetworkBackupSection(
         schedule = config.sanitized()
         settings.saveDownloadScheduleConfig(schedule)
         runCatching { DownloadScheduleWork.sync(context) }
+        // v4.18: opening the gate must poke held jobs now,
+        // not wait for a network change or app restart.
+        runCatching {
+            (context.applicationContext as? MusicApp)
+                ?.onScheduleWake()
+        }
+    }
+    fun pokeHeldDownloads() {
+        runCatching {
+            (context.applicationContext as? MusicApp)
+                ?.onScheduleWake()
+        }
     }
     var summary by remember { mutableStateOf<String?>(null) }
     // Restore preview + undo (v3.08): a picked file is previewed
@@ -605,6 +618,7 @@ fun NetworkBackupSection(
                 onCheckedChange = {
                     wifiOnly = it
                     settings.wifiOnlyDownloads = it
+                    if (!it) pokeHeldDownloads()
                 },
                 modifier = Modifier.semantics {
                     contentDescription = wifiOnlyLabel
@@ -737,6 +751,7 @@ fun NetworkBackupSection(
                 onCheckedChange = {
                     wifiUnlimited = it
                     settings.wifiUnlimitedDataSaver = it
+                    pokeHeldDownloads()
                 },
                 modifier = Modifier.semantics {
                     contentDescription = wifiUnlimitedLabel
@@ -759,6 +774,7 @@ fun NetworkBackupSection(
                     onClick = {
                         dailyBudgetMb = value
                         settings.mobileDailyBudgetMb = value
+                        pokeHeldDownloads()
                     },
                     label = { Text(label) },
                     modifier = Modifier.semantics {
@@ -785,6 +801,7 @@ fun NetworkBackupSection(
                     onClick = {
                         monthlyBudgetMb = value
                         settings.mobileMonthlyBudgetMb = value
+                        pokeHeldDownloads()
                     },
                     label = { Text(label) },
                     modifier = Modifier.semantics {
@@ -812,6 +829,7 @@ fun NetworkBackupSection(
                     onClick = {
                         budgetAction = action
                         settings.budgetAction = action.name
+                        pokeHeldDownloads()
                     },
                     label = { Text(label) },
                     modifier = Modifier.semantics {
@@ -2015,6 +2033,15 @@ fun NetworkBackupSection(
                                 R.string
                                     .backup_preview_podcast_auto_download,
                                 preview.podcastAutoDownloadToAdd,
+                            ),
+                        )
+                    }
+                    if (preview.radioFavouritesOverflow > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_radio_overflow,
+                                preview.radioFavouritesOverflow,
                             ),
                         )
                     }
