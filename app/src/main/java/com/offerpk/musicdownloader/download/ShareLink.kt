@@ -60,57 +60,93 @@ internal object PrivateHostGuard {
             host.endsWith(".local") || host.endsWith(".internal") ||
             host.endsWith(".home.arpa")
         ) return true
-        if (':' in host) { // IPv6 literal
-            return host == "::1" || host == "::" ||
-                host.startsWith("fe8") || host.startsWith("fe9") ||
-                host.startsWith("fea") || host.startsWith("feb") ||
-                host.startsWith("fc") || host.startsWith("fd") ||
-                isMappedPrivateIpv6(host)
-        }
+        if (':' in host) return isPrivateIpv6(host)
         val addr = parseInetAton(host) ?: return false
         val a = (addr ushr 24).toInt()
         val b = (addr ushr 16).toInt() and 0xff
-        return a == 0 || a == 10 || a == 127 ||
-            (a == 100 && b in 64..127) ||
-            (a == 169 && b == 254) ||
-            (a == 172 && b in 16..31) ||
-            (a == 192 && b == 168) ||
-            (a == 192 && b == 0) ||
-            (a == 198 && (b == 18 || b == 19)) ||
-            a >= 240
+        return isPrivateIpv4(a, b)
     }
 
-    /** ::ffff:a.b.c.d and hex/expanded mapped forms (v4.02). */
-    private fun isMappedPrivateIpv6(host: String): Boolean {
-        val tail = when {
-            host.startsWith("::ffff:") -> host.removePrefix("::ffff:")
-            host.startsWith("0:0:0:0:0:ffff:") ->
-                host.removePrefix("0:0:0:0:0:ffff:")
-            else -> return false
+    /**
+     * IPv6 literal guard (v4.04): parse all eight groups so
+     * expanded loopback, IPv4-compatible ::127.0.0.1,
+     * mapped ::ffff:127.0.0.1 and NAT64 forms cannot slip
+     * past prefix checks. Invalid literals fail closed.
+     */
+    private fun isPrivateIpv6(rawHost: String): Boolean {
+        val host = rawHost.substringBefore('%')
+        val groups = parseIpv6Groups(host) ?: return true
+        val first = groups[0]
+        if (groups.all { it == 0 }) return true // ::
+        if (groups.dropLast(1).all { it == 0 } &&
+            groups.last() == 1
+        ) return true // ::1, any spelling
+        if (first in 0xfe80..0xfebf) return true // link-local
+        if (first and 0xfe00 == 0xfc00) return true // ULA
+        if (first and 0xff00 == 0xff00) return true // multicast
+        if (first == 0x2001 && groups[1] == 0x0db8) return true
+        val embedded = when {
+            // ::ffff:a.b.c.d mapped
+            groups.take(5).all { it == 0 } && groups[5] == 0xffff ->
+                groups[6] to groups[7]
+            // ::a.b.c.d compatible (loopback handled above)
+            groups.take(6).all { it == 0 } ->
+                groups[6] to groups[7]
+            // NAT64 64:ff9b::a.b.c.d and local-use 64:ff9b:1::
+            first == 0x0064 && groups[1] == 0xff9b &&
+                (groups[2] == 0 || groups[2] == 1) ->
+                groups[6] to groups[7]
+            else -> null
         }
-        parseInetAton(tail)?.let { addr ->
-            val a = (addr ushr 24).toInt()
-            val b = (addr ushr 16).toInt() and 0xff
-            return a == 0 || a == 10 || a == 127 ||
-                (a == 100 && b in 64..127) ||
-                (a == 169 && b == 254) ||
-                (a == 172 && b in 16..31) ||
-                (a == 192 && (b == 168 || b == 0)) ||
-                (a == 198 && (b == 18 || b == 19)) || a >= 240
+        return embedded?.let { (hi, lo) ->
+            isPrivateIpv4((hi ushr 8), (hi and 0xff))
+        } ?: false
+    }
+
+    private fun parseIpv6Groups(host: String): List<Int>? {
+        var text = host
+        // Embedded IPv4 tail becomes two hex groups.
+        if ('.' in text) {
+            val cut = text.lastIndexOf(':')
+            if (cut < 0) return null
+            val addr = parseInetAton(text.substring(cut + 1))
+                ?: return null
+            val hi = ((addr ushr 16) and 0xffff).toInt()
+            val lo = (addr and 0xffff).toInt()
+            text = text.substring(0, cut + 1) +
+                hi.toString(16) + ":" + lo.toString(16)
         }
-        val groups = tail.split(':')
-        if (groups.size != 2) return false
-        val hi = groups[0].toIntOrNull(16) ?: return false
-        val lo = groups[1].toIntOrNull(16) ?: return false
-        if (hi !in 0..0xffff || lo !in 0..0xffff) return false
-        val a = hi ushr 8; val b = hi and 0xff
-        return a == 0 || a == 10 || a == 127 ||
+        val halves = text.split("::")
+        if (halves.size > 2) return null
+        fun side(value: String): List<Int>? {
+            if (value.isEmpty()) return emptyList()
+            val parts = value.split(':')
+            if (parts.any { it.isEmpty() || it.length > 4 }) {
+                return null
+            }
+            return parts.map {
+                it.toIntOrNull(16)?.takeIf { n -> n in 0..0xffff }
+                    ?: return null
+            }
+        }
+        val left = side(halves[0]) ?: return null
+        if (halves.size == 1) {
+            return left.takeIf { it.size == 8 }
+        }
+        val right = side(halves[1]) ?: return null
+        val missing = 8 - left.size - right.size
+        if (missing < 1) return null
+        return left + List(missing) { 0 } + right
+    }
+
+    private fun isPrivateIpv4(a: Int, b: Int): Boolean =
+        a == 0 || a == 10 || a == 127 ||
             (a == 100 && b in 64..127) ||
             (a == 169 && b == 254) ||
             (a == 172 && b in 16..31) ||
             (a == 192 && (b == 168 || b == 0)) ||
-            (a == 198 && (b == 18 || b == 19)) || a >= 240
-    }
+            (a == 198 && (b == 18 || b == 19)) ||
+            a >= 240
 
     /** Credentials / token params never queue or persist (v4.02). */
     fun hasCredentialsOrSensitiveParams(url: String): Boolean =

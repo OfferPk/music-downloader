@@ -101,7 +101,7 @@ fun ListeningGoalsCard(section: ContentCategory) {
             Text(
                 text = stringResource(
                     R.string.goal_title,
-                    section.label,
+                    stringResource(section.labelRes),
                 ),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() },

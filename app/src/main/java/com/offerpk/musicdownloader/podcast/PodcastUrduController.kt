@@ -213,11 +213,22 @@ class PodcastUrduController(
                 sentences = result.sentences
                 manualCaptions = result.manual
                 if (result.alreadyUrdu) {
-                    // Creator's own Urdu captions: no model needed.
-                    urduTexts = result.sentences.map { it.text }
-                    sessionCache[id] = CachedUrdu(sentences, urduTexts, manualCaptions)
-                    publishReady(currentText = null)
-                    return
+                    // Creator's own Urdu captions: no model
+                    // needed — but only after the same verdict
+                    // translated text must pass (v4.04). A
+                    // mislabelled English/Roman/Arabic track
+                    // falls through to honest translation.
+                    val texts = result.sentences.map { it.text }
+                    if (PodcastUrduPolicy
+                            .urduTranslationUsable(texts)
+                    ) {
+                        urduTexts = texts
+                        sessionCache[id] = CachedUrdu(
+                            sentences, urduTexts, manualCaptions,
+                        )
+                        publishReady(currentText = null)
+                        return
+                    }
                 }
                 if (!translator.isModelDownloaded()) {
                     _state.value = if (userPressedDownload) {
@@ -408,6 +419,6 @@ class PodcastUrduController(
     companion object {
         /** Urdu/Arabic script block check for translated text. */
         fun containsUrduScript(text: String): Boolean =
-            text.any { it in '\u0600'..'\u06FF' }
+            PodcastUrduPolicy.isMostlyUrduScript(text)
     }
 }

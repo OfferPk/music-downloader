@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.playback
 
+import com.offerpk.musicdownloader.download.PrivateHostGuard
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -875,8 +876,11 @@ object RadioBrowser {
         }
         val uri = runCatching { java.net.URI(url) }.getOrNull()
             ?: return null
+        // v4.04: directory/backup rows may not point the
+        // player or favicon loader at the home network.
         return if (uri.scheme.equals("https", ignoreCase = true) &&
-            !uri.host.isNullOrBlank() && uri.userInfo == null
+            !uri.host.isNullOrBlank() && uri.userInfo == null &&
+            !PrivateHostGuard.isPrivateOrLocalHost(uri.host)
         ) {
             url
         } else {

@@ -151,6 +151,14 @@ fun CarModeScreen(
     val counts = remember(songs, state.section) {
         carSectionCounts(songs, state.section)
     }
+    val categoryLabels = mapOf(
+        ContentCategory.SONGS to
+            stringResource(ContentCategory.SONGS.labelRes),
+        ContentCategory.NAAT to
+            stringResource(ContentCategory.NAAT.labelRes),
+        ContentCategory.QAWWALI to
+            stringResource(ContentCategory.QAWWALI.labelRes),
+    )
     val sectionTotals = remember(songs) {
         ContentCategory.entries.associateWith { category ->
             carSectionCounts(songs, category).all
@@ -296,7 +304,7 @@ fun CarModeScreen(
                             sectionName = command.category.name
                             VoiceFeedback(
                                 R.string.voice_done_section,
-                                command.category.label,
+                                categoryLabels.getValue(command.category),
                             )
                         }
                         com.offerpk.musicdownloader.playback
@@ -313,7 +321,7 @@ fun CarModeScreen(
                             VoiceFeedback(
                                 R.string
                                     .voice_done_section_favourites,
-                                command.category.label,
+                                categoryLabels.getValue(command.category),
                             )
                         }
                         else -> onVoiceResult(result)

@@ -4,6 +4,8 @@ import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -67,7 +69,7 @@ import kotlinx.coroutines.launch
  * an alternate whose checksum no longer matches the original is
  * stripped with a note, not shown against the wrong words.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LyricsSheet(
     song: Song,
@@ -183,7 +185,7 @@ fun LyricsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(stringResource(R.string.lyrics_title), style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(stringResource(R.string.lyrics_size_small) to 14, stringResource(R.string.lyrics_size_medium) to 16, stringResource(R.string.lyrics_size_large) to 20)
                     .forEach { (label, size) ->
                         FilterChip(
@@ -328,7 +330,7 @@ fun LyricsSheet(
                         }
                     }
                     // This song's profile (or the default it follows).
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(modifier = Modifier.padding(top = 12.dp)) {
@@ -406,7 +408,7 @@ fun LyricsSheet(
                         }
                     }
                     // All-songs default profile.
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(

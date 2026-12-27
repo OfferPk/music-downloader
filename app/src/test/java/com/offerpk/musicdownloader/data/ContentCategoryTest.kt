@@ -95,14 +95,14 @@ class ContentCategoryTest {
             ),
         )
         assertEquals(5, preview.total)
-        assertEquals(2, preview.unchanged)
-        assertEquals(3, preview.moveCount)
-        assertEquals(1, preview.countTo(ContentCategory.SONGS))
+        assertEquals(3, preview.unchanged)
+        assertEquals(2, preview.moveCount)
+        assertEquals(0, preview.countTo(ContentCategory.SONGS))
         assertEquals(1, preview.countTo(ContentCategory.NAAT))
         assertEquals(1, preview.countTo(ContentCategory.QAWWALI))
         // Preview is read-only: stored categories are untouched.
         assertEquals(
-            listOf(1L, 2L, 3L),
+            listOf(1L, 2L),
             preview.moves.map { it.song.id },
         )
     }

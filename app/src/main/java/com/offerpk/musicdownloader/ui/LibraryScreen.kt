@@ -447,6 +447,10 @@ fun LibraryScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
+                // v4.04: accessible name stays after typing.
+                label = {
+                    Text(stringResource(R.string.v404_library_search_label))
+                },
                 placeholder = { Text(stringResource(R.string.search_field_hint)) },
                 leadingIcon = {
                     Icon(imageVector = Icons.Filled.Search, contentDescription = null)
@@ -1674,7 +1678,7 @@ fun LibraryScreen(
                     Text(stringResource(R.string.library_autosort_total, autoSortPreview.total))
                     Text(stringResource(R.string.library_autosort_correct, autoSortPreview.unchanged))
                     ContentCategory.entries.forEach { cat ->
-                        Text(stringResource(R.string.library_autosort_move_to, cat.label, autoSortPreview.countTo(cat)))
+                        Text(stringResource(R.string.library_autosort_move_to, stringResource(cat.labelRes), autoSortPreview.countTo(cat)))
                     }
                     Text(
                         stringResource(R.string.library_autosort_total_move, autoSortPreview.moveCount),
@@ -1854,7 +1858,7 @@ fun LibraryScreen(
                             Text(
                                 stringResource(
                                     R.string.bulk_move_to_option,
-                                    cat.label,
+                                    stringResource(cat.labelRes),
                                     plan.toMove.size,
                                     plan.alreadyThere,
                                 ),
@@ -1883,7 +1887,7 @@ fun LibraryScreen(
                     stringResource(
                         R.string.bulk_move_confirm_title,
                         plan.toMove.size,
-                        target.label,
+                        stringResource(target.labelRes),
                     ),
                 )
             },
@@ -1893,7 +1897,7 @@ fun LibraryScreen(
                         stringResource(
                             R.string.bulk_move_confirm_body,
                             plan.toMove.size,
-                            target.label,
+                            stringResource(target.labelRes),
                         ),
                     )
                     if (plan.alreadyThere > 0) {
@@ -1901,7 +1905,7 @@ fun LibraryScreen(
                             stringResource(
                                 R.string.bulk_move_already_note,
                                 plan.alreadyThere,
-                                target.label,
+                                stringResource(target.labelRes),
                             ),
                         )
                     }
@@ -2290,7 +2294,7 @@ private fun SmartCollectionsSection(
                     Text(
                         text = stringResource(
                             R.string.smart_title,
-                            section.label,
+                            stringResource(section.labelRes),
                         ),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.semantics { heading() },
@@ -2512,7 +2516,7 @@ private fun SmartCollectionCard(
     val playAllDescription = stringResource(
         R.string.smart_play_all_desc,
         title,
-        section.label,
+        stringResource(section.labelRes),
     )
     Card(
         modifier = Modifier

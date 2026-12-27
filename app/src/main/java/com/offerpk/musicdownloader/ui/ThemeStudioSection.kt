@@ -140,7 +140,7 @@ fun ThemeStudioSection(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = category.label,
+                text = stringResource(category.labelRes),
                 style = MaterialTheme.typography.bodyMedium,
             )
             AccentSwatchRow(
@@ -325,7 +325,7 @@ private fun ThemePreviewCard(config: ThemeStudioConfig, dark: Boolean) {
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Text(
-                            text = category.label,
+                            text = stringResource(category.labelRes),
                             style = MaterialTheme.typography.labelLarge,
                             color = Color(onContainer),
                         )

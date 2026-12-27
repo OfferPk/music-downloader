@@ -172,7 +172,7 @@ fun LibraryHealthScreen(
                 Text(
                     stringResource(
                         R.string.health_category_count,
-                        cat.label,
+                        stringResource(cat.labelRes),
                         report.categoryCounts[cat] ?: 0,
                     ),
                 )
@@ -245,7 +245,7 @@ fun LibraryHealthScreen(
                         text = stringResource(
                             R.string.health_duplicate_line,
                             group.keep.title,
-                            group.category.label,
+                            stringResource(group.category.labelRes),
                             group.songs.size,
                         ),
                         style = MaterialTheme.typography.bodySmall,
@@ -978,7 +978,11 @@ private fun DuplicateGroupCard(
                         Text(
                             text = stringResource(
                                 R.string.health_dup_song_meta,
-                                ContentCategory.fromName(song.category).label,
+                                stringResource(
+                                    ContentCategory.fromName(
+                                        song.category,
+                                    ).labelRes,
+                                ),
                                 formatDuration(song.durationSec),
                                 song.playCount,
                             ) + (song.qualityLabel
@@ -1665,8 +1669,9 @@ private fun OrphanRow(
             Text(
                 text = stringResource(
                     R.string.health_relink_orphan_meta,
-                    orphan.folderCategory?.label
-                        ?: stringResource(
+                    orphan.folderCategory?.let {
+                        stringResource(it.labelRes)
+                    } ?: stringResource(
                             R.string.health_relink_orphan_root,
                         ),
                     formatFileSize(orphan.sizeBytes),
@@ -1772,9 +1777,11 @@ private fun PublicRenameSection(
                                         R.string
                                             .health_rename_from,
                                         rename.currentName,
-                                        ContentCategory.fromName(
-                                            rename.song.category,
-                                        ).label,
+                                        stringResource(
+                                            ContentCategory.fromName(
+                                                rename.song.category,
+                                            ).labelRes,
+                                        ),
                                     ),
                                     style = MaterialTheme
                                         .typography.bodySmall,

@@ -8,6 +8,7 @@ import java.net.URL
 import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.ln
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -685,10 +686,14 @@ object GeminiPodcastClient {
                     requestMethod = "GET"
                     connectTimeout = TIMEOUT_MS
                     readTimeout = TIMEOUT_MS
+                    // v4.04: the key header never rides a redirect.
+                    instanceFollowRedirects = false
                     // Header only — a key in the URL would land in logs.
                     setRequestProperty("x-goog-api-key", key)
                 }
                 statusForHttpCode(connection.responseCode)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 GeminiKeyStatus.NETWORK
             } finally {
@@ -766,6 +771,7 @@ object GeminiPodcastClient {
                 requestMethod = "POST"
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
+                instanceFollowRedirects = false
                 doOutput = true
                 setRequestProperty("x-goog-api-key", key)
                 setRequestProperty("Content-Type", "application/json")
@@ -799,6 +805,8 @@ object GeminiPodcastClient {
                 }
             }
             text.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         } finally {

@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.search
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.ui.LibrarySearchText
 
 /**
  * Pure search-robustness rules (v2.43): recent searches, result
@@ -82,9 +83,11 @@ object SearchResultsPolicy {
         for (result in results) {
             val id = result.videoId.trim()
             if (id.isEmpty()) continue
+            // v4.04: Urdu/Arabic variants and digits fold
+            // before duplicate comparison.
             val songKey = listOf(
-                result.title.trim().lowercase(),
-                result.artist.trim().lowercase(),
+                LibrarySearchText.normalize(result.title),
+                LibrarySearchText.normalize(result.artist),
                 result.durationSec.toString(),
             ).joinToString("|")
             // Unknown duration (0) is too weak a signal to call
@@ -150,25 +153,24 @@ object SearchResultsPolicy {
 
     /**
      * Downloaded songs matching [query], for when there is no
-     * connection (or no online result): every query word must
-     * appear in the title or uploader. De-duplicated by video id,
-     * newest download first, capped. Blank query matches nothing —
-     * the Library tab is the place to browse everything.
+     * connection (or no online result). Urdu-aware matching
+     * (v4.04) across title/uploader/album/genre/year, the
+     * same folding Library search uses. De-duplicated by
+     * video id (one tap plays one stored row), newest first,
+     * capped. Blank query matches nothing.
      */
     fun offlineDownloadedMatches(
         songs: List<Song>,
         query: String,
         maxResults: Int = 20,
     ): List<Song> {
-        val words = RecentSearches.normalize(query).lowercase()
-            .split(" ").filter { it.isNotEmpty() }
+        val words = LibrarySearchText.tokens(
+            RecentSearches.normalize(query),
+        )
         if (words.isEmpty()) return emptyList()
         val seenIds = mutableSetOf<String>()
         return songs
-            .filter { song ->
-                val haystack = "${song.title} ${song.uploader}".lowercase()
-                words.all { it in haystack }
-            }
+            .filter { song -> LibrarySearchText.matches(song, words) }
             .sortedByDescending { it.dateAdded }
             .filter { it.videoId.isNotBlank() && seenIds.add(it.videoId) }
             .take(maxResults.coerceAtLeast(0))

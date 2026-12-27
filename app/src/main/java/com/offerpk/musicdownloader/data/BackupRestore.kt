@@ -554,15 +554,27 @@ object RestoreUndoJournalCodec {
         return obj
     }
 
-    private fun parseSongState(obj: JSONObject): SongRestoreState =
-        SongRestoreState(
+    private fun parseSongState(
+        obj: JSONObject,
+    ): SongRestoreState? {
+        // v4.04: corrupt journal section skips the entry;
+        // undo must never restore a track into Songs by
+        // invention. A missing legacy category stays blank
+        // (category guard then does nothing, other fields
+        // can still undo); present-but-corrupt is rejected.
+        val rawCategory = obj.optString("category")
+        val strictCategory = if (rawCategory.isBlank()) {
+            ""
+        } else {
+            ContentCategory.parseStrict(rawCategory)?.name
+                ?: return null
+        }
+        return SongRestoreState(
             songId = obj.optLong("songId", 0L),
             isFavourite = obj.optBoolean("isFavourite", false),
             favoritedAt = obj.optLong("favoritedAt", 0L)
                 .takeIf { it > 0L },
-            category = ContentCategory.fromName(
-                obj.optString("category"),
-            ).name,
+            category = strictCategory,
             durationSec = obj.optLong("durationSec", 0L)
                 .coerceAtLeast(0L),
             qualityLabel = obj.optString("qualityLabel")
@@ -585,6 +597,7 @@ object RestoreUndoJournalCodec {
             boostHeadphoneDb = (obj.opt("boostHeadphoneDb") as? Number)?.toFloat(),
             boostCarDb = (obj.opt("boostCarDb") as? Number)?.toFloat(),
         )
+    }
 
     private fun lyricsJson(row: TrackLyrics): JSONObject {
         val obj = JSONObject()
@@ -645,6 +658,13 @@ object RestoreUndoJournalCodec {
         val id = obj.optLong("id", 0L)
         val songId = obj.optLong("songId", 0L)
         if (id <= 0 || songId <= 0) return null
+        val rawCategory = obj.optString("category")
+        val strictCategory = if (rawCategory.isBlank()) {
+            ""
+        } else {
+            ContentCategory.parseStrict(rawCategory)?.name
+                ?: return null
+        }
         return TrackBookmark(
             id = id,
             songId = songId,
@@ -655,9 +675,7 @@ object RestoreUndoJournalCodec {
             title = obj.optString("title"),
             note = obj.optString("note"),
             kind = BookmarkKind.fromName(obj.optString("kind")).name,
-            category = ContentCategory.fromName(
-                obj.optString("category"),
-            ).name,
+            category = strictCategory,
             createdAt = obj.optLong("createdAt", 0L),
             updatedAt = obj.optLong("updatedAt", 0L),
         )

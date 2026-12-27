@@ -112,6 +112,31 @@ object PodcastUrduPolicy {
         text.any { it in '\u0600'..'\u06FF' }
 
     /**
+     * Mostly Urdu script (v4.04): at least half the letters
+     * are Arabic-script. One Urdu word inside a long English
+     * sentence no longer makes the sentence "Urdu".
+     */
+    fun isMostlyUrduScript(text: String): Boolean {
+        var letters = 0
+        var script = 0
+        for (ch in text) {
+            if (!ch.isLetter()) continue
+            letters++
+            if (ch.code in 0x0600..0x06FF ||
+                ch.code in 0x0750..0x077F ||
+                ch.code in 0x08A0..0x08FF ||
+                ch.code in 0xFB50..0xFDFF ||
+                ch.code in 0xFE70..0xFEFF
+            ) script++
+        }
+        return script >= 2 && script * 2 >= letters
+    }
+
+    /** Letters used in Urdu but not ordinary Arabic text. */
+    fun hasUrduSpecificLetter(text: String): Boolean =
+        text.any { it in "ےھٹڈڑںچپگژ" }
+
+    /**
      * Translation verdict (v3.99): at least half the sentences
      * must really be Urdu script before the result may be
      * called Ready or cached. Below that, failed sentences
@@ -122,8 +147,12 @@ object PodcastUrduPolicy {
      */
     fun urduTranslationUsable(texts: List<String>): Boolean {
         if (texts.isEmpty()) return false
-        val urdu = texts.count { containsUrduScript(it) }
-        return urdu > 0 && urdu * 2 >= texts.size
+        val urdu = texts.count { isMostlyUrduScript(it) }
+        // v4.04: script ratio per sentence plus at least
+        // one Urdu-specific letter in the set, so mislabelled
+        // English/Roman/Arabic captions are not called Urdu.
+        return urdu > 0 && urdu * 2 >= texts.size &&
+            texts.any { hasUrduSpecificLetter(it) }
     }
 
     /**

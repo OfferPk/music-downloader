@@ -228,7 +228,7 @@ fun LibraryImportDialog(
                                 Text(
                                     stringResource(
                                         R.string.import_preview_category,
-                                        category.label,
+                                        stringResource(category.labelRes),
                                         currentPlan.countFor(category),
                                     ),
                                 )
@@ -303,7 +303,7 @@ fun LibraryImportDialog(
                                         FilterChip(
                                             selected = manualAll == cat,
                                             onClick = { manualAll = cat },
-                                            label = { Text(cat.label) },
+                                            label = { Text(stringResource(cat.labelRes)) },
                                         )
                                     }
                                 }
@@ -403,7 +403,7 @@ fun LibraryImportDialog(
                                                                 ))
                                                 },
                                                 label = {
-                                                    Text(item.category.label)
+                                                    Text(stringResource(item.category.labelRes))
                                                 },
                                             )
                                         }
