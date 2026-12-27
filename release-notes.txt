@@ -1,4 +1,4 @@
-# version: 3.89
-- Backup export adhoora reh jaye to saaf paighaam aur dobara export ka button; kuch delete nahi hota.
-- Section move/restore ki jaanch durust: kamyab move ab ghalat "badla hua" nahi gina jata.
-- Update oopar, uninstall na karein.
+# version: 3.90
+- خفیہ بیک اپ کا پاس ورڈ گم ہو جائے تو سادہ بیک اپ نہیں لکھی جاتی؛ برآمد رک جاتی ہے۔
+- خراب ریکارڈ پر عوامی نقل غلط حصے میں واپس نہیں بنتی؛ گانے، نعت اور قوالی الگ رہتے ہیں۔
+- اوپر اپڈیٹ کریں، اَن انسٹال نہ کریں۔

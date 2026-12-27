@@ -82,6 +82,23 @@ class MusicApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // StrictMode (v3.90): debuggable builds only,
+        // log-only — main-thread disk/network surfaces
+        // in development, shipped APK unaffected.
+        if (applicationInfo.flags and
+            android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        ) {
+            android.os.StrictMode.setThreadPolicy(
+                android.os.StrictMode.ThreadPolicy.Builder()
+                    .detectDiskReads().detectDiskWrites()
+                    .detectNetwork().penaltyLog().build(),
+            )
+            android.os.StrictMode.setVmPolicy(
+                android.os.StrictMode.VmPolicy.Builder()
+                    .detectLeakedClosableObjects()
+                    .penaltyLog().build(),
+            )
+        }
         // A fresh process has no live playback session yet, so a
         // Now Playing widget face left over from a previous
         // process is stale: clear it to the empty state. A

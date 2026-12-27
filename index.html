@@ -49,7 +49,7 @@
   <p class="tag">Paste a YouTube link. Download the song. Let it play — offline, ad-free, while you drive.</p>
 
   <a class="download-btn" href="https://github.com/OfferPk/music-downloader/releases/download/latest/music-downloader-debug.apk">&#11015; Download the app (APK)</a>
-  <p class="note">Free, no account, no ads. Latest debug build, updated on every release.</p>
+  <p class="note" id="version-note">Free, no account, no ads. Latest debug build, updated on every release.</p>
 
   <h2>Install it</h2>
   <ol>
@@ -103,5 +103,14 @@
     Personal project — not affiliated with YouTube, Google or Spotify.
   </p>
 </div>
+<script>
+fetch("version.json", {cache: "no-store"}).then(function(r){return r.json();}).then(function(v){
+  if (v && v.versionName) {
+    document.getElementById("version-note").textContent =
+      "Free, no account, no ads. Latest version " + v.versionName +
+      " (build " + v.versionCode + "), updated on every release.";
+  }
+}).catch(function(){});
+</script>
 </body>
 </html>

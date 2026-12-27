@@ -101,7 +101,15 @@ object AiVault {
      * Pauses stay tiny — the shared lock is held.
      */
     internal var readAttempt: (File) -> String? = { file ->
-        if (file.isFile) file.readText() else null
+        // Bounded read (v3.90): a huge corrupt store
+        // must quarantine, not OOM on the way there.
+        if (!file.isFile) {
+            null
+        } else if (file.length() > MAX_STORE_BYTES) {
+            throw IOException("store too large")
+        } else {
+            file.readText()
+        }
     }
     internal var retryPause: (Long) -> Unit = { ms ->
         runCatching { Thread.sleep(ms) }
@@ -315,6 +323,15 @@ object AiVault {
     ): WriteResult {
         val dir = file.parentFile
             ?: return WriteResult.Failed(FailReason.NO_DIRECTORY)
+        // Validate the NEW payload before any rotation
+        // (v3.90): an oversize/invalid snapshot must fail
+        // here, not land, start a mutation, and then
+        // quarantine on read with the old bak serving.
+        if (valid != null && !isValid(valid, text)) {
+            return WriteResult.Failed(
+                FailReason.IO_ERROR, "invalid payload",
+            )
+        }
         dir.mkdirs()
         sweepStrayTmp(file)
         val newBytes = text.toByteArray(Charsets.UTF_8)
@@ -342,11 +359,22 @@ object AiVault {
             } else {
                 // Corrupt main: preserve it aside; the older
                 // last-good bak stays exactly as it was.
-                quarantine(file)
+                // If it cannot be moved aside, fail rather
+                // than overwrite the evidence (v3.90).
+                if (quarantine(file) == null && file.isFile) {
+                    return WriteResult.Failed(
+                        FailReason.IO_ERROR,
+                        "quarantine failed",
+                    )
+                }
             }
         } else if (file.isFile) {
             // Exists but unreadable: preserve, do not poison.
-            quarantine(file)
+            if (quarantine(file) == null && file.isFile) {
+                return WriteResult.Failed(
+                    FailReason.IO_ERROR, "quarantine failed",
+                )
+            }
         }
         val landed = writeAtomicBytes(file, newBytes)
         if (!landed.ok) return landed
@@ -471,6 +499,13 @@ object AiVault {
         var cause: Throwable? = e
         while (cause != null) {
             val message = cause.message.orEmpty()
+            // Errno-aware (v3.90): ENOSPC from a rename is
+            // no-space, not a transient IO retry.
+            if (cause is android.system.ErrnoException &&
+                cause.errno == android.system.OsConstants.ENOSPC
+            ) {
+                return FailReason.NO_SPACE
+            }
             if (cause is IOException &&
                 (message.contains("No space", ignoreCase = true) ||
                     message.contains("ENOSPC", ignoreCase = true))
@@ -516,4 +551,5 @@ object AiVault {
     }
 
     private const val SLACK_BYTES = 8_192L
+    private const val MAX_STORE_BYTES = 16L * 1024 * 1024
 }

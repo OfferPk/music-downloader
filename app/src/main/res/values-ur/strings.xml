@@ -523,6 +523,7 @@
     <string name="backup_restore_interrupted">بحالی مکمل ہونے سے پہلے رک گئی۔ جو کچھ شامل ہو چکا تھا وہ یہیں ہے — کچھ واپس نہیں کیا گیا اور کچھ حذف نہیں ہوا۔ آپ وہی بیک اپ دوبارہ بحال کر کے اسے مکمل کر سکتے ہیں۔</string>
     <string name="backup_restore_interrupted_dismiss">سمجھ گیا</string>
     <string name="backup_export_interrupted">آخری بیک اپ برآمد شاید مکمل نہیں ہوئی، اس لیے وہ فائل ادھوری ہو سکتی ہے۔ مکمل بیک اپ کے لیے دوبارہ برآمد کریں۔ کچھ حذف نہیں ہوا۔</string>
+    <string name="backup_export_encrypted_password_lost">خفیہ بیک اپ روک دی گئی کیونکہ فائل چنتے وقت پاس ورڈ محفوظ نہیں رہا۔ کوئی سادہ بیک اپ نہیں لکھی گئی۔ دوبارہ برآمد کریں اور پاس ورڈ لکھیں۔</string>
     <string name="backup_export_retry">دوبارہ برآمد کریں</string>
     <string name="backup_export_interrupted_dismiss">سمجھ گیا</string>
     <string name="trash_move_title">Trash mein bhejein?</string>

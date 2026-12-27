@@ -308,7 +308,11 @@ object DiagnosticsReport {
     fun sanitize(text: String, maxChars: Int = MAX_ERROR_CHARS): String {
         // Cookie material first (v3.31): headers, session
         // assignments, Netscape lines, --cookies path.
-        var out = SecretScrub.scrub(text)
+        // Pre-cap (v3.90): a huge raw log must not run
+        // every scrub regex over megabytes on the way to
+        // a 500-char entry; anything past the cap is
+        // dropped before it can leak or stall.
+        var out = SecretScrub.scrub(text.take(8_192))
         // v3.73 title/key holes: a Destination line or a
         // title/track/song assignment names the user's own
         // music, and dotted key shapes slip past the long
@@ -359,6 +363,15 @@ object DiagnosticsReport {
         }
         out = Regex("""[\w.+-]+@[\w-]+\.[\w.-]+""")
             .replace(out, "[email removed]")
+        out = Regex("""(?i)\bcontent://\S+""")
+            .replace(out, "[link removed]")
+        // IPv6 (v3.90), bracketed or bare; ordinary clock
+        // times have too few groups to match.
+        out = Regex(
+            """\[[0-9a-fA-F:]{2,}\]""" +
+                """|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){4,}""" +
+                """[0-9a-fA-F]{1,4}(?![0-9a-fA-F:])""",
+        ).replace(out, "[address removed]")
         out = Regex(
             """(?i)\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]+""" +
                 """|\bgithub_pat_\S+|\bBearer\s+\S+""",
@@ -379,7 +392,7 @@ object DiagnosticsReport {
         out = Regex("""(?:/[\w.\-]+){2,}""")
             .replace(out, "[path removed]")
         out = Regex(
-            """(?i)\b[\w\-]+\.(?:mp3|m4a|aac|ogg|opus|webm|mp4|mkv|part)\b""",
+            """(?i)\b[\w\-]+\.(?:mp3|m4a|aac|ogg|opus|webm|mp4|mkv|part|flac|wav|json|m3u)\b""",
         ).replace(out, "[file removed]")
         // Long secret-shaped strings and long digit runs.
         out = Regex("""\b[A-Za-z0-9_\-]{32,}\b""")
