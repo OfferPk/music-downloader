@@ -409,7 +409,7 @@ class PlaybackBoundaryV371Test {
                 segmentPercent = 94,
             )!!
             assertEquals(AiOutcomeKind.FULL, outcome.kind)
-            assertEquals(100, outcome.percent)
+            assertEquals(94, outcome.percent) // v4.17 asal segment
         }
         // Natural end / repeat wrap are full without a flag.
         assertEquals(

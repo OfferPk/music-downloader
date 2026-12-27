@@ -77,7 +77,10 @@ object DownloadScheduleWork {
         // Quiet hours cover the whole window: no wake can help.
         // The job stays saved and starts on manual override or
         // when the settings change (sync runs again then).
-        if (until == null) {
+        val wakeDelay = DownloadScheduler.wakeDelaySeconds(
+            until, config.requireWifi, config.requireCharging,
+        )
+        if (wakeDelay == null) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
             return
         }
@@ -86,7 +89,7 @@ object DownloadScheduleWork {
         // time rules already allow a start, only the Wi-Fi /
         // charging constraints below are holding the job, and
         // WorkManager itself waits for them.
-        val delaySeconds = until * 60L + 5L
+        val delaySeconds = wakeDelay
         val constraints = Constraints.Builder()
             .apply {
                 if (config.requireWifi) {

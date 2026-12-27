@@ -245,6 +245,14 @@ class CookieStore(context: Context) {
             ) {
                 candidate.delete()
             }
+            // v4.17: crash mid-import tmp credential sweep;
+            // import runs under the lock, so a tmp seen
+            // here is foreign/dead.
+            if (candidate.name.startsWith("cookies-") &&
+                candidate.name.endsWith(".tmp")
+            ) {
+                candidate.delete()
+            }
         }
     }
 
@@ -396,7 +404,8 @@ class CookieStore(context: Context) {
             val kept = mutableListOf(
                 "# Netscape HTTP Cookie File",
             )
-            for (rawLine in text.lineSequence()) {
+            for (rawLine in normalizeImportText(text)
+                .lineSequence()) {
                 val line = rawLine.trim()
                 if (line.isEmpty() ||
                     (line.startsWith("#") &&
@@ -484,7 +493,14 @@ class CookieStore(context: Context) {
          * Names/values are read only to count the line and
          * are never retained.
          */
-        fun parse(text: String, nowSec: Long): CookieSummary? {
+        /** v4.17: Windows exports arrive CRLF + BOM. */
+        fun normalizeImportText(text: String): String =
+            text.removePrefix("\uFEFF")
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+
+        fun parse(rawText: String, nowSec: Long): CookieSummary? {
+            val text = normalizeImportText(rawText)
             if (text.any { it.code < 9 || it.code in 11..31 }) {
                 return null
             }

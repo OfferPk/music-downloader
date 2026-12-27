@@ -234,13 +234,17 @@ object DownloadDataSaver {
      * download. yt-dlp reports cumulative bytes per file, so a
      * drop means a new file/stream started (next playlist song,
      * merged audio track) and its bytes count from its own start.
-     * A first tick counts in full, which is exact for a fresh
-     * download and can recount the resumed part of a resumed one —
-     * the safe side for a data budget, and labelled approximate.
+     * v4.17: a first tick is only a baseline (delta 0). The
+     * tracker resets at enqueue, so counting the first tick
+     * in full recounted a running song's whole progress (and
+     * a resumed song's kept bytes) into the budget, pausing
+     * downloads on a jhoota-full budget. Undercounting one
+     * first tick is the honest side.
      */
     fun progressDelta(lastBytes: Long?, currentBytes: Long): Long {
         if (currentBytes <= 0L) return 0L
-        if (lastBytes == null || currentBytes < lastBytes) {
+        if (lastBytes == null) return 0L
+        if (currentBytes < lastBytes) {
             return currentBytes
         }
         return currentBytes - lastBytes

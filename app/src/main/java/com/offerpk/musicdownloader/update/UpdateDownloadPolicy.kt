@@ -21,6 +21,14 @@ package com.offerpk.musicdownloader.update
  */
 object UpdateDownloadPolicy {
 
+    /** v4.17: future stamp must not mute auto checks. */
+    fun autoCheckDue(
+        nowMs: Long,
+        lastCheckMs: Long,
+        intervalMs: Long,
+    ): Boolean =
+        lastCheckMs > nowMs || nowMs - lastCheckMs >= intervalMs
+
     /** Extra free space demanded beyond the bytes still needed. */
     const val SPACE_MARGIN_BYTES: Long = 8L * 1024L * 1024L
 

@@ -203,7 +203,9 @@ object DownloadQueue {
                 .forEach { job ->
                     history.add(
                         Snapshot(
-                            job.owner, job.owner, job.url,
+                            job.owner,
+                            job.label.ifBlank { job.owner },
+                            job.url,
                             JobStatus.FAILED,
                             DownloadState.Error(job.message),
                             job.category,
@@ -252,7 +254,7 @@ object DownloadQueue {
             }
             before - history.size
         }
-        if (removed > 0) publishStatus()
+        publishStatus() // v4.17 backoff-only clear too
         return removed
     }
 
@@ -625,6 +627,9 @@ object DownloadQueue {
                             // bytes in the same folders survive).
                             sweepCancelPartFiles(
                                 task.cleanupDirs, taskStartMs, now,
+                                otherActive = synchronized(lock) {
+                                    activeTasks.any { it !== task }
+                                },
                             )
                         } else {
                             // Failed: KEEP the .part files. A retry (auto
@@ -767,6 +772,7 @@ object DownloadQueue {
                             message = (it.state as?
                                 DownloadState.Error)?.message ?: "",
                             options = it.options,
+                            label = it.label,
                         )
                     },
             )
@@ -840,13 +846,14 @@ object DownloadQueue {
         dirs: List<File>,
         taskStartMs: Long,
         nowMs: Long,
+        otherActive: Boolean = false,
     ) {
         dirs.distinctBy { it.absolutePath }.forEach { dir ->
             dir.listFiles()?.forEach { file ->
                 if (file.isFile &&
                     DownloadIntegrity.shouldSweepOnCancel(
                         file.name, file.lastModified(),
-                        nowMs, taskStartMs,
+                        nowMs, taskStartMs, otherActive,
                     )
                 ) {
                     file.delete()

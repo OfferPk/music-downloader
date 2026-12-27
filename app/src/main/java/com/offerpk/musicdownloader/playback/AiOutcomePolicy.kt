@@ -143,6 +143,10 @@ object AiOutcomePolicy {
     /** Rebuilds land within a breath of the old position. */
     const val CARRY_POSITION_TOLERANCE_MS = 2_000L
 
+    /** Full-play weight only on a real full listen. */
+    fun fullPlayCounts(percent: Int): Boolean =
+        percent < 0 || percent >= 80
+
     /** Outcome with its percent, ready for the AI record. */
     fun outcome(
         kind: AiTransitionKind,
@@ -162,7 +166,10 @@ object AiOutcomePolicy {
             songId = songId,
             kind = verdict,
             percent = when (verdict) {
-                AiOutcomeKind.FULL -> 100
+                // v4.17: seek-to-end is not a full listen.
+                AiOutcomeKind.FULL ->
+                    if (segmentPercent >= 0) segmentPercent
+                    else 100
                 AiOutcomeKind.SKIP -> segmentPercent
                 AiOutcomeKind.NEUTRAL -> -1
             },

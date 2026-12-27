@@ -363,7 +363,14 @@ object DownloadIntegrity {
         lastModifiedMs: Long,
         nowMs: Long,
         taskStartMs: Long,
+        otherActive: Boolean = false,
     ): Boolean = when {
+        // v4.17: a parallel engine may still be writing
+        // its .part inside this task's time window in the
+        // same folders; time alone cannot tell whose bytes
+        // they are, so while another task is active no
+        // .part is swept at all (kept bytes, zero deletion).
+        otherActive && isPartFile(name) -> false
         // v4.16: upper bound too — a parallel engine's
         // fresh .part (modified after this task ended,
         // i.e. after nowMs snapshot) is never swept.

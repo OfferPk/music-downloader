@@ -326,7 +326,7 @@ fun Default100Section(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = {
+            label = {
                 Text(stringResource(R.string.default100_search_hint))
             },
             leadingIcon = {

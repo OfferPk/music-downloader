@@ -321,7 +321,7 @@ class AccessibilityStringsTest {
         val identical = en.keys.filter { en[it] == ur[it] }
         assertTrue(
             "new identical EN/UR strings: $identical",
-            identical.size <= 65,
+            identical.size <= 41,
         )
         // v4.14: every tum-form imperative, not only karo.
         // Quoted voice hints are commands the user speaks,
@@ -334,13 +334,15 @@ class AccessibilityStringsTest {
             Regex(
                 "\\b(?i)(karo|chalao|roko|lagao|bhejo|" +
                     "chuno|kholo|dikhao|sunao|batao|dekho|" +
-                    "dohrao)\\b",
+                    "dohrao|rakho|hatao|jao|badlo|dalo|" +
+                    "suno|likho|banao|aao)\\b",
             ).containsMatchIn(unquoted) ||
                 // v4.15: Urdu-script tum-forms too — the
                 // app must teach aap-form voice commands.
                 Regex(
                     "(چلاؤ|روکو|کھولو|دکھاؤ|کرو|لگاؤ|" +
-                        "بھیجو|چنو|سناؤ|بتاؤ|دیکھو|بجاؤ|ڈالو)",
+                        "بھیجو|چنو|سناؤ|بتاؤ|دیکھو|بجاؤ|ڈالو|" +
+                        "رکھو|ہٹاؤ|جاؤ|بدلو|سنو|لکھو|بناؤ)",
                 ).containsMatchIn(unquoted)
         }
         assertEquals(
