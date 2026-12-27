@@ -794,6 +794,8 @@ class DownloadEngine(
         duplicateCheckEpoch++
         if (!DownloadQueue.cancel(OWNER)) {
             generation++
+            val hadActive = activeJob != null ||
+                currentJob != null
             activeJob?.cancel()
             activeJob = null
             currentJob?.cancel()
@@ -803,9 +805,16 @@ class DownloadEngine(
             // at once (v3.36 — other songs' kept resume
             // bytes in the same folders survive; a failure
             // keeps partials for resume, see DownloadQueue).
-            DownloadQueue.cleanPartFilesSince(
-                downloadDirs(), activeDownloadStartedAtMs,
-            )
+            // v4.14: with no active job (duplicate-check
+            // window, after a failure) the stale start time
+            // must not sweep an earlier song's kept resume
+            // .part — zero deletion.
+            if (hadActive && activeDownloadStartedAtMs > 0L) {
+                DownloadQueue.cleanPartFilesSince(
+                    downloadDirs(), activeDownloadStartedAtMs,
+                )
+            }
+            activeDownloadStartedAtMs = 0L
         }
     }
 

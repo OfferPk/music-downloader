@@ -152,19 +152,25 @@ class PodcastCaptionFetcher(context: Context) {
         val dir = cacheDir(videoId)
         // Attempt in a temp sibling: a failed refetch must
         // never destroy the previous usable cache (v4.09).
+        // v4.14: unique per run, so two concurrent fetches
+        // of the same video cannot delete each other's work.
         val attemptDir = File(
             dir.parentFile,
             videoId + "-attempt-" +
-                if (attempt.manual) "manual" else "auto",
+                (if (attempt.manual) "manual" else "auto") +
+                "-" + System.nanoTime(),
         ).apply { mkdirs() }
-        withContext(Dispatchers.IO) {
-            attemptDir.listFiles()?.forEach { it.delete() }
-        }
         val template = File(
             attemptDir, "captions.%(ext)s",
         ).absolutePath
         var lastError: Throwable? = null
         for (client in YoutubeClients.ORDERED) {
+            // v4.14: clean before EVERY client — a partial
+            // file from a timed-out/failed client must never
+            // be read as the next client's success.
+            withContext(Dispatchers.IO) {
+                attemptDir.listFiles()?.forEach { it.delete() }
+            }
             val outcome = withTimeoutOrNull(ATTEMPT_CAP_MS) {
                 runYtDlp(videoId, attempt, template, client)
             }
@@ -243,10 +249,15 @@ class PodcastCaptionFetcher(context: Context) {
                         manual = attempt.manual,
                     )
                 }
-                // Empty or mislabelled track: try the next
-                // attempt (manual/auto English), never cache it
-                // as Urdu and never stop the chain here.
-                return CaptionFetchResult.NoCaptions
+                // Empty or mislabelled track (v4.14): try the
+                // next client first — another client may serve
+                // the right track — never cache it as Urdu.
+                // Only when every client agrees does the chain
+                // move to the next attempt as NoCaptions.
+                lastError = IllegalStateException(
+                    "mislabelled caption track",
+                )
+                continue
             }
             // No file: either this track does not exist (clean
             // exit) or yt-dlp failed. Only a failure is retried
@@ -265,7 +276,8 @@ class PodcastCaptionFetcher(context: Context) {
         // yt-dlp says so plainly when a video has no subtitles at
         // all; that is NoCaptions, not a failure to frighten with.
         return if ("no subtitles" in message.lowercase() ||
-            "no automatic captions" in message.lowercase()
+            "no automatic captions" in message.lowercase() ||
+            message == "mislabelled caption track"
         ) {
             CaptionFetchResult.NoCaptions
         } else {

@@ -35,6 +35,7 @@ object PodcastCaptions {
 
     /** Hard cap so a broken/huge caption file can never OOM the tab. */
     const val MAX_SENTENCES = 4_000
+    const val MAX_OVERLAP_WORDS = 64
 
     /** v3.97: raw cue cap before sentence building. */
     const val MAX_CUES = 20_000
@@ -165,24 +166,37 @@ object PodcastCaptions {
      */
     private fun dedupeWords(cues: List<CaptionCue>): List<TimedWord> {
         val words = mutableListOf<TimedWord>()
+        // Normalized forms cached beside words (v4.14):
+        // overlap checks never re-normalize the whole tail.
+        val normalized = mutableListOf<String>()
         for (cue in cues) {
+            // Sentence cap is 4,000 x 28 words; stop feeding
+            // dedupe far beyond what can ever be shown.
+            if (words.size >= MAX_SENTENCES * MAX_SENTENCE_WORDS) {
+                break
+            }
             val cueWords = cue.text.split(' ').filter { it.isNotBlank() }
             if (cueWords.isEmpty()) continue
             val gapFromPrevious = words.lastOrNull()?.let {
                 cue.startMs - it.endMs
             } ?: 0L
+            // Rolling captions repeat at most the previous
+            // cue (tens of words); bounding the overlap
+            // window keeps a huge caption file linear-ish
+            // instead of quadratic (v4.14).
             val maxOverlap = if (
                 gapFromPrevious > GAP_ENDS_SENTENCE_MS
             ) {
                 0
             } else {
-                minOf(words.size, cueWords.size)
+                minOf(words.size, cueWords.size, MAX_OVERLAP_WORDS)
             }
+            val cueNormalized = cueWords.map { normalize(it) }
             var overlap = 0
             for (k in maxOverlap downTo 1) {
-                val tail = words.subList(words.size - k, words.size)
+                val start = normalized.size - k
                 val matches = (0 until k).all { j ->
-                    normalize(tail[j].word) == normalize(cueWords[j])
+                    normalized[start + j] == cueNormalized[j]
                 }
                 if (matches) {
                     overlap = k
@@ -201,6 +215,7 @@ object PodcastCaptions {
                 val wStart = spanStart + span * index / fresh.size
                 val wEnd = spanStart + span * (index + 1) / fresh.size
                 words.add(TimedWord(word, wStart, wEnd.coerceAtLeast(wStart + 1)))
+                normalized.add(normalize(word))
             }
         }
         return words

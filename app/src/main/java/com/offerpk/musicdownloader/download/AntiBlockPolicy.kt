@@ -75,9 +75,10 @@ internal object AntiBlockPolicy {
     /**
      * Delay before retry [attempt], or null when no retry
      * is allowed. [retryAfterSec] (from the server, when
-     * yt-dlp prints it) wins over the computed backoff but
-     * is still capped: a server asking for an hour must
-     * not park the queue — the download fails with its
+     * yt-dlp prints it) wins over the computed backoff.
+     * v4.14: a server wait longer than the in-process cap
+     * is never capped into an early retry (that deepens
+     * the block); the download fails honestly with its
      * real rate-limit message instead.
      */
     fun retryDelayMs(
@@ -87,10 +88,14 @@ internal object AntiBlockPolicy {
         jitterFraction: Double = 0.0,
     ): Long? {
         if (attempt < 1 || attempt > maxRetries(kind)) return null
-        val server = retryAfterSec
-            ?.takeIf { it > 0L }
-            ?.let { (it * 1000L).coerceAtMost(MAX_DELAY_MS) }
-        if (server != null) return server
+        val serverSec = retryAfterSec?.takeIf { it > 0L }
+        if (serverSec != null) {
+            return if (serverSec * 1000L > MAX_DELAY_MS) {
+                null
+            } else {
+                serverSec * 1000L
+            }
+        }
         val base = baseDelayMs(kind, attempt)
         val extra = (base * jitterFraction.coerceIn(0.0, 0.25))
             .toLong()

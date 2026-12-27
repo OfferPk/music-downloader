@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -213,6 +215,7 @@ internal fun LazyListScope.smartPlaylistItems(
 }
 
 /** One smart playlist: name, rule summary, live count, actions. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SmartPlaylistCard(
     playlist: SmartPlaylist,
@@ -262,9 +265,11 @@ private fun SmartPlaylistCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
+            // FlowRow (v4.14): 360dp Urdu labels wrap
+            // instead of squeezing Delete off the card.
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Button(
                     onClick = onPlayAll,

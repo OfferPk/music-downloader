@@ -63,9 +63,9 @@ class AntiBlockPolicyTest {
                 retryAfterSec = 42L,
             ),
         )
-        // A server asking for an hour must not park the queue.
-        assertEquals(
-            AntiBlockPolicy.MAX_DELAY_MS,
+        // v4.14: a server asking for an hour is honoured
+        // by not retrying early at the cap.
+        assertNull(
             AntiBlockPolicy.retryDelayMs(
                 DownloadErrorKind.RATE_LIMITED, 1,
                 retryAfterSec = 3_600L,

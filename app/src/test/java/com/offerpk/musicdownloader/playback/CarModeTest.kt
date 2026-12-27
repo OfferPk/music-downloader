@@ -267,7 +267,7 @@ class CarModeTest {
             ).english,
         )
         assertEquals(
-            "Naat pasandeeda chalao",
+            "Naat pasandeeda chalayein",
             CarLabels.playList(
                 ContentCategory.NAAT,
                 CarListKind.FAVOURITES,
@@ -295,7 +295,7 @@ class CarModeTest {
             ).english,
         )
         assertEquals(
-            "Songs chalao: Dil Diyan Gallan",
+            "Songs chalayein: Dil Diyan Gallan",
             CarLabels.playTrack(
                 ContentCategory.SONGS,
                 "Dil Diyan Gallan",

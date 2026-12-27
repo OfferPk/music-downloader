@@ -541,6 +541,28 @@ fun categoryMerge(existingCategory: String, backupCategory: String?): CategoryMe
         else -> CategoryMerge.KEEP_EXISTING
     }
 
+/**
+ * May a backup playlist member key claim this phone copy
+ * (v4.14)? Only an exact-category copy, a legacy key, or a
+ * SONGS copy whose category lift really succeeded. A
+ * KEEP_EXISTING copy (backup NAAT, phone QAWWALI) or a
+ * failed lift must never be linked into the backup
+ * category's playlist — that mixes sections. Preview
+ * passes liftSucceeded=null (lift not attempted yet, an
+ * APPLY merge is assumed to land).
+ */
+fun backupPlaylistKeyClaimable(
+    existingCategory: String,
+    backupCategory: String?,
+    liftSucceeded: Boolean?,
+): Boolean = when {
+    backupCategory == null -> true
+    backupCategory == existingCategory -> true
+    existingCategory == ContentCategory.SONGS.name ->
+        liftSucceeded != false
+    else -> false
+}
+
 /** Outcome of merging backup lyrics into lyrics already on the phone. */
 data class LyricsMerge(
     val syncedLrc: String?,
@@ -2797,9 +2819,14 @@ class BackupManager(
                 )
                 return@forEach
             }
-            presentByKey[backupSongKey(
-                backupSong.category ?: "", backupSong.videoId,
-            )] = existing
+            if (backupPlaylistKeyClaimable(
+                    existing.category, backupSong.category, null,
+                )
+            ) {
+                presentByKey[backupSongKey(
+                    backupSong.category ?: "", backupSong.videoId,
+                )] = existing
+            }
             if (backupSong.isFavourite && !existing.isFavourite) {
                 favourites++
             }
@@ -3073,9 +3100,6 @@ class BackupManager(
                 return@forEach
             }
             presentByKey[backupSongKey(
-                backupSong.category ?: "", backupSong.videoId,
-            )] = existing
-            presentByKey[backupSongKey(
                 existing.category, backupSong.videoId,
             )] = existing
             if (existing.id !in journalBefore) {
@@ -3116,6 +3140,19 @@ class BackupManager(
                 }
                 CategoryMerge.KEEP_EXISTING -> categoryConflictsKept++
                 CategoryMerge.NO_CHANGE -> Unit
+            }
+            // Playlist claim (v4.14): the backup-category key
+            // only claims this copy when exact or the lift
+            // really landed; otherwise the member reports
+            // missing instead of linking another section.
+            if (backupPlaylistKeyClaimable(
+                    existing.category, backupSong.category,
+                    categoryLifted,
+                )
+            ) {
+                presentByKey[backupSongKey(
+                    backupSong.category ?: "", backupSong.videoId,
+                )] = existing
             }
 
             // Fill-only metadata: an on-phone value is never replaced.

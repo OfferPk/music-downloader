@@ -421,15 +421,25 @@ object DownloadIntegrity {
                 if (count > 1) {
                     null
                 } else {
-                    val serverMs = AntiBlockPolicy
+                    // v4.14: a Retry-After beyond the queue
+                    // cap is honoured by NOT auto-retrying
+                    // early; the honest rate-limit error
+                    // stands and a manual retry stays open.
+                    val serverSec = AntiBlockPolicy
                         .parseRetryAfterSec(combined)
-                        ?.let { (it * 1000L).coerceAtMost(120_000L) }
-                    maxOf(
-                        AntiBlockPolicy.queueRetryDelayMs(
-                            count, jitterFraction,
-                        ),
-                        serverMs ?: 20_000L,
-                    )
+                    if (serverSec != null &&
+                        serverSec * 1000L > 120_000L
+                    ) {
+                        null
+                    } else {
+                        maxOf(
+                            AntiBlockPolicy.queueRetryDelayMs(
+                                count, jitterFraction,
+                            ),
+                            serverSec?.let { it * 1000L }
+                                ?: 20_000L,
+                        )
+                    }
                 }
             }
             DownloadErrorKind.BOT_CHECK,

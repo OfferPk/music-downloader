@@ -387,10 +387,15 @@ class FacebookVideoEngine(
             _state.value = DownloadState.Idle
             // Explicit cancel: THIS download's partials go
             // at once (v3.36 — other kept resume bytes in
-            // the same folders survive).
-            DownloadQueue.cleanPartFilesSince(
-                videoDirs() + audioDirs(), activeDownloadStartedAtMs,
-            )
+            // the same folders survive). v4.14: no active
+            // job means no sweep — a stale start time must
+            // not delete an earlier kept resume .part.
+            if (job != null && activeDownloadStartedAtMs > 0L) {
+                DownloadQueue.cleanPartFilesSince(
+                    videoDirs() + audioDirs(), activeDownloadStartedAtMs,
+                )
+            }
+            activeDownloadStartedAtMs = 0L
         }
     }
 

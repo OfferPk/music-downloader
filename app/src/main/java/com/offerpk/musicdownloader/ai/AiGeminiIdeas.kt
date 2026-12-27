@@ -6,6 +6,7 @@ import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.search.SearchResult
 import java.io.File
+import java.text.Normalizer
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -242,8 +243,52 @@ object AiGeminiIdeasPolicy {
      * re-upload of the same song under a new videoId still
      * matches the tombstone.
      */
+    /**
+     * Urdu/Arabic script folding (v4.14): a deleted Naat
+     * re-uploaded with Arabic letter forms (ي/ك/ه), airaab,
+     * tatweel or ZWNJ must fold to the same key as the Urdu
+     * spelling, or the tombstone is bypassed by spelling.
+     * Same folding as library search; stored titles are
+     * never rewritten, only keys compare folded.
+     */
+    fun foldScript(text: String): String {
+        val decomposed = Normalizer.normalize(
+            text, Normalizer.Form.NFD,
+        )
+        val out = StringBuilder(decomposed.length)
+        for (ch in decomposed) {
+            when {
+                ch.code in 0x0300..0x036F -> Unit
+                ch.code in 0x064B..0x065F -> Unit
+                ch.code == 0x0670 -> Unit
+                ch.code in 0x06D6..0x06DC -> Unit
+                ch.code in 0x06DF..0x06E4 -> Unit
+                ch.code == 0x06E7 || ch.code == 0x06E8 -> Unit
+                ch.code in 0x06EA..0x06ED -> Unit
+                ch.code == 0x0640 -> Unit
+                ch.code == 0x200C || ch.code == 0x200D ->
+                    out.append(' ')
+                ch == 'ي' || ch == 'ى' || ch == 'ئ' ||
+                    ch == 'ے' -> out.append('ی')
+                ch == 'ك' -> out.append('ک')
+                ch == 'ه' || ch == 'ة' || ch == 'ھ' ->
+                    out.append('ہ')
+                ch == 'أ' || ch == 'إ' || ch == 'آ' ||
+                    ch == 'ٱ' -> out.append('ا')
+                ch == 'ؤ' -> out.append('و')
+                ch == 'ء' -> Unit
+                ch.code in 0x0660..0x0669 ->
+                    out.append('0' + (ch.code - 0x0660))
+                ch.code in 0x06F0..0x06F9 ->
+                    out.append('0' + (ch.code - 0x06F0))
+                else -> out.append(ch)
+            }
+        }
+        return out.toString()
+    }
+
     fun normalizeKey(text: String): String =
-        text.lowercase()
+        foldScript(text).lowercase()
             .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it !in NOISE_WORDS }
@@ -292,13 +337,38 @@ object AiGeminiIdeasPolicy {
         val artistTokens = stripTombstoneNoise(
             normalizeKey(artist),
         ).split(' ').filter { it.isNotBlank() }
-        if (artistTokens.isNotEmpty() &&
-            tokens.size > artistTokens.size &&
-            tokens.subList(0, artistTokens.size) == artistTokens
-        ) {
-            tokens = tokens.drop(artistTokens.size)
-        }
+        tokens = stripArtistAffix(tokens, artistTokens)
         return tokens.joinToString(" ")
+    }
+
+    /**
+     * Artist prefix ("Artist - Song") and suffix
+     * ("Song - Artist", v4.14) both strip, so the same
+     * deleted song matches either upload naming.
+     */
+    private fun stripArtistAffix(
+        tokens: List<String>,
+        artistTokens: List<String>,
+    ): List<String> {
+        if (artistTokens.isEmpty() ||
+            tokens.size <= artistTokens.size
+        ) {
+            return tokens
+        }
+        var result = tokens
+        if (result.subList(0, artistTokens.size) ==
+            artistTokens
+        ) {
+            result = result.drop(artistTokens.size)
+        }
+        if (result.size > artistTokens.size &&
+            result.subList(
+                result.size - artistTokens.size, result.size,
+            ) == artistTokens
+        ) {
+            result = result.dropLast(artistTokens.size)
+        }
+        return result
     }
 
     /** Canonical form of a stored tombstone title key. */
@@ -306,17 +376,17 @@ object AiGeminiIdeasPolicy {
         titleKey: String,
         artistKey: String,
     ): String {
-        var tokens = stripTombstoneNoise(titleKey)
-            .split(' ').filter { it.isNotBlank() }
-        val artistTokens = stripTombstoneNoise(artistKey)
-            .split(' ').filter { it.isNotBlank() }
-        if (artistTokens.isNotEmpty() &&
-            tokens.size > artistTokens.size &&
-            tokens.subList(0, artistTokens.size) == artistTokens
-        ) {
-            tokens = tokens.drop(artistTokens.size)
-        }
-        return tokens.joinToString(" ")
+        // Stored keys predate script folding (v4.14): fold
+        // them too so an old Urdu-spelling tombstone still
+        // guards an Arabic-spelling re-upload.
+        val tokens = stripTombstoneNoise(
+            normalizeKey(titleKey),
+        ).split(' ').filter { it.isNotBlank() }
+        val artistTokens = stripTombstoneNoise(
+            normalizeKey(artistKey),
+        ).split(' ').filter { it.isNotBlank() }
+        return stripArtistAffix(tokens, artistTokens)
+            .joinToString(" ")
     }
 
     /**
@@ -477,13 +547,15 @@ object AiGeminiIdeasPolicy {
                 canonicalStone == canonicalTitle) ||
             (legacyTitleKey.isNotBlank() &&
                 stone.titleKey == legacyTitleKey)
+        val foldedStoneArtist = normalizeKey(stone.artistKey)
         val artistMatches =
             artistKeysMatch(stone.artistKey, artistKey) ||
+                artistKeysMatch(foldedStoneArtist, artistKey) ||
                 artistKeysMatch(stone.artistKey, legacyArtistKey)
         val exactTitleArtist = canonicalTitle.isNotBlank() &&
             canonicalStone == canonicalTitle &&
-            stone.artistKey.isNotBlank() &&
-            stone.artistKey == artistKey
+            foldedStoneArtist.isNotBlank() &&
+            foldedStoneArtist == artistKey
         return (stone.category == null || category == null ||
             stone.category == category) &&
             titleMatches &&

@@ -82,13 +82,9 @@ data class PodcastProfile(
                     "(${"%.1f".format(it.second)})"
             }.ifBlank { "unknown yet" },
         )
-        append(". Favourite channels: ")
-        append(
-            AiAggregatePolicy.cleanNames(
-                channels.map { it.first }, 4,
-            ).joinToString(", ")
-                .ifBlank { "unknown yet" },
-        )
+        // v4.14: channel/show names are taste and stay on
+        // the phone; Gemini sees only how many there are.
+        append(". Favourite channels: ${channels.size}.")
         append(". Preferred length about $preferredMinutes minutes. ")
         append(
             "Listened to $listenedCount podcasts, finished " +

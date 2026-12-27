@@ -473,7 +473,7 @@ fun LibraryDetailScreen(
                 ) {
                     Text(
                         text = stringResource(R.string.playlist_m3u_export),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -569,7 +569,7 @@ fun LibraryDetailScreen(
                 ) {
                     Text(
                         text = stringResource(R.string.playlist_m3u_share),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -589,7 +589,7 @@ fun LibraryDetailScreen(
                 ) {
                     Text(
                         text = stringResource(R.string.playlist_m3u_import),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

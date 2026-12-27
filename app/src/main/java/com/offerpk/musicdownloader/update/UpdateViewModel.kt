@@ -568,7 +568,12 @@ class UpdateViewModel(
                     )
                     return@launch
                 }
-                candidate.delete()
+                // v4.14: unverifiable (transient read failure)
+                // keeps the file for a retry; only a proven
+                // bad candidate is deleted.
+                if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
+                    candidate.delete()
+                }
             }
 
             // A .part longer than the published APK is a
@@ -1069,20 +1074,33 @@ class UpdateViewModel(
         }
         clearPendingDownload()
         _downloadDialogHidden.value = false
-        _state.value = if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
-            keptInstallFile = file
-            UpdateState.ReadyToInstall(
-                file,
-                check.versionName.ifEmpty { release.versionName },
-            )
-        } else {
-            keptInstallFile = null
-            file.delete()
-            UpdateState.Failed(
-                (check.verdict as UpdateLogic.ApkVerdict.Bad).message
-                    .resolve(context),
-                canRetry = true,
-            )
+        _state.value = when (val verdict = check.verdict) {
+            is UpdateLogic.ApkVerdict.Ok -> {
+                keptInstallFile = file
+                UpdateState.ReadyToInstall(
+                    file,
+                    check.versionName.ifEmpty {
+                        release.versionName
+                    },
+                )
+            }
+            is UpdateLogic.ApkVerdict.Bad -> {
+                keptInstallFile = null
+                file.delete()
+                UpdateState.Failed(
+                    verdict.message.resolve(context),
+                    canRetry = true,
+                )
+            }
+            // v4.14: keep the downloaded file; retrying the
+            // verification must not cost a re-download.
+            is UpdateLogic.ApkVerdict.Unverifiable -> {
+                keptInstallFile = file
+                UpdateState.Failed(
+                    verdict.message.resolve(context),
+                    canRetry = true,
+                )
+            }
         }
     }
 
@@ -1233,6 +1251,18 @@ class UpdateViewModel(
                 if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
                     keptInstallFile = null
                     file.delete()
+                    _state.value = UpdateState.Failed(
+                        check.verdict.message.resolve(context),
+                        canRetry = true,
+                    )
+                    return@launch
+                }
+                if (check.verdict is
+                    UpdateLogic.ApkVerdict.Unverifiable
+                ) {
+                    // v4.14: transient verify failure keeps
+                    // the kept APK; never install unverified.
+                    keptInstallFile = file
                     _state.value = UpdateState.Failed(
                         check.verdict.message.resolve(context),
                         canRetry = true,
@@ -1625,6 +1655,16 @@ class UpdateViewModel(
                 val check = validateApk(context, pending.file, lastRelease)
                 if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
                     pending.file.delete()
+                    _state.value = UpdateState.Failed(
+                        check.verdict.message.resolve(context),
+                        canRetry = true,
+                    )
+                    return@launch
+                }
+                if (check.verdict is
+                    UpdateLogic.ApkVerdict.Unverifiable
+                ) {
+                    keptInstallFile = pending.file
                     _state.value = UpdateState.Failed(
                         check.verdict.message.resolve(context),
                         canRetry = true,

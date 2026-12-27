@@ -435,11 +435,24 @@ class AiIndexStore(private val context: Context) {
      * Only the user's own reset tap calls this.
      */
     fun resetDeleted(): AiVault.WriteResult = AiVault.locked {
-        AiVault.writeResult(
+        val main = AiVault.writeResult(
             deletedFile,
             AiIndexPolicy.deletedKeysJson(emptySet()),
             AiIndexPolicy::isValidDeletedSchema,
         )
+        if (!main.ok) return@locked main
+        // v4.14: when migration never verified, deletedKeys
+        // still merges the legacy file — reset must clear
+        // it too or the reset silently does nothing.
+        if (legacyDeletedFile.isFile) {
+            AiVault.writeResult(
+                legacyDeletedFile,
+                AiIndexPolicy.deletedKeysJson(emptySet()),
+                AiIndexPolicy::isValidDeletedSchema,
+            )
+        } else {
+            main
+        }
     }
 
     /** Delete from the index on this phone; never returns. */
@@ -468,13 +481,23 @@ class AiIndexStore(private val context: Context) {
         if (from == to) return
         AiVault.locked {
             val keys = deletedKeys()
-            val oldKey = AiIndexEntry.keyOf(name, artist, from)
-            if (oldKey !in keys) return@locked
-            val newKey = AiIndexEntry.keyOf(name, artist, to)
-            if (newKey !in keys) {
+            // v4.14: a pre-v3.80 legacy key guards the old
+            // section too; the move must carry both key
+            // forms into the new section or the entry
+            // returns there.
+            val oldKeys = setOf(
+                AiIndexEntry.keyOf(name, artist, from),
+                AiIndexEntry.legacyKeyOf(name, artist, from),
+            )
+            if (oldKeys.none { it in keys }) return@locked
+            val newKeys = setOf(
+                AiIndexEntry.keyOf(name, artist, to),
+                AiIndexEntry.legacyKeyOf(name, artist, to),
+            )
+            if (!keys.containsAll(newKeys)) {
                 AiVault.writeResult(
                     deletedFile,
-                    AiIndexPolicy.deletedKeysJson(keys + newKey),
+                    AiIndexPolicy.deletedKeysJson(keys + newKeys),
                     AiIndexPolicy::isValidDeletedSchema,
                 )
             }

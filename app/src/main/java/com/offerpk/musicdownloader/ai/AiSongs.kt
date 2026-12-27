@@ -1063,32 +1063,31 @@ object AiSongsPolicy {
     }
 
     /**
-     * Aggregate style only for Gemini: artist/mood/genre
-     * names with counts. The actual library list, titles and
-     * ids never leave the phone.
+     * Aggregate style only for Gemini (v4.14): category
+     * counts plus generic mood/genre words. Artist names
+     * are taste and never leave the phone, like titles and
+     * ids; local ranking still uses them on-device.
      */
     fun summaryForGemini(
         profiles: List<AiCategoryProfile>,
         totals: AiRecordTotals? = null,
     ): String {
-        // Aggregate only (v3.71): top names are sanitised
-        // (no links/control/instruction punctuation from
-        // remote metadata) and capped; titles, ids, the
-        // library list and the key never leave the phone.
+        // Aggregate only (v3.71, names out v4.14): generic
+        // mood/genre words are sanitised (no links/control/
+        // instruction punctuation from remote metadata) and
+        // capped; artist names, titles, ids, the library
+        // list and the key never leave the phone.
         val base = profiles.filter { it.weight > 0 }
             .joinToString("; ") { profile ->
-            "${profile.category.name}: artists " +
-                AiAggregatePolicy.cleanNames(
-                    profile.artists.map { it.first }, 4,
-                ).joinToString(", ").ifBlank { "unknown" } +
-                ", moods " +
-                AiAggregatePolicy.cleanNames(
-                    profile.moods.map { it.first }, 3,
-                ).joinToString(", ").ifBlank { "unknown" } +
-                ", genres " +
-                AiAggregatePolicy.cleanNames(
-                    profile.genres.map { it.first }, 3,
-                ).joinToString(", ").ifBlank { "unknown" }
+                "${profile.category.name}: " +
+                    "${profile.artists.size} artists, moods " +
+                    AiAggregatePolicy.cleanNames(
+                        profile.moods.map { it.first }, 3,
+                    ).joinToString(", ").ifBlank { "unknown" } +
+                    ", genres " +
+                    AiAggregatePolicy.cleanNames(
+                        profile.genres.map { it.first }, 3,
+                    ).joinToString(", ").ifBlank { "unknown" }
             }.ifBlank { "no listening history yet" }
         return if (totals == null) {
             base
@@ -1300,6 +1299,36 @@ object AiSongsPolicy {
     /** v4.09: no persisted AI entry, no download queue. */
     fun canQueueAfterEntrySave(saveOk: Boolean): Boolean =
         saveOk
+
+    /**
+     * Remove exactly the appended [entry] (last equal
+     * occurrence), never older entries for the same song
+     * (v4.14 save-failure rollback identity).
+     */
+    fun removeAppendedEntry(
+        entries: List<AiSongEntry>,
+        entry: AiSongEntry,
+    ): List<AiSongEntry> {
+        val index = entries.lastIndexOf(entry)
+        if (index < 0) return entries
+        return entries.filterIndexed { i, _ -> i != index }
+    }
+
+    /** Mark only the appended [entry] FAILED (v4.14). */
+    fun failAppendedEntry(
+        entries: List<AiSongEntry>,
+        entry: AiSongEntry,
+    ): List<AiSongEntry> {
+        val index = entries.lastIndexOf(entry)
+        if (index < 0) return entries
+        return entries.mapIndexed { i, existing ->
+            if (i == index) {
+                existing.copy(status = AiSongStatus.FAILED)
+            } else {
+                existing
+            }
+        }
+    }
 
     fun batchClockMayMark(
         saveOk: Boolean,
@@ -2203,11 +2232,15 @@ object AiDailySongsManager {
                             store.save(state).ok,
                         )
                     ) {
+                        // v4.14: roll back only the entry just
+                        // appended; an older cleanup/failed
+                        // entry for the same song is history
+                        // and must survive the save failure.
                         state = state.copy(
-                            entries = state.entries.filterNot {
-                                it.videoId == entry.videoId &&
-                                    it.category == entry.category
-                            },
+                            entries = AiSongsPolicy
+                                .removeAppendedEntry(
+                                    state.entries, entry,
+                                ),
                         )
                         searchFailed = true
                         continue
@@ -2243,18 +2276,14 @@ object AiDailySongsManager {
                         // Nothing was added by AI: the entry
                         // fails honestly (no AI tag, no daily
                         // count) and the batch backfills.
+                        // v4.14: only the new attempt fails;
+                        // older entries for the same song keep
+                        // their status/history.
                         state = state.copy(
-                            entries = state.entries.map {
-                                if (it.videoId == entry.videoId &&
-                                    it.category == entry.category
-                                ) {
-                                    it.copy(
-                                        status = AiSongStatus.FAILED,
-                                    )
-                                } else {
-                                    it
-                                }
-                            },
+                            entries = AiSongsPolicy
+                                .failAppendedEntry(
+                                    state.entries, entry,
+                                ),
                         )
                         store.save(state)
                     }
