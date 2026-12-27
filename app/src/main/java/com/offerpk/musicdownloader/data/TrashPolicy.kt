@@ -99,6 +99,14 @@ object TrashPolicy {
         }
     }
 
+    /** Unique-path size (v4.03): shared file counted once. */
+    fun uniqueSizeBytes(
+        paths: List<String>,
+        sizeOf: (String) -> Long,
+    ): Long = paths.distinct().sumOf {
+        sizeOf(it).coerceAtLeast(0L)
+    }
+
     /** Expired subset of [trashed], for the explicit purge button. */
     fun expired(songs: List<Song>, now: Long): List<Song> =
         songs.filter { song ->

@@ -34,9 +34,16 @@ class AntiBlockPolicyTest {
                 DownloadErrorKind.NETWORK, 1,
             ),
         )
-        assertNull(
+        // v4.03: transient network gets a second retry.
+        assertEquals(
+            6_000L,
             AntiBlockPolicy.retryDelayMs(
                 DownloadErrorKind.NETWORK, 2,
+            ),
+        )
+        assertNull(
+            AntiBlockPolicy.retryDelayMs(
+                DownloadErrorKind.NETWORK, 3,
             ),
         )
     }

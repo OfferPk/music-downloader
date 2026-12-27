@@ -66,6 +66,8 @@ import com.offerpk.musicdownloader.data.Default100Group
 import com.offerpk.musicdownloader.data.Default100Policy
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.download.LowStoragePolicy
+import android.os.StatFs
 import kotlinx.coroutines.launch
 
 /** What one Preview/Download tap on a Default 100 card did. */
@@ -246,11 +248,31 @@ fun Default100Section(
                 )
             },
             text = {
-                Text(
-                    stringResource(
-                        R.string.default100_bulk_confirm_body,
-                    ),
-                )
+                val freeBytes = remember(bulkConfirm) {
+                    runCatching {
+                        StatFs(context.filesDir.absolutePath)
+                            .availableBytes
+                    }.getOrDefault(-1L)
+                }
+                Column {
+                    Text(
+                        stringResource(
+                            R.string.default100_bulk_confirm_body,
+                        ),
+                    )
+                    if (LowStoragePolicy.shouldWarn(
+                            freeBytes, bulkEligible.size,
+                        )
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.bulk_low_storage_warning,
+                                LowStoragePolicy.freeMb(freeBytes),
+                            ),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(

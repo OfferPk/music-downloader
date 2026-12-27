@@ -713,7 +713,16 @@ fun PodcastScreen(
             episodes.forEach { episode ->
                 PodcastEpisodeCard(
                     episode = episode,
-                    onPlay = { viewModel.playEpisode(episode) },
+                    onPlay = {
+                        prefs.getFloat(KEY_SPEED, 1f).let { saved ->
+                            transport?.setPlaybackSpeed(
+                                StreamRecoveryPolicy.sanitizeSpeed(
+                                    saved, SavedPodcast.SPEEDS,
+                                ),
+                            )
+                        }
+                        viewModel.playEpisode(episode)
+                    },
                     onDownload = {
                         viewModel.queueEpisodeDownload(episode.id)
                     },
@@ -1889,5 +1898,9 @@ private fun writeSavedPodcast(prefs: SharedPreferences, saved: SavedPodcast) {
 }
 
 private fun clearSavedPodcast(prefs: SharedPreferences) {
-    prefs.edit().clear().apply()
+    // Speed survives start-over (v4.03); only resume point goes.
+    prefs.edit()
+        .remove(KEY_URL).remove(KEY_TITLE)
+        .remove(KEY_POSITION_MS).remove(KEY_DURATION_MS)
+        .apply()
 }

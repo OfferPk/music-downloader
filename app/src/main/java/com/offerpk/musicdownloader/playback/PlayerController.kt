@@ -1009,6 +1009,8 @@ class PlayerController(
                 liveCurrentIndex = c.currentMediaItemIndex,
                 previousCurrentIndex = _currentIndex.value,
             )
+        _currentSong.value =
+            _queue.value.getOrNull(_currentIndex.value)
         return true
     }
 
@@ -1051,6 +1053,8 @@ class PlayerController(
                 liveCurrentIndex = c.currentMediaItemIndex,
                 previousCurrentIndex = _currentIndex.value,
             )
+        _currentSong.value =
+            _queue.value.getOrNull(_currentIndex.value)
         return true
     }
 
@@ -1085,6 +1089,10 @@ class PlayerController(
         }
         c.removeMediaItems(keep, c.mediaItemCount)
         _queue.value = _queue.value.take(keep)
+        _currentIndex.value = c.currentMediaItemIndex
+            .coerceIn(0, (_queue.value.size - 1).coerceAtLeast(0))
+        _currentSong.value =
+            _queue.value.getOrNull(_currentIndex.value)
         return true
     }
 

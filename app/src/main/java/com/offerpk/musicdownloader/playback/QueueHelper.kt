@@ -250,6 +250,28 @@ fun canInsertIntoQueue(queue: List<Song>, song: Song): Boolean {
  * (blank/PODCAST/corrupt only) refuses everything, so a
  * corrupt row can never launder a queue into "mixed".
  */
+/** Sequential external-add filter (v4.03): first strict
+ * candidate sets boundary on empty/corrupt queue; later
+ * different section refused. Mixed intentional preserved. */
+fun externalAddKeptIndices(
+    currentCategories: List<String?>,
+    candidateCategories: List<String?>,
+): List<Int> {
+    val boundary = currentCategories.mapNotNull {
+        com.offerpk.musicdownloader.data.ContentCategory.parseStrict(it)
+    }.toMutableSet()
+    val kept = mutableListOf<Int>()
+    candidateCategories.forEachIndexed { index, raw ->
+        val wanted = com.offerpk.musicdownloader.data
+            .ContentCategory.parseStrict(raw) ?: return@forEachIndexed
+        if (boundary.isEmpty() || boundary.size > 1 || wanted in boundary) {
+            kept += index
+            boundary += wanted
+        }
+    }
+    return kept
+}
+
 fun canInsertCategory(
     queueCategories: List<String?>,
     songCategory: String?,

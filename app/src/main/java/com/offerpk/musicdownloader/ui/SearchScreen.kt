@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -101,6 +102,19 @@ fun SearchScreen(
             .firstOrNull { it.name == filterCategoryName },
         downloadedOnly = filterDownloadedOnly,
     )
+    // Scroll restore (v4.03): back from Preview keeps place;
+    // new query/filter starts at top via saver inputs.
+    val resultsListState = rememberSaveable(
+        query, filterCategoryName, filterDownloadedOnly,
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
+    val chipsListState = rememberSaveable(
+        saver = LazyListState.Saver,
+    ) { LazyListState() }
+    val cachedListState = rememberSaveable(
+        query, saver = LazyListState.Saver,
+    ) { LazyListState() }
+
     fun clearFilters() {
         filterCategoryName = ""
         filterDownloadedOnly = false
@@ -308,6 +322,7 @@ fun SearchScreen(
                 }
             }
             LazyRow(
+                state = chipsListState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
@@ -521,7 +536,7 @@ fun SearchScreen(
                         onAction = { clearFilters() },
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(state = resultsListState, modifier = Modifier.fillMaxSize()) {
                         items(shown, key = { it.videoId }) { result ->
                             val downloaded = result.videoId in downloadedVideoIds
                             val resultCategory =
@@ -692,7 +707,7 @@ fun SearchScreen(
                                 Text(stringResource(R.string.search_retry))
                             }
                         }
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(state = cachedListState, modifier = Modifier.fillMaxSize()) {
                             items(cachedResults, key = { it.videoId }) { result ->
                                 val downloaded =
                                     result.videoId in downloadedVideoIds
