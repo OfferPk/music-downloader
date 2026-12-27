@@ -1078,6 +1078,27 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_UPDATE_DOWNLOAD_SIZE, -1L)
         set(value) = prefs.edit().putLong(KEY_UPDATE_DOWNLOAD_SIZE, value).apply()
 
+    /** Atomic pending-update record (v4.08): never torn. */
+    fun saveUpdateDownload(
+        id: Long,
+        versionCode: Long,
+        versionName: String,
+        url: String,
+        sha256: String,
+        sizeBytes: Long,
+    ): Boolean = prefs.edit()
+        .putLong(KEY_UPDATE_DOWNLOAD_ID, id)
+        .putLong(KEY_UPDATE_DOWNLOAD_CODE, versionCode)
+        .putString(KEY_UPDATE_DOWNLOAD_NAME, versionName)
+        .putString(KEY_UPDATE_DOWNLOAD_URL, url)
+        .putString(KEY_UPDATE_DOWNLOAD_SHA256, sha256)
+        .putLong(KEY_UPDATE_DOWNLOAD_SIZE, sizeBytes)
+        .commit()
+
+    fun clearUpdateDownload(): Boolean = saveUpdateDownload(
+        -1L, -1L, "", "", "", -1L,
+    )
+
     /**
      * In-flight install attempt (v3.49): which verified APK was
      * handed to the system installer, so a process restart can

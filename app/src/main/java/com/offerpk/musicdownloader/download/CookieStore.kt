@@ -32,6 +32,10 @@ enum class CookiePlatform {
         val uri = runCatching { java.net.URI(url.trim()) }
             .getOrNull() ?: return false
         if (uri.userInfo != null) return false
+        // Cookies only ever ride HTTPS (v4.08).
+        if (!uri.scheme.equals("https", ignoreCase = true)) {
+            return false
+        }
         val host = uri.host?.lowercase()?.trimEnd('.')
             ?: return false
         if (host.isBlank()) return false
@@ -99,6 +103,8 @@ data class CookieSummary(
  */
 class CookieStore(context: Context) {
 
+    private val lock get() = sharedLock
+
     private val dir: File =
         File(context.noBackupFilesDir, "cookies")
     private val file: File get() = File(dir, "cookies.txt")
@@ -119,7 +125,7 @@ class CookieStore(context: Context) {
      * null when nothing is imported or the imported file
      * holds no live cookie for that URL's platform.
      */
-    fun fileForUrl(url: String): File? {
+    fun fileForUrl(url: String): File? = synchronized(lock) {
         val platform = CookiePlatform.forUrl(url) ?: return null
         if (!file.isFile) return null
         if (!summary().covers(platform)) return null
@@ -129,13 +135,15 @@ class CookieStore(context: Context) {
             .getOrNull() ?: return null
         val filtered = filterForPlatform(text, platform)
         if (filtered.isBlank()) return null
-        return runCatching {
+        runCatching {
             dir.mkdirs()
             val out = File(
                 dir,
                 "cookies-" + platform.name.lowercase() + ".txt",
             )
-            val tmp = File(dir, out.name + ".tmp")
+            val tmp = File.createTempFile(
+                out.name + "-", ".tmp", dir,
+            )
             tmp.writeText(filtered)
             tmp.setReadable(true, true)
             tmp.setWritable(true, true)
@@ -155,7 +163,10 @@ class CookieStore(context: Context) {
      * Netscape cookies file (nothing is stored then, and
      * any previous import stays untouched).
      */
-    fun importFrom(context: Context, uri: Uri): CookieSummary? {
+    fun importFrom(
+        context: Context,
+        uri: Uri,
+    ): CookieSummary? = synchronized(lock) {
         val bytes = runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val buffer = ByteArray(MAX_BYTES + 1)
@@ -179,7 +190,9 @@ class CookieStore(context: Context) {
         // never leaves a half-written cookies file behind.
         return runCatching {
             dir.mkdirs()
-            val tmp = File(dir, "cookies.txt.tmp")
+            val tmp = File.createTempFile(
+                "cookies-", ".tmp", dir,
+            )
             tmp.writeText(text)
             tmp.setReadable(true, true)
             tmp.setWritable(true, true)
@@ -189,29 +202,42 @@ class CookieStore(context: Context) {
             }
             file.setReadable(true, true)
             file.setWritable(true, true)
+            // Old platform-filtered copies must not survive a
+            // replacement import (v4.08 credential truth).
+            CookiePlatform.entries.forEach { platform ->
+                File(
+                    dir,
+                    "cookies-" +
+                        platform.name.lowercase() + ".txt",
+                ).delete()
+            }
             summary
         }.getOrNull()
     }
 
     /** Delete the imported cookies at once. True if gone. */
-    fun clear(): Boolean {
-        val gone = !file.exists() || file.delete()
-        File(dir, "cookies.txt.tmp").delete()
-        CookiePlatform.entries.forEach { platform ->
-            File(
-                dir,
-                "cookies-" + platform.name.lowercase() + ".txt",
-            ).delete()
-            File(
-                dir,
-                "cookies-" + platform.name.lowercase() +
-                    ".txt.tmp",
-            ).delete()
+    fun clear(): Boolean = synchronized(lock) {
+        var gone = !file.exists() || file.delete()
+        dir.listFiles()?.forEach { candidate ->
+            if (candidate.name == "cookies.txt.tmp" ||
+                candidate.name.startsWith("cookies-")
+            ) {
+                if (candidate.exists() &&
+                    !candidate.delete()
+                ) {
+                    gone = false
+                }
+            }
         }
-        return gone && !file.exists()
+        gone && !file.exists() &&
+            dir.listFiles().orEmpty().none {
+                it.name.startsWith("cookies-")
+            }
     }
 
     companion object {
+        private val sharedLock = Any()
+
         /** A real browser export is a few KB; cap hard. */
         const val MAX_BYTES = 512 * 1024
         const val MAX_LINES = 4_000

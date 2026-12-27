@@ -80,7 +80,7 @@ fun DiscoverScreen(
     searchViewModel: SearchViewModel,
     downloadViewModel: DownloadViewModel,
     downloadedVideoIds: Set<String>,
-    onPlayDownloaded: (String) -> Unit,
+    onPlayDownloaded: (String, ContentCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val sections by viewModel.sections.collectAsState()
@@ -555,8 +555,9 @@ fun DiscoverScreen(
                     section.items.forEach { result ->
                         item(key = "${section.title}-${result.videoId}") {
                             val downloaded = result.videoId in downloadedVideoIds
-                            val resultCategory = ContentCategoryClassifier
-                                .classify(result.title, result.artist)
+                            val resultCategory = section.category
+                                ?: ContentCategoryClassifier
+                                    .classify(result.title, result.artist)
                             Column {
                             SearchResultRow(
                                 result = result,
@@ -565,7 +566,11 @@ fun DiscoverScreen(
                                     downloadState is DownloadState.FetchingInfo,
                                 isPreviewLoading = previewLoadingId == result.videoId,
                                 onTap = {
-                                    if (downloaded) onPlayDownloaded(result.videoId)
+                                    if (downloaded) onPlayDownloaded(
+                                        result.videoId,
+                                        section.category
+                                            ?: resultCategory,
+                                    )
                                     else searchViewModel.preview(result)
                                 },
                                 onPreview = { searchViewModel.preview(result) },

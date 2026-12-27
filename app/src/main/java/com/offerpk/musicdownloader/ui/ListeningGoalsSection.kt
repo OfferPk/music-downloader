@@ -210,7 +210,13 @@ fun ListeningGoalsCard(section: ContentCategory) {
                             MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                val reminderLabel = stringResource(
+                    R.string.goal_reminder_title,
+                )
                 Switch(
+                    modifier = Modifier.semantics {
+                        contentDescription = reminderLabel
+                    },
                     checked = config.reminderEnabled,
                     onCheckedChange = { enabled ->
                         save(config.copy(reminderEnabled = enabled))

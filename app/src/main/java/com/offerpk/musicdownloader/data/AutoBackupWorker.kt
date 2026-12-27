@@ -105,6 +105,25 @@ class AutoBackupWorker(
                 out.write(json.toByteArray(Charsets.UTF_8))
                 out.flush()
             }
+            // Read-back verify before SUCCESS/prune: a torn
+            // SAF write must never replace good old backups.
+            val written = context.contentResolver
+                .openInputStream(file.uri)?.use { input ->
+                    com.offerpk.musicdownloader.data
+                        .BoundedTextReader.read(
+                            input,
+                            BackupImportPolicy.MAX_JSON_CHARS
+                                .toLong(),
+                        )
+                } ?: throw IllegalStateException(
+                    "could not read back backup file",
+                )
+            if (written != json) {
+                throw IllegalStateException(
+                    "backup read-back mismatch",
+                )
+            }
+            BackupFormat.parse(written)
         } catch (e: Exception) {
             // Remove only the partial file this run just created.
             runCatching { file.delete() }

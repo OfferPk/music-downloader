@@ -873,7 +873,7 @@ private fun MainScreen(
             ) -> app.settings.batteryGuideSeen = true
         }
     }
-    val repeatBadge by playerViewModel.repeatBadge.collectAsState()
+    val repeatState by playerViewModel.repeatState.collectAsState()
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var trimSong by remember { mutableStateOf<com.offerpk.musicdownloader.data.Song?>(null) }
     // Playback speed per section (Songs / Naat / Qawwali), read
@@ -1165,8 +1165,14 @@ private fun MainScreen(
     }
 
     // Playing a downloaded song from Search / Discover.
-    fun playDownloaded(videoId: String) {
-        val song = songs.firstOrNull { it.videoId == videoId } ?: return
+    fun playDownloaded(
+        videoId: String,
+        category: ContentCategory,
+    ) {
+        val copies = songs.filter { it.videoId == videoId }
+        val song = copies.firstOrNull {
+            it.category == category.name
+        } ?: copies.singleOrNull() ?: return
         playerViewModel.playSong(song, songs)
         showNowPlaying = true
     }
@@ -2426,7 +2432,9 @@ private fun MainScreen(
                 downloadViewModel = downloadViewModel,
                 downloadedVideoIds = downloadedVideoIds,
                 downloadedSongs = songs,
-                onPlayDownloaded = { playDownloaded(it) },
+                onPlayDownloaded = { id, category ->
+                    playDownloaded(id, category)
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -2512,7 +2520,7 @@ private fun MainScreen(
                 onAcknowledgeMoveSnapshot = {
                     libraryViewModel.acknowledgeMoveSnapshot()
                 },
-                repeatBadge = repeatBadge,
+                repeatState = repeatState,
                 onRepeatTarget = { playerViewModel.setRepeatTarget(it) },
                 onAutoSortExisting = {
                     libraryViewModel.autoSortExisting()
@@ -2621,7 +2629,9 @@ private fun MainScreen(
                 searchViewModel = searchViewModel,
                 downloadViewModel = downloadViewModel,
                 downloadedVideoIds = downloadedVideoIds,
-                onPlayDownloaded = { playDownloaded(it) },
+                onPlayDownloaded = { id, category ->
+                    playDownloaded(id, category)
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),

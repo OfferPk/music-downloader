@@ -1120,10 +1120,9 @@ object AiSongsPolicy {
         lastStatus: String,
         lastAttemptAtMs: Long,
         nowMs: Long,
-    ): Boolean = !lastStatus.endsWith("_SONGS") &&
-        !lastStatus.endsWith("_NAAT") &&
-        !lastStatus.endsWith("_QAWALI") &&
-        !lastStatus.endsWith("_PODCAST") &&
+    ): Boolean = ContentCategory.entries.none {
+            lastStatus.endsWith("_" + it.name)
+        } &&
         (lastStatus.startsWith("search_failed") ||
         lastStatus.startsWith("no_candidates") ||
         lastStatus.startsWith("partial_") ||

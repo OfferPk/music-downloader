@@ -80,12 +80,12 @@ object SavedSearchPlanner {
     fun cacheableResults(
         results: List<SearchResult>,
         category: ContentCategory?,
-        downloadedCategoryByVideoId: Map<String, ContentCategory> =
+        downloadedCategoriesByVideoId: Map<String, Set<ContentCategory>> =
             emptyMap(),
     ): List<SearchResult> = SearchResultsPolicy.filter(
         SearchResultsPolicy.dedupe(results),
         SearchFilters(category = category),
-        downloadedCategoryByVideoId,
+        downloadedCategoriesByVideoId,
     ).take(MAX_CACHED_RESULTS)
 
     /**
@@ -105,7 +105,7 @@ object SavedSearchPlanner {
         name: String? = null,
         nowMs: Long,
         results: List<SearchResult> = emptyList(),
-        downloadedCategoryByVideoId: Map<String, ContentCategory> =
+        downloadedCategoriesByVideoId: Map<String, Set<ContentCategory>> =
             emptyMap(),
     ): List<SavedSearch> {
         val cleanQuery = RecentSearches.normalize(query)
@@ -118,7 +118,7 @@ object SavedSearchPlanner {
             identity(it) == identity(cleanQuery, category, kind)
         }
         val seeded = cacheableResults(
-            results, category, downloadedCategoryByVideoId,
+            results, category, downloadedCategoriesByVideoId,
         )
         val entry = if (match != null) {
             match.copy(
@@ -215,14 +215,14 @@ object SavedSearchPlanner {
         id: String,
         nowMs: Long,
         results: List<SearchResult>,
-        downloadedCategoryByVideoId: Map<String, ContentCategory> =
+        downloadedCategoriesByVideoId: Map<String, Set<ContentCategory>> =
             emptyMap(),
     ): List<SavedSearch> = sanitize(existing).map { saved ->
         if (saved.id != id) {
             saved
         } else {
             val fresh = cacheableResults(
-                results, saved.category, downloadedCategoryByVideoId,
+                results, saved.category, downloadedCategoriesByVideoId,
             )
             saved.copy(
                 lastRunAtMs = nowMs,
@@ -260,12 +260,12 @@ object SavedSearchPlanner {
     fun offlineResults(
         saved: SavedSearch,
         category: ContentCategory?,
-        downloadedCategoryByVideoId: Map<String, ContentCategory> =
+        downloadedCategoriesByVideoId: Map<String, Set<ContentCategory>> =
             emptyMap(),
     ): List<SearchResult> = cacheableResults(
         saved.cachedResults,
         category ?: saved.category,
-        downloadedCategoryByVideoId,
+        downloadedCategoriesByVideoId,
     )
 
     fun cacheAge(saved: SavedSearch, nowMs: Long): SavedCacheAge {

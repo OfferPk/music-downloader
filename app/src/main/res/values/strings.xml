@@ -2161,4 +2161,12 @@
     <string name="v404_skip_time_invalid">Enter time as minutes:seconds, for example 1:30. Saved setting is unchanged.</string>
     <string name="v404_search_results_count">%1$d search results</string>
     <string name="v404_library_search_label">Search library</string>
+    <string name="repeat_badge_off">Repeat: Off</string>
+    <string name="repeat_badge_finished">Completed plays ✓</string>
+    <string name="repeat_badge_infinite">Repeat: ∞</string>
+    <string name="repeat_badge_infinite_played">Repeat: ∞ · %1$d played</string>
+    <string name="repeat_badge_count">Repeat: %1$d/%2$d</string>
+    <string name="a11y_now_playing">Now playing</string>
+    <string name="a11y_preview_loading">Preview loading: %1$s</string>
+    <string name="a11y_download_loading">Download in progress: %1$s</string>
 </resources>

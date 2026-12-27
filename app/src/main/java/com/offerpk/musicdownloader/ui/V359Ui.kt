@@ -208,7 +208,13 @@ fun SkipBoostDialog(
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
+                    val surroundLabel = stringResource(
+                        R.string.surround_8d_title,
+                    )
                     androidx.compose.material3.Switch(
+                        modifier = Modifier.semantics {
+                            contentDescription = surroundLabel
+                        },
                         checked = surround8d,
                         onCheckedChange = { enabled ->
                             surround8d = enabled
@@ -503,14 +509,23 @@ fun CarAutoSettingsSection() {
         }
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(stringResource(R.string.v359_car_idle), modifier = Modifier.weight(1f))
+            val idleLabel = stringResource(R.string.v359_car_idle)
             androidx.compose.material3.Switch(
+                modifier = Modifier.semantics {
+                    contentDescription = idleLabel
+                },
                 checked = idleOnly,
                 onCheckedChange = { idleOnly = it; settings.carAutoIdleOnly = it },
             )
         }
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(stringResource(R.string.v359_car_window), modifier = Modifier.weight(1f))
+            val windowLabel =
+                stringResource(R.string.v359_car_window)
             androidx.compose.material3.Switch(
+                modifier = Modifier.semantics {
+                    contentDescription = windowLabel
+                },
                 checked = window,
                 onCheckedChange = { window = it; settings.carAutoWindowEnabled = it },
             )

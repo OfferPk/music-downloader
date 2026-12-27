@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,7 +81,7 @@ fun SearchScreen(
     viewModel: SearchViewModel,
     downloadViewModel: DownloadViewModel,
     downloadedVideoIds: Set<String>,
-    onPlayDownloaded: (String) -> Unit,
+    onPlayDownloaded: (String, ContentCategory) -> Unit,
     /** Downloaded library, for offline matches + stored categories. */
     downloadedSongs: List<Song> = emptyList(),
     modifier: Modifier = Modifier,
@@ -122,16 +123,27 @@ fun SearchScreen(
 
     // Stored category per downloaded song: wins over the title
     // classifier for badges/filters (user may have moved it).
-    val downloadedCategoryByVideoId = remember(downloadedSongs) {
-        downloadedSongs.associate {
-            it.videoId to ContentCategory.fromName(it.category)
-        }
+    val downloadedCategoriesByVideoId = remember(downloadedSongs) {
+        SearchResultsPolicy.downloadedCategories(downloadedSongs)
     }
     // Downloaded songs matching what is typed: shown while idle
     // and when the online search fails (offline), so a song the
     // user already has is always one tap away.
     val offlineMatches = remember(downloadedSongs, query) {
         SearchResultsPolicy.offlineDownloadedMatches(downloadedSongs, query)
+    }
+
+    BackHandler(
+        enabled = state !is SearchUiState.Idle ||
+            query.isNotEmpty() || filters.isActive,
+    ) {
+        if (filters.isActive) {
+            clearFilters()
+        } else if (state !is SearchUiState.Idle) {
+            viewModel.clearSearch()
+        } else {
+            query = ""
+        }
     }
 
     fun runSearch() {
@@ -499,7 +511,7 @@ fun SearchScreen(
                 R.string.v404_search_results_count,
                 SearchResultsPolicy.filter(
                     s.results, filters,
-                    downloadedCategoryByVideoId,
+                    downloadedCategoriesByVideoId,
                 ).size,
             )
             is SearchUiState.Error -> s.message
@@ -554,7 +566,7 @@ fun SearchScreen(
                 // Results arrive de-duplicated from the ViewModel;
                 // filters only narrow what is shown.
                 val shown = SearchResultsPolicy.filter(
-                    s.results, filters, downloadedCategoryByVideoId,
+                    s.results, filters, downloadedCategoriesByVideoId,
                 )
                 if (shown.isEmpty()) {
                     EmptyState(
@@ -568,8 +580,11 @@ fun SearchScreen(
                         items(shown, key = { it.videoId }) { result ->
                             val downloaded = result.videoId in downloadedVideoIds
                             val resultCategory =
-                                downloadedCategoryByVideoId[result.videoId]
-                                    ?: SearchResultsPolicy.categoryOf(result)
+                                SearchResultsPolicy.exactCategory(
+                                    result,
+                                    downloadedCategoriesByVideoId,
+                                    filters.category,
+                                )
                             Column {
                             SearchResultRow(
                                 result = result,
@@ -581,7 +596,7 @@ fun SearchScreen(
                                 isPreviewLoading = previewLoadingId == result.videoId,
                                 onTap = {
                                     if (downloaded) {
-                                        onPlayDownloaded(result.videoId)
+                                        onPlayDownloaded(result.videoId, resultCategory)
                                     } else {
                                         viewModel.preview(result)
                                     }
@@ -676,7 +691,7 @@ fun SearchScreen(
                 val cachedResults = cachedSaved?.let {
                     SavedSearchPlanner.offlineResults(
                         it, filters.category,
-                        downloadedCategoryByVideoId,
+                        downloadedCategoriesByVideoId,
                     )
                 } ?: emptyList()
                 if (offlineMatches.isNotEmpty()) {
@@ -743,6 +758,12 @@ fun SearchScreen(
                             items(cachedResults, key = { it.videoId }) { result ->
                                 val downloaded =
                                     result.videoId in downloadedVideoIds
+                                val resultCategory =
+                                    SearchResultsPolicy.exactCategory(
+                                        result,
+                                        downloadedCategoriesByVideoId,
+                                        filters.category,
+                                    )
                                 SearchResultRow(
                                     result = result,
                                     showStats = true,
@@ -756,7 +777,7 @@ fun SearchScreen(
                                         previewLoadingId == result.videoId,
                                     onTap = {
                                         if (downloaded) {
-                                            onPlayDownloaded(result.videoId)
+                                            onPlayDownloaded(result.videoId, resultCategory)
                                         } else {
                                             viewModel.preview(result)
                                         }
@@ -768,10 +789,7 @@ fun SearchScreen(
                                         // (v3.14), never a re-guess.
                                         downloadViewModel.download(
                                             result.watchUrl,
-                                            downloadedCategoryByVideoId[
-                                                result.videoId,
-                                            ] ?: SearchResultsPolicy
-                                                .categoryOf(result),
+                                            resultCategory,
                                         )
                                     },
                                     badges = buildList {
@@ -784,12 +802,7 @@ fun SearchScreen(
                                             )
                                         }
                                         add(
-                                            (
-                                                downloadedCategoryByVideoId[
-                                                    result.videoId,
-                                                ] ?: SearchResultsPolicy
-                                                    .categoryOf(result)
-                                                ).labelRes.let {
+                                            resultCategory.labelRes.let {
                                                     stringResource(it)
                                                 },
                                         )
@@ -823,7 +836,7 @@ fun SearchScreen(
 @Composable
 private fun OfflineDownloadedList(
     matches: List<Song>,
-    onPlayDownloaded: (String) -> Unit,
+    onPlayDownloaded: (String, ContentCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier = modifier) {
@@ -836,7 +849,7 @@ private fun OfflineDownloadedList(
                 ),
             )
         }
-        items(matches, key = { it.videoId }) { song ->
+        items(matches, key = { it.id }) { song ->
             SearchResultRow(
                 result = SearchResult(
                     videoId = song.videoId,
@@ -848,8 +861,18 @@ private fun OfflineDownloadedList(
                 isDownloaded = true,
                 isDownloading = false,
                 isPreviewLoading = false,
-                onTap = { onPlayDownloaded(song.videoId) },
-                onPreview = { onPlayDownloaded(song.videoId) },
+                onTap = {
+                    onPlayDownloaded(
+                        song.videoId,
+                        ContentCategory.fromName(song.category),
+                    )
+                },
+                onPreview = {
+                    onPlayDownloaded(
+                        song.videoId,
+                        ContentCategory.fromName(song.category),
+                    )
+                },
                 onDownload = {},
                 badges = listOf(
                     stringResource(R.string.discover_badge_downloaded),

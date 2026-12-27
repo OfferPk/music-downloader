@@ -314,7 +314,7 @@ class PodcastUrduController(
         )
         lastPositionMs = positionMs
         lastTickRealMs = now
-        val index = PodcastUrduPolicy.sentenceIndexAt(
+        val index = PodcastUrduPolicy.currentSentenceIndexAt(
             sentences, positionMs,
         )
         val currentText = urduTexts.getOrNull(index)
