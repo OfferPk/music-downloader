@@ -61,7 +61,9 @@ class PodcastUrduController(
     private val appContext = context.applicationContext
     private val fetcher = PodcastCaptionFetcher(appContext)
     private val translator = PodcastUrduTranslator()
-    private val speaker = PodcastUrduSpeaker(appContext)
+    private val speaker = PodcastUrduSpeaker(appContext).also {
+        it.onUtteranceDone = { restoreVolume() }
+    }
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main,
     )

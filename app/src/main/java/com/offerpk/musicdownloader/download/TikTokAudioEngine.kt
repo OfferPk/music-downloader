@@ -1353,6 +1353,16 @@ message = context.getString(
                                 }
                                 val doneError = if (
                                     libraryError == null &&
+                                    videoId == null
+                                ) {
+                                    // Blank id (v3.94): no
+                                    // library row, never Done.
+                                    IllegalStateException(
+                                        "tiktok blank id: " +
+                                            "no library row",
+                                    )
+                                } else if (
+                                    libraryError == null &&
                                     videoId != null
                                 ) {
                                     SaveFolderPolicy.doneGate(

@@ -328,7 +328,7 @@ fun AutoDjSection(
     Text(
         text = stringResource(
             R.string.autodj_known, knownCount,
-            (pool.size - knownCount).coerceAtLeast(0),
+            (playablePool.size - knownCount).coerceAtLeast(0),
         ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -102,7 +102,9 @@ class AiV375Test {
                 now,
             ),
         )
-        assertFalse(
+        // v3.94: zero-song outcomes rest 30 minutes too,
+        // then retry — never a 2-hour done mark.
+        assertTrue(
             AiSongsPolicy.searchBackoffActive(
                 "no_candidates", now - 60_000, now,
             ),

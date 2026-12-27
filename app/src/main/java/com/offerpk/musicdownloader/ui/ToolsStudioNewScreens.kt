@@ -453,6 +453,7 @@ private fun LiveRadioSection(
     var failed by remember { mutableStateOf(false) }
     var loadMoreFailed by remember { mutableStateOf(false) }
     var offlineCache by remember { mutableStateOf(false) }
+    var favouritesFull by remember { mutableStateOf(false) }
     var cacheSavedAtMs by remember { mutableStateOf(0L) }
     var hasMore by remember { mutableStateOf(false) }
     var nextOffset by remember { mutableIntStateOf(0) }
@@ -487,6 +488,16 @@ private fun LiveRadioSection(
 
     fun saveFavourites(next: List<RadioStation>) {
         val deduped = RadioListLogic.dedupe(next)
+        // Cap truth (v3.94): decode keeps 200, so a 201st
+        // favourite must be refused loudly, not vanish on
+        // restart. Removal always works.
+        if (deduped.size > RadioBrowser.MAX_FAVOURITES &&
+            deduped.size > favourites.size
+        ) {
+            favouritesFull = true
+            return
+        }
+        favouritesFull = false
         favourites = deduped
         settings.radioFavouritesRaw =
             RadioBrowser.encodeStations(deduped)
@@ -872,6 +883,9 @@ private fun LiveRadioSection(
         }
     }
 
+    if (favouritesFull) {
+        Text(stringResource(R.string.radio_favourites_full))
+    }
     if (loading) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         Text(stringResource(R.string.radio_loading))

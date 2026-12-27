@@ -138,6 +138,16 @@ class GeminiKeyStore(context: Context) {
         file.isFile && file.length() > 0
     }
 
+    enum class KeyState { MISSING, READABLE, UNREADABLE }
+
+    /** Truthful key state (v3.94): a corrupt/undecryptable
+     * file is not "saved" — UI must say so plainly. */
+    fun keyState(): KeyState = when {
+        !hasKey() -> KeyState.MISSING
+        read() != null -> KeyState.READABLE
+        else -> KeyState.UNREADABLE
+    }
+
     /**
      * Save (or replace) the key under the shared vault lock:
      * unique fsynced temp, decrypt-verify before and after

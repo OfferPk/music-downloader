@@ -2106,4 +2106,10 @@
     <string name="ai_key_saved_success">Key saved successfully — it stays encrypted on this phone only.</string>
     <string name="ai_key_popup_ok_title">Done</string>
     <string name="ai_key_popup_fail_title">Not done</string>
+    <string name="ai_key_delete_failed">Key could not be deleted — it is still on this phone. Please try again.</string>
+    <string name="ai_key_unreadable">A saved key is on this phone but cannot be read. Save the key again.</string>
+    <string name="radio_favourites_full">Favourites are full (200). Remove one station first.</string>
+    <string name="category_songs">Songs</string>
+    <string name="category_naat">Naat</string>
+    <string name="category_qawwali">Qawwali</string>
 </resources>

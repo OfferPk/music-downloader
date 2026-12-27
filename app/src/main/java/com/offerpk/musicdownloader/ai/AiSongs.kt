@@ -1072,7 +1072,9 @@ object AiSongsPolicy {
         lastStatus: String,
         lastAttemptAtMs: Long,
         nowMs: Long,
-    ): Boolean = lastStatus.startsWith("search_failed") &&
+    ): Boolean = (lastStatus.startsWith("search_failed") ||
+        lastStatus.startsWith("no_candidates") ||
+        lastStatus.startsWith("already_queued")) &&
         lastAttemptAtMs > 0L &&
         nowMs - lastAttemptAtMs in 0 until SEARCH_BACKOFF_MS
 
@@ -1975,15 +1977,18 @@ object AiDailySongsManager {
                 forcedCategory = forcedCategory,
                 searchFailed = searchFailed,
             )
-            // A pure search failure does not mark the day
-            // done (v3.75): after backoff it may retry today.
+            // Zero-song batch is never "done" (v3.94):
+            // search_failed / no_candidates / already_queued
+            // keep the update-batch duty alive and retry
+            // after the 30-minute backoff, not 2 hours.
+            // Only a batch that actually queued/waiting/
+            // checking a song marks the 2-hour clock.
+            val landed = queuedCount + waitingCount +
+                checkingCount
             finish(
                 status,
-                markDay = true,
-                // Gate failures above never mark the batch,
-                // so an update batch still lands once Wi-Fi
-                // / storage / engine allow it.
-                markBatch = true,
+                markDay = landed > 0,
+                markBatch = landed > 0,
             )
             status
         }

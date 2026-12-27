@@ -217,10 +217,12 @@ fun GeminiSettingsSection(settings: SettingsStore) {
             )
             Text(
                 text = stringResource(
-                    if (hasKey) {
-                        R.string.ai_key_saved
-                    } else {
-                        R.string.ai_key_not_saved
+                    when {
+                        !hasKey -> R.string.ai_key_not_saved
+                        keyStore.keyState() ==
+                            GeminiKeyStore.KeyState.UNREADABLE ->
+                            R.string.ai_key_unreadable
+                        else -> R.string.ai_key_saved
                     },
                 ),
                 style = MaterialTheme.typography.bodyMedium,
@@ -340,7 +342,7 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                 onCheckedChange = {
                     dailyEnabled = it
                     settings.aiDailySongsEnabled = it
-                    AiDailySongsWork.sync(context)
+                    AiDailySongsWork.sync(context, updateExisting = true)
                 },
             )
             AiSwitchRow(
@@ -350,7 +352,7 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                 onCheckedChange = {
                     wifiOnly = it
                     settings.aiDailyWifiOnly = it
-                    AiDailySongsWork.sync(context)
+                    AiDailySongsWork.sync(context, updateExisting = true)
                 },
             )
             AiSwitchRow(
@@ -440,10 +442,22 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                     confirmButton = {
                         Button(
                             onClick = {
-                                keyStore.delete()
-                                hasKey = false
-                                keyText = ""
-                                statusRes = R.string.ai_key_deleted
+                                // Delete truth (v3.94): only a
+                                // verified delete says deleted.
+                                if (keyStore.delete()) {
+                                    hasKey = false
+                                    keyText = ""
+                                    statusRes =
+                                        R.string.ai_key_deleted
+                                    keyPopup = true to
+                                        R.string.ai_key_deleted
+                                } else {
+                                    hasKey = keyStore.hasKey()
+                                    statusRes =
+                                        R.string.ai_key_delete_failed
+                                    keyPopup = false to
+                                        R.string.ai_key_delete_failed
+                                }
                                 confirmDeleteKey = false
                             },
                         ) {
@@ -632,11 +646,16 @@ fun PodcastAiCard(
                 state.feedback, state.seenIds,
             )
             val urdu = Locale.getDefault().language == "ur"
+            val app = context.applicationContext as? MusicApp
+            // Real library (v3.94): emptyList made every
+            // downloaded AI song look deleted to Gemini.
+            val librarySongs = app?.repository
+                ?.getAllSongsOnce().orEmpty()
             val recordSummary = AiRecordPolicy.summaryForGemini(
                 AiRecordPolicy.totals(
                     AiRecordPolicy.rows(
                         AiSongsStore(context).load().entries,
-                        emptyList(),
+                        librarySongs,
                         AiRecordStore(context).load(),
                     ),
                 ),
@@ -644,7 +663,6 @@ fun PodcastAiCard(
             val geminiPlan = GeminiKeyStore(context).read()?.let { key ->
                 GeminiPodcastClient.plan(key, profile, urdu, recordSummary)
             }
-            val app = context.applicationContext as? MusicApp
             val query = geminiPlan?.query
                 ?: PodcastAiPolicy.localQuery(profile)
             val candidates = if (engineReady && app != null) {

@@ -630,7 +630,7 @@ class UpdateViewModel(
      */
     private fun availableBytes(context: Context): Long = try {
         updatesDir(context)
-        StatFs(context.cacheDir.absolutePath).availableBytes
+        StatFs(context.filesDir.absolutePath).availableBytes
     } catch (_: Exception) {
         Long.MAX_VALUE // unknown: let the write itself decide
     }
@@ -1575,6 +1575,24 @@ class UpdateViewModel(
     fun manualInstall() {
         val kept = keptInstallFile?.takeIf { it.exists() }
         if (kept != null) {
+            // Stacking guard (v3.94): manual route must not
+            // bypass retry()'s wait — a young attempt with no
+            // definitive failure may still be installing in
+            // Android; launching again stacks two installers.
+            if (InstallHotfixPolicy.retryMustWait(
+                    launchedAtMs = installLaunchedAtMs,
+                    nowMs = System.currentTimeMillis(),
+                    installerAppeared = installerAppeared,
+                    definitiveFailure = installDefinitiveFailure,
+                )
+            ) {
+                _state.value = UpdateState.Installing(
+                    kept,
+                    lastRelease?.versionName.orEmpty(),
+                )
+                startInstallWatchdog()
+                return
+            }
             installDefinitiveFailure = true
             installUpdate(kept)
             return
