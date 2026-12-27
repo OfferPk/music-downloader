@@ -93,18 +93,14 @@ class PodcastUrduSpeaker(context: Context) {
         // v4.00: only documented available results are READY.
         // An unexpected/error result is never false-ready, and
         // the system-default/Hindi voice is never selected.
-        fun available(result: Int): Boolean =
-            result == TextToSpeech.LANG_AVAILABLE ||
-                result == TextToSpeech.LANG_COUNTRY_AVAILABLE ||
-                result == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE
         val result = runCatching {
             engine.setLanguage(Locale("ur", "PK"))
         }.getOrDefault(TextToSpeech.ERROR)
-        if (!available(result)) {
+        if (!languageAvailable(result)) {
             val generic = runCatching {
                 engine.setLanguage(Locale("ur"))
             }.getOrDefault(TextToSpeech.ERROR)
-            if (!available(generic)) return State.VOICE_MISSING
+            if (!languageAvailable(generic)) return State.VOICE_MISSING
         }
         // Prefer ur-PK, then generic ur, then another
         // country's Urdu (v3.99); first-listed used to let

@@ -170,7 +170,15 @@ data class ResolvedThemeColors(
     val onSurface: Long,
     val onSurfaceVariant: Long,
     val outline: Long,
-)
+) {
+    /**
+     * Accent for actions on [onSurface] (the inverse surface).
+     * v4.01: raw primary was 1.48–3.34:1 there in every
+     * palette; keep it only when AA, else black/white.
+     */
+    val inversePrimary: Long
+        get() = ContrastGuard.guardedOnColor(onSurface, primary)
+}
 
 /** WCAG contrast maths plus the guard that keeps text readable. */
 object ContrastGuard {

@@ -545,10 +545,7 @@ fun NetworkBackupSection(
                         R.string.backup_too_large,
                     )
                 } catch (e: Exception) {
-                    summary = context.getString(
-                        R.string.backup_import_failed,
-                        e.message ?: "",
-                    )
+                    summary = backupErrorText(context, e)
                 }
             }
         }
@@ -1782,10 +1779,7 @@ fun NetworkBackupSection(
                                 }
                             } catch (e: Exception) {
                                 pendingEncryptedText = null
-                                summary = context.getString(
-                                    R.string.backup_import_failed,
-                                    e.message ?: "",
-                                )
+                                summary = backupErrorText(context, e)
                             } finally {
                                 attempt.fill('\u0000')
                                 busy = false
@@ -1850,10 +1844,7 @@ fun NetworkBackupSection(
                                         result.keptNewerChanges,
                                     )
                                 } catch (e: Exception) {
-                                    summary = context.getString(
-                                        R.string.backup_import_failed,
-                                        e.message ?: "",
-                                    )
+                                    summary = backupErrorText(context, e)
                                 }
                             }
                         },
@@ -2013,10 +2004,7 @@ fun NetworkBackupSection(
                                 }
                                 showImportSummary(result)
                             } catch (e: Exception) {
-                                summary = context.getString(
-                                    R.string.backup_import_failed,
-                                    e.message ?: "",
-                                )
+                                summary = backupErrorText(context, e)
                             }
                         }
                     },
@@ -2075,10 +2063,7 @@ fun NetworkBackupSection(
                                     undoAvailable = false
                                 }
                             } catch (e: Exception) {
-                                summary = context.getString(
-                                    R.string.backup_import_failed,
-                                    e.message ?: "",
-                                )
+                                summary = backupErrorText(context, e)
                             }
                         }
                     },
@@ -2100,6 +2085,25 @@ fun NetworkBackupSection(
  * -1h, -15m, the time, +15m, +1h. Wraps past midnight, matching
  * [DownloadScheduler.sanitizeMinute].
  */
+/**
+ * v4.01: corrupt-backup errors show the localized
+ * backup_corrupt_toast, never raw English e.message.
+ */
+private fun backupErrorText(
+    context: android.content.Context,
+    e: Exception,
+): String =
+    if (e is com.offerpk.musicdownloader.data
+            .BackupCorruptException
+    ) {
+        context.getString(R.string.backup_corrupt_toast)
+    } else {
+        context.getString(
+            R.string.backup_import_failed,
+            e.message ?: "",
+        )
+    }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SchedulerTimeRow(

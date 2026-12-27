@@ -920,6 +920,7 @@
     <string name="bulk_unfavourited_result">%1$d Favourites se hat gaye, %2$d favourite thay hi nahi.</string>
     <string name="bulk_moved_result">%1$d tracks %2$s mein move ho gaye.</string>
     <string name="bulk_already_there_part"> %1$d pehle se wahan thay, chor diye gaye.</string>
+    <string name="bulk_move_low_storage">جگہ کم ہے، اس لیے کوئی گانا نہیں ہلا۔ پہلے کچھ جگہ خالی کریں۔</string>
     <string name="bulk_move_failed_part"> %1$d move nahi ho sake aur jahan thay wahi rahe.</string>
     <string name="bulk_move_stopped">Move beech mein ruk gaya. Jo tracks move ho chuke woh move hi rahenge; kuch delete nahi hua.</string>
     <string name="batch_preview_title">Batch preview</string>

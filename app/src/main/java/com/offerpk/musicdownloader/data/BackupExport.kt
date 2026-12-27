@@ -76,6 +76,12 @@ import org.json.JSONObject
  */
 
 /** Lyrics as stored in a backup; at least one half is non-blank. */
+/** Integrity checksum failed; UI maps this to localized text. */
+class BackupCorruptException :
+    IllegalArgumentException(
+        "Backup file is corrupt (integrity check failed)",
+    )
+
 data class BackupLyrics(
     val syncedLrc: String?,
     val plainLyrics: String?,
@@ -1251,9 +1257,7 @@ object BackupFormat {
             if (!claimed.matches(Regex("[0-9a-f]{64}")) ||
                 claimed != integrityHash(root)
             ) {
-                throw IllegalArgumentException(
-                    "Backup file is corrupt (integrity check failed)",
-                )
+                throw BackupCorruptException()
             }
         }
 

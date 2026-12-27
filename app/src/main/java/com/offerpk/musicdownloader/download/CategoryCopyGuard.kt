@@ -332,6 +332,19 @@ object CategoryCopyGuard {
                 }
             }
             val dest2 = claimed
+            // v4.01: measured free-space check before the
+            // cross-volume copy; unknown reading proceeds,
+            // rename path above never needed extra space.
+            val measuredFree = runCatching {
+                targetDir.usableSpace
+            }.getOrDefault(-1L)
+            if (!BulkMoveSpacePolicy.canCopy(
+                    file.length(), measuredFree,
+                )
+            ) {
+                dest2.delete()
+                return null
+            }
             // Cross-filesystem or rename refused: copy, verify
             // byte-complete, only then remove the source. A
             // short copy is removed and the source kept, so
