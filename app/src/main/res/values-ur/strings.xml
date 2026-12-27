@@ -2103,4 +2103,7 @@
     <string name="backup_export_marker_failed">برآمد محفوظ طریقے سے شروع نہ ہو سکی، اس لیے کچھ نہیں لکھا گیا۔ دوبارہ کوشش کریں۔</string>
     <string name="err_update_install_no_space">انسٹال کے لیے جگہ کم ہے: اینڈرائیڈ کو اپنی نقل کے لیے تقریباً %1$s خالی جگہ چاہیے، فون میں %2$s خالی ہے۔ ڈاؤن لوڈ شدہ اپڈیٹ محفوظ ہے — کچھ جگہ خالی کر کے دوبارہ کوشش کریں۔ کچھ حذف نہیں ہوا۔</string>
     <string name="update_manual_install">ڈاؤن لوڈ شدہ فائل سے انسٹال کریں</string>
+    <string name="ai_key_saved_success">چابی کامیابی سے محفوظ ہو گئی ہے — یہ صرف اسی فون میں خفیہ رہے گی۔</string>
+    <string name="ai_key_popup_ok_title">ہو گیا</string>
+    <string name="ai_key_popup_fail_title">نہیں ہوا</string>
 </resources>

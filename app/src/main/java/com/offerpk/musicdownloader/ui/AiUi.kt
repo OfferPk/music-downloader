@@ -191,6 +191,12 @@ fun GeminiSettingsSection(settings: SettingsStore) {
             PodcastAiPolicy.today(),
         )
     }
+    // Key result pop-up (v3.93, Chief order): Save/Test
+    // outcome is a clear dialog, not only a small line.
+    // The pop-up never shows the key itself.
+    var keyPopup by remember {
+        mutableStateOf<Pair<Boolean, Int>?>(null)
+    }
     var confirmReset by remember { mutableStateOf(false) }
     var confirmDeleteKey by remember { mutableStateOf(false) }
 
@@ -237,8 +243,13 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                             hasKey = true
                             keyText = ""
                             statusRes = R.string.ai_key_saved
+                            keyPopup = true to
+                                R.string.ai_key_saved_success
                         } else {
-                            statusRes = R.string.ai_key_save_failed
+                            statusRes =
+                                R.string.ai_key_save_failed
+                            keyPopup = false to
+                                R.string.ai_key_save_failed
                         }
                     },
                     enabled = keyText.isNotBlank() && !testing,
@@ -256,8 +267,9 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                             val result =
                                 GeminiPodcastClient.testKey(candidate)
                             testing = false
-                            statusRes = when (result) {
-                                GeminiKeyStatus.OK -> R.string.ai_key_ok
+                            val res = when (result) {
+                                GeminiKeyStatus.OK ->
+                                    R.string.ai_key_ok
                                 GeminiKeyStatus.INVALID ->
                                     R.string.ai_key_invalid
                                 GeminiKeyStatus.RATE_LIMITED ->
@@ -266,6 +278,10 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                                 GeminiKeyStatus.UNKNOWN,
                                 -> R.string.ai_key_network
                             }
+                            statusRes = res
+                            keyPopup =
+                                (result ==
+                                    GeminiKeyStatus.OK) to res
                         }
                     },
                     enabled = !testing &&
@@ -281,6 +297,34 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                         Text(stringResource(R.string.ai_key_delete))
                     }
                 }
+            }
+            keyPopup?.let { (success, res) ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { keyPopup = null },
+                    title = {
+                        Text(
+                            stringResource(
+                                if (success) {
+                                    R.string.ai_key_popup_ok_title
+                                } else {
+                                    R.string.ai_key_popup_fail_title
+                                },
+                            ),
+                        )
+                    },
+                    text = { Text(stringResource(res)) },
+                    confirmButton = {
+                        Button(
+                            onClick = { keyPopup = null },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.update_ok,
+                                ),
+                            )
+                        }
+                    },
+                )
             }
             statusRes?.let { res ->
                 Text(
