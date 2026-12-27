@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -753,6 +756,9 @@ fun DownloadProgressBar(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
+                // v4.11: one TalkBack stop (the bar below,
+                // quantized); percent text is visual only.
+                modifier = Modifier.clearAndSetSemantics { },
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -762,7 +768,11 @@ fun DownloadProgressBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(10.dp)
-                    .clip(RoundedCornerShape(50)),
+                    .clip(RoundedCornerShape(50))
+                    .semantics {
+                        stateDescription =
+                            "${(clamped.toInt() / 25) * 25}%"
+                    },
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme
                     .surfaceVariant,
@@ -931,9 +941,14 @@ fun SearchResultRow(
                 }
             }
             if (badges.isNotEmpty()) {
-                Row(
+                // v4.11: FlowRow — the category badge wraps
+                // to the next line on 360dp instead of being
+                // clipped (category identity must stay seen).
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
                     modifier = Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     badges.forEach { badge ->
                         Text(

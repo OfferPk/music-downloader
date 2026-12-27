@@ -701,7 +701,8 @@ class UpdateViewModel(
             }
             attempt++
             try {
-                val status = transferOnce(release, part, existing)
+                val (status, retryAfterMs) =
+                    transferOnce(release, part, existing)
                 val nowHave = if (part.exists()) part.length() else 0L
                 if (nowHave == release.apkSizeBytes) {
                     finishDownloaded(release, file, part)
@@ -740,8 +741,27 @@ class UpdateViewModel(
                     )
                     return
                 }
+                // v4.11: server asked for a long wait —
+                // honest fail now, .part kept, attempts not
+                // burned against a 429/503 wall.
+                if (UpdateDownloadPolicy
+                        .retryAfterTooLong(retryAfterMs)
+                ) {
+                    _state.value = UpdateState.Failed(
+                        context.getString(
+                            R.string.err_update_server_refused,
+                            status ?: 429,
+                        ),
+                        canRetry = true,
+                    )
+                    return
+                }
                 showRetrying(release, nowHave)
-                delay(UpdateDownloadPolicy.backoffMs(attempt))
+                delay(
+                    UpdateDownloadPolicy.retryDelayMs(
+                        attempt, retryAfterMs,
+                    ),
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WrongAssetBody) {
@@ -835,7 +855,7 @@ class UpdateViewModel(
         release: LatestRelease,
         part: File,
         existing: Long,
-    ): Int? {
+    ): Pair<Int?, Long?> {
         var url = release.apkUrl
         var redirects = 0
         // v3.24: a wrong-range 206 or a 416 cannot be written
@@ -870,7 +890,7 @@ class UpdateViewModel(
                             location,
                         ) || ++redirects > 5
                     ) {
-                        return status
+                        return status to retryAfter(connection)
                     }
                     url = location
                     continue
@@ -886,10 +906,10 @@ class UpdateViewModel(
                 )
                 when (action) {
                     UpdateDownloadPolicy.ResumeAction.COMPLETE ->
-                        return null
+                        return null to null
                     UpdateDownloadPolicy.ResumeAction.RETRY,
                     UpdateDownloadPolicy.ResumeAction.FAIL_SERVER ->
-                        return status
+                        return status to retryAfter(connection)
                     UpdateDownloadPolicy.ResumeAction.APPEND,
                     UpdateDownloadPolicy.ResumeAction.RESTART -> {
                         // Wrong-asset guard (v3.36): a body
@@ -921,7 +941,8 @@ class UpdateViewModel(
                             // into this asset, so truncate it
                             // and ask again from zero.
                             if (++freshRestarts > 2) {
-                                return status
+                                return status to
+                                    retryAfter(connection)
                             }
                             part.parentFile?.mkdirs()
                             FileOutputStream(part, false)
@@ -981,7 +1002,7 @@ class UpdateViewModel(
                                 out.flush()
                             }
                         }
-                        return null
+                        return null to null
                     }
                 }
             } finally {
@@ -992,6 +1013,14 @@ class UpdateViewModel(
             }
         }
     }
+
+    /** Server-asked wait from this response, if any (v4.11). */
+    private fun retryAfter(
+        connection: HttpURLConnection,
+    ): Long? = UpdateDownloadPolicy.parseRetryAfterMs(
+        connection.getHeaderField("Retry-After"),
+        System.currentTimeMillis(),
+    )
 
     /** Complete .part -> verified installable APK (or honest fail). */
     private fun finishDownloaded(

@@ -288,10 +288,10 @@ fun LibraryScreen(
     }
     var showRepeatPicker by remember { mutableStateOf(false) }
     var songToAdd by remember { mutableStateOf<Song?>(null) }
-    var showNewLibrary by remember { mutableStateOf(false) }
+    var showNewLibrary by rememberSaveable { mutableStateOf(false) }
     var showAutoSortPreview by remember { mutableStateOf(false) }
     var showImportFolder by remember { mutableStateOf(false) }
-    var newLibraryName by remember { mutableStateOf("") }
+    var newLibraryName by rememberSaveable { mutableStateOf("") }
     // Multi-select (v2.53): long-press a row or tap Select.
     // Selection survives section/filter/search switches, so it
     // can span Songs/Naat/Qawwali; the bulk bar then shows the

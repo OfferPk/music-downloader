@@ -1106,8 +1106,8 @@ private fun SaveSearchDialog(
     onDismiss: () -> Unit,
     onSave: (String, ContentCategory?) -> Unit,
 ) {
-    var name by remember(initialName) { mutableStateOf(initialName) }
-    var categoryName by remember(initialCategory) {
+    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    var categoryName by rememberSaveable(initialCategory) {
         mutableStateOf(initialCategory?.name ?: "")
     }
     AlertDialog(
@@ -1196,7 +1196,7 @@ private fun RenameSavedSearchDialog(
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
 ) {
-    var name by remember(saved.id) { mutableStateOf(saved.name) }
+    var name by rememberSaveable(saved.id) { mutableStateOf(saved.name) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {

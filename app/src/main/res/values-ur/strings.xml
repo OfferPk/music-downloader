@@ -2176,6 +2176,7 @@
     <string name="exact_copy_not_in_section">یہ نقل دکھائے گئے حصے میں نہیں ہے۔ پہلے اسے اسی حصے میں ڈاؤن لوڈ کریں۔</string>
     <string name="err_update_version_mismatch">ڈاؤن لوڈ شدہ اپ ڈیٹ کا ورژن ریلیز کی معلومات سے نہیں ملتا، اس لیے یہ انسٹال نہیں ہوگا۔ دوبارہ اپ ڈیٹ دیکھیں۔</string>
     <string name="backup_preview_unknown_category">%1$d گانے نہیں لیے گئے کیونکہ ان کا حصہ معلوم نہیں تھا۔ انہیں گانوں میں نہیں ڈالا گیا۔</string>
+    <string name="backup_preview_unknown_bookmarks">%1$d ابواب نہیں لیے گئے کیونکہ ان کا حصہ معلوم نہیں تھا۔</string>
     <string name="sleep_custom_invalid">1 سے 1440 منٹ لکھیں۔</string>
     <string name="a11y_repeat_off_next_all">دہرانا بند ہے۔ چھوئیں تو سب دہرائیں گے۔</string>
     <string name="a11y_repeat_all_next_one">سب دہرا رہے ہیں۔ چھوئیں تو ایک ہی دہرائے گا۔</string>

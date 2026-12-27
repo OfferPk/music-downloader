@@ -292,6 +292,42 @@ class CookieStore(context: Context) {
                     ("PSID" in clean || "PAPISID" in clean))
         }
 
+        /**
+         * Cookie shape truth (v4.11): a `__Secure-` or
+         * `__Host-` cookie only exists in a secure context,
+         * so secure=FALSE lines with those prefixes are
+         * forged/downgraded and drop. `__Host-` additionally
+         * means host-only (no leading dot, flag FALSE) and
+         * path exactly "/". Negative expiry is malformed,
+         * never "live". Ordinary cookies are untouched.
+         */
+        fun lineShapeAllowed(fields: List<String>): Boolean {
+            if (fields.size < 7) return false
+            val domain = fields[0].trim()
+            val flag = fields[1].trim()
+            val path = fields[2].trim()
+            val secure = fields[3].trim()
+            val expiry = fields[4].trim().toLongOrNull()
+                ?: return false
+            if (expiry < 0L) return false
+            val name = fields[5].trim()
+            val securePrefix = name.startsWith("__Secure-") ||
+                name.startsWith("__Host-")
+            if (securePrefix &&
+                !secure.equals("TRUE", ignoreCase = true)
+            ) {
+                return false
+            }
+            if (name.startsWith("__Host-")) {
+                if (domain.startsWith(".")) return false
+                if (flag.equals("TRUE", ignoreCase = true)) {
+                    return false
+                }
+                if (path != "/") return false
+            }
+            return true
+        }
+
         /** One Netscape line may be kept for [platform]. */
         fun lineAllowedForPlatform(
             domain: String,
@@ -323,6 +359,7 @@ class CookieStore(context: Context) {
                 val data = line.removePrefix("#HttpOnly_")
                 val fields = data.split("\t")
                 if (fields.size < 7) continue
+                if (!lineShapeAllowed(fields)) continue
                 val domain = fields[0].trim()
                 val expiry = fields[4].trim().toLongOrNull()
                     ?: continue
@@ -363,6 +400,7 @@ class CookieStore(context: Context) {
                 }
                 val data = line.removePrefix("#HttpOnly_")
                 val fields = data.split("\t")
+                if (!lineShapeAllowed(fields)) continue
                 val domain = fields.firstOrNull()
                     ?.trim().orEmpty()
                 // v4.10: expired lines drop here too, not
@@ -428,7 +466,8 @@ class CookieStore(context: Context) {
                 val domain = fields[0].trim()
                 val expiry = fields[4].trim().toLongOrNull()
                 if (domain.isBlank() || "." !in domain ||
-                    expiry == null || fields[5].isBlank()
+                    expiry == null || fields[5].isBlank() ||
+                    !lineShapeAllowed(fields)
                 ) {
                     malformed++
                     continue
