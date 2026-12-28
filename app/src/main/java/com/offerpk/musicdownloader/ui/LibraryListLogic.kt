@@ -4,7 +4,7 @@ import com.offerpk.musicdownloader.data.Song
 
 /** How the song list is ordered. Applied in the UI — the database
  *  keeps returning newest first and never changes for a sort choice. */
-internal enum class LibrarySort {
+enum class LibrarySort {
     NEWEST, TITLE, ARTIST,
     // v4.32 listening sorts.
     MOST_PLAYED, RECENTLY_PLAYED, DURATION,
