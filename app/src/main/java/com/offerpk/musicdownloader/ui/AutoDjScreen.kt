@@ -449,7 +449,8 @@ fun AutoDjSection(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = "${index + 1}. ${song.title}",
+                    text = "${index + 1}. " +
+                        com.offerpk.musicdownloader.playback.BidiTitle.wrap(song.title),
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 2,
                 )

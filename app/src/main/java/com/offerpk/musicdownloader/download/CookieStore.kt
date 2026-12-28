@@ -442,7 +442,7 @@ class CookieStore(context: Context) {
                         lineAllowedForPlatform(domain, name, it)
                     }
                 ) {
-                    kept += rawLine
+                    kept += line // v4.20 trimmed: yt-dlp parser agrees with summary
                 }
             }
             return if (kept.size > 1) {
@@ -468,7 +468,7 @@ class CookieStore(context: Context) {
                 if (line.startsWith("#") &&
                     !line.startsWith("#HttpOnly_")
                 ) {
-                    kept += rawLine
+                    kept += line // v4.20 trimmed: yt-dlp parser agrees with summary
                     continue
                 }
                 val data = line.removePrefix("#HttpOnly_")
@@ -488,7 +488,7 @@ class CookieStore(context: Context) {
                         domain, name, platform,
                     )
                 ) {
-                    kept += rawLine
+                    kept += line // v4.20 trimmed: yt-dlp parser agrees with summary
                 }
             }
             return if (kept.any { !it.trim().startsWith("#") ||

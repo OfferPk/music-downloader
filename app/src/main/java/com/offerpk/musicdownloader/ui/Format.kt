@@ -20,11 +20,20 @@ fun formatDurationMillis(millis: Long): String = formatDuration(millis / 1000)
  * "125:30" would be hard to read. Language-neutral units, like the
  * file-size format below.
  */
-fun formatTotalDuration(totalSeconds: Long): String {
+fun formatTotalDuration(
+    totalSeconds: Long,
+    urdu: Boolean = java.util.Locale.getDefault()
+        .language == "ur",
+): String {
     val seconds = totalSeconds.coerceAtLeast(0L)
     val hours = seconds / 3600
     val minutes = (seconds % 3600) / 60
+    // v4.20: Urdu units inside Urdu sentences, so
+    // TalkBack does not read Latin h/m/s letters.
     return when {
+        hours > 0 && urdu -> "$hours گھنٹے $minutes منٹ"
+        minutes > 0 && urdu -> "$minutes منٹ"
+        urdu -> "$seconds سیکنڈ"
         hours > 0 -> "${hours}h ${minutes}m"
         minutes > 0 -> "${minutes}m"
         else -> "${seconds}s"

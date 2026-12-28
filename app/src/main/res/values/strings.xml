@@ -2195,4 +2195,14 @@
     <string name="a11y_row_select">Select %1$s</string>
     <string name="a11y_search_row_preview">Preview %1$s</string>
     <string name="a11y_search_row_play">Play downloaded %1$s</string>
+    <string name="dl_size_downloaded">%1$s downloaded</string>
+    <string name="dl_size_of_total">%1$s of ~%2$s downloaded</string>
+    <string name="eq_preset_label_normal">Normal</string>
+    <string name="eq_preset_label_bass_boost">Bass Boost</string>
+    <string name="eq_preset_label_club">Club / Desi Beat</string>
+    <string name="eq_preset_label_pop">Pop</string>
+    <string name="eq_preset_label_rock">Rock</string>
+    <string name="eq_preset_label_vocal">Vocal</string>
+    <string name="eq_preset_label_classical">Classical</string>
+    <string name="eq_preset_label_custom">Custom</string>
 </resources>

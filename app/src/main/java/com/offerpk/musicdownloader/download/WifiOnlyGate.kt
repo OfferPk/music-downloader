@@ -14,6 +14,13 @@ object WifiOnlyGate {
      * the connection is metered, and the user has not tapped
      * Download Now Anyway for this job.
      */
+    /** v4.20: offline/captive (no validated internet) counts
+     *  metered — Wi-Fi Only must hold, not start and fail. */
+    fun meteredOrUnknown(
+        validatedInternet: Boolean,
+        metered: Boolean,
+    ): Boolean = !validatedInternet || metered
+
     fun shouldHold(
         wifiOnlyEnabled: Boolean,
         metered: Boolean,

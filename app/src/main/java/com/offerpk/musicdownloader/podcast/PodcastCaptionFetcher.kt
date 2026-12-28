@@ -114,8 +114,11 @@ class PodcastCaptionFetcher(context: Context) {
         // for freshness (ur-orig now ranks first); it
         // still serves as the offline stale fallback.
         val markerVersion = markerParts.getOrNull(3)?.trim()
+        // v4.20: pre-v416 AUTO-English cache also stale
+        // for freshness, or ur-orig Urdu captions stay
+        // blocked for the whole cache life. Offline stale
+        // fallback (allowStale) still serves it.
         if (!allowStale && markerVersion != "v416" &&
-            flags.contains("manual") &&
             !flags.contains("urdu")
         ) {
             return@withContext null

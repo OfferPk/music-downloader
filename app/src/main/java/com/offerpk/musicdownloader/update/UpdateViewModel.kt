@@ -547,6 +547,11 @@ class UpdateViewModel(
 
             // Fail closed: only the pinned GitHub release URL with a
             // published SHA-256 + size may ever be downloaded.
+            // v4.20: cancel during pre-transfer validation
+            // must not resurrect a dialog afterwards.
+            if (generation != downloadGeneration.get()) {
+                return@launch
+            }
             if (!isTrusted(release)) {
                 _state.value = UpdateState.Failed(
                     text(R.string.err_update_untrusted_source),
@@ -572,6 +577,9 @@ class UpdateViewModel(
             )) {
                 if (!candidate.exists()) continue
                 val check = validateApk(context, candidate, release)
+                if (generation != downloadGeneration.get()) {
+                    return@launch
+                }
                 if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
                     clearPendingDownload()
                     keptInstallFile = candidate
@@ -618,6 +626,9 @@ class UpdateViewModel(
 
             // Space first, honestly: the old flow discovered a
             // full disk at 56% and called it "could not save".
+            if (generation != downloadGeneration.get()) {
+                return@launch
+            }
             val available = availableBytes(context)
             if (!UpdateDownloadPolicy.hasSpaceFor(available, remaining)) {
                 _state.value = UpdateState.Failed(
@@ -694,8 +705,21 @@ class UpdateViewModel(
         val manager = context.getSystemService(
             Context.CONNECTIVITY_SERVICE,
         ) as? ConnectivityManager
-        // Unknown counts metered: Wi-Fi-only must not spend data.
-        manager?.isActiveNetworkMetered ?: true
+        // Unknown/offline/captive counts metered (v4.20):
+        // Wi-Fi-only update waits instead of burning attempts.
+        val caps = manager?.activeNetwork?.let {
+            manager.getNetworkCapabilities(it)
+        }
+        val validated = caps?.hasCapability(
+            android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET,
+        ) == true && caps.hasCapability(
+            android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+        )
+        com.offerpk.musicdownloader.download.WifiOnlyGate
+            .meteredOrUnknown(
+                validated,
+                manager?.isActiveNetworkMetered ?: true,
+            )
     } catch (_: Exception) {
         true
     }
@@ -1879,6 +1903,11 @@ class UpdateViewModel(
         } else if (_state.value is UpdateState.Downloading) {
             _downloadDialogHidden.value = true
         } else {
+            // v4.20: dismissing Checking cancels its result;
+            // the dialog must not pop back on its own.
+            if (_state.value is UpdateState.Checking) {
+                checkGeneration.incrementAndGet()
+            }
             _state.value = UpdateState.Idle
         }
     }

@@ -242,8 +242,16 @@ class DownloadEngine(
         return gone
     }
 
-    fun hasCookiesFor(platform: CookiePlatform): Boolean =
-        _cookieSummary.value.covers(platform)
+    fun hasCookiesFor(platform: CookiePlatform): Boolean {
+        // v4.20: summary was process-lifetime stale; cookies
+        // expiring mid-process still claimed live and hid
+        // the re-import hint. Fresh parse, counts only.
+        val fresh = cookieStore.summary()
+        if (fresh != _cookieSummary.value) {
+            _cookieSummary.value = fresh
+        }
+        return fresh.covers(platform)
+    }
 
     /**
      * Hand yt-dlp the imported cookies for [url] — only
@@ -1511,9 +1519,21 @@ class DownloadEngine(
         val manager = context.getSystemService(
             android.net.ConnectivityManager::class.java,
         )
-        // Fail closed (v3.81): unknown network state must
-        // never start a Wi-Fi-only download on mobile data.
-        manager?.isActiveNetworkMetered ?: true
+        // Fail closed (v3.81/v4.20): unknown, offline or
+        // captive-portal state must never start a Wi-Fi-only
+        // download — it holds and wakes on real internet.
+        val caps = manager?.activeNetwork?.let {
+            manager.getNetworkCapabilities(it)
+        }
+        val validated = caps?.hasCapability(
+            android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET,
+        ) == true && caps.hasCapability(
+            android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+        )
+        WifiOnlyGate.meteredOrUnknown(
+            validated,
+            manager?.isActiveNetworkMetered ?: true,
+        )
     } catch (_: Exception) {
         true
     }

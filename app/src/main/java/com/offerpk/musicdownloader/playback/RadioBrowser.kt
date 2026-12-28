@@ -412,7 +412,11 @@ object RadioBrowser {
         category: RadioCategory,
     ): Boolean {
         if (category == RadioCategory.ALL) return true
-        val tokens = tagTokens(station.tags)
+        // v4.20: station name is evidence too ("Quran
+        // Radio", "Punjabi FM", "LoFi Girl") — directory
+        // found it, local filter must not drop it.
+        val tokens = tagTokens(station.tags) +
+            tagTokens(station.name)
         val languages = tagTokens(station.language)
         fun tagged(vararg words: String) = words.any { it in tokens }
         fun spoken(vararg words: String) =

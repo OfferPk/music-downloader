@@ -302,7 +302,7 @@ object AiGeminiIdeasPolicy {
 
     fun normalizeKey(text: String): String =
         foldScript(text).lowercase()
-            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+            .replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ") // v4.20 marks kept: कि != का
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it !in NOISE_WORDS }
             .joinToString(" ")
@@ -328,7 +328,7 @@ object AiGeminiIdeasPolicy {
     // do not change length, so they keep the tight rule.
     private val TOMBSTONE_VARIANT_WORDS = setOf(
         "slowed", "reverb", "sped", "live", "cover",
-        "karaoke", "instrumental",
+        "karaoke", "instrumental", "remix",
     )
 
     private fun stripTombstoneNoise(key: String): String =
@@ -430,8 +430,18 @@ object AiGeminiIdeasPolicy {
 
     /** Title carries a slowed/sped/live-style variant mark. */
     fun hasTombstoneNoise(title: String): Boolean =
-        normalizeKey(title).split(' ')
+        // v4.20: raw folded tokens — normalizeKey strips
+        // "remix" as noise, so a Remix re-upload of a
+        // deleted song never earned the variant window
+        // and slipped past on duration.
+        foldScript(title).lowercase()
+            .replace(Regex("[^\\p{L}\\p{M}\\p{N}]"), " ")
+            .split(Regex("\\s+"))
             .any { it in TOMBSTONE_VARIANT_WORDS }
+
+    /** Pre-v4.20 key form (combining marks stripped). */
+    fun stripCombiningMarks(key: String): String =
+        key.replace(Regex("\\p{M}"), "")
 
     /** Pre-v4.08 key, kept only to match old tombstones/mutes. */
     fun legacyNormalizeKey(text: String): String =
@@ -559,14 +569,21 @@ object AiGeminiIdeasPolicy {
             (canonicalTitle.isNotBlank() &&
                 canonicalStone == canonicalTitle) ||
             (legacyTitleKey.isNotBlank() &&
-                stone.titleKey == legacyTitleKey)
+                stone.titleKey == legacyTitleKey) ||
+            // v4.20: old stored keys lost combining marks;
+            // they still guard the marked spelling.
+            (canonicalTitle.isNotBlank() &&
+                canonicalStone ==
+                stripCombiningMarks(canonicalTitle))
         val foldedStoneArtist = normalizeKey(stone.artistKey)
         val artistMatches =
             artistKeysMatch(stone.artistKey, artistKey) ||
                 artistKeysMatch(foldedStoneArtist, artistKey) ||
                 artistKeysMatch(stone.artistKey, legacyArtistKey)
         val exactTitleArtist = canonicalTitle.isNotBlank() &&
-            canonicalStone == canonicalTitle &&
+            (canonicalStone == canonicalTitle ||
+                canonicalStone ==
+                stripCombiningMarks(canonicalTitle)) &&
             foldedStoneArtist.isNotBlank() &&
             foldedStoneArtist == artistKey
         return (stone.category == null || category == null ||
