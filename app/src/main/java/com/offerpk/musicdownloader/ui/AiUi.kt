@@ -1375,7 +1375,7 @@ fun AiDownloadsSection(
                                             }
                                             val store =
                                                 AiSongsStore(context)
-                                            store.upsert(
+                                            val entrySaved = store.upsert(
                                                 AiSongEntry(
                                                     videoId =
                                                     item.videoId,
@@ -1393,6 +1393,16 @@ fun AiDownloadsSection(
                                                         .ORIGIN_REVIEW,
                                                 ),
                                             )
+                                            // v4.20: entry save fail = no download;
+                                            // untagged AI song could return after delete.
+                                            if (!AiSongsPolicy.canQueueAfterEntrySave(
+                                                    entrySaved.ok,
+                                                )
+                                            ) {
+                                                gateStatusRes =
+                                                    R.string.ai_remove_save_failed
+                                                return@launch
+                                            }
                                             val outcome = app
                                                 .downloadEngine
                                                 .download(
@@ -2312,7 +2322,7 @@ fun AiDownloadsSection(
                                             return@launch
                                         }
                                         val store = AiSongsStore(context)
-                                        store.upsert(
+                                        val entrySaved = store.upsert(
                                             AiSongEntry(
                                                 videoId = best.videoId,
                                                 title = best.title,
@@ -2328,6 +2338,16 @@ fun AiDownloadsSection(
                                                     .ORIGIN_INDEX,
                                             ),
                                         )
+                                        // v4.20: entry save fail = no download;
+                                        // untagged AI song could return after delete.
+                                        if (!AiSongsPolicy.canQueueAfterEntrySave(
+                                                entrySaved.ok,
+                                            )
+                                        ) {
+                                            gateStatusRes =
+                                                R.string.ai_remove_save_failed
+                                            return@launch
+                                        }
                                         val outcome = app
                                             .downloadEngine
                                             .download(

@@ -889,7 +889,8 @@ fun DownloadsQueueScreen(
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         Text(
-                            text = "${statusLabels[job.status]} · ${job.url}",
+                            text = "${statusLabels[job.status]} · " +
+                                com.offerpk.musicdownloader.playback.BidiTitle.wrap(job.url),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

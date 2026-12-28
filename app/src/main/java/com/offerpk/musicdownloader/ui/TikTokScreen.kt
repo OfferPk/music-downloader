@@ -556,11 +556,17 @@ fun TikTokScreen(
 }
 
 /** "12.4 MB downloaded" — with an estimated total once the % is known. */
+@Composable
 private fun downloadSizeText(downloadedBytes: Long, percent: Float): String {
     val downloaded = formatFileSize(downloadedBytes.coerceAtLeast(0L))
-    if (percent <= 0f) return "$downloaded downloaded"
+    if (percent <= 0f) return stringResource(
+        R.string.dl_size_downloaded, downloaded,
+    )
     val total = (downloadedBytes * 100f / percent).toLong()
-    return "$downloaded of ~${formatFileSize(total)} downloaded"
+    return stringResource(
+        R.string.dl_size_of_total, downloaded,
+        formatFileSize(total),
+    )
 }
 
 @Composable

@@ -1578,7 +1578,7 @@ class AiSongsStore(private val context: Context) {
      * with its manual origin, so the hisaab never double
      * counts and the daily five is never eaten.
      */
-    fun upsert(entry: AiSongEntry) {
+    fun upsert(entry: AiSongEntry): AiVault.WriteResult =
         AiVault.locked {
             val state = load()
             save(
@@ -1593,7 +1593,6 @@ class AiSongsStore(private val context: Context) {
                 ),
             )
         }
-    }
 
     /** Mark one entry's status (outcome-aware picks). */
     fun setStatus(

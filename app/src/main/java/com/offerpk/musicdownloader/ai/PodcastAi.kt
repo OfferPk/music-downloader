@@ -173,52 +173,53 @@ object PodcastAiPolicy {
         "podcast", "episode", "interview", "talk show",
         "conversation", "guftagu", "baat cheet", "bayan",
         "lecture", "discussion", "debate", "storytelling",
-        "documentary", "پوڈکاسٹ",
+        "documentary", "پوڈکاسٹ", "گفتگو", "انٹرویو",
+        "قسط", "مکالمہ",
     )
 
     private val TOPIC_KEYWORDS: Map<String, List<String>> = mapOf(
         "business" to listOf(
             "business", "entrepreneur", "startup", "marketing",
             "karobar", "tijarat", "sales", "brand", "ceo",
-            "founder", "company",
+            "founder", "company", "کاروبار", "تجارت",
         ),
         "money" to listOf(
             "money", "finance", "invest", "stock", "crypto",
-            "paisa", "investment", "economy", "trading",
+            "paisa", "investment", "economy", "trading", "پیسہ", "معیشت",
         ),
         "technology" to listOf(
             "technology", "tech", "ai", "artificial intelligence",
-            "software", "computer", "internet", "mobile",
+            "software", "computer", "internet", "mobile", "ٹیکنالوجی",
         ),
         "history" to listOf(
             "history", "tareekh", "historical", "empire",
-            "war", "ancient", "mughal",
+            "war", "ancient", "mughal", "تاریخ",
         ),
         "health" to listOf(
             "health", "fitness", "doctor", "sehat", "diet",
-            "exercise", "mental health", "psychology",
+            "exercise", "mental health", "psychology", "صحت",
         ),
         "sports" to listOf(
             "cricket", "football", "sports", "khel", "match",
-            "player", "olympic",
+            "player", "olympic", "کرکٹ", "کھیل",
         ),
         "science" to listOf(
             "science", "space", "physics", "universe",
-            "discovery", "research",
+            "discovery", "research", "سائنس",
         ),
         "education" to listOf(
             "education", "learn", "study", "taleem", "school",
-            "university", "exam", "language",
+            "university", "exam", "language", "تعلیم",
         ),
         "motivation" to listOf(
             "motivation", "success", "habits", "self improvement",
-            "kamyabi", "mindset", "discipline",
+            "kamyabi", "mindset", "discipline", "کامیابی",
         ),
         "news" to listOf(
-            "news", "khabar", "politics", "siyasat", "current affairs",
+            "news", "khabar", "politics", "siyasat", "current affairs", "خبریں", "سیاست",
         ),
         "comedy" to listOf(
-            "comedy", "funny", "mazah", "standup", "humour", "humor",
+            "comedy", "funny", "mazah", "standup", "humour", "humor", "مزاح",
         ),
         "islamic talk" to listOf(
             "islamic", "bayan", "lecture", "seerat", "quran",
@@ -229,7 +230,7 @@ object PodcastAiPolicy {
         ),
         "interview" to listOf(
             "interview", "conversation", "talk show", "guest",
-            "guftagu", "baat cheet",
+            "guftagu", "baat cheet", "انٹرویو", "گفتگو",
         ),
     )
 
@@ -240,7 +241,13 @@ object PodcastAiPolicy {
                 if (word.contains(' ')) {
                     word in lower
                 } else {
-                    Regex("""(?<![a-z])${Regex.escape(word)}(?![a-z])""")
+                    // v4.20: Urdu words need a non-letter
+                    // boundary, a-z lookaround never matched.
+                    Regex(
+                        """(?<![\p{L}\p{M}])""" +
+                            Regex.escape(word) +
+                            """(?![\p{L}\p{M}])""",
+                    )
                         .containsMatchIn(lower)
                 }
             }

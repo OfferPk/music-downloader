@@ -2195,4 +2195,14 @@
     <string name="a11y_row_select">%1$s منتخب کریں</string>
     <string name="a11y_search_row_preview">%1$s کی جھلک سنیں</string>
     <string name="a11y_search_row_play">ڈاؤن لوڈ شدہ %1$s چلائیں</string>
+    <string name="dl_size_downloaded">%1$s ڈاؤن لوڈ ہو چکا ہے</string>
+    <string name="dl_size_of_total">تقریباً %2$s میں سے %1$s ڈاؤن لوڈ ہو چکا ہے</string>
+    <string name="eq_preset_label_normal">عام</string>
+    <string name="eq_preset_label_bass_boost">باس زیادہ</string>
+    <string name="eq_preset_label_club">کلب / دیسی دھن</string>
+    <string name="eq_preset_label_pop">پاپ</string>
+    <string name="eq_preset_label_rock">راک</string>
+    <string name="eq_preset_label_vocal">آواز نمایاں</string>
+    <string name="eq_preset_label_classical">کلاسیکی</string>
+    <string name="eq_preset_label_custom">اپنی پسند</string>
 </resources>

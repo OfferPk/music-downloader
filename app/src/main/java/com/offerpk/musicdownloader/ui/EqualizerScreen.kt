@@ -295,7 +295,7 @@ fun EqualizerScreen(
                             }
                             save()
                         },
-                        label = { Text(name) },
+                        label = { Text(stringResource(presetLabelRes(name))) },
                     )
                 }
             }
@@ -633,6 +633,18 @@ fun EqualizerScreen(
     }
 }
 
+/** v4.20: chip label localized; stored key unchanged. */
+private fun presetLabelRes(preset: String): Int = when (preset) {
+    "Bass Boost" -> R.string.eq_preset_label_bass_boost
+    "Club / Desi Beat" -> R.string.eq_preset_label_club
+    "Pop" -> R.string.eq_preset_label_pop
+    "Rock" -> R.string.eq_preset_label_rock
+    "Vocal" -> R.string.eq_preset_label_vocal
+    "Classical" -> R.string.eq_preset_label_classical
+    "Custom" -> R.string.eq_preset_label_custom
+    else -> R.string.eq_preset_label_normal
+}
+
 /** Plain-words description of each preset, shown under the chips. */
 private fun presetDescriptionRes(preset: String): Int = when (preset) {
     "Bass Boost" -> R.string.eq_preset_bass_boost
@@ -669,7 +681,7 @@ private fun PresetChipRow(
             FilterChip(
                 selected = selected == name,
                 onClick = { onSelect(name) },
-                label = { Text(name) },
+                label = { Text(stringResource(presetLabelRes(name))) },
             )
         }
     }
