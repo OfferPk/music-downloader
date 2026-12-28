@@ -210,9 +210,15 @@ class SearchViewModel(
                     // The same song can come back twice (repeated
                     // id, or re-listed under a new id); show it
                     // once, most-viewed first (unknown views last).
-                    val results = SearchResultStats.sortedByViews(
-                        SearchResultsPolicy.dedupe(rawResults),
-                    )
+                    // v4.32: stamp YouTube's own order
+                    // before the views sort loses it.
+                    val deduped = SearchResultsPolicy
+                        .dedupe(rawResults)
+                        .mapIndexed { index, result ->
+                            result.copy(originalIndex = index)
+                        }
+                    val results = SearchResultStats
+                        .sortedByViews(deduped)
                     // A saved-search re-run refreshes its offline
                     // cache + timestamp with these fresh results.
                     val savedId = pendingSavedId

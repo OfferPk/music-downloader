@@ -139,6 +139,112 @@ class UpdateViewModel(
         getApplication<Application>().getString(resId)
 
     private var downloadJob: Job? = null
+    // v4.32 WAIT_WIFI wake: one network callback that
+    // rechecks the gate once suitable network appears.
+    private var gateWakeCallback:
+        ConnectivityManager.NetworkCallback? = null
+    private var gateWakeRelease: LatestRelease? = null
+
+    private fun unregisterGateWake() {
+        val callback = gateWakeCallback ?: return
+        gateWakeCallback = null
+        gateWakeRelease = null
+        runCatching {
+            val manager = getApplication<Application>()
+                .getSystemService(
+                    Context.CONNECTIVITY_SERVICE,
+                ) as? ConnectivityManager
+            manager?.unregisterNetworkCallback(callback)
+        }
+    }
+
+    /**
+     * Park an auto transfer at the gate (v4.32): the
+     * .part and the saved pending download stay exactly
+     * as they are, state returns to Available, and one
+     * network callback wakes the resume when a suitable
+     * network appears. Never a failure, never a delete.
+     */
+    private fun pauseForGate(
+        release: LatestRelease,
+        generation: Int,
+    ) {
+        if (!setStateIfCurrent(
+                generation,
+                UpdateState.Available(
+                    release, sizeWarningFor(release),
+                ),
+            )
+        ) {
+            return
+        }
+        registerGateWake(release)
+    }
+
+    private fun registerGateWake(release: LatestRelease) {
+        unregisterGateWake()
+        gateWakeRelease = release
+        val callback = object :
+            ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(
+                network: android.net.Network,
+            ) = recheckGateWake()
+
+            override fun onCapabilitiesChanged(
+                network: android.net.Network,
+                caps: android.net.NetworkCapabilities,
+            ) = recheckGateWake()
+        }
+        gateWakeCallback = callback
+        runCatching {
+            val manager = getApplication<Application>()
+                .getSystemService(
+                    Context.CONNECTIVITY_SERVICE,
+                ) as? ConnectivityManager
+            manager?.registerDefaultNetworkCallback(callback)
+        }
+    }
+
+    private fun recheckGateWake() {
+        val release = gateWakeRelease ?: return
+        viewModelScope.launch {
+            // Wake once, only while still parked on this
+            // exact release and the gate is truly open.
+            if (gateWakeRelease != release) return@launch
+            val parked = _state.value as?
+                UpdateState.Available ?: return@launch
+            if (parked.release != release) return@launch
+            val gate = UpdateDownloadPolicy.launchResumeGate(
+                installing = false,
+                wifiOnlyDownloads =
+                    settings.wifiOnlyDownloads,
+                metered = isMetered(getApplication()),
+                budgetPaused = budgetPaused(),
+            )
+            if (gate !=
+                UpdateDownloadPolicy.LaunchResumeGate.RESUME
+            ) {
+                return@launch
+            }
+            unregisterGateWake()
+            _downloadDialogHidden.value = true
+            startDownload(release, manualOverride = false)
+        }
+    }
+
+    /** Live auto-transfer gate check (v4.32). */
+    private fun autoGateBlocked(
+        manualOverride: Boolean,
+    ): Boolean =
+        UpdateDownloadPolicy.autoTransferGate(
+            manualOverride = manualOverride,
+            wifiOnlyDownloads = settings.wifiOnlyDownloads,
+            metered = isMetered(getApplication()),
+            budgetPaused = budgetPaused(),
+        ) == UpdateDownloadPolicy.AutoTransferGate.PAUSE_WAIT
+
+    /** Internal control flow: gate paused the transfer. */
+    private class GatePaused : Exception()
     // v4.30: dismissing Checking cancels the IO job too,
     // not only its right to publish.
     private var checkJob: Job? = null
@@ -234,6 +340,7 @@ class UpdateViewModel(
     }
 
     override fun onCleared() {
+        unregisterGateWake()
         if (InstallResultReceiver.listener === installListener) {
             InstallResultReceiver.listener = null
         }
@@ -498,10 +605,14 @@ class UpdateViewModel(
             totalBytes = release.apkSizeBytes,
             versionName = release.versionName,
         )
-        startDownload(release)
+        unregisterGateWake()
+        startDownload(release, manualOverride = true)
     }
 
-    private fun startDownload(release: LatestRelease) {
+    private fun startDownload(
+        release: LatestRelease,
+        manualOverride: Boolean,
+    ) {
         // Superseding a transfer must also drop its socket:
         // cancellation alone is cooperative and the old job
         // could keep writing the .part under the new one.
@@ -683,7 +794,10 @@ class UpdateViewModel(
                 totalBytes = release.apkSizeBytes,
                 versionName = release.versionName,
             )
-            runResumableDownload(release, file, part, generation)
+            runResumableDownload(
+                release, file, part, generation,
+                manualOverride,
+            )
         }
     }
 
@@ -814,6 +928,7 @@ class UpdateViewModel(
         file: File,
         part: File,
         generation: Int,
+        manualOverride: Boolean,
     ) {
         val context = getApplication<Application>()
         var attempt = 0
@@ -824,10 +939,20 @@ class UpdateViewModel(
                 finishDownloaded(release, file, part, generation)
                 return
             }
+            // v4.32: gate recheck before EVERY attempt
+            // (first and each retry) for auto transfers.
+            // A complete .part above never parks.
+            if (autoGateBlocked(manualOverride)) {
+                pauseForGate(release, generation)
+                return
+            }
             attempt++
             try {
                 val (status, retryAfterMs) =
-                    transferOnce(release, part, existing, generation)
+                    transferOnce(
+                        release, part, existing, generation,
+                        manualOverride,
+                    )
                 val nowHave = if (part.exists()) part.length() else 0L
                 if (nowHave == release.apkSizeBytes) {
                     finishDownloaded(release, file, part, generation)
@@ -889,6 +1014,11 @@ class UpdateViewModel(
                 )
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: GatePaused) {
+                // v4.32 mid-transfer gate pause: .part
+                // kept, wake armed, not a failure.
+                pauseForGate(release, generation)
+                return
             } catch (e: WrongAssetBody) {
                 // The server sent a different file (v3.36):
                 // nothing was written and the kept .part is
@@ -997,6 +1127,7 @@ class UpdateViewModel(
         part: File,
         existing: Long,
         generation: Int,
+        manualOverride: Boolean,
     ): Pair<Int?, Long?> {
         var url = release.apkUrl
         var redirects = 0
@@ -1182,6 +1313,23 @@ class UpdateViewModel(
                                         )
                                     }
                                     if (allowed < read) break
+                                    // v4.32 mid-transfer
+                                    // gate recheck at the
+                                    // progress cadence: an
+                                    // auto transfer parks
+                                    // with .part kept when
+                                    // Wi-Fi drops / budget
+                                    // fills; manual never.
+                                    if (done - lastShown >=
+                                        256 * 1024L &&
+                                        autoGateBlocked(
+                                            manualOverride,
+                                        )
+                                    ) {
+                                        out.flush()
+                                        out.fd.sync()
+                                        throw GatePaused()
+                                    }
                                     if (done - lastShown >=
                                         256 * 1024L
                                     ) {
@@ -1431,16 +1579,21 @@ class UpdateViewModel(
                 _state.value = UpdateState.Available(
                     release, sizeWarningFor(release),
                 )
+                // v4.32: wake once when suitable
+                // network appears instead of waiting
+                // for the next launch.
+                registerGateWake(release)
                 return
             }
             UpdateDownloadPolicy.LaunchResumeGate.RESUME -> Unit
         }
         _downloadDialogHidden.value = true
-        startDownload(release)
+        startDownload(release, manualOverride = false)
     }
 
     /** Stop a running APK download and forget it completely. */
     fun cancelDownload() {
+        unregisterGateWake()
         downloadGeneration.incrementAndGet()
         keptInstallFile = null
         val context = getApplication<Application>()

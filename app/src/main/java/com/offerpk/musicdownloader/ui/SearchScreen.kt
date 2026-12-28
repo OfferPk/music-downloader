@@ -122,6 +122,19 @@ fun SearchScreen(
         query, saver = LazyListState.Saver,
     ) { LazyListState() }
 
+    // v4.32 search sort; VIEWS default = old behaviour.
+    var searchSortName by rememberSaveable {
+        mutableStateOf(
+            com.offerpk.musicdownloader.search
+                .SearchResultStats.SearchSort.VIEWS.name,
+        )
+    }
+    val searchSort = com.offerpk.musicdownloader.search
+        .SearchResultStats.SearchSort.entries
+        .firstOrNull { it.name == searchSortName }
+        ?: com.offerpk.musicdownloader.search
+            .SearchResultStats.SearchSort.VIEWS
+
     fun clearFilters() {
         filterCategoryName = ""
         filterDownloadedOnly = false
@@ -482,6 +495,68 @@ fun SearchScreen(
             }
         }
 
+        // Sort chips (v4.32): original / views / newest /
+        // shortest, unknown values always last.
+        if (state is SearchUiState.Results) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(
+                    com.offerpk.musicdownloader.search
+                        .SearchResultStats.SearchSort.entries
+                        .toList(),
+                    key = { it.name },
+                ) { choice ->
+                    FilterChip(
+                        selected = searchSort == choice,
+                        onClick = {
+                            searchSortName = choice.name
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    when (choice) {
+                                        com.offerpk
+                                            .musicdownloader
+                                            .search
+                                            .SearchResultStats
+                                            .SearchSort.ORIGINAL ->
+                                            R.string
+                                                .search_sort_original
+                                        com.offerpk
+                                            .musicdownloader
+                                            .search
+                                            .SearchResultStats
+                                            .SearchSort.VIEWS ->
+                                            R.string
+                                                .search_sort_views
+                                        com.offerpk
+                                            .musicdownloader
+                                            .search
+                                            .SearchResultStats
+                                            .SearchSort.NEWEST ->
+                                            R.string
+                                                .search_sort_newest
+                                        com.offerpk
+                                            .musicdownloader
+                                            .search
+                                            .SearchResultStats
+                                            .SearchSort.SHORTEST ->
+                                            R.string
+                                                .search_sort_shortest
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
         // Download progress, shared with the Download tab (one download
         // at a time, whichever tab started it).
         // v4.10: Done/Error only for a track in these
@@ -660,9 +735,14 @@ fun SearchScreen(
                 }
                 // Results arrive de-duplicated from the ViewModel;
                 // filters only narrow what is shown.
-                val shown = SearchResultsPolicy.filter(
-                    s.results, filters, downloadedCategoriesByVideoId,
-                )
+                val shown = com.offerpk.musicdownloader
+                    .search.SearchResultStats.sorted(
+                        SearchResultsPolicy.filter(
+                            s.results, filters,
+                            downloadedCategoriesByVideoId,
+                        ),
+                        searchSort,
+                    )
                 if (shown.isEmpty()) {
                     EmptyState(
                         icon = Icons.Filled.Search,

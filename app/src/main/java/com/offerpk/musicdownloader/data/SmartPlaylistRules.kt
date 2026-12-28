@@ -44,6 +44,12 @@ data class SmartPlaylistRuleSet(
     val favourite: SmartFavouriteRule = SmartFavouriteRule.ANY,
     val minPlayCount: Int? = null,
     val maxPlayCount: Int? = null,
+    /** v4.32: longest track allowed, seconds. */
+    val maxDurationSec: Int? = null,
+    /** v4.32: added within the last N days. */
+    val addedWithinDays: Int? = null,
+    /** v4.32: not played within the last N days. */
+    val notPlayedWithinDays: Int? = null,
 ) {
     /** True when at least one rule beyond the section is set. */
     val hasAnyRule: Boolean
@@ -52,7 +58,10 @@ data class SmartPlaylistRuleSet(
             genreContains.isNotBlank() ||
             yearFrom != null || yearTo != null ||
             favourite != SmartFavouriteRule.ANY ||
-            minPlayCount != null || maxPlayCount != null
+            minPlayCount != null || maxPlayCount != null ||
+            maxDurationSec != null ||
+            addedWithinDays != null ||
+            notPlayedWithinDays != null
 }
 
 /** One saved smart playlist: a name plus its rules. */
@@ -117,6 +126,14 @@ object SmartPlaylistRules {
             yearTo = yearTo,
             minPlayCount = minPlays,
             maxPlayCount = maxPlays,
+            // Non-positive means "not set", never a
+            // clamped invented rule (v4.32).
+            maxDurationSec = rules.maxDurationSec
+                ?.takeIf { it > 0 }?.coerceAtMost(86_400),
+            addedWithinDays = rules.addedWithinDays
+                ?.takeIf { it > 0 }?.coerceAtMost(3_650),
+            notPlayedWithinDays = rules.notPlayedWithinDays
+                ?.takeIf { it > 0 }?.coerceAtMost(3_650),
         )
     }
 
@@ -153,7 +170,11 @@ object SmartPlaylistRules {
      * section, every track of that section matches (the editor
      * still asks for at least one rule before saving).
      */
-    fun matches(song: Song, rawRules: SmartPlaylistRuleSet): Boolean {
+    fun matches(
+        song: Song,
+        rawRules: SmartPlaylistRuleSet,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
         val rules = sanitize(rawRules)
         if (song.category != rules.category.name) return false
         val checks = mutableListOf<Boolean>()
@@ -186,6 +207,22 @@ object SmartPlaylistRules {
                 (rules.maxPlayCount == null ||
                     plays <= rules.maxPlayCount)
         }
+        // v4.32 time/duration rules. Unknown duration
+        // never matches a max; never-played counts as
+        // not played within any window.
+        rules.maxDurationSec?.let { maxSec ->
+            checks += song.durationSec in 1..maxSec.toLong()
+        }
+        rules.addedWithinDays?.let { days ->
+            val since = nowMs - days * 86_400_000L
+            checks += song.dateAdded > 0L &&
+                song.dateAdded >= since
+        }
+        rules.notPlayedWithinDays?.let { days ->
+            val since = nowMs - days * 86_400_000L
+            checks += song.lastPlayedAt == null ||
+                song.lastPlayedAt <= since
+        }
         if (checks.isEmpty()) return true
         return when (rules.match) {
             SmartRuleMatch.ALL -> checks.all { it }
@@ -208,9 +245,10 @@ object SmartPlaylistRules {
     fun preview(
         songs: List<Song>,
         rules: SmartPlaylistRuleSet,
+        nowMs: Long = System.currentTimeMillis(),
     ): SmartPlaylistPreview {
         val matched = songs
-            .filter { matches(it, rules) }
+            .filter { matches(it, rules, nowMs) }
             .distinctBy { it.id }
             .sortedWith(
                 compareBy<Song> {
@@ -321,6 +359,11 @@ object SmartPlaylistRules {
                 rules.maxPlayCount?.toString() ?: "",
                 playlist.createdAtMs.toString(),
                 playlist.updatedAtMs.toString(),
+                // v4.32 appended fields (17 total);
+                // legacy 14-field lines decode null.
+                rules.maxDurationSec?.toString() ?: "",
+                rules.addedWithinDays?.toString() ?: "",
+                rules.notPlayedWithinDays?.toString() ?: "",
             ).joinToString("\t") { escape(it) }
         }
 
@@ -328,7 +371,9 @@ object SmartPlaylistRules {
         if (stored.isNullOrBlank()) return emptyList()
         return sanitize(stored.split("\n").mapNotNull { line ->
             val f = line.split("\t").map { unescape(it) }
-            if (f.size != 14) return@mapNotNull null
+            if (f.size != 14 && f.size != 17) {
+                return@mapNotNull null
+            }
             val category = ContentCategory.entries
                 .firstOrNull { it.name == f[2] }
                 ?: return@mapNotNull null
@@ -352,6 +397,12 @@ object SmartPlaylistRules {
                     favourite = favourite,
                     minPlayCount = f[10].toIntOrNull(),
                     maxPlayCount = f[11].toIntOrNull(),
+                    maxDurationSec = f.getOrNull(14)
+                        ?.toIntOrNull(),
+                    addedWithinDays = f.getOrNull(15)
+                        ?.toIntOrNull(),
+                    notPlayedWithinDays = f.getOrNull(16)
+                        ?.toIntOrNull(),
                 ),
                 createdAtMs = f[12].toLongOrNull() ?: 0L,
                 updatedAtMs = f[13].toLongOrNull() ?: 0L,

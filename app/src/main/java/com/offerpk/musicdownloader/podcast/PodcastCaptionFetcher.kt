@@ -87,12 +87,26 @@ class PodcastCaptionFetcher(context: Context) {
             }
         }
         var lastError: String? = null
+        // v4.32 overall deadline across every attempt
+        // and client; timeout stops the whole chain
+        // and the stale cache below is served instead.
+        val deadlineMs = System.currentTimeMillis() +
+            PodcastUrduPolicy.CAPTION_DEADLINE_MS
         for (attempt in PodcastUrduPolicy.CAPTION_ATTEMPTS) {
-            val result = runAttempt(videoId, attempt)
+            if (PodcastUrduPolicy.captionRemainingMs(
+                    deadlineMs, System.currentTimeMillis(),
+                ) <= 0L
+            ) {
+                lastError = "timeout"
+                break
+            }
+            val result = runAttempt(videoId, attempt, deadlineMs)
             when (result) {
                 is CaptionFetchResult.Found -> return result
-                is CaptionFetchResult.Failed ->
+                is CaptionFetchResult.Failed -> {
                     lastError = result.message
+                    if (result.message == "timeout") break
+                }
                 CaptionFetchResult.NoCaptions -> Unit
             }
         }
@@ -202,6 +216,7 @@ class PodcastCaptionFetcher(context: Context) {
     private suspend fun runAttempt(
         videoId: String,
         attempt: CaptionAttempt,
+        deadlineMs: Long,
     ): CaptionFetchResult {
         val dir = cacheDir(videoId)
         // Attempt in a temp sibling: a failed refetch must
@@ -217,7 +232,9 @@ class PodcastCaptionFetcher(context: Context) {
                 "-" + System.nanoTime(),
         ).apply { mkdirs() }
         return try {
-            runAttemptInner(videoId, attempt, dir, attemptDir)
+            runAttemptInner(
+                videoId, attempt, dir, attemptDir, deadlineMs,
+            )
         } finally {
             withContext(Dispatchers.IO) {
                 attemptDir.deleteRecursively()
@@ -230,6 +247,7 @@ class PodcastCaptionFetcher(context: Context) {
         attempt: CaptionAttempt,
         dir: File,
         attemptDir: File,
+        deadlineMs: Long,
     ): CaptionFetchResult {
         var lastError: Throwable? = null
         for ((clientIndex, client) in
@@ -244,12 +262,22 @@ class PodcastCaptionFetcher(context: Context) {
             val template = File(
                 clientDir, "captions.%(ext)s",
             ).absolutePath
-            val outcome = withTimeoutOrNull(ATTEMPT_CAP_MS) {
+            val clientTimeout = PodcastUrduPolicy
+                .captionClientTimeoutMs(
+                    ATTEMPT_CAP_MS, deadlineMs,
+                    System.currentTimeMillis(),
+                )
+            if (clientTimeout <= 0L) {
+                return CaptionFetchResult.Failed("timeout")
+            }
+            val outcome = withTimeoutOrNull(clientTimeout) {
                 runYtDlp(videoId, attempt, template, client)
             }
             if (outcome == null) {
-                lastError = IllegalStateException("timeout")
-                continue
+                // v4.32: timeout stops the client loop
+                // at once instead of multiplying the
+                // wait across every remaining client.
+                return CaptionFetchResult.Failed("timeout")
             }
             val file = withContext(Dispatchers.IO) {
                 val files = clientDir.listFiles()

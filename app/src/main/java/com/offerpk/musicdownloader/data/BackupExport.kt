@@ -160,6 +160,12 @@ data class BackupSong(
     val djAnalyzedAt: Long? = null,
     /** v4.21: original library-add time; null in older backups. */
     val dateAddedMs: Long? = null,
+    /**
+     * v4.32: durable AI-download tag only. Taste,
+     * tombstones and the AI record never enter a
+     * backup — this one boolean is the whole carry.
+     */
+    val isAiDownload: Boolean = false,
 )
 
 /** Pure restore truths (v4.21), unit-tested. */
@@ -1313,6 +1319,8 @@ object BackupExportSnapshot {
             },
             isFavourite = winner.isFavourite ||
                 loser.isFavourite,
+            isAiDownload = winner.isAiDownload ||
+                loser.isAiDownload,
             favoritedAt = listOfNotNull(
                 winner.favoritedAt, loser.favoritedAt,
             ).maxOrNull(),
@@ -1689,6 +1697,7 @@ object BackupFormat {
     private const val KEY_PLAY_COUNT = "playCount"
     private const val KEY_LAST_PLAYED_AT = "lastPlayedAt"
     private const val KEY_DATE_ADDED_MS = "dateAddedMs"
+    private const val KEY_IS_AI_DOWNLOAD = "isAiDownload"
     private const val KEY_SYNCED_LRC = "syncedLrc"
     private const val KEY_PLAIN_LYRICS = "plainLyrics"
     private const val KEY_LYRICS_CUSTOM = "isCustom"
@@ -1728,6 +1737,9 @@ object BackupFormat {
             song.favoritedAt?.let { obj.put(KEY_FAVORITED_AT, it) }
             if (song.durationSec > 0) obj.put(KEY_DURATION_SEC, song.durationSec)
             if (song.playCount > 0) obj.put(KEY_PLAY_COUNT, song.playCount)
+            if (song.isAiDownload) {
+                obj.put(KEY_IS_AI_DOWNLOAD, true)
+            }
             song.lastPlayedAt?.takeIf { it > 0L }
                 ?.let { obj.put(KEY_LAST_PLAYED_AT, it) }
             song.dateAddedMs?.takeIf { it > 0L }
@@ -2257,6 +2269,10 @@ object BackupFormat {
                 dateAddedMs = BackupImportPolicy
                     .boundedPositiveTimestamp(
                         obj.opt(KEY_DATE_ADDED_MS),
+                    ),
+                isAiDownload = BackupImportPolicy
+                    .strictBoolean(
+                        obj.opt(KEY_IS_AI_DOWNLOAD), false,
                     ),
             )
         }
@@ -2904,6 +2920,7 @@ class BackupManager(
                 djConfidence = song.djConfidence,
                 djAnalyzedAt = song.djAnalyzedAt,
                 dateAddedMs = song.dateAdded.takeIf { it > 0L },
+                isAiDownload = song.isAiDownload,
                 bookmarks = bookmarksBySongId[song.id]
                     .orEmpty().mapNotNull { mark ->
                     val strictCategory = ContentCategory
@@ -3668,6 +3685,19 @@ class BackupManager(
                 mergedLast != existing.lastPlayedAt
             ) {
                 songRepository.setPlayStats(existing.id, mergedCount, mergedLast)
+                metadataRestored++
+            }
+
+            // v4.32 AI tag: backup true marks the exact
+            // existing row; never clears an on-phone tag.
+            if (backupSong.isAiDownload &&
+                !existing.isAiDownload
+            ) {
+                songRepository.markAiDownloads(
+                    setOf(
+                        existing.videoId to existing.category,
+                    ),
+                )
                 metadataRestored++
             }
 

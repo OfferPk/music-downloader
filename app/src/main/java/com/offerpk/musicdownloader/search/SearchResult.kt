@@ -24,6 +24,8 @@ data class SearchResult(
     /** Upload instant (epoch millis) fetched after search, or
      *  null when YouTube did not report one. */
     val uploadDateMs: Long? = null,
+    /** v4.32: YouTube's own order; -1 = unknown (legacy). */
+    val originalIndex: Int = -1,
 ) {
     /** The video page, for downloading or resolving a preview stream. */
     val watchUrl: String

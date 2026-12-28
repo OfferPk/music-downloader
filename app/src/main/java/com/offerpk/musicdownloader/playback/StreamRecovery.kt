@@ -161,6 +161,57 @@ object StreamRecoveryPolicy {
     const val PREVIEW_PREFIX = "preview:"
     const val PODCAST_PREFIX = "podcast:"
     const val RADIO_PREFIX = "radio:"
+
+    /** True for any streamed kind (preview/podcast/radio). */
+    fun isAnyStreamMediaId(mediaId: String?): Boolean =
+        isStreamMediaId(mediaId) || isRadioMediaId(mediaId)
+
+    /**
+     * Connectivity hold (v4.32): the network itself
+     * dropped (2001 failed / 2002 timeout ONLY — dead
+     * stream codes 2003/2004/2005 are never held, a new
+     * connection cannot revive a dead station) while a
+     * stream was meant to be playing. One bounded
+     * [CONNECTIVITY_HOLD_MS] wait, then the SAME media
+     * resumes once. Library songs never hold: they have
+     * no network to wait for. A paused stream never
+     * auto-plays from a hold.
+     */
+    fun shouldHoldForConnectivity(
+        errorCode: Int,
+        mediaId: String?,
+        playWhenReady: Boolean,
+        alreadyAttempted: Boolean,
+    ): Boolean =
+        isNetworkError(errorCode) &&
+            isAnyStreamMediaId(mediaId) &&
+            playWhenReady &&
+            !alreadyAttempted
+
+    /** Bounded single wait before the one resume try. */
+    const val CONNECTIVITY_HOLD_MS = 15_000L
+}
+
+/**
+ * One hold attempt per incident (v4.32): the attempt is
+ * spent when the hold starts and only a genuinely
+ * READY stream (or a pause / track change, which the
+ * service reports through [reset]) arms the next one,
+ * so a dead network can never spin hold/resume loops.
+ */
+class StreamConnectivityHoldTracker {
+    private var attemptedMediaId: String? = null
+
+    fun alreadyAttempted(mediaId: String?): Boolean =
+        mediaId != null && attemptedMediaId == mediaId
+
+    fun markAttempted(mediaId: String?) {
+        attemptedMediaId = mediaId
+    }
+
+    fun reset() {
+        attemptedMediaId = null
+    }
 }
 
 /**

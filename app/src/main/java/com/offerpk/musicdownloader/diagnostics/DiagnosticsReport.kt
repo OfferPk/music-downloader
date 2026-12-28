@@ -70,10 +70,14 @@ object DiagnosticsReport {
      * enum, no String field exists that could carry a key,
      * title, query or reason into the report.
      */
+    /** Truthful key state (v4.32); never the key. */
+    enum class AiKeyState { SAVED, UNREADABLE, MISSING }
+
     data class AiCounts(
         val dailyEnabled: Boolean = false,
         /** Key saved on the phone — the key itself never. */
         val keySaved: Boolean = false,
+        val keyState: AiKeyState = AiKeyState.MISSING,
         val todayCount: Int = 0,
         val todayRemaining: Int = 0,
         val queued: Int = 0,
@@ -617,8 +621,12 @@ object DiagnosticsReport {
             lines += ""
             lines += "AI daily songs: " +
                 (if (ai.dailyEnabled) "on" else "off") +
-                "; key saved: " +
-                (if (ai.keySaved) "yes" else "no") +
+                "; key state: " +
+                when (ai.keyState) {
+                    AiKeyState.SAVED -> "saved"
+                    AiKeyState.UNREADABLE -> "unreadable"
+                    AiKeyState.MISSING -> "missing"
+                } +
                 "; today ${n(ai.todayCount)}, remaining " +
                 "${n(ai.todayRemaining)}"
             lines += "AI entries: queued ${n(ai.queued)}, " +

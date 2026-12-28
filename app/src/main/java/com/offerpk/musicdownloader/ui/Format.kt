@@ -106,9 +106,28 @@ private fun formatCompact(value: Double, suffix: String): String {
     return if (oneDecimal.endsWith(".0")) "${value.toInt()}$suffix" else "$oneDecimal$suffix"
 }
 
-/** "350M" / "1.4M" / "850K" / "999" for a view count. */
-fun formatViews(views: Long): String {
+/**
+ * "350M" / "1.4M" / "850K" / "999" for a view count.
+ * Urdu (v4.32) uses ہزار / لاکھ / کروڑ with Latin
+ * digits, like the file-size formatter.
+ */
+fun formatViews(
+    views: Long,
+    urdu: Boolean = java.util.Locale.getDefault()
+        .language == "ur",
+): String {
     val v = views.coerceAtLeast(0L)
+    if (urdu) {
+        return when {
+            v >= 10_000_000 ->
+                formatCompact(v / 10_000_000.0, " کروڑ")
+            v >= 100_000 ->
+                formatCompact(v / 100_000.0, " لاکھ")
+            v >= 1_000 ->
+                formatCompact(v / 1_000.0, " ہزار")
+            else -> "$v"
+        }
+    }
     return when {
         v >= 1_000_000 -> formatCompact(v / 1_000_000.0, "M")
         v >= 1_000 -> formatCompact(v / 1_000.0, "K")

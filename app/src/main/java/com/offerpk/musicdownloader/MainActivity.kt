@@ -127,6 +127,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    // v4.32 in-app language, applied before any UI.
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(
+            com.offerpk.musicdownloader.data
+                .AppLanguageContext.wrap(newBase),
+        )
+    }
+
     private lateinit var app: MusicApp
     private lateinit var factory: AppViewModelFactory
 
@@ -1511,6 +1519,38 @@ private fun MainScreen(
                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
                 onNext = { playerViewModel.next() },
                 onPrevious = { playerViewModel.previous() },
+                categorySpeed = currentSong?.let { song ->
+                    com.offerpk.musicdownloader.data
+                        .ContentCategory.entries
+                        .firstOrNull { it.name == song.category }
+                        ?.let { categorySpeeds[it] }
+                } ?: 1f,
+                onCycleCategorySpeed = {
+                    // v4.32: only THIS song's category
+                    // speed changes and saves; other
+                    // sections and podcast/preview keep
+                    // their own speed untouched.
+                    val category = currentSong?.let { song ->
+                        com.offerpk.musicdownloader.data
+                            .ContentCategory.entries
+                            .firstOrNull {
+                                it.name == song.category
+                            }
+                    }
+                    if (category != null) {
+                        val next = com.offerpk
+                            .musicdownloader.playback
+                            .AudioFxPolicy.nextMusicSpeed(
+                                categorySpeeds[category] ?: 1f,
+                            )
+                        categorySpeeds =
+                            categorySpeeds + (category to next)
+                        app.settings.setSpeedForCategory(
+                            category, next,
+                        )
+                        playerViewModel.setSpeed(next)
+                    }
+                },
                 onSeek = { playerViewModel.seekTo(it) },
                 onToggleRepeatAll = { playerViewModel.toggleRepeatAll() },
                 onToggleFavourite = { libraryViewModel.toggleFavourite(it) },
@@ -1746,13 +1786,32 @@ private fun MainScreen(
                 ) { androidx.compose.material3.Text(stringResource(R.string.common_back_arrow)) }
                 DownloadsQueueScreen(
                     onRetry = { job ->
-                        // Retry keeps the job's category chip choice.
+                        // Retry keeps the job's category chip
+                        // choice. v4.32: a still-live explicit
+                        // grant rides along; retry itself
+                        // grants nothing new (v4.31 gates).
+                        val retryGrant = com.offerpk
+                            .musicdownloader.download
+                            .DownloadQueueUx
+                            .effectiveGateOverride(
+                                com.offerpk.musicdownloader
+                                    .download.DownloadQueueUx
+                                    .PendingJob(
+                                        job.owner, job.url,
+                                        job.category, job.options,
+                                        job.gateOverride,
+                                        job.gateOverrideAtMs,
+                                    ),
+                                System.currentTimeMillis(),
+                            )
                         when (job.owner) {
                             "facebook" -> facebookViewModel.download(
                                 job.url, job.category, job.options,
+                                retryGrant, job.gateOverrideAtMs,
                             )
                             "tiktok" -> tiktokViewModel.download(
                                 job.url, job.category, job.options,
+                                retryGrant, job.gateOverrideAtMs,
                             )
                             // v4.31: a failed Instagram/web job
                             // retries on the shared-audio path
@@ -1776,6 +1835,10 @@ private fun MainScreen(
                                             ),
                                         job.category,
                                         options = job.options,
+                                        explicitGateOverride =
+                                            retryGrant,
+                                        gateOverrideAtMs =
+                                            job.gateOverrideAtMs,
                                     )
                             } else {
                                 downloadViewModel
@@ -2391,6 +2454,7 @@ private fun MainScreen(
                 durationMs = durationMs,
                 onTogglePlayPause = { playerViewModel.togglePlayPause() },
                 onNext = { playerViewModel.next() },
+                onPrevious = { playerViewModel.previous() },
                 onMiniPlayerTap = {
                     overlayReturnToHub = false
                     showNowPlaying = true
@@ -2527,6 +2591,13 @@ private fun MainScreen(
                     .padding(padding),
             )
             Tab.LIBRARY -> LibraryScreen(
+                initialSort = com.offerpk.musicdownloader.ui
+                    .LibrarySort.parse(
+                        app.settings.librarySortName,
+                    ),
+                onSortChange = { choice ->
+                    app.settings.librarySortName = choice.name
+                },
                 songs = songs,
                 favourites = favourites,
                 libraries = libraries,

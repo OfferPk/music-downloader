@@ -2241,4 +2241,24 @@
     <string name="bookmarks_discard_title">Discard this draft?</string>
     <string name="bookmarks_discard_desc">You have unsaved bookmark writing. Discard it and continue?</string>
     <string name="bookmarks_discard_yes">Discard</string>
+    <string name="settings_app_language">App language</string>
+    <string name="settings_app_language_desc">Choose the language for this app. Phone follows your phone language.</string>
+    <string name="settings_language_phone">Phone</string>
+    <string name="library_sort_most_played">Most played</string>
+    <string name="library_sort_recently_played">Recently played</string>
+    <string name="library_sort_duration">Shortest first</string>
+    <string name="search_sort_original">Original order</string>
+    <string name="search_sort_views">Most views</string>
+    <string name="search_sort_newest">Newest</string>
+    <string name="search_sort_shortest">Shortest</string>
+    <string name="smart_rule_max_duration_min">Max duration (minutes)</string>
+    <string name="smart_rule_added_within_days">Added within (days)</string>
+    <string name="smart_rule_not_played_days">Not played within (days)</string>
+    <string name="smart_rule_max_duration_summary">Up to %1$d minutes</string>
+    <string name="smart_rule_added_within_summary">Added in last %1$d days</string>
+    <string name="smart_rule_not_played_summary">Not played in %1$d days</string>
+    <string name="browse_year">Year</string>
+    <string name="browse_unknown_year">Unknown year</string>
+    <string name="now_playing_speed_chip">Speed %1$s×</string>
+    <string name="diagnostics_key_unreadable">Key saved but unreadable</string>
 </resources>

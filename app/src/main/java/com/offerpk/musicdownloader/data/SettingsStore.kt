@@ -39,6 +39,27 @@ class SettingsStore(context: Context) {
      * Settings is kept as-is; only the never-touched default
      * changes, so connecting a car never starts music unasked.
      */
+    /**
+     * In-app language (v4.32): Phone default. Commit,
+     * not apply, so the immediate recreate and a
+     * process death both read the new choice.
+     */
+    var appLanguage: AppLanguage
+        get() = AppLanguage.parse(
+            prefs.getString(KEY_APP_LANGUAGE, null),
+        )
+        set(value) {
+            prefs.edit()
+                .putString(KEY_APP_LANGUAGE, value.stored)
+                .commit()
+        }
+
+    /** Library sort choice (v4.32), persisted by name. */
+    var librarySortName: String?
+        get() = prefs.getString(KEY_LIBRARY_SORT, null)
+        set(value) = prefs.edit()
+            .putString(KEY_LIBRARY_SORT, value).apply()
+
     var bluetoothAutoplay: Boolean
         get() = prefs.getBoolean(KEY_BT_AUTOPLAY, false)
         set(value) = prefs.edit().putBoolean(KEY_BT_AUTOPLAY, value).apply()
@@ -1507,6 +1528,8 @@ class SettingsStore(context: Context) {
 
     companion object {
         const val PREFS_NAME = "music-downloader-prefs"
+        const val KEY_APP_LANGUAGE = "app_language"
+        const val KEY_LIBRARY_SORT = "library_sort"
         const val KEY_BT_AUTOPLAY = "bluetooth_autoplay"
         const val KEY_CAR_OPEN_ON_BT = "car_mode_open_on_bluetooth"
         const val KEY_BT_PERMISSION_ASKED = "bluetooth_permission_asked"

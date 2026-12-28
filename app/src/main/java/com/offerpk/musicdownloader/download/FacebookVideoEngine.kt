@@ -500,7 +500,15 @@ class FacebookVideoEngine(
         ignoreScheduleGate: Boolean = false,
         ignoreWifiGate: Boolean = false,
         options: String? = null,
+        explicitGateOverride: Boolean = false,
+        gateOverrideAtMs: Long = 0L,
     ): ShareDownloadOutcome {
+        val grantAtMs = if (explicitGateOverride) {
+            gateOverrideAtMs.takeIf { it > 0L }
+                ?: System.currentTimeMillis()
+        } else {
+            0L
+        }
         // Snapshot THIS job's choice at submit time (v3.38).
         // A restored/retried job passes its saved snapshot; a
         // fresh submission snapshots the remembered tab choice.
@@ -531,12 +539,18 @@ context.getString(R.string.err_not_facebook_link),
             return ShareDownloadOutcome.NOT_STARTED
         }
         if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
+            if (explicitGateOverride) {
+                DownloadQueue.upgradeGateOverride(
+                    OWNER, url, category, encodedOptions,
+                    grantAtMs,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): same window/quiet/Wi-Fi/
         // charging rules as the YouTube engine, category kept.
         // Download Now Anyway is the manual override.
-        if (!ignoreScheduleGate) {
+        if (!ignoreScheduleGate && !explicitGateOverride) {
             val schedule =
                 downloadEngine.scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
@@ -573,7 +587,8 @@ context.getString(R.string.err_not_facebook_link),
         if (WifiOnlyGate.shouldHold(
                 wifiOnlyEnabled = downloadEngine.wifiOnlyEnabled(),
                 metered = downloadEngine.isMetered(),
-                ignoreGate = ignoreWifiGate,
+                ignoreGate = ignoreWifiGate ||
+                    explicitGateOverride,
             )
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
@@ -596,7 +611,7 @@ context.getString(R.string.err_not_facebook_link),
         // the job like the YouTube Wi-Fi gate — not queued, no data
         // spent — until unmetered Wi-Fi releases it or the user
         // taps Download Now Anyway. WARN starts with a warning.
-        if (!ignoreBudgetGate &&
+        if (!ignoreBudgetGate && !explicitGateOverride &&
             downloadEngine.budgetDecisionOrWarn() ==
             BudgetDecision.PAUSE
         ) {
@@ -659,6 +674,8 @@ context.getString(R.string.err_not_facebook_link),
                 url = url,
                 category = category,
                 options = encodedOptions,
+                gateOverride = explicitGateOverride,
+                gateOverrideAtMs = grantAtMs,
             ),
         )
         if (!added && placeholderPublished &&
@@ -706,6 +723,7 @@ context.getString(R.string.err_not_facebook_link),
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
                 options = waitingOptions,
+                explicitGateOverride = true,
             )
         }
         // Overflow links behind this job start too when
@@ -727,6 +745,8 @@ context.getString(R.string.err_not_facebook_link),
             ignoreScheduleGate = true,
             ignoreWifiGate = true,
             options = job.options,
+            // v4.32 explicit Start Now tap.
+            explicitGateOverride = true,
         )
         val accepted = outcome == ShareDownloadOutcome.QUEUED
         if (accepted) downloadEngine.removeHeldLink(job)
@@ -852,12 +872,19 @@ context.getString(R.string.err_not_facebook_link),
             return
         }
         downloadEngine.takeHeldLinks(OWNER).forEach { held ->
+            // Drain never grants; carry live grant only.
+            val carryGrant = DownloadQueueUx
+                .effectiveGateOverride(
+                    held, System.currentTimeMillis(),
+                )
             val outcome = download(
                 held.url, held.category,
                 ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
                 ignoreWifiGate = true,
                 options = held.options,
+                explicitGateOverride = carryGrant,
+                gateOverrideAtMs = held.gateOverrideAtMs,
             )
             // Refused pair variant / not started: save back,
             // visible on the queue screen, never dropped.
@@ -867,6 +894,7 @@ context.getString(R.string.err_not_facebook_link),
                 downloadEngine.saveHeldLink(
                     held.owner, held.url,
                     held.category, held.options,
+                    carryGrant, held.gateOverrideAtMs,
                 )
             }
         }

@@ -62,6 +62,15 @@ object DownloadQueue {
         val category: ContentCategory? = null,
         /** Per-job options snapshot (v3.38), opaque here. */
         val options: String? = null,
+        /**
+         * v4.32: explicit Download Now Anyway grant for
+         * this job only. Var so an explicit tap on an
+         * already-queued gated copy can upgrade it in
+         * place instead of enqueueing a duplicate.
+         * Automatic drain/Wi-Fi release never sets it.
+         */
+        var gateOverride: Boolean = false,
+        var gateOverrideAtMs: Long = 0L,
     )
 
     enum class JobStatus { ACTIVE, QUEUED, DONE, FAILED, CANCELLED }
@@ -75,6 +84,9 @@ object DownloadQueue {
         val category: ContentCategory? = null,
         /** Per-job options snapshot (v3.38), opaque here. */
         val options: String? = null,
+        /** v4.32: explicit grant, for mirror + retry. */
+        val gateOverride: Boolean = false,
+        val gateOverrideAtMs: Long = 0L,
     )
 
     data class Status(
@@ -256,6 +268,8 @@ object DownloadQueue {
                             DownloadState.Error(job.message),
                             job.category,
                             job.options,
+                            job.gateOverride,
+                            job.gateOverrideAtMs,
                         ),
                     )
                 }
@@ -489,6 +503,34 @@ object DownloadQueue {
                 owner, url, category?.name, options,
             )
         }
+
+    /**
+     * Upgrade an already live pair to an explicit grant
+     * (v4.32): the user tapped Download Now Anyway for a
+     * job that was already queued gated, so the queued
+     * copy itself gains the bypass (and its mirror line
+     * gains the v3 grant) instead of a duplicate job.
+     * Only an explicit caller may invoke this — drain
+     * and Wi-Fi release never do. Returns true when a
+     * live copy was upgraded.
+     */
+    fun upgradeGateOverride(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+        atMs: Long = System.currentTimeMillis(),
+    ): Boolean = synchronized(lock) {
+        val task = (activeTasks + pending + retryWaiting)
+            .firstOrNull {
+                it.owner == owner && it.url == url &&
+                    it.category == category &&
+                    it.options == options
+            } ?: return@synchronized false
+        task.gateOverride = true
+        task.gateOverrideAtMs = atMs
+        true
+    }.also { if (it) publishStatus() }
 
     /**
      * Downloads running right now (all engines). The data saver
@@ -727,6 +769,8 @@ object DownloadQueue {
                             terminalState,
                             task.category,
                             task.options,
+                            task.gateOverride,
+                            task.gateOverrideAtMs,
                         ),
                     )
                     recordFailedDroppedLocked(
@@ -856,6 +900,8 @@ object DownloadQueue {
                                         e.javaClass.simpleName,
                                 ),
                                 task.category, task.options,
+                                task.gateOverride,
+                                task.gateOverrideAtMs,
                             ),
                         )
                         recordFailedDroppedLocked(
@@ -898,6 +944,7 @@ object DownloadQueue {
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.ACTIVE,
                     it.state.value, it.category, it.options,
+                    it.gateOverride, it.gateOverrideAtMs,
                 )
             } + pending.map {
                 // v4.11: engine state is shared — a queued
@@ -906,11 +953,13 @@ object DownloadQueue {
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.QUEUED,
                     DownloadState.Idle, it.category, it.options,
+                    it.gateOverride, it.gateOverrideAtMs,
                 )
             } + retryWaiting.map {
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.QUEUED,
                     DownloadState.Idle, it.category, it.options,
+                    it.gateOverride, it.gateOverrideAtMs,
                 )
             } + history.toList()
         }
@@ -957,6 +1006,8 @@ object DownloadQueue {
                             DownloadState.Error)?.message ?: "",
                         options = it.options,
                         label = it.label,
+                        gateOverride = it.gateOverride,
+                        gateOverrideAtMs = it.gateOverrideAtMs,
                     )
                 }
             if (failedJobs == lastFailedJobs) return

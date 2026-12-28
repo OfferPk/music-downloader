@@ -409,6 +409,7 @@ object SavedSearchPlanner {
                 (result.viewCount ?: -1L).toString(),
                 (result.likeCount ?: -1L).toString(),
                 (result.uploadDateMs ?: -1L).toString(),
+                result.originalIndex.toString(),
             ).joinToString(UNIT_SEP)
         }
 
@@ -416,9 +417,11 @@ object SavedSearchPlanner {
         if (raw.isEmpty()) return emptyList()
         return raw.split(RECORD_SEP).mapNotNull { record ->
             val f = record.split(UNIT_SEP)
-            // 6 fields = saved before v2.90 (no likes/date);
-            // 8 fields = current. Both read back honestly.
-            if ((f.size != 6 && f.size != 8) || f[0].isBlank()) {
+            // 6 = pre-v2.90, 8 = pre-v4.32, 9 = current
+            // (original order). All read back honestly.
+            if ((f.size != 6 && f.size != 8 && f.size != 9) ||
+                f[0].isBlank()
+            ) {
                 null
             } else {
                 SearchResult(
@@ -433,6 +436,9 @@ object SavedSearchPlanner {
                         ?.takeIf { it >= 0L },
                     uploadDateMs = f.getOrNull(7)?.toLongOrNull()
                         ?.takeIf { it > 0L },
+                    originalIndex = f.getOrNull(8)
+                        ?.toIntOrNull()
+                        ?.takeIf { it >= 0 } ?: -1,
                 )
             }
         }

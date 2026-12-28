@@ -163,7 +163,12 @@ object AiTagPolicy {
     fun isAiDownload(
         song: Song,
         taggedKeys: Set<Pair<String, String>>,
-    ): Boolean = (song.videoId to song.category) in taggedKeys
+    ): Boolean =
+        // v4.32: the durable row column counts even
+        // when the AI entry was evicted; the entry key
+        // still tags rows not yet backfilled.
+        song.isAiDownload ||
+            (song.videoId to song.category) in taggedKeys
 }
 
 data class AiCategoryProfile(
@@ -2530,6 +2535,16 @@ object AiDailySongsManager {
                     }
                 },
             )
+            // v4.32: landed AI rows get the durable tag
+            // column at once (set-true only, exact
+            // videoId+category), so badge + tombstone
+            // survive entry eviction.
+            runCatching {
+                app.repository.markAiDownloads(
+                    AiTagPolicy.taggedKeys(state.entries)
+                        .intersect(libraryKeys),
+                )
+            }
             // Source Audit before retry (v3.70): the retry
             // gate must see today's mutes/tombstones. A
             // forced Try More only mutes sources in its

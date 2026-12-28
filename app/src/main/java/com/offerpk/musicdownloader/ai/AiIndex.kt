@@ -110,6 +110,22 @@ data class AiIndexEntry(
 
 object AiIndexPolicy {
 
+    /** Overall fetch deadline (v4.32), all hops + body. */
+    const val FETCH_DEADLINE_MS = 20_000L
+
+    /** Remaining ms until [deadlineMs]; 0 when expired. */
+    fun remainingMs(deadlineMs: Long, nowMs: Long): Long =
+        (deadlineMs - nowMs).coerceAtLeast(0L)
+
+    /** Socket timeout capped by the remaining deadline. */
+    fun cappedTimeoutMs(
+        capMs: Int,
+        deadlineMs: Long,
+        nowMs: Long,
+    ): Int = minOf(
+        capMs.toLong(), remainingMs(deadlineMs, nowMs),
+    ).coerceAtLeast(1L).toInt()
+
     const val INDEX_URL =
         "https://raw.githubusercontent.com/OfferPk/" +
             "music-downloader/main/ai-index.json"
@@ -694,6 +710,11 @@ class AiIndexStore(private val context: Context) {
                 return@withContext cached()
             }
             var connection: HttpURLConnection? = null
+            // v4.32 overall deadline: hops x 10s + slow
+            // drip used to hold the fetch for minutes;
+            // expiry serves the cache, never partials.
+            val deadlineMs = System.currentTimeMillis() +
+                AiIndexPolicy.FETCH_DEADLINE_MS
             try {
                 // v4.30: redirects are followed manually and
                 // only to a safe https host (see
@@ -702,11 +723,26 @@ class AiIndexStore(private val context: Context) {
                 var currentUrl = AiIndexPolicy.INDEX_URL
                 var hops = 0
                 while (true) {
+                    if (AiIndexPolicy.remainingMs(
+                            deadlineMs,
+                            System.currentTimeMillis(),
+                        ) <= 0L
+                    ) {
+                        return@withContext cached()
+                    }
                     connection?.disconnect()
                     connection = (URL(currentUrl)
                         .openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 10_000
-                        readTimeout = 10_000
+                        connectTimeout = AiIndexPolicy
+                            .cappedTimeoutMs(
+                                10_000, deadlineMs,
+                                System.currentTimeMillis(),
+                            )
+                        readTimeout = AiIndexPolicy
+                            .cappedTimeoutMs(
+                                10_000, deadlineMs,
+                                System.currentTimeMillis(),
+                            )
                         instanceFollowRedirects = false
                         setRequestProperty(
                             "Accept", "application/json",
@@ -744,6 +780,7 @@ class AiIndexStore(private val context: Context) {
                         com.offerpk.musicdownloader.data
                             .BoundedTextReader.read(
                                 stream, 512L * 1024L,
+                                deadlineMs,
                             )
                     }
                 } catch (_: Exception) {

@@ -281,6 +281,9 @@ fun NowPlayingScreen(
     // Current playback speed, for the queue-remaining header
     // (time left is divided by it).
     playbackSpeed: Float = 1f,
+    // v4.32 per-category speed chip.
+    categorySpeed: Float = 1f,
+    onCycleCategorySpeed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // v2.66: artwork/spacers follow the window so landscape and
@@ -889,6 +892,19 @@ fun NowPlayingScreen(
                 onClick = { onSetSurround8d(!surround8dEnabled) },
                 label = {
                     Text(stringResource(R.string.surround_8d_title))
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+            FilterChip(
+                selected = categorySpeed != 1f,
+                onClick = onCycleCategorySpeed,
+                label = {
+                    Text(
+                        stringResource(
+                            R.string.now_playing_speed_chip,
+                            formatSpeedLabel(categorySpeed),
+                        ),
+                    )
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
@@ -2319,3 +2335,12 @@ fun NowPlayingScreen(
     }
     }
 }
+
+
+/** "1", "1.25", "0.5" — no trailing zeros (v4.32). */
+internal fun formatSpeedLabel(speed: Float): String =
+    if (speed == speed.toInt().toFloat()) {
+        speed.toInt().toString()
+    } else {
+        speed.toString().trimEnd('0').trimEnd('.')
+    }

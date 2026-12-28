@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Favorite
@@ -225,12 +226,21 @@ fun LibraryScreen(
     onDefault100Download: suspend (
         com.offerpk.musicdownloader.data.Default100Entry,
     ) -> Default100ActionResult = { Default100ActionResult.FAILED },
+    /** v4.32 persisted sort: initial + change sink. */
+    initialSort: LibrarySort = LibrarySort.NEWEST,
+    onSortChange: (LibrarySort) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // v4.07: rotation must not reset filter/selection.
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
+    var sort by rememberSaveable {
+        mutableStateOf(initialSort)
+    }
+    fun chooseSort(choice: LibrarySort) {
+        sort = choice
+        onSortChange(choice)
+    }
     // Browse (v3.18): dimension + open group. Switching section
     // closes the group so a queue can never leave its section.
     var browseDimension by rememberSaveable {
@@ -1226,28 +1236,7 @@ fun LibraryScreen(
 
                 // Sort labels are plain text for now — strings.xml is out of
                 // this change's scope; move them there on the next string pass.
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(
-                        selected = sort == LibrarySort.NEWEST,
-                        onClick = { sort = LibrarySort.NEWEST },
-                        label = { Text(stringResource(R.string.library_sort_newest)) },
-                    )
-                    FilterChip(
-                        selected = sort == LibrarySort.TITLE,
-                        onClick = { sort = LibrarySort.TITLE },
-                        label = { Text(stringResource(R.string.library_sort_title)) },
-                    )
-                    FilterChip(
-                        selected = sort == LibrarySort.ARTIST,
-                        onClick = { sort = LibrarySort.ARTIST },
-                        label = { Text(stringResource(R.string.library_sort_artist)) },
-                    )
-                }
+                LibrarySortChips(sort, ::chooseSort)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1464,6 +1453,18 @@ fun LibraryScreen(
                             Text(stringResource(R.string.browse_genre))
                         },
                     )
+                    FilterChip(
+                        selected = browseDimension ==
+                            LibraryBrowseDimension.YEAR,
+                        onClick = {
+                            browseDimension =
+                                LibraryBrowseDimension.YEAR
+                            browseGroupKey = null
+                        },
+                        label = {
+                            Text(stringResource(R.string.browse_year))
+                        },
+                    )
                 }
                 val groupKey = browseGroupKey
                 if (groupKey == null) {
@@ -1562,6 +1563,8 @@ fun LibraryScreen(
                                             R.string.browse_unknown_album
                                         LibraryBrowseDimension.GENRE ->
                                             R.string.browse_unknown_genre
+                                        LibraryBrowseDimension.YEAR ->
+                                            R.string.browse_unknown_year
                                     },
                                 )
                             },
@@ -1573,48 +1576,7 @@ fun LibraryScreen(
                                 .padding(start = 8.dp),
                         )
                     }
-                    Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(
-                                start = 16.dp, end = 16.dp, bottom = 12.dp,
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = sort == LibrarySort.NEWEST,
-                            onClick = { sort = LibrarySort.NEWEST },
-                            label = {
-                                Text(
-                                    stringResource(
-                                        R.string.library_sort_newest,
-                                    ),
-                                )
-                            },
-                        )
-                        FilterChip(
-                            selected = sort == LibrarySort.TITLE,
-                            onClick = { sort = LibrarySort.TITLE },
-                            label = {
-                                Text(
-                                    stringResource(
-                                        R.string.library_sort_title,
-                                    ),
-                                )
-                            },
-                        )
-                        FilterChip(
-                            selected = sort == LibrarySort.ARTIST,
-                            onClick = { sort = LibrarySort.ARTIST },
-                            label = {
-                                Text(
-                                    stringResource(
-                                        R.string.library_sort_artist,
-                                    ),
-                                )
-                            },
-                        )
-                    }
+                    LibrarySortChips(sort, ::chooseSort)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2197,6 +2159,7 @@ private fun BrowseGroupCard(
                     LibraryBrowseDimension.ARTIST -> Icons.Filled.Person
                     LibraryBrowseDimension.ALBUM -> Icons.Filled.Album
                     LibraryBrowseDimension.GENRE -> Icons.Filled.Category
+                    LibraryBrowseDimension.YEAR -> Icons.Filled.DateRange
                 },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2217,6 +2180,8 @@ private fun BrowseGroupCard(
                                     R.string.browse_unknown_album
                                 LibraryBrowseDimension.GENRE ->
                                     R.string.browse_unknown_genre
+                                LibraryBrowseDimension.YEAR ->
+                                    R.string.browse_unknown_year
                             },
                         )
                     },
@@ -2867,6 +2832,39 @@ private fun SmartCollectionCard(
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
+        }
+    }
+}
+
+
+/** Sort chips (v4.32): one row, scrolls at 360dp. */
+@Composable
+private fun LibrarySortChips(
+    sort: LibrarySort,
+    onSort: (LibrarySort) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(
+            LibrarySort.NEWEST to R.string.library_sort_newest,
+            LibrarySort.TITLE to R.string.library_sort_title,
+            LibrarySort.ARTIST to R.string.library_sort_artist,
+            LibrarySort.MOST_PLAYED to
+                R.string.library_sort_most_played,
+            LibrarySort.RECENTLY_PLAYED to
+                R.string.library_sort_recently_played,
+            LibrarySort.DURATION to
+                R.string.library_sort_duration,
+        ).forEach { (choice, labelRes) ->
+            FilterChip(
+                selected = sort == choice,
+                onClick = { onSort(choice) },
+                label = { Text(stringResource(labelRes)) },
+            )
         }
     }
 }

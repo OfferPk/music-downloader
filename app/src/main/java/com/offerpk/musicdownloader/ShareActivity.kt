@@ -65,6 +65,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  * user to the source app.
  */
 class ShareActivity : ComponentActivity() {
+    // v4.32 in-app language, applied before any UI.
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(
+            com.offerpk.musicdownloader.data
+                .AppLanguageContext.wrap(newBase),
+        )
+    }
+
 
     private lateinit var app: MusicApp
 

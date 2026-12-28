@@ -24,6 +24,9 @@ object DownloadQueueUx {
          * describe the active job and must never be counted. */
         val percent: Float = -1f,
         val downloadedBytes: Long = 0L,
+        /** v4.32: explicit gate-bypass grant, if any. */
+        val gateOverride: Boolean = false,
+        val gateOverrideAtMs: Long = 0L,
     )
 
     data class Summary(
@@ -220,7 +223,76 @@ object DownloadQueueUx {
          * queue; only the owning engine parses it.
          */
         val options: String? = null,
+        /**
+         * v4.32: the user explicitly tapped Download Now
+         * Anyway / Start Now for THIS job, so its gate
+         * bypass survives process death for 48 hours.
+         * Automatic drain/Wi-Fi release never sets this.
+         */
+        val gateOverride: Boolean = false,
+        /** When the explicit grant was made (epoch ms). */
+        val gateOverrideAtMs: Long = 0L,
     )
+
+    /** Explicit grants live 48 hours, then gates apply. */
+    const val GATE_OVERRIDE_TTL_MS: Long =
+        48L * 60L * 60L * 1000L
+
+    /**
+     * True only for a live explicit grant (v4.32): flag
+     * set, timestamp real, not future-dated beyond a
+     * small clock skew, and inside the 48-hour window.
+     * An expired grant restores GATED — the job itself
+     * is always kept, never dropped for expiring.
+     */
+    fun effectiveGateOverride(
+        job: PendingJob,
+        nowMs: Long,
+    ): Boolean {
+        if (!job.gateOverride || job.gateOverrideAtMs <= 0L) {
+            return false
+        }
+        val age = nowMs - job.gateOverrideAtMs
+        return age >= -5L * 60L * 1000L &&
+            age <= GATE_OVERRIDE_TTL_MS
+    }
+
+    /** Same job with an expired grant cleared (kept). */
+    fun withExpiredOverrideCleared(
+        job: PendingJob,
+        nowMs: Long,
+    ): PendingJob =
+        if (effectiveGateOverride(job, nowMs)) {
+            job
+        } else {
+            job.copy(gateOverride = false, gateOverrideAtMs = 0L)
+        }
+
+    /**
+     * Merge two compatible copies of one job (v4.32):
+     * known category/options win, and an explicit grant
+     * on either copy wins over no grant — a gated mirror
+     * line can never erase the user's explicit tap.
+     */
+    fun mergePendingCopies(
+        a: PendingJob,
+        b: PendingJob,
+    ): PendingJob {
+        val grant = when {
+            a.gateOverride && b.gateOverride ->
+                if (a.gateOverrideAtMs >= b.gateOverrideAtMs) a else b
+            a.gateOverride -> a
+            else -> b
+        }
+        return PendingJob(
+            owner = a.owner,
+            url = a.url,
+            category = a.category ?: b.category,
+            options = a.options ?: b.options,
+            gateOverride = grant.gateOverride,
+            gateOverrideAtMs = grant.gateOverrideAtMs,
+        )
+    }
 
     /**
      * Encode active/queued (and Wi-Fi-waiting) jobs for prefs.
@@ -233,9 +305,6 @@ object DownloadQueueUx {
         // and both survive process death. Only compatible
         // copies collapse, known category/options winning.
         val kept = mutableListOf<PendingJob>()
-        fun score(j: PendingJob) =
-            (if (j.category != null) 1 else 0) +
-                (if (j.options != null) 1 else 0)
         for (job in jobs) {
             if (!isPersistable(job)) continue
             val index = kept.indexOfFirst { other ->
@@ -253,8 +322,11 @@ object DownloadQueueUx {
             }
             if (index < 0) {
                 kept.add(job)
-            } else if (score(job) > score(kept[index])) {
-                kept[index] = job
+            } else {
+                // v4.32 override-wins merge; score no
+                // longer decides alone or a known-half
+                // gated copy could erase the grant.
+                kept[index] = mergePendingCopies(kept[index], job)
             }
         }
         return kept.joinToString("\n") { encodeLine(it) }
@@ -279,12 +351,21 @@ object DownloadQueueUx {
                 it.isNotBlank() && '|' !in it &&
                     '\n' !in it && '\r' !in it
             }
-        return if (options == null) {
-            "${job.owner}|${job.category?.name.orEmpty()}|${job.url}"
-        } else {
-            // v2 line carries the snapshot.
-            "v2|${job.owner}|${job.category?.name.orEmpty()}|" +
-                "$options|${job.url}"
+        return when {
+            job.gateOverride ->
+                // v4.32 v3 pending line carries the
+                // explicit grant + its timestamp; the
+                // url stays last so pipes in it survive.
+                "v3|${job.owner}|" +
+                    "${job.category?.name.orEmpty()}|" +
+                    "${options.orEmpty()}|1|" +
+                    "${job.gateOverrideAtMs}|${job.url}"
+            options == null ->
+                "${job.owner}|${job.category?.name.orEmpty()}|${job.url}"
+            else ->
+                // v2 line carries the snapshot.
+                "v2|${job.owner}|${job.category?.name.orEmpty()}|" +
+                    "$options|${job.url}"
         }
     }
 
@@ -324,13 +405,8 @@ object DownloadQueueUx {
             if (index < 0) {
                 kept.add(job)
             } else {
-                val other = kept[index]
-                kept[index] = PendingJob(
-                    owner = other.owner,
-                    url = other.url,
-                    category = other.category ?: job.category,
-                    options = other.options ?: job.options,
-                )
+                kept[index] =
+                    mergePendingCopies(kept[index], job)
             }
         }
         return kept.joinToString("\n") { encodeLine(it) }
@@ -338,6 +414,36 @@ object DownloadQueueUx {
 
     fun decodePending(saved: String): List<PendingJob> =
         saved.lineSequence().mapNotNull { line ->
+            if (line.startsWith("v3|")) {
+                // v4.32 pending v3: owner|cat|options|
+                // grant|grantAtMs|url (url last). Legacy
+                // lines below decode grant=false.
+                val p = line.split("|", limit = 7)
+                if (p.size < 7 || p[1].isBlank() ||
+                    p[6].isBlank() ||
+                    (p[2].isNotBlank() &&
+                        ContentCategory.entries.none {
+                            it.name == p[2]
+                        })
+                ) {
+                    return@mapNotNull null
+                }
+                val grant = p[4] == "1"
+                return@mapNotNull PendingJob(
+                    owner = p[1],
+                    url = p[6],
+                    category = ContentCategory.entries
+                        .firstOrNull { it.name == p[2] },
+                    options = p[3].takeIf { it.isNotBlank() },
+                    gateOverride = grant,
+                    gateOverrideAtMs = if (grant) {
+                        p[5].toLongOrNull()
+                            ?.takeIf { it > 0L } ?: 0L
+                    } else {
+                        0L
+                    },
+                )
+            }
             if (line.startsWith("v2|")) {
                 val p = line.split("|", limit = 5)
                 if (p.size < 5 || p[1].isBlank() ||
@@ -442,6 +548,7 @@ object DownloadQueueUx {
     fun removeHeld(saved: String, job: PendingJob): String {
         val all = decodePending(saved).toMutableList()
         val index = all.indexOfFirst {
+            // Grant fields never block a cancel (v4.32).
             it.owner == job.owner && it.url == job.url &&
                 it.category == job.category &&
                 it.options == job.options
@@ -482,6 +589,9 @@ object DownloadQueueUx {
         val options: String? = null,
         /** v4.17: title shown after restart, not owner. */
         val label: String = "",
+        /** v4.32: explicit grant rides into history. */
+        val gateOverride: Boolean = false,
+        val gateOverrideAtMs: Long = 0L,
     )
 
     /** Encode outcome with exact cap loss (v4.24). */
@@ -532,9 +642,12 @@ object DownloadQueueUx {
             val label = job.label.replace('|', '/')
                 .replace('\n', ' ').replace('\r', ' ')
                 .take(MAX_FAILED_MESSAGE_CHARS)
-            // v4.17 v3 carries label; v2/legacy still decode.
-            "v3|${job.owner}|${job.category?.name.orEmpty()}|" +
-                "${options.orEmpty()}|$message|$label|${job.url}"
+            // v4.32 v4 carries the explicit grant too;
+            // v3/v2/legacy still decode grant=false.
+            "v4|${job.owner}|${job.category?.name.orEmpty()}|" +
+                "${options.orEmpty()}|$message|$label|" +
+                "${if (job.gateOverride) 1 else 0}|" +
+                "${job.gateOverrideAtMs}|${job.url}"
         }
         return EncodedFailed(
             text = text,
@@ -545,6 +658,34 @@ object DownloadQueueUx {
 
     fun decodeFailed(saved: String): List<FailedJob> =
         saved.lineSequence().mapNotNull { line ->
+            if (line.startsWith("v4|")) {
+                val p = line.split("|", limit = 9)
+                if (p.size < 9 || p[1].isBlank() ||
+                    p[8].isBlank() ||
+                    (p[2].isNotBlank() &&
+                        ContentCategory.entries.none {
+                            it.name == p[2]
+                        })
+                ) {
+                    return@mapNotNull null
+                }
+                val grant = p[6] == "1"
+                return@mapNotNull FailedJob(
+                    owner = p[1], url = p[8],
+                    category = ContentCategory.entries
+                        .firstOrNull { it.name == p[2] },
+                    message = p[4],
+                    options = p[3].takeIf { it.isNotBlank() },
+                    label = p[5],
+                    gateOverride = grant,
+                    gateOverrideAtMs = if (grant) {
+                        p[7].toLongOrNull()
+                            ?.takeIf { it > 0L } ?: 0L
+                    } else {
+                        0L
+                    },
+                )
+            }
             if (line.startsWith("v3|")) {
                 val p = line.split("|", limit = 7)
                 if (p.size < 7 || p[1].isBlank() ||

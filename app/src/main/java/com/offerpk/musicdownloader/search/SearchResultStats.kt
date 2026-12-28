@@ -43,6 +43,46 @@ object SearchResultStats {
             )
             .map { it.value }
 
+    /** Online search order (v4.32); unknown always last. */
+    enum class SearchSort { ORIGINAL, VIEWS, NEWEST, SHORTEST }
+
+    fun sorted(
+        results: List<SearchResult>,
+        sort: SearchSort,
+    ): List<SearchResult> = when (sort) {
+        SearchSort.VIEWS -> sortedByViews(results)
+        SearchSort.ORIGINAL -> results.withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<SearchResult>> {
+                    if (it.value.originalIndex < 0) 1 else 0
+                }.thenBy { it.value.originalIndex }
+                    .thenBy { it.index },
+            ).map { it.value }
+        SearchSort.NEWEST -> results.withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<SearchResult>> {
+                    if (it.value.uploadDateMs == null) 1 else 0
+                }.thenByDescending {
+                    it.value.uploadDateMs ?: Long.MIN_VALUE
+                }.thenBy {
+                    it.value.originalIndex
+                        .takeIf { idx -> idx >= 0 }
+                        ?: Int.MAX_VALUE
+                }.thenBy { it.index },
+            ).map { it.value }
+        SearchSort.SHORTEST -> results.withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<SearchResult>> {
+                    if (it.value.durationSec <= 0L) 1 else 0
+                }.thenBy { it.value.durationSec }
+                    .thenBy {
+                        it.value.originalIndex
+                            .takeIf { idx -> idx >= 0 }
+                            ?: Int.MAX_VALUE
+                    }.thenBy { it.index },
+            ).map { it.value }
+    }
+
     /**
      * Fold fetched [stats] into [results] by video id, then
      * re-sort by views: a fresher view count can move a song

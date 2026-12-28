@@ -20,7 +20,13 @@ class TikTokViewModel(
         url: String,
         category: ContentCategory? = null,
         options: String? = null,
-    ) = engine.download(url, category, options = options)
+        explicitGateOverride: Boolean = false,
+        gateOverrideAtMs: Long = 0L,
+    ) = engine.download(
+        url, category, options = options,
+        explicitGateOverride = explicitGateOverride,
+        gateOverrideAtMs = gateOverrideAtMs,
+    )
     fun downloadNowAnyway(
         url: String,
         category: ContentCategory? = null,
