@@ -131,11 +131,30 @@ internal object LibrarySearchText {
         val query = queryTokens.joinToString(" ")
         val title = normalize(song.title)
         val artist = normalize(song.uploader)
+        // v4.22: alias forms rank too — "dil" must rank the
+        // exact دل title above a "Dilbar" prefix, and a
+        // multi-token query word-prefixes per token.
+        val aliasQueries = queryTokens.map { expandToken(it) }
+        fun titleEqualsAlias(): Boolean =
+            aliasQueries.all { title in it } ||
+                aliasQueries.map { forms ->
+                    forms.firstOrNull { it in title.split(' ') }
+                }.let { picked ->
+                    picked.all { it != null } &&
+                        title == picked.joinToString(" ")
+                }
+        val titleWords = title.split(' ')
         return when {
-            title == query -> 5
-            title.startsWith(query) -> 4
-            title.split(' ').any { it.startsWith(query) } -> 3
-            artist == query -> 2
+            title == query || titleEqualsAlias() -> 5
+            title.startsWith(query) ||
+                aliasQueries.first().any { title.startsWith(it) } -> 4
+            queryTokens.all { tok ->
+                expandToken(tok).any { form ->
+                    titleWords.any { it.startsWith(form) }
+                }
+            } -> 3
+            artist == query ||
+                aliasQueries.all { artist in it } -> 2
             queryTokens.all { tok ->
                 expandToken(tok).any { it in title }
             } -> 1

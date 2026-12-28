@@ -241,7 +241,13 @@ object AiRecordPolicy {
         return event.fullPlays * 3.0 - event.skips * 2.0 +
             event.likedPlays * 3.0 - event.earlySkips * 3.0 +
             // v4.21: explicit un-keep wins over stale kept.
-            if ((event.keptChoice ?: event.kept)) 4.0 else 0.0
+            // v4.22: explicit un-keep is negative evidence,
+            // not neutral.
+            when (event.keptChoice) {
+                true -> 4.0
+                false -> -4.0
+                null -> if (event.kept) 4.0 else 0.0
+            }
     }
 
     /**

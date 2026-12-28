@@ -115,14 +115,17 @@ class CookieStore(context: Context) {
         // v4.18: after Clear, a dying yt-dlp may write its
         // lease back; summary must sweep that resurrection
         // instead of reporting EMPTY over a live credential.
-        if (!file.isFile) synchronized(lock) {
-            if (!file.isFile) {
-                dir.listFiles()?.forEach { candidate ->
-                    if (candidate.name.startsWith("cookies-") &&
-                        candidate.name.endsWith(".lease") &&
-                        candidate.name !in liveLeases
-                    ) candidate.delete()
-                }
+        // v4.22: sweep foreign leases even when the main
+        // file exists — a dying process can write its lease
+        // back after Clear/timeout, and that credential
+        // copy must not linger just because cookies.txt is
+        // present. Live leases are never touched.
+        synchronized(lock) {
+            dir.listFiles()?.forEach { candidate ->
+                if (candidate.name.startsWith("cookies-") &&
+                    candidate.name.endsWith(".lease") &&
+                    candidate.name !in liveLeases
+                ) candidate.delete()
             }
         }
         val text = runCatching {

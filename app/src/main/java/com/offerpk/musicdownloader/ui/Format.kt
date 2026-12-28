@@ -16,6 +16,35 @@ fun formatDuration(totalSeconds: Long): String {
 fun formatDurationMillis(millis: Long): String = formatDuration(millis / 1000)
 
 /**
+ * v4.22: spoken form for TalkBack state — "1 minute
+ * 23 seconds" / "1 منٹ 23 سیکنڈ", never colon time
+ * read as two bare numbers.
+ */
+fun formatSpokenDurationMillis(
+    millis: Long,
+    urdu: Boolean = java.util.Locale.getDefault()
+        .language == "ur",
+): String {
+    val seconds = (millis / 1000).coerceAtLeast(0L)
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    val s = seconds % 60
+    val parts = mutableListOf<String>()
+    if (urdu) {
+        if (h > 0) parts += if (h == 1L) "1 گھنٹہ" else "$h گھنٹے"
+        if (m > 0) parts += "$m منٹ"
+        if (s > 0 || parts.isEmpty()) parts += "$s سیکنڈ"
+    } else {
+        if (h > 0) parts += if (h == 1L) "1 hour" else "$h hours"
+        if (m > 0) parts += if (m == 1L) "1 minute" else "$m minutes"
+        if (s > 0 || parts.isEmpty()) {
+            parts += if (s == 1L) "1 second" else "$s seconds"
+        }
+    }
+    return parts.joinToString(" ")
+}
+
+/**
  * "2h 5m" / "45m" / "30s" for a collection or library total, where
  * "125:30" would be hard to read. Language-neutral units, like the
  * file-size format below.

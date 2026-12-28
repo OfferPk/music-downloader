@@ -213,15 +213,15 @@ fun PreviewScreen(
             val seekState = if (remainingMs != null) {
                 stringResource(
                     R.string.slider_time_remaining_state,
-                    formatDurationMillis(sliderValue.toLong()),
-                    formatDurationMillis(durationMs),
-                    formatDurationMillis(remainingMs),
+                    formatSpokenDurationMillis(sliderValue.toLong()),
+                    formatSpokenDurationMillis(durationMs),
+                    formatSpokenDurationMillis(remainingMs),
                 )
             } else {
                 stringResource(
                     R.string.slider_time_state,
-                    formatDurationMillis(sliderValue.toLong()),
-                    formatDurationMillis(durationMs),
+                    formatSpokenDurationMillis(sliderValue.toLong()),
+                    formatSpokenDurationMillis(durationMs),
                 )
             }
             Slider(
@@ -449,7 +449,10 @@ fun PreviewScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
+                        .padding(top = 8.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 )
                 is DownloadState.Error -> Column(
                     horizontalAlignment =
@@ -464,7 +467,11 @@ fun PreviewScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp),
+                            .padding(top = 8.dp)
+                            .semantics {
+                                liveRegion =
+                                    LiveRegionMode.Assertive
+                            },
                     )
                     if (s.showUpdateEngineRetry &&
                         onUpdateEngineRetry != null

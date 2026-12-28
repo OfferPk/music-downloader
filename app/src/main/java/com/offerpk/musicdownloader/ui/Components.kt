@@ -608,7 +608,10 @@ fun MiniPlayer(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(3.dp),
+                .height(3.dp)
+                // v4.22: decorative bar, not a bare-percent
+                // TalkBack stop.
+                .clearAndSetSemantics {},
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )

@@ -141,7 +141,7 @@
     <string name="library_play_all_shuffle">Play all (shuffle)</string>
     <string name="library_all">All songs</string>
     <string name="library_favourites">Favourites</string>
-    <string name="library_empty">No songs yet.\nPaste a YouTube link on the Download tab and it will appear here.</string>
+    <string name="library_empty">Nothing here yet.\nPaste a YouTube link on the Download tab and it will appear here.</string>
     <string name="library_empty_favourites">No favourites yet.\nTap the heart on a song to add it here.</string>
     <string name="library_delete_title">Delete this song?</string>
     <string name="library_delete_body">The downloaded file will be removed from this phone.</string>
@@ -326,6 +326,8 @@
     <string name="queue_edit_refused">That queue change was refused — the queue is unchanged.</string>
     <string name="podcast_skip_back_15">Back 15 seconds</string>
     <string name="podcast_skip_forward_15">Forward 15 seconds</string>
+    <string name="podcast_jump_back">Back %1$d seconds</string>
+    <string name="podcast_jump_forward">Forward %1$d seconds</string>
     <string name="v421_library_search_results">%1$d results in %2$s</string>
     <string name="now_playing_skip_back_10">Back 10 seconds</string>
     <string name="now_playing_skip_forward_10">Forward 10 seconds</string>
@@ -402,7 +404,7 @@
     <string name="library_sort_newest">Newest first</string>
     <string name="library_sort_title">Title A–Z</string>
     <string name="library_sort_artist">Artist A–Z</string>
-    <string name="library_no_match">No songs match \"%1$s\".</string>
+    <string name="library_no_match">Nothing matches \"%1$s\" in this section.</string>
     <string name="library_autosort">Auto-sort old library</string>
     <string name="library_autosort_running">Auto-sorting old library…</string>
     <string name="library_autosort_title">Auto-sort old library?</string>

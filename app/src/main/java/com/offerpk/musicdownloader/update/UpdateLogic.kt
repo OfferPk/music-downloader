@@ -294,21 +294,42 @@ object UpdateLogic {
     }
 
     /** "12.4 MB" / "820 KB" / "512 B" — one decimal, never negative. */
-    fun formatBytes(bytes: Long): String {
+    fun formatBytes(
+        bytes: Long,
+        urdu: Boolean = Locale.getDefault().language == "ur",
+    ): String {
         val safe = bytes.coerceAtLeast(0L)
+        val mb = if (urdu) "ایم بی" else "MB"
+        val kb = if (urdu) "کے بی" else "KB"
+        val b = if (urdu) "بائٹ" else "B"
         return when {
             safe >= 1024L * 1024L ->
-                String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+                String.format(
+                    Locale.US, "%.1f $mb",
+                    safe / (1024.0 * 1024.0),
+                )
             safe >= 1024L ->
-                String.format(Locale.US, "%.0f KB", safe / 1024.0)
-            else -> "$safe B"
+                String.format(Locale.US, "%.0f $kb", safe / 1024.0)
+            else -> "$safe $b"
         }
     }
 
     /** "12.4 MB of 68.9 MB", or just the downloaded amount if total unknown. */
-    fun progressLabel(doneBytes: Long, totalBytes: Long): String =
+    fun progressLabel(
+        doneBytes: Long,
+        totalBytes: Long,
+        urdu: Boolean = Locale.getDefault().language == "ur",
+    ): String =
         if (totalBytes > 0L) {
-            "${formatBytes(doneBytes)} of ${formatBytes(totalBytes)}"
+            if (urdu) {
+                "${formatBytes(totalBytes, true)} میں سے " +
+                    formatBytes(doneBytes, true)
+            } else {
+                "${formatBytes(doneBytes)} of " +
+                    formatBytes(totalBytes)
+            }
+        } else if (urdu) {
+            "${formatBytes(doneBytes, true)} ڈاؤن لوڈ ہو گیا"
         } else {
             "${formatBytes(doneBytes)} downloaded"
         }
