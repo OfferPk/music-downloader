@@ -196,14 +196,15 @@ class RadioBrowseV367Test {
 
     @Test
     fun allCountriesBrowseHasNoCountryFilter() {
-        val url = RadioBrowser.browseUrls(
+        // v4.28: JAZZ has Urdu alias too — multi-plan.
+        val urls = RadioBrowser.browseUrls(
             RadioBrowseQuery(
                 countryCode = null,
                 category = RadioCategory.JAZZ,
             ),
-        ).single()
-        assertFalse(url.contains("countrycode="))
-        assertTrue(url.contains("tag=jazz"))
+        )
+        assertTrue(urls.none { it.contains("countrycode=") })
+        assertTrue(urls.any { it.contains("tag=jazz") })
     }
 
     @Test
