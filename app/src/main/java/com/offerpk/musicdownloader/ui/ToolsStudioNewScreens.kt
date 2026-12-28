@@ -611,6 +611,16 @@ private fun LiveRadioSection(
                     RadioBrowser.mergeStations(stations, page.stations)
                 }
                 stations = merged
+                // v4.21: a favourite whose stream URL moved
+                // heals from the browse page instead of playing
+                // a dead URL forever.
+                val refreshedFavourites =
+                    RadioBrowser.refreshFavourites(
+                        favourites, page.stations,
+                    )
+                if (refreshedFavourites != favourites) {
+                    saveFavourites(refreshedFavourites)
+                }
                 hasMore = page.hasMore
                 nextOffset = page.nextOffset
                 failed = false

@@ -271,6 +271,14 @@ object PodcastUrduPolicy {
         savedAtMs > 0L && nowMs >= savedAtMs &&
             nowMs - savedAtMs <= CAPTION_CACHE_TTL_MS
 
+    /** v4.21: clean NoCaptions verdict is remembered a week,
+     *  so every play does not re-run all caption attempts. */
+    const val NO_CAPTIONS_TTL_MS = 7L * 24 * 60 * 60 * 1000
+
+    fun noCaptionsFresh(savedAtMs: Long, nowMs: Long): Boolean =
+        savedAtMs > 0L && nowMs >= savedAtMs &&
+            nowMs - savedAtMs <= NO_CAPTIONS_TTL_MS
+
     fun voiceMissingAfterErrors(
         consecutiveErrors: Int,
     ): Boolean = consecutiveErrors >= 3

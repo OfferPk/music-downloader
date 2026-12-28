@@ -262,7 +262,10 @@ fun PreviewScreen(
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = formatDurationMillis(positionMs),
+                    // v4.21: drag target, not stale position.
+                    text = formatDurationMillis(
+                        sliderValue.toLong(),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

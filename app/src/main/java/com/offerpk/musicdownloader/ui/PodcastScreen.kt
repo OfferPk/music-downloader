@@ -1338,10 +1338,10 @@ private fun PodcastNowPlayingCard(
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
             val seekLabel = stringResource(R.string.content_seek)
             val seekBackLabel = stringResource(
-                R.string.now_playing_skip_back_10,
+                R.string.podcast_skip_back_15,
             )
             val seekForwardLabel = stringResource(
-                R.string.now_playing_skip_forward_10,
+                R.string.podcast_skip_forward_15,
             )
             val remainingMs = SeekBarPolicy.remainingMs(
                 sliderValue.toLong(), durationMs,

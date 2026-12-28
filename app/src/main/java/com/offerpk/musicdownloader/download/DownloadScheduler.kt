@@ -169,7 +169,14 @@ object DownloadScheduler {
             (!requireCharging || chargingPresent) -> null
         // v4.19: land 5s into the allowed minute, not up
         // to 64s late when sync happens at second :59.
-        else -> if (untilMinutes == 0) 5L else
+        // v4.21: captive Wi-Fi is UNMETERED, so WorkManager's
+        // constraint passes while validated internet is absent;
+        // a 5s wake then looped forever. Bounded 15-minute
+        // recheck; gate pokes still wake it sooner on a real
+        // network change.
+        else -> if (untilMinutes == 0 && requireWifi &&
+            !wifiPresent
+        ) 900L else if (untilMinutes == 0) 5L else
             (untilMinutes * 60L -
                 secondOfMinute.coerceIn(0, 59) + 5L)
                 .coerceAtLeast(5L)

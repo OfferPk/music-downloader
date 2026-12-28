@@ -322,6 +322,9 @@
     <string name="queue_clear">قطار صاف کریں</string>
     <string name="queue_clear_confirm">آگے کے %1$d گانے قطار سے ہٹ جائیں گے۔ گانے آپ کی لائبریری میں رہیں گے۔</string>
     <string name="queue_edit_refused">قطار کی یہ تبدیلی قبول نہیں ہوئی — قطار ویسی کی ویسی ہے۔</string>
+    <string name="podcast_skip_back_15">15 سیکنڈ پیچھے</string>
+    <string name="podcast_skip_forward_15">15 سیکنڈ آگے</string>
+    <string name="v421_library_search_results">%2$s میں %1$d نتائج</string>
     <string name="now_playing_skip_back_10">10 سیکنڈ پیچھے</string>
     <string name="now_playing_skip_forward_10">10 سیکنڈ آگے</string>
     <string name="queue_save_playlist">پلے لسٹ میں محفوظ کریں</string>

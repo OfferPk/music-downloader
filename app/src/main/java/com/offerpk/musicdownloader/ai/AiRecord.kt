@@ -240,7 +240,8 @@ object AiRecordPolicy {
         if (event == null) return 0.0
         return event.fullPlays * 3.0 - event.skips * 2.0 +
             event.likedPlays * 3.0 - event.earlySkips * 3.0 +
-            if (event.kept) 4.0 else 0.0
+            // v4.21: explicit un-keep wins over stale kept.
+            if ((event.keptChoice ?: event.kept)) 4.0 else 0.0
     }
 
     /**

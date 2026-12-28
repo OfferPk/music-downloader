@@ -39,8 +39,10 @@ class AsalGapsV417Test {
         assertNull(
             DownloadScheduler.wakeDelaySeconds(0, false, false),
         )
+        // v4.21: captive/unvalidated Wi-Fi rechecks in
+        // 15 minutes, never a 5-second WorkManager loop.
         assertEquals(
-            5L,
+            900L,
             DownloadScheduler.wakeDelaySeconds(0, true, false),
         )
         assertEquals(

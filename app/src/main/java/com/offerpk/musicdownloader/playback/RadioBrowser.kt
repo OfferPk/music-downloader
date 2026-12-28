@@ -284,15 +284,21 @@ object RadioBrowser {
         RadioCategory.SPORTS -> listOf(
             "tag" to "sports", "tag" to "sport",
         )
+        // v4.21: Urdu-script tags are requested too, not only
+        // recognised locally — a station tagged only اسلامی /
+        // نعت / اردو / پنجابی never arrived from the directory.
         RadioCategory.ISLAMIC -> listOf(
             "tag" to "islamic", "tag" to "naat",
-            "tag" to "quran",
+            "tag" to "quran", "tag" to "اسلامی",
+            "tag" to "نعت", "tag" to "قرآن",
         )
         RadioCategory.PUNJABI -> listOf(
             "tag" to "punjabi", "language" to "punjabi",
+            "tag" to "پنجابی",
         )
         RadioCategory.URDU -> listOf(
             "language" to "urdu", "tag" to "urdu",
+            "tag" to "اردو",
         )
         RadioCategory.HINDI -> listOf(
             "language" to "hindi", "tag" to "hindi",
@@ -495,6 +501,42 @@ object RadioBrowser {
      * pages and multi-field search results merge through here,
      * so a station never appears twice.
      */
+    /**
+     * v4.21: refresh favourite metadata from a browse page.
+     * Same uuid, new stream URL/favicon/bitrate wins; order,
+     * count and membership never change, nothing is removed.
+     */
+    fun refreshFavourites(
+        favourites: List<RadioStation>,
+        incoming: List<RadioStation>,
+    ): List<RadioStation> {
+        val byUuid = incoming
+            .filter { it.uuid.isNotBlank() }
+            .associateBy { it.uuid }
+        if (byUuid.isEmpty()) return favourites
+        return favourites.map { favourite ->
+            val fresh = byUuid[favourite.uuid]
+            if (fresh == null ||
+                fresh.streamUrl.isBlank()
+            ) {
+                favourite
+            } else {
+                favourite.copy(
+                    streamUrl = fresh.streamUrl,
+                    favicon = fresh.favicon ?: favourite.favicon,
+                    bitrate = if (fresh.bitrate > 0) {
+                        fresh.bitrate
+                    } else {
+                        favourite.bitrate
+                    },
+                    codec = fresh.codec.ifBlank {
+                        favourite.codec
+                    },
+                )
+            }
+        }
+    }
+
     fun mergeStations(
         existing: List<RadioStation>,
         incoming: List<RadioStation>,

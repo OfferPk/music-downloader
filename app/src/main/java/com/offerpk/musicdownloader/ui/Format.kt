@@ -31,23 +31,44 @@ fun formatTotalDuration(
     // v4.20: Urdu units inside Urdu sentences, so
     // TalkBack does not read Latin h/m/s letters.
     return when {
-        hours > 0 && urdu -> "$hours گھنٹے $minutes منٹ"
+        // v4.21 singular grammar + no useless zero minutes.
+        hours > 0 && urdu -> buildString {
+            append(if (hours == 1L) "1 گھنٹہ" else "$hours گھنٹے")
+            if (minutes > 0) append(" $minutes منٹ")
+        }
         minutes > 0 && urdu -> "$minutes منٹ"
         urdu -> "$seconds سیکنڈ"
+        hours > 0 && minutes == 0L -> "${hours}h"
         hours > 0 -> "${hours}h ${minutes}m"
         minutes > 0 -> "${minutes}m"
         else -> "${seconds}s"
     }
 }
 
-/** "12.4 MB" / "856 KB" for a file size in bytes. */
-fun formatFileSize(bytes: Long): String {
-    if (bytes < 1024) return "$bytes B"
+/**
+ * "12.4 MB" / "856 KB" for a file size in bytes. v4.21:
+ * Urdu mode keeps Latin digits (clearest for Chief) with
+ * Urdu units for TalkBack; digits never mix locales.
+ */
+fun formatFileSize(
+    bytes: Long,
+    urdu: Boolean = java.util.Locale.getDefault()
+        .language == "ur",
+): String {
+    val b = if (urdu) "بائٹ" else "B"
+    val kbUnit = if (urdu) "کے بی" else "KB"
+    val mbUnit = if (urdu) "ایم بی" else "MB"
+    val gbUnit = if (urdu) "جی بی" else "GB"
+    if (bytes < 1024) return "$bytes $b"
     val kb = bytes / 1024.0
-    if (kb < 1024) return "%.1f KB".format(kb)
+    if (kb < 1024) {
+        return "%.1f $kbUnit".format(java.util.Locale.US, kb)
+    }
     val mb = kb / 1024.0
-    if (mb < 1024) return "%.1f MB".format(mb)
-    return "%.2f GB".format(mb / 1024.0)
+    if (mb < 1024) {
+        return "%.1f $mbUnit".format(java.util.Locale.US, mb)
+    }
+    return "%.2f $gbUnit".format(java.util.Locale.US, mb / 1024.0)
 }
 
 private fun formatCompact(value: Double, suffix: String): String {

@@ -90,7 +90,10 @@ class RadioBrowseV367Test {
     @Test
     fun languageCategoriesCheckLanguageAndTag() {
         assertEquals(
-            listOf("language" to "urdu", "tag" to "urdu"),
+            listOf(
+                "language" to "urdu", "tag" to "urdu",
+                "tag" to "اردو",
+            ),
             RadioBrowser.categoryFilters(RadioCategory.URDU),
         )
         assertEquals(
@@ -100,7 +103,8 @@ class RadioBrowseV367Test {
         assertEquals(
             listOf(
                 "tag" to "islamic", "tag" to "naat",
-                "tag" to "quran",
+                "tag" to "quran", "tag" to "اسلامی",
+                "tag" to "نعت", "tag" to "قرآن",
             ),
             RadioBrowser.categoryFilters(RadioCategory.ISLAMIC),
         )
@@ -134,7 +138,7 @@ class RadioBrowseV367Test {
                 category = RadioCategory.ISLAMIC,
             ),
         )
-        assertEquals(3, plans.size)
+        assertEquals(6, plans.size) // v4.21 Urdu-script tags
         assertTrue(plans.all { ("countrycode" to "PK") in it.params })
         assertTrue(
             plans.any { ("tag" to "islamic") in it.params },

@@ -557,6 +557,12 @@ object PodcastSubscriptionManager {
  * promising live alerts. Scheduled only while at least one
  * subscription exists, so an unused feature costs no wake-ups.
  */
+object PodcastCheckRetryPolicy {
+    const val MAX_RETRIES = 3
+    fun shouldRetry(runAttemptCount: Int): Boolean =
+        runAttemptCount < MAX_RETRIES
+}
+
 class PodcastCheckWorker(
     appContext: Context,
     params: WorkerParameters,
@@ -570,7 +576,15 @@ class PodcastCheckWorker(
         // The engine unpacks at process start; if it is not ready
         // yet, ask WorkManager to retry rather than recording a
         // false failure against every subscription.
-        if (!app.downloadEngine.engineReady.value) return Result.retry()
+        if (!app.downloadEngine.engineReady.value) {
+            // v4.21: bounded retries; a permanently broken
+            // engine init must not retry forever. The periodic
+            // check remains the backstop.
+            return if (PodcastCheckRetryPolicy.shouldRetry(
+                    runAttemptCount,
+                )
+            ) Result.retry() else Result.success()
+        }
         // Due only (v3.74): background work enforces the
         // cadence/backoff; checking everything here used to
         // re-hit healthy feeds early and burn a failing

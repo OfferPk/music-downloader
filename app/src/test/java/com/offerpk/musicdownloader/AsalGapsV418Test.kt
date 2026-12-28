@@ -34,7 +34,7 @@ class AsalGapsV418Test {
             ),
         )
         assertEquals(
-            5L,
+            900L, // v4.21 captive Wi-Fi bounded recheck
             DownloadScheduler.wakeDelaySeconds(
                 0, true, false, wifiPresent = false,
             ),

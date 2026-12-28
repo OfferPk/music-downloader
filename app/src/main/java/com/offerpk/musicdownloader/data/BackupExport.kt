@@ -158,7 +158,35 @@ data class BackupSong(
     val djConfidence: Float? = null,
     /** v3.72: asal measurement waqt, taake stale purani naap restore par fresh na lage. */
     val djAnalyzedAt: Long? = null,
+    /** v4.21: original library-add time; null in older backups. */
+    val dateAddedMs: Long? = null,
 )
+
+/** Pure restore truths (v4.21), unit-tested. */
+object BackupRestorePolicy {
+    /**
+     * A DJ measurement may pin to the file on this phone only
+     * when it is plausibly the same recording (duration within
+     * 3s, both known) and energy/confidence are real measured
+     * values — never invented defaults.
+     */
+    fun djMeasurementRestorable(
+        backupDurationSec: Long,
+        existingDurationSec: Long,
+        energy: Float?,
+        confidence: Float?,
+    ): Boolean = backupDurationSec > 0L &&
+        existingDurationSec > 0L &&
+        kotlin.math.abs(backupDurationSec - existingDurationSec) <= 3L &&
+        energy != null && energy.isFinite() &&
+        confidence != null && confidence.isFinite()
+
+    /** Earlier add time wins; restore never makes a song newer. */
+    fun mergedDateAddedMs(existingMs: Long, backupMs: Long?): Long =
+        if (backupMs != null && backupMs > 0L &&
+            (existingMs <= 0L || backupMs < existingMs)
+        ) backupMs else existingMs
+}
 
 /**
  * Merged listening stats for one track: the higher play count and
@@ -1088,6 +1116,9 @@ object BackupExportSnapshot {
             djAnalyzedAt = song.djAnalyzedAt?.takeIf {
                 it in 1..BackupImportPolicy.MAX_TIMESTAMP_MS
             },
+            dateAddedMs = song.dateAddedMs?.takeIf {
+                it in 1..BackupImportPolicy.MAX_TIMESTAMP_MS
+            },
         )
     }
 
@@ -1306,6 +1337,7 @@ object BackupFormat {
     private const val KEY_LYRICS = "lyrics"
     private const val KEY_PLAY_COUNT = "playCount"
     private const val KEY_LAST_PLAYED_AT = "lastPlayedAt"
+    private const val KEY_DATE_ADDED_MS = "dateAddedMs"
     private const val KEY_SYNCED_LRC = "syncedLrc"
     private const val KEY_PLAIN_LYRICS = "plainLyrics"
     private const val KEY_LYRICS_CUSTOM = "isCustom"
@@ -1347,6 +1379,8 @@ object BackupFormat {
             if (song.playCount > 0) obj.put(KEY_PLAY_COUNT, song.playCount)
             song.lastPlayedAt?.takeIf { it > 0L }
                 ?.let { obj.put(KEY_LAST_PLAYED_AT, it) }
+            song.dateAddedMs?.takeIf { it > 0L }
+                ?.let { obj.put(KEY_DATE_ADDED_MS, it) }
             song.qualityLabel?.takeIf { it.isNotBlank() }
                 ?.let { obj.put(KEY_QUALITY_LABEL, it) }
             song.album?.takeIf { it.isNotBlank() }
@@ -1875,6 +1909,10 @@ object BackupFormat {
                 djConfidence = (obj.opt("djConfidence") as? Number)?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f),
                 djAnalyzedAt = BackupImportPolicy
                     .boundedPositiveTimestamp(obj.opt("djAnalyzedAt")),
+                dateAddedMs = BackupImportPolicy
+                    .boundedPositiveTimestamp(
+                        obj.opt(KEY_DATE_ADDED_MS),
+                    ),
             )
         }
 
@@ -2509,6 +2547,7 @@ class BackupManager(
                 djEnergy = song.djEnergy,
                 djConfidence = song.djConfidence,
                 djAnalyzedAt = song.djAnalyzedAt,
+                dateAddedMs = song.dateAdded.takeIf { it > 0L },
                 bookmarks = bookmarksBySongId[song.id]
                     .orEmpty().mapNotNull { mark ->
                     val strictCategory = ContentCategory
@@ -3275,15 +3314,38 @@ class BackupManager(
                 metadataRestored++
             }
 
+            // v4.21: earlier original add time wins, so
+            // restore keeps library order instead of making
+            // every restored song look newly added.
+            val mergedDateAdded = BackupRestorePolicy
+                .mergedDateAddedMs(
+                    existing.dateAdded, backupSong.dateAddedMs,
+                )
+            if (mergedDateAdded != existing.dateAdded) {
+                songRepository.setDateAddedEarlier(
+                    existing.id, mergedDateAdded,
+                )
+                metadataRestored++
+            }
+
             // Auto-DJ measurement: fill-only, an on-phone
             // measurement for this exact file always wins.
-            if (existing.djBpm == null && backupSong.djBpm != null) {
+            // v4.21: only when duration proves same recording
+            // and energy/confidence are real, never invented.
+            if (existing.djBpm == null && backupSong.djBpm != null &&
+                BackupRestorePolicy.djMeasurementRestorable(
+                    backupSong.durationSec,
+                    existing.durationSec,
+                    backupSong.djEnergy,
+                    backupSong.djConfidence,
+                )
+            ) {
                 val file = java.io.File(existing.filePath)
                 songRepository.setDjMeasurement(
                     existing.id, existing.filePath,
                     backupSong.djBpm,
-                    backupSong.djEnergy ?: 0.5f,
-                    backupSong.djConfidence ?: 0f,
+                    backupSong.djEnergy!!,
+                    backupSong.djConfidence!!,
                     backupSong.djAnalyzedAt ?: 0L,
                     if (file.isFile) file.length() else 0L,
                     if (file.isFile) file.lastModified() else 0L,

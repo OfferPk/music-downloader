@@ -60,6 +60,13 @@ internal object LibrarySearchText {
                     folded.append('0' + (ch.code - 0x0660))
                 ch.code in 0x06F0..0x06F9 ->
                     folded.append('0' + (ch.code - 0x06F0))
+                // v4.21: Indic vowel marks are letters' sound,
+                // not decoration: कि != का, ਦਿਲ != ਦਾਲ. Latin/
+                // Arabic airaab folds above stay explicit.
+                ch.category == CharCategory.NON_SPACING_MARK ||
+                    ch.category == CharCategory.COMBINING_SPACING_MARK ||
+                    ch.category == CharCategory.ENCLOSING_MARK ->
+                    folded.append(ch)
                 ch.isLetterOrDigit() -> folded.append(ch.lowercaseChar())
                 else -> folded.append(' ')
             }
@@ -112,6 +119,29 @@ internal object LibrarySearchText {
 
     fun expandToken(token: String): Set<String> =
         setOfNotNull(token, ALIASES[token], ALIASES_REVERSE[token])
+
+    /**
+     * Relevance rank (v4.21) for a matched song: exact title,
+     * title prefix, title word prefix, exact artist, then any
+     * substring. Stable within a rank, category scope is the
+     * caller's already-scoped list.
+     */
+    fun relevance(song: Song, queryTokens: List<String>): Int {
+        if (queryTokens.isEmpty()) return 0
+        val query = queryTokens.joinToString(" ")
+        val title = normalize(song.title)
+        val artist = normalize(song.uploader)
+        return when {
+            title == query -> 5
+            title.startsWith(query) -> 4
+            title.split(' ').any { it.startsWith(query) } -> 3
+            artist == query -> 2
+            queryTokens.all { tok ->
+                expandToken(tok).any { it in title }
+            } -> 1
+            else -> 0
+        }
+    }
 
     fun matches(song: Song, queryTokens: List<String>): Boolean {
         if (queryTokens.isEmpty()) return true

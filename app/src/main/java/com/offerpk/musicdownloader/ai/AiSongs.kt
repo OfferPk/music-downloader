@@ -522,10 +522,14 @@ object AiSongsPolicy {
                 // Liked / kept / fully played AI song: learn
                 // fast toward exactly that artist and mood.
                 val aiLoved = entry != null &&
-                    (song.isFavourite || record?.kept == true ||
+                    (song.isFavourite ||
+                        (record?.keptChoice ?: record?.kept) == true ||
                         (record?.fullPlays ?: 0) > 0)
                 if (aiLoved) weight += 10.0 * freshBoost(entry)
-                weight = weight.coerceAtLeast(0.1)
+                // v4.21: a repeatedly skipped song must teach
+                // dislike, not positive taste. sorted() already
+                // drops non-positive totals from the profile;
+                // clamping to +0.1 erased the skip signal.
                 if (song.uploader.isNotBlank()) {
                     artists[song.uploader.trim()] =
                         (artists[song.uploader.trim()] ?: 0.0) + weight
