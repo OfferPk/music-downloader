@@ -1360,6 +1360,7 @@ private fun PodcastNowPlayingCard(
                     formatSpokenDurationMillis(durationMs),
                 )
             }
+            MediaLtr {
             Slider(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
@@ -1401,6 +1402,7 @@ private fun PodcastNowPlayingCard(
                 )
             }
 
+            }
             // Jump back / forward — the buttons a long podcast
             // needs when something was missed or is worth skipping.
             Row(

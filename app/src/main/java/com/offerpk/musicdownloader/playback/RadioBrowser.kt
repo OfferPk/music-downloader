@@ -455,12 +455,16 @@ object RadioBrowser {
     /** True when [search] appears in the station's name, country,
      *  tags or language (case-insensitive). Blank matches all. */
     fun matchesSearch(station: RadioStation, search: String): Boolean {
-        val needle = search.trim().lowercase()
-        if (needle.isEmpty()) return true
-        return listOf(
-            station.name, station.country,
-            station.tags, station.language,
-        ).any { it.lowercase().contains(needle) }
+        if (search.isBlank()) return true
+        // v4.23: folded/alias match like Library search.
+        return com.offerpk.musicdownloader.ui.LibrarySearchText
+            .matchesText(
+                listOf(
+                    station.name, station.country,
+                    station.tags, station.language,
+                ).joinToString(" "),
+                search,
+            )
     }
 
     private fun tagTokens(raw: String): Set<String> =

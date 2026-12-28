@@ -45,6 +45,21 @@ data class AiIndexEntry(
             name: String,
             artist: String,
             category: ContentCategory,
+        ): String =
+            // v4.23: tombstone-variant identity — a deleted
+            // "Dil" must not return as "Dil (Slowed Reverb)",
+            // "Dil Piano Version" or artist "X - Topic".
+            "${category.name}|" +
+                AiGeminiIdeasPolicy.tombstoneTitleKey(name, artist)
+                    .ifBlank { normalize(name) } + "|" +
+                AiGeminiIdeasPolicy.canonicalSourceKey(artist)
+                    .ifBlank { normalize(artist) }
+
+        /** v4.15-v4.22 key, still honoured for old tombstones. */
+        fun v415KeyOf(
+            name: String,
+            artist: String,
+            category: ContentCategory,
         ): String = "${category.name}|${normalize(name)}|" +
             normalize(artist)
 
@@ -242,6 +257,9 @@ object AiIndexPolicy {
         entry: AiIndexEntry,
         deletedKeys: Set<String>,
     ): Boolean = entry.key in deletedKeys ||
+        AiIndexEntry.v415KeyOf(
+            entry.name, entry.artist, entry.category,
+        ) in deletedKeys ||
         AiIndexEntry.previousKeyOf(
             entry.name, entry.artist, entry.category,
         ) in deletedKeys ||
@@ -491,7 +509,20 @@ class AiIndexStore(private val context: Context) {
     /** Delete from the index on this phone; never returns. */
     fun delete(entry: AiIndexEntry): AiVault.WriteResult =
         AiVault.locked {
-            val keys = deletedKeys() + entry.key
+            // v4.23: write every key form, so a downgrade
+            // or old reader still honours the deletion.
+            val keys = deletedKeys() + setOf(
+                entry.key,
+                AiIndexEntry.v415KeyOf(
+                    entry.name, entry.artist, entry.category,
+                ),
+                AiIndexEntry.previousKeyOf(
+                    entry.name, entry.artist, entry.category,
+                ),
+                AiIndexEntry.legacyKeyOf(
+                    entry.name, entry.artist, entry.category,
+                ),
+            )
             AiVault.writeResult(
                 deletedFile,
                 AiIndexPolicy.deletedKeysJson(keys),
@@ -523,12 +554,14 @@ class AiIndexStore(private val context: Context) {
             // must carry all three.
             val oldKeys = setOf(
                 AiIndexEntry.keyOf(name, artist, from),
+                AiIndexEntry.v415KeyOf(name, artist, from),
                 AiIndexEntry.previousKeyOf(name, artist, from),
                 AiIndexEntry.legacyKeyOf(name, artist, from),
             )
             if (oldKeys.none { it in keys }) return@locked
             val newKeys = setOf(
                 AiIndexEntry.keyOf(name, artist, to),
+                AiIndexEntry.v415KeyOf(name, artist, to),
                 AiIndexEntry.previousKeyOf(name, artist, to),
                 AiIndexEntry.legacyKeyOf(name, artist, to),
             )

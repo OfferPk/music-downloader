@@ -2511,7 +2511,9 @@ context.getString(R.string.err_link_unreadable),
                 continue
             }
         }
-        return entries.distinctBy { it.videoId }.take(200)
+        // v4.23: no silent 200 truncation — the count
+        // shown is the count processed (bounded scan).
+        return entries.distinctBy { it.videoId }.take(2000)
     }
 
     /**

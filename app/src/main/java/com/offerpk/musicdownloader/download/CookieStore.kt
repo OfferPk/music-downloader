@@ -377,7 +377,9 @@ class CookieStore(context: Context) {
          * never "live". Ordinary cookies are untouched.
          */
         fun lineShapeAllowed(fields: List<String>): Boolean {
-            if (fields.size < 7) return false
+            // v4.23: exact Netscape shape — an 8-field line
+            // yt-dlp drops must not claim "live" here.
+            if (fields.size != 7) return false
             val domain = fields[0].trim()
             val flag = fields[1].trim()
             val path = fields[2].trim()
@@ -393,6 +395,16 @@ class CookieStore(context: Context) {
             if (!secure.equals("TRUE", ignoreCase = true)) {
                 return false
             }
+            // Domain-flag consistency + absolute path.
+            val flagTrue = flag.equals("TRUE", ignoreCase = true)
+            if (!flagTrue &&
+                !flag.equals("FALSE", ignoreCase = true)
+            ) {
+                return false
+            }
+            if (flagTrue != domain.startsWith(".")) return false
+            if (!path.startsWith("/")) return false
+            if (domain.isBlank() || "." !in domain) return false
             if (name.startsWith("__Host-")) {
                 if (domain.startsWith(".")) return false
                 if (flag.equals("TRUE", ignoreCase = true)) {
@@ -414,6 +426,36 @@ class CookieStore(context: Context) {
             val google = d == "google.com" ||
                 d.endsWith(".google.com")
             return !google || googleCookieNameAllowed(name)
+        }
+
+        /**
+         * Duplicate identity (domain,path,name,hostOnly)
+         * keeps only the last line (v4.23) — summary,
+         * stored file and yt-dlp must agree on one value.
+         */
+        fun dedupeCookieLines(lines: List<String>): List<String> {
+            val byIdentity = LinkedHashMap<String, String>()
+            val headers = mutableListOf<String>()
+            for (line in lines) {
+                val data = line.removePrefix("#HttpOnly_")
+                if (line.startsWith("#") &&
+                    !line.startsWith("#HttpOnly_")
+                ) {
+                    headers += line
+                    continue
+                }
+                val fields = data.split("\t")
+                if (fields.size != 7) continue
+                val identity = listOf(
+                    fields[0].trim().lowercase(),
+                    fields[2].trim(),
+                    fields[5].trim(),
+                    fields[1].trim().uppercase(),
+                ).joinToString("|")
+                byIdentity.remove(identity)
+                byIdentity[identity] = line
+            }
+            return headers + byIdentity.values
         }
 
         fun storedImportText(
@@ -448,8 +490,9 @@ class CookieStore(context: Context) {
                     kept += line // v4.20 trimmed: yt-dlp parser agrees with summary
                 }
             }
-            return if (kept.size > 1) {
-                kept.joinToString("\n") + "\n"
+            val deduped = dedupeCookieLines(kept)
+            return if (deduped.size > 1) {
+                deduped.joinToString("\n") + "\n"
             } else {
                 null
             }
@@ -494,11 +537,13 @@ class CookieStore(context: Context) {
                     kept += line // v4.20 trimmed: yt-dlp parser agrees with summary
                 }
             }
-            return if (kept.any { !it.trim().startsWith("#") ||
-                    it.trim().startsWith("#HttpOnly_")
+            val deduped = dedupeCookieLines(kept)
+            return if (deduped.any {
+                    !it.trim().startsWith("#") ||
+                        it.trim().startsWith("#HttpOnly_")
                 }
             ) {
-                kept.joinToString("\n") + "\n"
+                deduped.joinToString("\n") + "\n"
             } else {
                 ""
             }
@@ -542,7 +587,7 @@ class CookieStore(context: Context) {
                     else -> line
                 }
                 val fields = data.split("\t")
-                if (fields.size < 7) {
+                if (fields.size != 7) {
                     malformed++
                     continue
                 }

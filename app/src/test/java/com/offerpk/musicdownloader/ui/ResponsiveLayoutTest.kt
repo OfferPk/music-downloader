@@ -92,7 +92,8 @@ class ResponsiveLayoutTest {
 
     @Test
     fun largeFontOnPhoneShowsOnlySelectedNavLabel() {
-        assertTrue(ResponsiveLayout.showAllNavLabels(360, 1f))
+        // v4.23: compact width selected label only (Nastaliq legibility).
+        assertFalse(ResponsiveLayout.showAllNavLabels(360, 1f))
         assertFalse(ResponsiveLayout.showAllNavLabels(360, 1.15f))
         assertFalse(ResponsiveLayout.showAllNavLabels(360, 1.3f))
         assertFalse(ResponsiveLayout.showAllNavLabels(360, 2f))

@@ -90,12 +90,45 @@ object ContentCategoryClassifier {
      * treat null as unknown — hold for Review or require
      * category-scoped taste evidence — never as Songs.
      */
+    // v4.23: Arabic-script spelling folds to Urdu forms,
+    // or قوالي (Arabic ي) slips past the Qawwali gate and
+    // mixes sections. Keys only; stored text untouched.
+    fun foldScript(text: String): String {
+        val decomposed = java.text.Normalizer.normalize(
+            java.text.Normalizer.normalize(
+                text, java.text.Normalizer.Form.NFKC,
+            ),
+            java.text.Normalizer.Form.NFD,
+        )
+        val out = StringBuilder(decomposed.length)
+        for (ch in decomposed) {
+            when {
+                ch.code in 0x064B..0x065F -> Unit
+                ch.code == 0x0670 || ch.code == 0x0640 -> Unit
+                ch.code in 0x06D6..0x06ED -> Unit
+                ch == 'ي' || ch == 'ى' || ch == 'ئ' ||
+                    ch == 'ے' -> out.append('ی')
+                ch == 'ك' -> out.append('ک')
+                ch == 'ه' || ch == 'ة' || ch == 'ھ' ->
+                    out.append('ہ')
+                ch == 'أ' || ch == 'إ' || ch == 'آ' ||
+                    ch == 'ٱ' -> out.append('ا')
+                ch == 'ؤ' -> out.append('و')
+                ch == 'ء' -> Unit
+                else -> out.append(ch)
+            }
+        }
+        return out.toString()
+    }
+
     fun classifyForAi(
         title: String,
         artist: String = "",
         tags: String = "",
     ): ContentCategory? {
-        val haystack = " $title $artist $tags ".lowercase()
+        val haystack = foldScript(
+            " $title $artist $tags ",
+        ).lowercase()
         // Qawwali first: "Rahat Fateh Ali qawwali" must not fall to Naat.
         if (QAWWALI_KEYWORDS.any { matches(haystack, it) }) {
             return ContentCategory.QAWWALI
@@ -109,7 +142,7 @@ object ContentCategoryClassifier {
         // Weak Naat words last, title only (v3.78): a name or
         // place in the artist/tags is not evidence, and explicit
         // Songs evidence above already won over them.
-        val titleOnly = " $title ".lowercase()
+        val titleOnly = foldScript(" $title ").lowercase()
         if (WEAK_NAAT_KEYWORDS.any { matches(titleOnly, it) }) {
             return ContentCategory.NAAT
         }
@@ -132,7 +165,7 @@ object ContentCategoryClassifier {
         java.util.concurrent.ConcurrentHashMap<String, Regex>()
 
     private fun matches(haystack: String, keyword: String): Boolean {
-        val needle = keyword.lowercase()
+        val needle = foldScript(keyword).lowercase()
         return if (needle.all { it.code < 128 }) {
             regexCache.getOrPut(needle) {
                 Regex(

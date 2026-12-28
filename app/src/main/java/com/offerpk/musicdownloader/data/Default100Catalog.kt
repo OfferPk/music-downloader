@@ -489,15 +489,16 @@ object Default100Policy {
         group: Default100Group? = null,
         query: String = "",
     ): List<Default100Entry> {
-        val q = query.trim().lowercase()
+        // v4.23: same Urdu folding/aliases as Library —
+        // Arabic-keyboard ي/ك and دل/Dil both find it.
         return Default100Catalog.entries.filter { entry ->
             entry.id !in hiddenIds &&
                 (group == null || entry.group == group) &&
-                (
-                    q.isEmpty() ||
-                        entry.title.lowercase().contains(q) ||
-                        entry.artist.lowercase().contains(q) ||
-                        entry.language.lowercase().contains(q)
+                com.offerpk.musicdownloader.ui.LibrarySearchText
+                    .matchesText(
+                        "${entry.title} ${entry.artist} " +
+                            entry.language,
+                        query,
                     )
         }
     }

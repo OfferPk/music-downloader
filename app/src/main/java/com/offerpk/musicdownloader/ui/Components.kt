@@ -162,8 +162,8 @@ fun SongRow(
         ""
     }
     val nowPlayingLabel = stringResource(R.string.a11y_now_playing)
-    val rowPlayLabel = stringResource(R.string.a11y_row_play, song.title)
-    val rowSelectLabel = stringResource(R.string.a11y_row_select, song.title)
+    val rowPlayLabel = stringResource(R.string.a11y_row_play, LibrarySearchText.bidiIsolate(song.title))
+    val rowSelectLabel = stringResource(R.string.a11y_row_select, LibrarySearchText.bidiIsolate(song.title))
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     var showSkipBoost by remember { mutableStateOf(false) }
     // A hairline under each row (inset to the text column) so dense
@@ -615,7 +615,7 @@ fun MiniPlayer(
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
-        val openLabel = stringResource(R.string.mini_player_open, song.title)
+        val openLabel = stringResource(R.string.mini_player_open, LibrarySearchText.bidiIsolate(song.title))
         Row(
             modifier = Modifier
                 .fillMaxWidth()

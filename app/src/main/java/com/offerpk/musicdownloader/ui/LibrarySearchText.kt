@@ -113,12 +113,37 @@ internal object LibrarySearchText {
         "muhammad" to "محمد", "madina" to "مدینہ",
         "makkah" to "مکہ", "ramzan" to "رمضان",
         "eid" to "عید", "dua" to "دعا", "hamd" to "حمد",
+        // v4.23 high-frequency words.
+        "pyaar" to "پیار", "pyar" to "پیار",
+        "zindagi" to "زندگی", "nabi" to "نبی",
+        "rasool" to "رسول", "sarkar" to "سرکار",
+        "mehfil" to "محفل", "kalaam" to "کلام",
+        "kalam" to "کلام", "manqabat" to "منقبت",
+        "yaad" to "یاد", "dard" to "درد",
     )
-    private val ALIASES_REVERSE =
-        ALIASES.entries.associate { it.value to it.key }
+    // v4.23: multi-map — گانا expands to gaana AND gana,
+    // اداس to sad AND udaas; associate() dropped variants.
+    private val ALIASES_REVERSE: Map<String, Set<String>> =
+        ALIASES.entries.groupBy({ it.value }, { it.key })
+            .mapValues { it.value.toSet() }
 
     fun expandToken(token: String): Set<String> =
-        setOfNotNull(token, ALIASES[token], ALIASES_REVERSE[token])
+        setOfNotNull(token, ALIASES[token]) +
+            ALIASES_REVERSE[token].orEmpty()
+
+    /** Generic folded match for any surface (v4.23). */
+    fun matchesText(haystack: String, query: String): Boolean {
+        val queryTokens = tokens(query)
+        if (queryTokens.isEmpty()) return true
+        val folded = normalize(haystack)
+        return queryTokens.all { tok ->
+            expandToken(tok).any { it in folded }
+        }
+    }
+
+    /** Bidi-isolate user text inside RTL sentences (v4.23). */
+    fun bidiIsolate(text: String): String =
+        "\u2066" + text + "\u2069"
 
     /**
      * Relevance rank (v4.21) for a matched song: exact title,

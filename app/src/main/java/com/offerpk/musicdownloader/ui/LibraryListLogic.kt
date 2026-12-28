@@ -133,10 +133,28 @@ internal object LibraryListLogic {
 /** Normalized key with digit runs zero-padded (v4.07). Pure. */
 internal fun naturalSortKey(text: String): String {
     val normalized = LibrarySearchText.normalize(text)
-    return Regex("\\d+").replace(normalized) {
+    val padded = Regex("\\d+").replace(normalized) {
         it.value.padStart(12, '0')
     }
+    // v4.23: Urdu haroof-e-tahajji order — codepoint
+    // order put پ/ٹ/چ/ڈ/ڑ/گ/ے after ی, breaking the
+    // "نام الف تا یے" promise. Rank each Urdu letter.
+    return buildString(padded.length * 2) {
+        for (ch in padded) {
+            val rank = URDU_RANK[ch]
+            if (rank != null) {
+                append('~')
+                append(rank.toString().padStart(2, '0'))
+            } else {
+                append(ch)
+            }
+        }
+    }
 }
+
+private val URDU_RANK: Map<Char, Int> =
+    "ابپتٹثجچحخدڈذرڑزژسشصضطظعغفقکگلمنوہیے"
+        .withIndex().associate { it.value to it.index }
 
 enum class LibraryBackAction { NONE, CLEAR_SELECTION, CLOSE_BROWSE_GROUP }
 

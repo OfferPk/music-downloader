@@ -224,6 +224,7 @@ fun PreviewScreen(
                     formatSpokenDurationMillis(durationMs),
                 )
             }
+            MediaLtr {
             Slider(
                 value = sliderValue.coerceIn(sliderRange),
                 onValueChange = { sliderPosition = it },
@@ -277,6 +278,7 @@ fun PreviewScreen(
                 )
             }
 
+            }
             Spacer(modifier = Modifier.height(8.dp))
 
             // Big transport controls: Previous / Play-Pause / Next.

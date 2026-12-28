@@ -803,8 +803,27 @@ object AiGeminiIdeasPolicy {
         else -> 0
     }
 
+    // v4.23: canonical source — "X", "X - Topic",
+    // "X VEVO" and "X feat. Y" are one muted source, or
+    // three deletes split across spellings and the mute
+    // never triggers / the deleted style returns.
+    fun canonicalSourceKey(rawKey: String): String {
+        var tokens = normalizeKey(
+            rawKey.replace(
+                Regex("(?i)\\b(feat\\.?|ft\\.?|featuring)\\b.*$"),
+                " ",
+            ),
+        ).split(' ').filter { it.isNotBlank() }
+        while (tokens.size > 1 &&
+            tokens.last() in setOf("topic", "vevo", "official")
+        ) {
+            tokens = tokens.dropLast(1)
+        }
+        return tokens.joinToString(" ")
+    }
+
     fun sourceKey(artist: String): String =
-        normalizeKey(artist)
+        canonicalSourceKey(artist)
 
     /** Scoped mute key: "SONGS|artist" (v3.69). */
     fun scopedSourceKey(
@@ -825,10 +844,18 @@ object AiGeminiIdeasPolicy {
         val key = sourceKey(artist)
         if (key.isBlank()) return false
         val legacy = legacyNormalizeKey(artist)
-        return key in mutedKeys || legacy in mutedKeys ||
-            scopedSourceKey(artist, category) in mutedKeys ||
-            (legacy.isNotBlank() &&
-                category.name + "|" + legacy in mutedKeys)
+        // Stored keys may predate canonicalisation (v4.23):
+        // compare canonical forms, scoped and legacy alike.
+        return mutedKeys.any { stored ->
+            val scoped = stored.startsWith(category.name + "|")
+            val storedKey = when {
+                scoped -> stored.removePrefix(category.name + "|")
+                "|" in stored -> return@any false
+                else -> stored
+            }
+            canonicalSourceKey(storedKey) == key ||
+                storedKey == legacy
+        }
     }
 
     /**
@@ -846,11 +873,11 @@ object AiGeminiIdeasPolicy {
         if (titleKey.isBlank()) return false
         return mutedKeys.any { key ->
             val scoped = key.startsWith(category.name + "|")
-            val artistKey = when {
+            val artistKey = canonicalSourceKey(when {
                 scoped -> key.removePrefix(category.name + "|")
                 "|" in key -> return@any false
                 else -> key
-            }
+            })
             artistKey.isNotBlank() &&
                 tokenBoundaryContains(titleKey, artistKey)
         }
@@ -957,7 +984,7 @@ object AiGeminiIdeasPolicy {
                         (it.removed && !it.cleanupRemoved)
                 }
                 val entries = muted.filter {
-                    it.sourceKey == key &&
+                    canonicalSourceKey(it.sourceKey) == key &&
                         (it.category == null ||
                             it.category == category)
                 }
@@ -996,7 +1023,7 @@ object AiGeminiIdeasPolicy {
                             // A legacy mute already shown under
                             // a scoped row is not shown twice.
                             scored.none { row ->
-                                row.sourceKey == it.sourceKey &&
+                                row.sourceKey == canonicalSourceKey(it.sourceKey) &&
                                     it.category == null
                             }
                     }
@@ -1078,21 +1105,21 @@ object AiGeminiIdeasPolicy {
         sourceScores(rows, muted)
             .filter { score ->
                 val baseline = muted.filter {
-                    it.sourceKey == score.sourceKey &&
+                    canonicalSourceKey(it.sourceKey) == score.sourceKey &&
                         (it.category == null ||
                             it.category == score.category)
                 }.maxOfOrNull { it.baselineDeletes } ?: 0
                 score.deleted - baseline >= SOURCE_MUTE_DELETES &&
                     muted.none {
                         it.active &&
-                            it.sourceKey == score.sourceKey &&
+                            canonicalSourceKey(it.sourceKey) == score.sourceKey &&
                             (it.category == null ||
                                 it.category == score.category)
                     }
             }
             .map { score ->
                 val baseline = muted.filter {
-                    it.sourceKey == score.sourceKey &&
+                    canonicalSourceKey(it.sourceKey) == score.sourceKey &&
                         (it.category == null ||
                             it.category == score.category)
                 }.maxOfOrNull { it.baselineDeletes } ?: 0

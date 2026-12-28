@@ -324,6 +324,7 @@ fun EqualizerScreen(
                         modifier = Modifier.height(170.dp).width(48.dp),
                         contentAlignment = Alignment.Center,
                     ) {
+                        MediaLtr {
                         Slider(
                             value = level.toFloat(),
                             onValueChange = { value ->
@@ -346,6 +347,7 @@ fun EqualizerScreen(
                                     stateDescription = bandState
                                 },
                         )
+                        }
                     }
                     Text(
                         EqualizerPresets.BAND_LABELS[index],
