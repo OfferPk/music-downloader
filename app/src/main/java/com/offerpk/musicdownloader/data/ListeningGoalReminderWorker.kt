@@ -133,7 +133,7 @@ class ListeningGoalReminderWorker(
         val lines = due.map { progress ->
             context.getString(
                 R.string.goal_reminder_line,
-                progress.category.label,
+                context.getString(progress.category.labelRes),
                 progress.remainingMinutes,
                 progress.weeklyTargetMinutes,
             )

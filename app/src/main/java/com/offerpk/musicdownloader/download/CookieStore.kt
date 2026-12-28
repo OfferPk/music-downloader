@@ -383,11 +383,11 @@ class CookieStore(context: Context) {
                 ?: return false
             if (expiry < 0L) return false
             val name = fields[5].trim()
-            val securePrefix = name.startsWith("__Secure-") ||
-                name.startsWith("__Host-")
-            if (securePrefix &&
-                !secure.equals("TRUE", ignoreCase = true)
-            ) {
+            // v4.19: every kept login cookie must be secure.
+            // yt-dlp honours this flag, so secure=FALSE could
+            // ride a plaintext hop even though the app itself
+            // forbids cleartext.
+            if (!secure.equals("TRUE", ignoreCase = true)) {
                 return false
             }
             if (name.startsWith("__Host-")) {

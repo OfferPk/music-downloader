@@ -482,6 +482,10 @@ class DownloadEngine(
             ) &&
             caps.hasCapability(
                 android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            ) &&
+            // v4.19: captive-portal Wi-Fi is not internet.
+            caps.hasCapability(
+                android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED,
             )
     } catch (_: Exception) {
         false

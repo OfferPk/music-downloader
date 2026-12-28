@@ -205,8 +205,8 @@ class AsalGapsV411Test {
                 ),
             ),
         )
-        // Ordinary cookie, secure FALSE: untouched.
-        assertTrue(
+        // v4.19: ordinary login cookie, secure FALSE: dropped.
+        assertFalse(
             CookieStore.lineShapeAllowed(
                 fields(
                     ".youtube.com", "TRUE", "/", "FALSE",

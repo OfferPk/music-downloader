@@ -49,6 +49,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -197,11 +199,10 @@ private fun RemixLabSection(
             )
         }
     }
+    val remixTokens = LibrarySearchText.tokens(remixQuery)
     songs.filter { song ->
         (remixCategory == null || song.category == remixCategory) &&
-            (remixQuery.isBlank() ||
-                song.title.contains(remixQuery, ignoreCase = true) ||
-                song.uploader.contains(remixQuery, ignoreCase = true))
+            LibrarySearchText.matches(song, remixTokens)
     }.take(50).forEach { song ->
         Card(
             modifier = Modifier.fillMaxWidth()
@@ -283,7 +284,14 @@ private fun RemixLabSection(
             Text(stringResource(R.string.remix_cancel))
         }
     }
-    messageRes?.let { Text(stringResource(it)) }
+    messageRes?.let {
+        Text(
+            stringResource(it),
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+    }
 
     fun make(previewOnly: Boolean) {
         val song = selected ?: return
@@ -366,6 +374,14 @@ private fun RemixLabSection(
         }
     }
 
+    selected?.let { song ->
+        Text(
+            text = stringResource(R.string.remix_pick_song) +
+                ": " + song.title,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = { make(previewOnly = true) },

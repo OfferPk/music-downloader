@@ -288,7 +288,7 @@ private fun ShareSheet(
                                 category = option
                                 categoryPicked = true
                             },
-                            label = { Text(option.label) },
+                            label = { Text(stringResource(option.labelRes)) },
                         )
                     }
                 }

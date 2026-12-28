@@ -137,6 +137,8 @@ fun BookmarksPanel(
         editing = null
     }
 
+    val expandedLabel = stringResource(R.string.bookmarks_expanded)
+    val collapsedLabel = stringResource(R.string.bookmarks_collapsed)
     Column(modifier = modifier.fillMaxWidth()) {
         TextButton(
             onClick = { expanded = !expanded },
@@ -145,9 +147,9 @@ fun BookmarksPanel(
                 .heightIn(min = 48.dp)
                 .semantics {
                     stateDescription = if (expanded) {
-                        "expanded"
+                        expandedLabel
                     } else {
-                        "collapsed"
+                        collapsedLabel
                     }
                 },
         ) {
