@@ -32,6 +32,40 @@ enum class AutoBackupFrequency { OFF, DAILY, WEEKLY }
 
 enum class AutoBackupStatus { NEVER, SUCCESS, FAILED, PERMISSION_LOST }
 
+/**
+ * Auto-backup failure notification rule (v4.30): a
+ * silent failure meant the user believed backups were
+ * landing. Notify only when retrying cannot help
+ * (permission lost) or retries are exhausted, and at
+ * most once a day per status — never a retry storm.
+ */
+object AutoBackupNotifyPolicy {
+    const val DEDUPE_MS: Long = 24L * 60L * 60L * 1000L
+
+    fun shouldNotify(
+        status: AutoBackupStatus,
+        runAttemptCount: Int,
+        maxRetries: Int,
+        lastNotifiedStatus: String,
+        lastNotifiedAtMs: Long,
+        nowMs: Long,
+    ): Boolean {
+        val final = when (status) {
+            AutoBackupStatus.PERMISSION_LOST -> true
+            AutoBackupStatus.FAILED ->
+                runAttemptCount >= maxRetries
+            else -> false
+        }
+        if (!final) return false
+        if (lastNotifiedStatus == status.name &&
+            nowMs - lastNotifiedAtMs < DEDUPE_MS
+        ) {
+            return false
+        }
+        return true
+    }
+}
+
 object AutoBackupPlan {
     const val DAY_MS: Long = 24L * 60L * 60L * 1000L
     const val WEEK_MS: Long = 7L * DAY_MS

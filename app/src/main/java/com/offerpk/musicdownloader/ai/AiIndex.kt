@@ -695,13 +695,44 @@ class AiIndexStore(private val context: Context) {
             }
             var connection: HttpURLConnection? = null
             try {
-                connection = (URL(AiIndexPolicy.INDEX_URL)
-                    .openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10_000
-                    readTimeout = 10_000
-                    setRequestProperty("Accept", "application/json")
+                // v4.30: redirects are followed manually and
+                // only to a safe https host (see
+                // HttpsRedirectPolicy); the platform default
+                // followed them anywhere.
+                var currentUrl = AiIndexPolicy.INDEX_URL
+                var hops = 0
+                while (true) {
+                    connection?.disconnect()
+                    connection = (URL(currentUrl)
+                        .openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 10_000
+                        readTimeout = 10_000
+                        instanceFollowRedirects = false
+                        setRequestProperty(
+                            "Accept", "application/json",
+                        )
+                    }
+                    val code = connection.responseCode
+                    if (!com.offerpk.musicdownloader.download
+                            .HttpsRedirectPolicy.isRedirect(code)
+                    ) {
+                        break
+                    }
+                    if (++hops > com.offerpk.musicdownloader
+                            .download.HttpsRedirectPolicy
+                            .MAX_REDIRECTS
+                    ) {
+                        return@withContext cached()
+                    }
+                    currentUrl = com.offerpk.musicdownloader
+                        .download.HttpsRedirectPolicy.nextUrl(
+                            currentUrl,
+                            connection.getHeaderField("Location"),
+                        ) ?: return@withContext cached()
                 }
-                if (connection.responseCode != 200) {
+                val conn = connection
+                    ?: return@withContext cached()
+                if (conn.responseCode != 200) {
                     return@withContext cached()
                 }
                 // v3.80 bounded read: cap during the read,
@@ -709,7 +740,7 @@ class AiIndexStore(private val context: Context) {
                 // also produced broken JSON). Too large =
                 // keep the cache, crash nothing.
                 val text = try {
-                    connection.inputStream.use { stream ->
+                    conn.inputStream.use { stream ->
                         com.offerpk.musicdownloader.data
                             .BoundedTextReader.read(
                                 stream, 512L * 1024L,

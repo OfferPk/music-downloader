@@ -160,6 +160,23 @@ data class SearchFilters(
 object SearchResultsPolicy {
 
     /**
+     * Stale-results truth (v4.30): results belong to the
+     * query that produced them. Editing the field after
+     * a search must label the list as the OLD query's,
+     * never silently present it as the new words' answer.
+     */
+    fun isStaleResults(
+        resultsQuery: String,
+        typedQuery: String,
+    ): Boolean {
+        val shown = resultsQuery.trim()
+        if (shown.isEmpty()) return false
+        return !shown.equals(
+            typedQuery.trim(), ignoreCase = true,
+        )
+    }
+
+    /**
      * Drop duplicate results. A result is a duplicate when its
      * video id repeats, or when title + artist + duration all match
      * an earlier result (the same upload re-listed under a new id).

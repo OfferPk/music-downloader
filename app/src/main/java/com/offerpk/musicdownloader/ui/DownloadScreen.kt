@@ -132,14 +132,16 @@ fun DownloadScreen(
     LaunchedEffect(Unit) { viewModel.refreshCookieSummary() }
     var cookieMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmClearCookies by rememberSaveable { mutableStateOf(false) }
+    // v4.30: import/clear run on IO; buttons wait honestly.
+    var cookieBusy by rememberSaveable { mutableStateOf(false) }
     val cookieImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri != null) {
-            cookieMessage = if (viewModel.importCookies(uri)) {
-                "ok"
-            } else {
-                "bad"
+        if (uri != null && !cookieBusy) {
+            cookieBusy = true
+            viewModel.importCookiesAsync(uri) { ok ->
+                cookieBusy = false
+                cookieMessage = if (ok) "ok" else "bad"
             }
         }
     }
@@ -779,7 +781,7 @@ fun DownloadScreen(
                                 arrayOf("*/*"),
                             )
                         },
-                        enabled = state !is
+                        enabled = !cookieBusy && state !is
                             DownloadState.Downloading &&
                             state !is DownloadState.FetchingInfo,
                     ) {
@@ -794,6 +796,7 @@ fun DownloadScreen(
                             onClick = {
                                 confirmClearCookies = true
                             },
+                            enabled = !cookieBusy,
                         ) {
                             Text(
                                 stringResource(
@@ -822,9 +825,14 @@ fun DownloadScreen(
                 confirmButton = {
                     androidx.compose.material3.TextButton(
                         onClick = {
-                            viewModel.clearCookies()
-                            cookieMessage = null
                             confirmClearCookies = false
+                            if (!cookieBusy) {
+                                cookieBusy = true
+                                viewModel.clearCookiesAsync {
+                                    cookieBusy = false
+                                    cookieMessage = null
+                                }
+                            }
                         },
                     ) {
                         Text(

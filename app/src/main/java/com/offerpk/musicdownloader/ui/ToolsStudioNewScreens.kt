@@ -549,6 +549,52 @@ private fun LiveRadioSection(
         isPlaying = isPlaying,
         hasError = playerError != null,
     )
+    // v4.30 favourite heal: a favourited station whose
+    // saved stream URL died is refreshed by uuid once
+    // per dead URL and replayed; a still-dead heal
+    // cannot loop (attempt key remembered).
+    var healAttempted by rememberSaveable {
+        mutableStateOf("")
+    }
+    val healScope = rememberCoroutineScope()
+    LaunchedEffect(playerError, radio?.uuid, radio?.streamUrl) {
+        val station = radio ?: return@LaunchedEffect
+        if (playerError == null) return@LaunchedEffect
+        val attempted = healAttempted
+            .split("\n").filter { it.isNotBlank() }.toSet()
+        if (!RadioBrowser.shouldHealFavourite(
+                station,
+                isFavourite = RadioListLogic.isFavourite(
+                    favourites, station,
+                ),
+                attemptedKeys = attempted,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        val key = RadioBrowser.healAttemptKey(station)
+            ?: return@LaunchedEffect
+        healAttempted = (attempted + key).toList()
+            .takeLast(20).joinToString("\n")
+        healScope.launch {
+            val healed = withContext(Dispatchers.IO) {
+                runCatching {
+                    RadioBrowser.fetchByUuid(station.uuid)
+                }.getOrNull()
+            } ?: return@launch
+            if (healed.streamUrl != station.streamUrl) {
+                val refreshed = RadioListLogic.dedupe(
+                    RadioBrowser.refreshFavourites(
+                        favourites, listOf(healed),
+                    ),
+                )
+                favourites = refreshed
+                settings.radioFavouritesRaw =
+                    RadioBrowser.encodeStations(refreshed)
+                playerViewModel.playRadio(healed)
+            }
+        }
+    }
 
     fun saveFavourites(next: List<RadioStation>) {
         val deduped = RadioListLogic.dedupe(next)

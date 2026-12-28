@@ -992,3 +992,25 @@ class PodcastDownloadGate {
     @Synchronized
     fun active(): String? = activeId
 }
+
+/**
+ * Podcast download stall watchdog (v4.30): the song queue
+ * has had a stall watcher since v4.24, but a podcast
+ * episode whose yt-dlp/ffmpeg hung without progress
+ * blocked the single podcast gate forever. Progress is
+ * the reported percent; any change re-arms the full
+ * window, so a slow-but-moving episode is never cut.
+ * Fifteen minutes without one percent of movement is a
+ * hang, not a slow network.
+ */
+object PodcastStallPolicy {
+    const val STALL_TIMEOUT_MS: Long = 15L * 60L * 1000L
+
+    fun isStalled(
+        lastProgressAtMs: Long,
+        nowMs: Long,
+        timeoutMs: Long = STALL_TIMEOUT_MS,
+    ): Boolean = timeoutMs > 0L &&
+        lastProgressAtMs > 0L &&
+        nowMs - lastProgressAtMs >= timeoutMs
+}

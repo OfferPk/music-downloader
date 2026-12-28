@@ -222,10 +222,17 @@ class DownloadEngine(
         java.util.Collections.synchronizedMap(
             java.util.WeakHashMap<YoutubeDLRequest, File>(),
         )
+    // v4.30: EMPTY until the first IO refresh lands —
+    // constructing the engine must not read/parse the
+    // cookies file on the caller's (main) thread.
     private val _cookieSummary =
-        MutableStateFlow(cookieStore.summary())
+        MutableStateFlow(CookieSummary.EMPTY)
     val cookieSummary: StateFlow<CookieSummary> =
         _cookieSummary.asStateFlow()
+
+    init {
+        refreshCookieSummaryAsync()
+    }
 
     /** Import a user-picked cookies.txt; false = not usable. */
     fun importCookies(uri: Uri): Boolean {
@@ -235,11 +242,38 @@ class DownloadEngine(
         return true
     }
 
+    /**
+     * Import off the UI thread (v4.30): the document read
+     * and parse happen on IO; [onResult] runs on the main
+     * scope with the same truth as [importCookies].
+     */
+    fun importCookiesAsync(
+        uri: Uri,
+        onResult: (Boolean) -> Unit,
+    ) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                importCookies(uri)
+            }
+            onResult(ok)
+        }
+    }
+
     /** Delete imported cookies at once (user's explicit tap). */
     fun clearCookies(): Boolean {
         val gone = cookieStore.clear()
         if (gone) _cookieSummary.value = CookieSummary.EMPTY
         return gone
+    }
+
+    /** Clear off the UI thread (v4.30). */
+    fun clearCookiesAsync(onResult: (Boolean) -> Unit) {
+        scope.launch {
+            val gone = withContext(Dispatchers.IO) {
+                clearCookies()
+            }
+            onResult(gone)
+        }
     }
 
     /** Fresh counts/date summary (v4.26 screen-open). */
@@ -249,6 +283,15 @@ class DownloadEngine(
             _cookieSummary.value = fresh
         }
         return fresh
+    }
+
+    /** Screen-open refresh off the UI thread (v4.30). */
+    fun refreshCookieSummaryAsync() {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                refreshCookieSummary()
+            }
+        }
     }
 
     fun hasCookiesFor(platform: CookiePlatform): Boolean {
@@ -656,6 +699,29 @@ class DownloadEngine(
             if (downloadedBytes > 0L) {
                 usageLastBytes[owner] = downloadedBytes
             }
+            d
+        }
+        if (delta > 0L && DownloadDataSaver.shouldRecordUsage(
+                metered = isMeteredConnection(),
+                wifiUnlimited = settings.wifiUnlimitedDataSaver,
+            )
+        ) {
+            settings.recordDownloadUsage(delta)
+        }
+    }
+
+    /**
+     * Close the usage ledger for a finished download
+     * (v4.30): count the tail bytes after the last
+     * progress tick, then forget the tracker so the
+     * next job starts from its own baseline.
+     */
+    fun flushUsage(owner: String, finalBytes: Long) {
+        val delta = synchronized(usageLastBytes) {
+            val d = DownloadDataSaver.finalFlushDelta(
+                usageLastBytes[owner], finalBytes,
+            )
+            usageLastBytes.remove(owner)
             d
         }
         if (delta > 0L && DownloadDataSaver.shouldRecordUsage(
@@ -1824,6 +1890,7 @@ class DownloadEngine(
                 if (gen != podcastGeneration) {
                     throw CancellationException()
                 }
+                flushUsage(PODCAST_OWNER, audioFile.length())
                 _podcastDownloadState.value = DownloadState.Done(title)
                 onDone(
                     PodcastDownloadResult(
@@ -3215,6 +3282,8 @@ context.getString(R.string.err_file_missing_song),
                 integrity.details(),
             )
         }
+        // v4.30 data-saver final flush (tail bytes).
+        flushUsage(OWNER, audioFile.length())
         // Newest thumbnail wins (jpg breaks ties): on a re-download the
         // old .webp can still be sitting next to the fresh .jpg.
         val thumb = THUMBNAIL_EXTENSIONS

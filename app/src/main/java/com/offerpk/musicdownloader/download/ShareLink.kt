@@ -206,6 +206,41 @@ internal object PrivateHostGuard {
     }
 }
 
+/**
+ * Manual redirect rule for plain metadata GETs (v4.30):
+ * AiIndex and RadioBrowser used to follow redirects
+ * wherever the server pointed, unlike every other
+ * client in the app. A hop may only stay on https,
+ * carry no userinfo, and never land on a private/local
+ * host; anything else is refused, not followed.
+ */
+object HttpsRedirectPolicy {
+    const val MAX_REDIRECTS = 3
+    private val CODES = setOf(301, 302, 303, 307, 308)
+
+    fun isRedirect(code: Int): Boolean = code in CODES
+
+    /** Absolute next URL when the hop is safe, else null. */
+    fun nextUrl(current: String, location: String?): String? {
+        val raw = location?.trim().orEmpty()
+        if (raw.isEmpty() || raw.any { it.code <= 32 }) return null
+        val resolved = runCatching {
+            java.net.URI(current).resolve(raw)
+        }.getOrNull() ?: return null
+        if (!resolved.scheme.equals("https", ignoreCase = true)) {
+            return null
+        }
+        if (resolved.userInfo != null) return null
+        val host = resolved.host ?: return null
+        if (host.isBlank() ||
+            PrivateHostGuard.isPrivateOrLocalHost(host)
+        ) {
+            return null
+        }
+        return resolved.toString()
+    }
+}
+
 internal fun hostMatches(url: String, vararg domains: String): Boolean {
     val afterScheme = url.substringAfter("://", url)
     val host = afterScheme.substringBefore('/')

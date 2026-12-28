@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -87,10 +88,19 @@ fun BookmarksPanel(
     onClearLoop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    // Editor state: editing == null && !adding means closed.
-    var adding by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<TrackBookmark?>(null) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    // Editor state (v4.30 saveable): rotation/process
+    // death must not lose a half-written bookmark draft.
+    // editingId 0 = not editing; the row is re-found in
+    // the live list, so a deleted row closes the editor.
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf(0L) }
+    val editing = bookmarks.firstOrNull { it.id == editingId }
+    // Delete asks first (v4.30): one tap used to remove
+    // the bookmark with no confirm and no undo.
+    var deleteTargetId by rememberSaveable { mutableStateOf(0L) }
+    val deleteTarget = bookmarks
+        .firstOrNull { it.id == deleteTargetId }
     var editorTime by rememberSaveable { mutableStateOf("") }
     var editorTitle by rememberSaveable { mutableStateOf("") }
     var editorNote by rememberSaveable { mutableStateOf("") }
@@ -113,18 +123,26 @@ fun BookmarksPanel(
     )
 
     fun openAdd() {
+        // v4.30: a draft with words in it is never wiped
+        // by tapping Add again; only a blank editor gets
+        // the fresh position stamp.
+        val hasDraft = editorTitle.isNotBlank() ||
+            editorNote.isNotBlank()
         adding = true
-        editing = null
-        editorTime = BookmarkPolicy.formatTimestamp(positionMs)
-        editorTitle = ""
-        editorNote = ""
-        editorKindName = BookmarkKind.BOOKMARK.name
+        editingId = 0L
+        if (!hasDraft) {
+            editorTime =
+                BookmarkPolicy.formatTimestamp(positionMs)
+            editorTitle = ""
+            editorNote = ""
+            editorKindName = BookmarkKind.BOOKMARK.name
+        }
         message = null
     }
 
     fun openEdit(bookmark: TrackBookmark) {
         adding = false
-        editing = bookmark
+        editingId = bookmark.id
         editorTime = BookmarkPolicy.formatTimestamp(bookmark.positionMs)
         editorTitle = bookmark.title
         editorNote = bookmark.note
@@ -134,7 +152,9 @@ fun BookmarksPanel(
 
     fun closeEditor() {
         adding = false
-        editing = null
+        editingId = 0L
+        editorTitle = ""
+        editorNote = ""
     }
 
     val expandedLabel = stringResource(R.string.bookmarks_expanded)
@@ -575,7 +595,7 @@ fun BookmarksPanel(
                         Text(stringResource(R.string.bookmarks_edit))
                     }
                     TextButton(
-                        onClick = { onDeleteBookmark(bookmark) },
+                        onClick = { deleteTargetId = bookmark.id },
                         modifier = Modifier.heightIn(min = 48.dp)
                             .semantics {
                                 contentDescription = deleteLabel
@@ -595,5 +615,43 @@ fun BookmarksPanel(
                 )
             }
         }
+    }
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetId = 0L },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.bookmarks_delete_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.bookmarks_delete_body,
+                        BookmarkPolicy.formatTimestamp(
+                            target.positionMs,
+                        ),
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteTargetId = 0L
+                    if (editingId == target.id) closeEditor()
+                    onDeleteBookmark(target)
+                }) {
+                    Text(stringResource(R.string.content_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteTargetId = 0L },
+                ) {
+                    Text(stringResource(R.string.library_cancel))
+                }
+            },
+        )
     }
 }

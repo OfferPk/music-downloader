@@ -31,12 +31,15 @@ class DownloadViewModel(
         engine.cookieSummary
 
     fun refreshCookieSummary() =
-        engine.refreshCookieSummary()
+        engine.refreshCookieSummaryAsync()
 
-    fun importCookies(uri: android.net.Uri): Boolean =
-        engine.importCookies(uri)
+    fun importCookiesAsync(
+        uri: android.net.Uri,
+        onResult: (Boolean) -> Unit,
+    ) = engine.importCookiesAsync(uri, onResult)
 
-    fun clearCookies(): Boolean = engine.clearCookies()
+    fun clearCookiesAsync(onResult: (Boolean) -> Unit) =
+        engine.clearCookiesAsync(onResult)
 
     private val _audioFormat = MutableStateFlow(settings.audioFormat)
     val audioFormat: StateFlow<String> = _audioFormat.asStateFlow()

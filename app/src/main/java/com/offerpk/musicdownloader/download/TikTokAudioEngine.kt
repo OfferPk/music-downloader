@@ -1563,6 +1563,9 @@ message = context.getString(
                                 }
                                 val finalLibraryError =
                                     libraryError ?: doneError
+                                downloadEngine.flushUsage(
+                                    OWNER, finalFile.length(),
+                                )
                                 refreshSongs()
                                 if (gate.isCurrent(gen)) {
                                     _state.value = if (

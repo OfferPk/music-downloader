@@ -1192,6 +1192,47 @@ object PodcastAiPolicy {
 /** Result of checking a user-entered Gemini key. */
 enum class GeminiKeyStatus { OK, INVALID, RATE_LIMITED, NETWORK, UNKNOWN }
 
+/**
+ * What the last generate call actually did (v4.30).
+ * Before, 429/401/404 all collapsed into a silent null
+ * and the app kept hammering a rate-limited or dead
+ * key on every AI cycle. Status only — never the key,
+ * prompt, taste names or response body.
+ */
+enum class GeminiGenerateOutcome {
+    OK, INVALID_KEY, RATE_LIMITED, MODEL_NOT_FOUND,
+    NETWORK, DEADLINE, EMPTY, BACKOFF,
+}
+
+object GeminiGeneratePolicy {
+    /** Overall generate deadline; slow drip cannot hang. */
+    const val DEADLINE_MS = 30_000L
+    const val DEFAULT_BACKOFF_MS = 15L * 60L * 1000L
+    const val MAX_BACKOFF_MS = 6L * 60L * 60L * 1000L
+
+    fun outcomeForHttpCode(code: Int): GeminiGenerateOutcome =
+        when (code) {
+            200 -> GeminiGenerateOutcome.OK
+            400, 401, 403 -> GeminiGenerateOutcome.INVALID_KEY
+            404 -> GeminiGenerateOutcome.MODEL_NOT_FOUND
+            429 -> GeminiGenerateOutcome.RATE_LIMITED
+            else -> GeminiGenerateOutcome.NETWORK
+        }
+
+    /** Retry-After seconds, capped; junk/absent = default. */
+    fun backoffMs(retryAfterHeader: String?): Long {
+        val seconds = retryAfterHeader?.trim()
+            ?.toLongOrNull() ?: return DEFAULT_BACKOFF_MS
+        if (seconds <= 0L) return DEFAULT_BACKOFF_MS
+        return (seconds * 1000L).coerceIn(
+            60_000L, MAX_BACKOFF_MS,
+        )
+    }
+
+    fun inBackoff(untilMs: Long, nowMs: Long): Boolean =
+        untilMs > nowMs
+}
+
 object GeminiPodcastClient {
 
     const val MODEL = "gemini-2.5-flash"
@@ -1199,6 +1240,14 @@ object GeminiPodcastClient {
         "https://generativelanguage.googleapis.com/v1beta/models"
     private const val TIMEOUT_MS = 15_000
     private const val MAX_RESPONSE_BYTES = 128 * 1024
+
+    /** Last generate outcome (v4.30), status only. */
+    @Volatile
+    var lastGenerateOutcome: GeminiGenerateOutcome? = null
+        private set
+
+    @Volatile
+    private var rateLimitedUntilMs: Long = 0L
 
     fun statusForHttpCode(code: Int): GeminiKeyStatus = when (code) {
         200 -> GeminiKeyStatus.OK
@@ -1278,7 +1327,23 @@ object GeminiPodcastClient {
         prompt: String,
     ): String? = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
-        if (key.isBlank()) return@withContext null
+        if (key.isBlank()) {
+            lastGenerateOutcome =
+                GeminiGenerateOutcome.INVALID_KEY
+            return@withContext null
+        }
+        // v4.30: a 429 starts a backoff window; AI cycles
+        // inside it make no network call at all instead
+        // of hammering the quota every few hours.
+        if (GeminiGeneratePolicy.inBackoff(
+                rateLimitedUntilMs, System.currentTimeMillis(),
+            )
+        ) {
+            lastGenerateOutcome = GeminiGenerateOutcome.BACKOFF
+            return@withContext null
+        }
+        val deadlineMs = System.currentTimeMillis() +
+            GeminiGeneratePolicy.DEADLINE_MS
         var connection: HttpURLConnection? = null
         try {
             val body = JSONObject()
@@ -1317,20 +1382,42 @@ object GeminiPodcastClient {
             connection.outputStream.use {
                 it.write(body.toByteArray(Charsets.UTF_8))
             }
-            if (connection.responseCode != 200) {
+            val code = connection.responseCode
+            if (code != 200) {
+                lastGenerateOutcome = GeminiGeneratePolicy
+                    .outcomeForHttpCode(code)
+                if (code == 429) {
+                    rateLimitedUntilMs =
+                        System.currentTimeMillis() +
+                        GeminiGeneratePolicy.backoffMs(
+                            connection.getHeaderField(
+                                "Retry-After",
+                            ),
+                        )
+                }
                 return@withContext null
             }
             val bytes = connection.inputStream.use { input ->
                 val buffer = ByteArray(MAX_RESPONSE_BYTES + 1)
                 var read = 0
                 while (read < buffer.size) {
+                    // v4.30 overall deadline: a slow drip
+                    // resets the per-read clock forever.
+                    if (System.currentTimeMillis() > deadlineMs) {
+                        lastGenerateOutcome =
+                            GeminiGenerateOutcome.DEADLINE
+                        return@withContext null
+                    }
                     val n = input.read(buffer, read, buffer.size - read)
                     if (n < 0) break
                     read += n
                 }
                 buffer.copyOf(read)
             }
-            if (bytes.size > MAX_RESPONSE_BYTES) return@withContext null
+            if (bytes.size > MAX_RESPONSE_BYTES) {
+                lastGenerateOutcome = GeminiGenerateOutcome.EMPTY
+                return@withContext null
+            }
             val root = JSONObject(String(bytes, Charsets.UTF_8))
             val parts = root.optJSONArray("candidates")
                 ?.optJSONObject(0)
@@ -1342,10 +1429,17 @@ object GeminiPodcastClient {
                     append(parts.optJSONObject(i)?.optString("text").orEmpty())
                 }
             }
-            text.takeIf { it.isNotBlank() }
+            val result = text.takeIf { it.isNotBlank() }
+            lastGenerateOutcome = if (result != null) {
+                GeminiGenerateOutcome.OK
+            } else {
+                GeminiGenerateOutcome.EMPTY
+            }
+            result
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            lastGenerateOutcome = GeminiGenerateOutcome.NETWORK
             null
         } finally {
             connection?.disconnect()

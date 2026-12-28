@@ -2227,4 +2227,13 @@
     <string name="eq_preset_label_vocal">Vocal</string>
     <string name="eq_preset_label_classical">Classical</string>
     <string name="eq_preset_label_custom">Custom</string>
+    <string name="pc_episode_stalled">This episode stopped making progress, so the download was stopped. The part already downloaded is kept — tap download again to resume it.</string>
+    <string name="lyrics_alternate_language_urdu_script">Urdu script</string>
+    <string name="bookmarks_delete_title">Delete this bookmark?</string>
+    <string name="bookmarks_delete_body">The bookmark at %1$s will be removed. Only the bookmark goes — the audio is never touched.</string>
+    <string name="search_stale_results">These results are for your earlier search: %1$s</string>
+    <string name="auto_backup_channel">Auto backup</string>
+    <string name="auto_backup_notify_title">Auto backup is not landing</string>
+    <string name="auto_backup_notify_permission">The backup folder permission was lost, so automatic backups have stopped. Open the app and pick the folder again — your manual backup still works.</string>
+    <string name="auto_backup_notify_failed">Automatic backup failed after retries. Open the app to check the backup folder — your manual backup still works.</string>
 </resources>

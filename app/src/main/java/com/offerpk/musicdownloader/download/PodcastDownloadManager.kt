@@ -13,6 +13,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -62,6 +65,12 @@ object PodcastDownloadManager {
     @Volatile
     var onAutoSlotFreed: (() -> Unit)? = null
     private val downloadGate = PodcastDownloadGate()
+    // v4.30 stall watchdog state for the active episode.
+    private var stallJob: Job? = null
+    @Volatile
+    private var lastProgressPercent: Int = -1
+    @Volatile
+    private var lastProgressAtMs: Long = 0L
     private var lastPositionSavedId: String? = null
     private var lastPositionSavedMs: Long = -1L
 
@@ -220,6 +229,7 @@ object PodcastDownloadManager {
         ) {
             return
         }
+        stopStallWatchdog()
         downloadGate.invalidate()
         eng.cancelPodcastDownload()
         saveEpisodes(
@@ -426,10 +436,17 @@ object PodcastDownloadManager {
             PodcastEpisodePlanner.markDownloading(_episodes.value, next.id),
         )
         ensureForegroundService()
+        startStallWatchdog(next.id, token)
         eng.downloadPodcastEpisode(
             url = next.url,
             onProgress = { percent ->
                 if (downloadGate.isCurrent(next.id, token)) {
+                    // v4.30: movement re-arms the stall window.
+                    if (percent.toInt() != lastProgressPercent) {
+                        lastProgressPercent = percent.toInt()
+                        lastProgressAtMs =
+                            System.currentTimeMillis()
+                    }
                     // Progress is display-only: update state without
                     // rewriting prefs on every tick.
                     _episodes.value = PodcastEpisodePlanner.markProgress(
@@ -440,6 +457,7 @@ object PodcastDownloadManager {
             },
             onDone = { result ->
                 if (downloadGate.isCurrent(next.id, token)) {
+                    stopStallWatchdog()
                     downloadGate.invalidate()
                     saveEpisodes(
                         PodcastEpisodePlanner.markDownloaded(
@@ -457,6 +475,7 @@ object PodcastDownloadManager {
             },
             onError = { message ->
                 if (downloadGate.isCurrent(next.id, token)) {
+                    stopStallWatchdog()
                     downloadGate.invalidate()
                     _episodeError.value = message
                     saveEpisodes(
@@ -472,11 +491,58 @@ object PodcastDownloadManager {
     }
 
     /**
+     * Stall watchdog (v4.30): if the active episode makes
+     * no progress for [PodcastStallPolicy.STALL_TIMEOUT_MS]
+     * the attempt is failed honestly — gate invalidated
+     * first so the cancelled engine's late callbacks are
+     * ignored, partial file kept for resume, queue moves
+     * on to the next episode instead of hanging forever.
+     */
+    private fun startStallWatchdog(id: String, token: Long) {
+        stopStallWatchdog()
+        lastProgressPercent = -1
+        lastProgressAtMs = System.currentTimeMillis()
+        stallJob = scope.launch {
+            while (isActive) {
+                delay(30_000L)
+                if (!downloadGate.isCurrent(id, token)) {
+                    return@launch
+                }
+                if (PodcastStallPolicy.isStalled(
+                        lastProgressAtMs,
+                        System.currentTimeMillis(),
+                    )
+                ) {
+                    downloadGate.invalidate()
+                    engine?.cancelPodcastDownload()
+                    _episodeError.value = appContext?.getString(
+                        R.string.pc_episode_stalled,
+                    )
+                    saveEpisodes(
+                        PodcastEpisodePlanner.markFailed(
+                            _episodes.value, id,
+                        ),
+                    )
+                    onAutoSlotFreed?.invoke()
+                    startNextEpisodeDownload()
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun stopStallWatchdog() {
+        stallJob?.cancel()
+        stallJob = null
+    }
+
+    /**
      * Cancel/remove one episode from the podcast download queue.
      * The partial file is kept, so downloading again resumes it.
      */
     fun cancelEpisodeDownload(id: String) {
         if (downloadGate.active() == id) {
+            stopStallWatchdog()
             // Invalidate first (v3.15): the cancelled attempt's
             // late callbacks can never land on a re-queue.
             downloadGate.invalidate()
@@ -496,6 +562,7 @@ object PodcastDownloadManager {
      */
     fun cancelAllPodcastDownloads() {
         if (downloadGate.active() != null) {
+            stopStallWatchdog()
             downloadGate.invalidate()
             engine?.cancelPodcastDownload()
         }

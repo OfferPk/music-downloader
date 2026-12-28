@@ -1254,6 +1254,9 @@ message = context.getString(
                                         )
                                 }
                                 }
+                                downloadEngine.flushUsage(
+                                    OWNER, file.length(),
+                                )
                                 refreshVideos()
                                 if (gate.isCurrent(gen)) {
                                     _state.value = if (
