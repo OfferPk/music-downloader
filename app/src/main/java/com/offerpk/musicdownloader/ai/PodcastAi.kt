@@ -1231,6 +1231,18 @@ object GeminiGeneratePolicy {
 
     fun inBackoff(untilMs: Long, nowMs: Long): Boolean =
         untilMs > nowMs
+
+    /**
+     * Whole minutes left in the window (v4.31), for an
+     * honest "paused, about N minutes" label — never a
+     * precise countdown the header cannot prove.
+     */
+    fun backoffMinutesLeft(untilMs: Long, nowMs: Long): Long =
+        if (untilMs <= nowMs) {
+            0L
+        } else {
+            (untilMs - nowMs + 59_999L) / 60_000L
+        }
 }
 
 object GeminiPodcastClient {
@@ -1248,6 +1260,35 @@ object GeminiPodcastClient {
 
     @Volatile
     private var rateLimitedUntilMs: Long = 0L
+
+    /** Persist hook (v4.31): timestamp only, set by app. */
+    @Volatile
+    var onRateLimitChanged: ((Long) -> Unit)? = null
+
+    /** Current backoff deadline, 0 when none (v4.31). */
+    fun rateLimitedUntilMs(): Long = rateLimitedUntilMs
+
+    /** Restore a persisted deadline at process start. */
+    fun restoreRateLimit(untilMs: Long) {
+        if (untilMs > rateLimitedUntilMs) {
+            rateLimitedUntilMs = untilMs
+        }
+    }
+
+    /**
+     * A freshly saved (or deleted) key must not inherit
+     * the old key's 429 window (v4.31).
+     */
+    fun clearRateLimit() {
+        rateLimitedUntilMs = 0L
+        onRateLimitChanged?.invoke(0L)
+    }
+
+    private fun noteRateLimited(header: String?) {
+        rateLimitedUntilMs = System.currentTimeMillis() +
+            GeminiGeneratePolicy.backoffMs(header)
+        onRateLimitChanged?.invoke(rateLimitedUntilMs)
+    }
 
     fun statusForHttpCode(code: Int): GeminiKeyStatus = when (code) {
         200 -> GeminiKeyStatus.OK
@@ -1273,7 +1314,18 @@ object GeminiPodcastClient {
                     // Header only — a key in the URL would land in logs.
                     setRequestProperty("x-goog-api-key", key)
                 }
-                statusForHttpCode(connection.responseCode)
+                val code = connection.responseCode
+                // v4.31: a 429 on Test also starts the
+                // backoff, instead of leaving generate
+                // calls to hammer the same quota.
+                if (code == 429) {
+                    noteRateLimited(
+                        connection.getHeaderField(
+                            "Retry-After",
+                        ),
+                    )
+                }
+                statusForHttpCode(code)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -1387,13 +1439,11 @@ object GeminiPodcastClient {
                 lastGenerateOutcome = GeminiGeneratePolicy
                     .outcomeForHttpCode(code)
                 if (code == 429) {
-                    rateLimitedUntilMs =
-                        System.currentTimeMillis() +
-                        GeminiGeneratePolicy.backoffMs(
-                            connection.getHeaderField(
-                                "Retry-After",
-                            ),
-                        )
+                    noteRateLimited(
+                        connection.getHeaderField(
+                            "Retry-After",
+                        ),
+                    )
                 }
                 return@withContext null
             }

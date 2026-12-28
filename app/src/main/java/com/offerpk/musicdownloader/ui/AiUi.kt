@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiDailySongsManager
+import com.offerpk.musicdownloader.ai.GeminiGeneratePolicy
 import com.offerpk.musicdownloader.ai.AiDailySongsWork
 import com.offerpk.musicdownloader.ai.AiGeminiIdeasPolicy
 import com.offerpk.musicdownloader.ai.AiGeminiIdeasStore
@@ -252,6 +253,10 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                 Button(
                     onClick = {
                         if (keyStore.save(keyText)) {
+                            // v4.31: new key, fresh quota
+                            // window — old 429 backoff ends.
+                            GeminiPodcastClient
+                                .clearRateLimit()
                             hasKey = true
                             keyText = ""
                             statusRes = R.string.ai_key_saved
@@ -336,6 +341,25 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                             )
                         }
                     },
+                )
+            }
+            // v4.31: honest paused label while the 429
+            // backoff window runs (about N minutes).
+            val backoffMinutes = GeminiGeneratePolicy
+                .backoffMinutesLeft(
+                    GeminiPodcastClient
+                        .rateLimitedUntilMs(),
+                    System.currentTimeMillis(),
+                )
+            if (backoffMinutes > 0L) {
+                Text(
+                    text = stringResource(
+                        R.string.ai_rate_paused,
+                        backoffMinutes,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
                 )
             }
             statusRes?.let { res ->
@@ -455,6 +479,8 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                                 // Delete truth (v3.94): only a
                                 // verified delete says deleted.
                                 if (keyStore.delete()) {
+                                    GeminiPodcastClient
+                                        .clearRateLimit()
                                     hasKey = false
                                     keyText = ""
                                     statusRes =

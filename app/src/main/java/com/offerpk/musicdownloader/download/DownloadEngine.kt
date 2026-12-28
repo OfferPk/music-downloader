@@ -1146,6 +1146,11 @@ class DownloadEngine(
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
         options: String? = null,
+        // v4.31: only an explicit Download Now Anyway tap
+        // exempts a playlist's per-entry gate recheck; a
+        // held-link release (ignore* = true after its own
+        // gate check) must recheck again mid-playlist.
+        explicitGateOverride: Boolean = false,
     ): ShareDownloadOutcome {
         // Quality snapshot (v3.40): taken now, at submit time,
         // or restored from the job's own saved snapshot — a
@@ -1281,7 +1286,10 @@ class DownloadEngine(
                     return@launch
                 }
                 when {
-                    existing == null -> enqueueDownload(url, category, snapshot)
+                    existing == null -> enqueueDownload(
+                            url, category, snapshot,
+                            explicitGateOverride,
+                        )
                     repository.audioFileExists(existing) -> {
                         if (DownloadQueueGuard
                                 .duplicateCheckMayPublish(
@@ -1312,13 +1320,18 @@ class DownloadEngine(
                         // with favourite/play-count/cover reset.
                         // finishDownload merges into this row and
                         // points it at the new file instead.
-                        enqueueDownload(url, category, snapshot)
+                        enqueueDownload(
+                            url, category, snapshot,
+                            explicitGateOverride,
+                        )
                     }
                 }
             }
             return ShareDownloadOutcome.CHECKING_DUPLICATE
         }
-        return enqueueDownload(url, category, snapshot)
+        return enqueueDownload(
+            url, category, snapshot, explicitGateOverride,
+        )
     }
 
     /** Download anyway from the duplicate dialog (keeps both rows' file). */
@@ -1377,6 +1390,7 @@ class DownloadEngine(
                 // Manual override: the explicit tap beats the
                 // scheduler window, quiet hours and conditions.
                 ignoreScheduleGate = true,
+                explicitGateOverride = true,
             )
         }
         // Overflow links behind this job (v3.44): if every
@@ -1667,13 +1681,17 @@ class DownloadEngine(
                 QueueDownloadOptions.Source.YOUTUBE,
                 settings.downloadQuality,
             )
-        enqueueDownload(url, category, snapshot)
+        enqueueDownload(
+            url, category, snapshot,
+            gateOverride = true,
+        )
     }
 
     private fun enqueueDownload(
         url: String,
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
+        gateOverride: Boolean = false,
     ): ShareDownloadOutcome {
         // v4.02: exact duplicate must not overwrite the live
         // job's progress with a queued placeholder.
@@ -1683,7 +1701,10 @@ class DownloadEngine(
         ) {
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
-        resetUsageTracker(OWNER)
+        // v4.31: usage tracker resets at job START
+        // (beginDownload), not submit — submitting job B
+        // behind a running job A used to wipe A's tracker
+        // and lose a tick of measured bytes.
         // One download at a time across all engines; this one waits
         // in line if another is running. v4.12: the queued
         // placeholder must not overwrite a live job's
@@ -1711,7 +1732,12 @@ class DownloadEngine(
                 label = "YouTube download",
                 state = _state,
                 cleanupDirs = downloadDirs(),
-                start = { beginDownload(url, category, snapshot) },
+                start = {
+                    beginDownload(
+                        url, category, snapshot,
+                        gateOverride,
+                    )
+                },
                 cancelActive = { cancelActiveDownload() },
                 onRemovedFromQueue = {
                     // Queued-cancel isolation (v2.96): only
@@ -1758,7 +1784,7 @@ class DownloadEngine(
      */
     fun downloadPodcastEpisode(
         url: String,
-        onProgress: (percent: Float) -> Unit,
+        onProgress: (percent: Float, bytes: Long) -> Unit,
         onDone: (PodcastDownloadResult) -> Unit,
         onError: (String) -> Unit,
     ) {
@@ -2060,7 +2086,6 @@ class DownloadEngine(
                 ShareDownloadOutcome.HELD_SAVED
             }
         }
-        resetUsageTracker(OWNER)
         val placeholderPublished =
             DownloadQueueGuard.queuedPlaceholderMayPublish(
                 DownloadQueue.isBusy(OWNER),
@@ -2127,6 +2152,7 @@ class DownloadEngine(
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
     ) {
+        resetUsageTracker(OWNER)
         val gen = ++generation
         activeDownloadStartedAtMs = System.currentTimeMillis()
         // Synchronous (v2.96), like Facebook/TikTok: the queue
@@ -2226,7 +2252,9 @@ context.getString(R.string.err_link_unreadable),
         url: String,
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
+        gateOverride: Boolean = false,
     ) {
+        resetUsageTracker(OWNER)
         val gen = ++generation
         activeDownloadStartedAtMs = System.currentTimeMillis()
         // Synchronous (v2.96), like Facebook/TikTok: set before
@@ -2242,7 +2270,10 @@ context.getString(R.string.err_link_unreadable),
         activeJob = scope.launch {
             try {
                 if (playlistId != null) {
-                    downloadPlaylist(playlistId, gen, category, snapshot)
+                    downloadPlaylist(
+                        playlistId, gen, category,
+                        snapshot, gateOverride,
+                    )
                 } else {
                     downloadSingle(url, gen, category, snapshot)
                 }
@@ -2306,11 +2337,53 @@ context.getString(R.string.err_link_unreadable),
      * rides in the normal Downloading state as "Playlist 3/20: title",
      * so every screen that watches downloads keeps working unchanged.
      */
+    /**
+     * Which gate blocks a playlist entry right now
+     * (v4.31), as a waiting-state factory, or null when
+     * the entry may start. Same order as submit:
+     * schedule, Wi-Fi Only, budget pause.
+     */
+    private fun playlistGateBlock():
+        ((String, ContentCategory?, String?) ->
+            DownloadState)? {
+        val schedule = scheduleStatus(ScheduleKind.SONG)
+        if (schedule.decision == ScheduleDecision.WAIT) {
+            val reason = schedule.reason
+                ?: ScheduleWaitReason.OUTSIDE_WINDOW
+            return { url, category, options ->
+                DownloadState.QueuedForSchedule(
+                    url, category, reason, options,
+                )
+            }
+        }
+        if (WifiOnlyGate.shouldHold(
+                wifiOnlyEnabled = settings.wifiOnlyDownloads,
+                metered = isMeteredConnection(),
+                ignoreGate = false,
+            )
+        ) {
+            return { url, category, options ->
+                DownloadState.QueuedForWifi(
+                    url, category, options,
+                )
+            }
+        }
+        if (budgetStatus().decision == BudgetDecision.PAUSE) {
+            return { url, category, options ->
+                DownloadState.QueuedForBudget(
+                    url, category, options,
+                )
+            }
+        }
+        return null
+    }
+
     private suspend fun downloadPlaylist(
         playlistId: String,
         gen: Int,
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
+        gateOverride: Boolean = false,
     ) {
         val playlistUrl = "https://www.youtube.com/playlist?list=$playlistId"
         _state.value = DownloadState.FetchingInfo(playlistUrl)
@@ -2346,8 +2419,49 @@ context.getString(R.string.err_link_unreadable),
         var downloaded = 0
         var skipped = 0
         var failed = 0
+        var gateHeldFrom = -1
+        var gateHeldState: DownloadState? = null
         entries.forEachIndexed { index, entry ->
             currentCoroutineContext().ensureActive()
+            if (gateHeldFrom >= 0) return@forEachIndexed
+            // v4.31: gates recheck before EVERY entry — a
+            // playlist is one queue task, so Wi-Fi dropping
+            // or the budget filling mid-playlist used to
+            // spend metered data on every remaining song.
+            // Blocked: remaining entries are held-saved
+            // (visible, drain rechecks gates), downloaded
+            // songs stay, nothing is dropped. An explicit
+            // Download Now Anyway job is exempt.
+            if (!gateOverride) {
+                val blocked = playlistGateBlock()
+                if (blocked != null) {
+                    gateHeldFrom = index
+                    gateHeldState = blocked(
+                        "https://www.youtube.com/watch?v=" +
+                            entry.videoId,
+                        category,
+                        snapshot.encode(),
+                    )
+                    entries.drop(index).forEach { rest ->
+                        saveHeldLink(
+                            OWNER,
+                            "https://www.youtube.com/watch?v=" +
+                                rest.videoId,
+                            category,
+                            snapshot.encode(),
+                        )
+                    }
+                    watchForUnmeteredNetwork()
+                    runCatching {
+                        DownloadScheduleWork.sync(context)
+                    }
+                    return@forEachIndexed
+                }
+            }
+            // v4.31: each playlist song is its own usage
+            // ledger job; flushUsage closed the previous
+            // tracker, this reset keeps ticks honest.
+            resetUsageTracker(OWNER)
             val prefix = context.getString(
                 R.string.playlist_item_prefix,
                 index + 1,
@@ -2426,6 +2540,10 @@ context.getString(R.string.err_link_unreadable),
             ""
         })
         if (gen != generation) return
+        gateHeldState?.let { held ->
+            _state.value = held
+            return
+        }
         _state.value = if (downloaded == 0 && skipped == 0) {
             DownloadState.Error(
                 context.getString(R.string.playlist_summary_error, summary),
@@ -3188,7 +3306,7 @@ context.getString(R.string.err_link_unreadable),
         targetState: MutableStateFlow<DownloadState> = _state,
         isCurrent: () -> Boolean = { gen == generation },
         onJob: (Job) -> Unit = { currentJob = it },
-        onProgress: ((Float) -> Unit)? = null,
+        onProgress: ((Float, Long) -> Unit)? = null,
         usageOwner: String = OWNER,
         url: String? = null,
     ): Pair<Int, String> = suspendCancellableCoroutine { cont ->
@@ -3214,7 +3332,7 @@ context.getString(R.string.err_link_unreadable),
                         progressTitle, percent, bytes, status,
                         videoId = youtubeVideoIdFromUrl(url),
                     )
-                    onProgress?.invoke(percent)
+                    onProgress?.invoke(percent, bytes)
                 }
             },
             onStartProcess = { },

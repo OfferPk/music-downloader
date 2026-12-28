@@ -72,6 +72,10 @@ class AutoBackupWorker(
                 settings, AutoBackupStatus.PERMISSION_LOST,
             )
             Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // v4.31: cancellation is not a backup failure
+            // and must not consume retry/notify state.
+            throw e
         } catch (e: Exception) {
             settings.autoBackupLastStatus = AutoBackupStatus.FAILED.name
             notifyFailureIfDue(
@@ -214,8 +218,6 @@ class AutoBackupWorker(
         ) {
             return
         }
-        settings.autoBackupLastNotifiedStatus = status.name
-        settings.autoBackupLastNotifiedAt = now
         val context = applicationContext
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(
@@ -223,8 +225,12 @@ class AutoBackupWorker(
                 Manifest.permission.POST_NOTIFICATIONS,
             ) != PackageManager.PERMISSION_GRANTED
         ) {
+            // v4.31: permission off must not consume the
+            // 24h dedupe; granting it later still warns.
             return
         }
+        settings.autoBackupLastNotifiedStatus = status.name
+        settings.autoBackupLastNotifiedAt = now
         runCatching {
             val manager = context.getSystemService(
                 Context.NOTIFICATION_SERVICE,

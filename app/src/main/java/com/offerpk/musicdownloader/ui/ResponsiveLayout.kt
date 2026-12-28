@@ -82,6 +82,25 @@ object ResponsiveLayout {
      * cannot all fit at a readable size; show only the selected
      * tab's label (TalkBack still announces every tab by name).
      */
+    /**
+     * Selected-only label size (v4.31): when unselected
+     * labels hide, the one visible label may use its
+     * whole item width instead of the seven-label fit
+     * (~8.2sp at 360dp, illegible Nastaliq).
+     */
+    fun selectedNavLabelSp(
+        widthDp: Int,
+        fontScale: Float,
+        tabCount: Int = 7,
+    ): Float {
+        if (widthDp <= 0 || tabCount <= 0) return 7f
+        val scale = fontScale.coerceIn(0.5f, 3f)
+        val itemWidthDp = widthDp.toFloat() / tabCount
+        val fitSp = (itemWidthDp - 8f).coerceAtLeast(0f) /
+            (4.44f * scale)
+        return fitSp.coerceIn(4f, 11f)
+    }
+
     fun showAllNavLabels(widthDp: Int, fontScale: Float): Boolean =
         // v4.23: at 360dp seven Nastaliq labels render
         // ~8sp, illegible — compact width shows only the

@@ -455,10 +455,14 @@ object UpdateDownloadPolicy {
         installing: Boolean,
         wifiOnlyDownloads: Boolean,
         metered: Boolean,
+        // v4.31: auto-resume also obeys the data-saver
+        // budget pause; a manual tap still overrides.
+        budgetPaused: Boolean = false,
     ): LaunchResumeGate = when {
         installing -> LaunchResumeGate.WAIT_INSTALLING
         wifiOnlyDownloads && metered ->
             LaunchResumeGate.WAIT_WIFI
+        budgetPaused -> LaunchResumeGate.WAIT_WIFI
         else -> LaunchResumeGate.RESUME
     }
 

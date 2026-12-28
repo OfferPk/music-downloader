@@ -58,6 +58,10 @@ import com.offerpk.musicdownloader.data.TrackBookmark
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BookmarksPanel(
+    // v4.31: draft state is keyed to this track, so a
+    // half-written Naat note can never be saved onto
+    // the next Song after a track change.
+    trackId: Long = 0L,
     bookmarks: List<TrackBookmark>,
     positionMs: Long,
     durationMs: Long = 0L,
@@ -93,20 +97,55 @@ fun BookmarksPanel(
     // death must not lose a half-written bookmark draft.
     // editingId 0 = not editing; the row is re-found in
     // the live list, so a deleted row closes the editor.
-    var adding by rememberSaveable { mutableStateOf(false) }
-    var editingId by rememberSaveable { mutableStateOf(0L) }
+    var adding by rememberSaveable(trackId) {
+        mutableStateOf(false)
+    }
+    var editingId by rememberSaveable(trackId) {
+        mutableStateOf(0L)
+    }
     val editing = bookmarks.firstOrNull { it.id == editingId }
     // Delete asks first (v4.30): one tap used to remove
     // the bookmark with no confirm and no undo.
     var deleteTargetId by rememberSaveable { mutableStateOf(0L) }
     val deleteTarget = bookmarks
         .firstOrNull { it.id == deleteTargetId }
-    var editorTime by rememberSaveable { mutableStateOf("") }
-    var editorTitle by rememberSaveable { mutableStateOf("") }
-    var editorNote by rememberSaveable { mutableStateOf("") }
-    var editorKindName by rememberSaveable {
+    var editorTime by rememberSaveable(trackId) {
+        mutableStateOf("")
+    }
+    var editorTitle by rememberSaveable(trackId) {
+        mutableStateOf("")
+    }
+    var editorNote by rememberSaveable(trackId) {
+        mutableStateOf("")
+    }
+    var editorKindName by rememberSaveable(trackId) {
         mutableStateOf(BookmarkKind.BOOKMARK.name)
     }
+    // v4.31 dirty baseline (time/title/note/kind):
+    // edit-over-draft and cancel-dirty ask first
+    // instead of silently wiping typed words.
+    var editorBaseline by rememberSaveable(trackId) {
+        mutableStateOf("")
+    }
+    var pendingEditId by rememberSaveable(trackId) {
+        mutableStateOf(0L)
+    }
+    var confirmDiscard by rememberSaveable(trackId) {
+        mutableStateOf(false)
+    }
+    fun baselineOf(
+        time: String,
+        title: String,
+        note: String,
+        kindName: String,
+    ): String = listOf(time, title, note, kindName)
+        .joinToString("\u0001")
+    fun editorDirty(): Boolean =
+        (adding || editingId != 0L) &&
+            baselineOf(
+                editorTime, editorTitle, editorNote,
+                editorKindName,
+            ) != editorBaseline
     val editorKind = BookmarkKind.entries.firstOrNull {
         it.name == editorKindName
     } ?: BookmarkKind.BOOKMARK
@@ -123,10 +162,10 @@ fun BookmarksPanel(
     )
 
     fun openAdd() {
-        // v4.30: a draft with words in it is never wiped
-        // by tapping Add again; only a blank editor gets
-        // the fresh position stamp.
-        val hasDraft = editorTitle.isNotBlank() ||
+        // v4.31: dirty includes a hand-set time/kind,
+        // not only typed words.
+        val hasDraft = editorDirty() ||
+            editorTitle.isNotBlank() ||
             editorNote.isNotBlank()
         adding = true
         editingId = 0L
@@ -136,17 +175,30 @@ fun BookmarksPanel(
             editorTitle = ""
             editorNote = ""
             editorKindName = BookmarkKind.BOOKMARK.name
+            editorBaseline = baselineOf(
+                editorTime, "", "",
+                BookmarkKind.BOOKMARK.name,
+            )
         }
         message = null
     }
 
     fun openEdit(bookmark: TrackBookmark) {
+        // v4.31: never clobber a dirty draft silently.
+        if (editorDirty() && editingId != bookmark.id) {
+            pendingEditId = bookmark.id
+            return
+        }
         adding = false
         editingId = bookmark.id
         editorTime = BookmarkPolicy.formatTimestamp(bookmark.positionMs)
         editorTitle = bookmark.title
         editorNote = bookmark.note
         editorKindName = bookmark.bookmarkKind.name
+        editorBaseline = baselineOf(
+            editorTime, editorTitle, editorNote,
+            editorKindName,
+        )
         message = null
     }
 
@@ -155,6 +207,9 @@ fun BookmarksPanel(
         editingId = 0L
         editorTitle = ""
         editorNote = ""
+        editorBaseline = ""
+        pendingEditId = 0L
+        confirmDiscard = false
     }
 
     val expandedLabel = stringResource(R.string.bookmarks_expanded)
@@ -470,10 +525,79 @@ fun BookmarksPanel(
                     ) {
                         Text(stringResource(R.string.bookmarks_save))
                     }
-                    TextButton(onClick = { closeEditor() }) {
+                    TextButton(
+                        onClick = {
+                            if (editorDirty()) {
+                                confirmDiscard = true
+                            } else {
+                                closeEditor()
+                            }
+                        },
+                    ) {
                         Text(stringResource(R.string.library_cancel))
                     }
                 }
+            }
+
+            // v4.31 discard confirms (dirty draft).
+            if (confirmDiscard || pendingEditId != 0L) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        confirmDiscard = false
+                        pendingEditId = 0L
+                    },
+                    title = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .bookmarks_discard_title,
+                            ),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .bookmarks_discard_desc,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val target = bookmarks
+                                    .firstOrNull {
+                                        it.id == pendingEditId
+                                    }
+                                closeEditor()
+                                if (target != null) {
+                                    openEdit(target)
+                                }
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .bookmarks_discard_yes,
+                                ),
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                confirmDiscard = false
+                                pendingEditId = 0L
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.library_cancel,
+                                ),
+                            )
+                        }
+                    },
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))

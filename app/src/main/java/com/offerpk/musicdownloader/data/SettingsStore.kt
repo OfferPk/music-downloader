@@ -169,11 +169,25 @@ class SettingsStore(context: Context) {
      */
     var lyricsFontSizeSp: Int
         get() = prefs.getInt(KEY_LYRICS_FONT_SIZE_SP, 16)
-            .let { if (it in intArrayOf(14, 16, 20)) it else 16 }
+            .let {
+                if (it in intArrayOf(14, 16, 20, 24)) it else 16
+            }
         set(value) = prefs.edit().putInt(
             KEY_LYRICS_FONT_SIZE_SP,
-            if (value in intArrayOf(14, 16, 20)) value else 16,
+            if (value in intArrayOf(14, 16, 20, 24)) value else 16,
         ).apply()
+
+    /**
+     * Gemini 429 backoff deadline (v4.31): timestamp
+     * only — never the key, taste or prompt. Persisted
+     * so process death does not restart hammering a
+     * rate-limited key; cleared when a new key saves.
+     */
+    var geminiRateLimitedUntilMs: Long
+        get() = prefs.getLong(KEY_GEMINI_RATE_LIMITED_UNTIL, 0L)
+        set(value) = prefs.edit()
+            .putLong(KEY_GEMINI_RATE_LIMITED_UNTIL, value)
+            .apply()
 
     var wifiOnlyDownloads: Boolean
         get() = prefs.getBoolean(KEY_WIFI_ONLY, false)
@@ -1513,6 +1527,8 @@ class SettingsStore(context: Context) {
             "lyrics_alternate_visible"
         const val KEY_LYRICS_FONT_SIZE_SP =
             "lyrics_font_size_sp"
+        const val KEY_GEMINI_RATE_LIMITED_UNTIL =
+            "gemini_rate_limited_until_ms"
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_MAX_CONCURRENT = "max_concurrent"
         const val KEY_AUTO_RETRY = "auto_retry"

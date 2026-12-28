@@ -688,7 +688,7 @@ context.getString(R.string.err_not_tiktok_link),
                 ShareDownloadOutcome.HELD_SAVED
             }
         }
-        downloadEngine.resetUsageTracker(OWNER)
+        // v4.31: usage reset at job start, not submit.
         val placeholderPublished =
             DownloadQueueGuard.queuedPlaceholderMayPublish(
                 DownloadQueue.isBusy(OWNER),
@@ -949,6 +949,11 @@ context.getString(R.string.err_not_tiktok_link),
         photoRetryDone: Boolean = false,
         shortResolved: Boolean = false,
     ) {
+        if (attempt == 0 && !photoRetryDone &&
+            !shortResolved
+        ) {
+            downloadEngine.resetUsageTracker(OWNER)
+        }
         val gen = gate.begin()
         if (attempt == 0 && !photoRetryDone) {
             activeDownloadStartedAtMs =

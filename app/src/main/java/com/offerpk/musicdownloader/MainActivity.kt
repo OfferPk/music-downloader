@@ -1754,9 +1754,36 @@ private fun MainScreen(
                             "tiktok" -> tiktokViewModel.download(
                                 job.url, job.category, job.options,
                             )
-                            else -> downloadViewModel.downloadAnyway(
-                                job.url, job.category, job.options,
-                            )
+                            // v4.31: a failed Instagram/web job
+                            // retries on the shared-audio path
+                            // (ig-/web- prefix, own snapshot,
+                            // gates rechecked) — downloadAnyway
+                            // rebuilt it as a YouTube job and
+                            // bypassed every gate.
+                            else -> if (
+                                com.offerpk.musicdownloader
+                                    .download.WifiOnlyGate
+                                    .isSharedAudioUrl(job.url)
+                            ) {
+                                app.downloadEngine
+                                    .downloadSharedAudio(
+                                        job.url,
+                                        com.offerpk
+                                            .musicdownloader
+                                            .download.WifiOnlyGate
+                                            .sharedSourceLabel(
+                                                job.url,
+                                            ),
+                                        job.category,
+                                        options = job.options,
+                                    )
+                            } else {
+                                downloadViewModel
+                                    .downloadAnyway(
+                                        job.url, job.category,
+                                        job.options,
+                                    )
+                            }
                         }
                     },
                     // Active card only (v3.44): cancelling the

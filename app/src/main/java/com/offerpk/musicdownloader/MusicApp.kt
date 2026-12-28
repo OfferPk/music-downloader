@@ -111,6 +111,16 @@ class MusicApp : Application(), ImageLoaderFactory {
         bookmarkRepository =
             TrackBookmarkRepository(database.trackBookmarkDao())
         settings = SettingsStore(this)
+        // v4.31: Gemini 429 backoff survives process
+        // death (timestamp only, never key/taste).
+        com.offerpk.musicdownloader.ai.GeminiPodcastClient
+            .restoreRateLimit(
+                settings.geminiRateLimitedUntilMs,
+            )
+        com.offerpk.musicdownloader.ai.GeminiPodcastClient
+            .onRateLimitChanged = { until ->
+                settings.geminiRateLimitedUntilMs = until
+            }
         loudnessAnalysis = LoudnessAnalysisManager(repository, settings)
         autoDjAnalysis = com.offerpk.musicdownloader.playback
             .AutoDjAnalysisManager(repository)
