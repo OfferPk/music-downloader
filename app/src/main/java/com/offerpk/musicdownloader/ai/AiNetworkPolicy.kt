@@ -161,6 +161,29 @@ object AiAggregatePolicy {
         "balochi", "arabic", "turkish", "persian",
     )
 
+    /**
+     * Urdu-script generic genres (v4.27) mapped to the
+     * same Latin canonical word, so Urdu metadata counts
+     * without any name leaving the phone.
+     */
+    private val URDU_GENERIC_GENRES = listOf(
+        "پنجابی" to "punjabi", "اردو" to "urdu",
+        "ہندی" to "hindi", "صوفی" to "sufi",
+        "قوالی" to "qawwali", "نعت" to "naat",
+        "حمد" to "hamd", "نشید" to "nasheed",
+        "اسلامی" to "islamic", "کلاسک" to "classical",
+        "لوک" to "folk", "غزل" to "ghazal",
+        "ٹھمری" to "thumri", "بھنگڑا" to "bhangra",
+        "پاپ" to "pop", "رومانوی" to "romantic",
+        "اداس" to "sad", "فلمی" to "filmi",
+        "شادی" to "wedding", "مہندی" to "mehndi",
+        "ڈھول" to "dhol", "طبلہ" to "tabla",
+        "سرائیکی" to "saraiki", "پشتو" to "pashto",
+        "سندھی" to "sindhi", "بلوچی" to "balochi",
+        "عربی" to "arabic", "ترکی" to "turkish",
+        "فارسی" to "persian",
+    )
+
     /** Allowlisted generic genres found in [names]. */
     fun cleanGenres(names: List<String>, limit: Int): List<String> {
         val found = mutableListOf<String>()
@@ -170,6 +193,11 @@ object AiAggregatePolicy {
             for (genre in GENERIC_GENRES) {
                 val needle = " " + genre.replace('-', ' ') + " "
                 if (needle in folded && genre !in found) {
+                    found += genre
+                }
+            }
+            for ((urdu, genre) in URDU_GENERIC_GENRES) {
+                if (" $urdu " in folded && genre !in found) {
                     found += genre
                 }
             }

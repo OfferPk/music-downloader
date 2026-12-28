@@ -49,6 +49,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.CustomArtwork
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
@@ -585,6 +587,77 @@ fun SongArtwork(
 }
 
 /**
+ * Category pill (v4.27): strict parse only — an unknown
+ * category shows no pill, never a false Songs badge.
+ * Non-clickable, so TalkBack reads a label, not a
+ * broken button.
+ */
+@Composable
+fun CategoryPill(
+    categoryName: String?,
+    modifier: Modifier = Modifier,
+) {
+    val category = ContentCategory.parseStrict(categoryName)
+        ?: return
+    Text(
+        text = stringResource(category.labelRes),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .background(
+                MaterialTheme.colorScheme.secondaryContainer,
+                RoundedCornerShape(50),
+            )
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+/**
+ * Shared switch row (v4.27): the whole row is one
+ * toggleable Switch node — label tap works and
+ * TalkBack hears title + description + state once.
+ */
+@Composable
+fun SwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            if (description.isNotBlank()) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/**
  * Slim bar above the bottom navigation: what is playing now + play/pause.
  * A 2dp progress bar across the top shows where the song is, and the
  * play/pause button is the same filled green circle as the big player —
@@ -652,13 +725,24 @@ fun MiniPlayer(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = song.uploader,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                    Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = song.uploader,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(
+                            1f, fill = false,
+                        ),
+                    )
+                    CategoryPill(song.category)
+                }
             }
             if (onNext != null) {
                 IconButton(

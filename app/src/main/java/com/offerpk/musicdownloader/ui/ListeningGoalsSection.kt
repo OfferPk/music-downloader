@@ -11,7 +11,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -189,40 +188,18 @@ fun ListeningGoalsCard(section: ContentCategory) {
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(
-                            R.string.goal_reminder_title,
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.goal_reminder_desc,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color =
-                            MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                val reminderLabel = stringResource(
+            SwitchRow(
+                title = stringResource(
                     R.string.goal_reminder_title,
-                )
-                Switch(
-                    modifier = Modifier.semantics {
-                        contentDescription = reminderLabel
-                    },
-                    checked = config.reminderEnabled,
-                    onCheckedChange = { enabled ->
-                        save(config.copy(reminderEnabled = enabled))
-                    },
-                )
-            }
+                ),
+                description = stringResource(
+                    R.string.goal_reminder_desc,
+                ),
+                checked = config.reminderEnabled,
+                onCheckedChange = { enabled ->
+                    save(config.copy(reminderEnabled = enabled))
+                },
+            )
             if (config.reminderEnabled) {
                 Row(
                     modifier = Modifier.horizontalScroll(

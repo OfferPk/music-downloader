@@ -2038,6 +2038,18 @@ fun NetworkBackupSection(
                             ),
                         )
                     }
+                    if (preview.podcastSubscriptionsOverflow > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_podcast_overflow,
+                                preview
+                                    .podcastSubscriptionsOverflow,
+                            ),
+                            color = MaterialTheme.colorScheme
+                                .error,
+                        )
+                    }
                     if (preview.podcastAutoDownloadToAdd > 0) {
                         Text(
                             stringResource(

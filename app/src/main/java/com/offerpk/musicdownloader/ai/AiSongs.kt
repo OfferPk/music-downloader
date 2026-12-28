@@ -320,20 +320,26 @@ object AiSongsPolicy {
         ),
         "party" to listOf(
             "party", "dance", "dj", "remix", "bass", "club",
-            "wedding", "shaadi", "shadi",
+            "wedding", "shaadi", "shadi", "شادی", "مہندی",
+            "رقص",
         ),
         "chill" to listOf(
             "chill", "lofi", "lo-fi", "slow", "acoustic",
-            "unplugged", "sukoon",
+            "unplugged", "sukoon", "سکون", "آرام",
         ),
         "sufi" to listOf("sufi", "kalam", "kalaam", "صوفی", "کلام"),
         "classic" to listOf(
             "old", "classic", "golden", "retro", "90s",
+            "پرانا", "پرانے", "کلاسک",
         ),
-        "drive" to listOf("drive", "safar", "highway"),
-        "workout" to listOf("workout", "gym", "motivation"),
-        "urdu" to listOf("urdu"),
-        "hindi" to listOf("hindi", "bollywood"),
+        "drive" to listOf(
+            "drive", "safar", "highway", "سفر", "راستہ",
+        ),
+        "workout" to listOf(
+            "workout", "gym", "motivation", "ورزش", "جم",
+        ),
+        "urdu" to listOf("urdu", "اردو"),
+        "hindi" to listOf("hindi", "bollywood", "ہندی"),
     )
 
     private val TITLE_WORD_SPLIT = Regex("[^\\p{L}\\p{N}]+")
@@ -400,6 +406,74 @@ object AiSongsPolicy {
             .map { it.index }
             .toSet()
         return entries.filterIndexed { i, _ -> i in keep }
+    }
+
+    /**
+     * Batch save merge (v4.27): a long batch works from a
+     * snapshot, but the user may remove, move or manually
+     * pick songs while it runs. Fresh [current] verdicts
+     * always win over the batch snapshot; only entries the
+     * batch itself added or advanced are merged in. A
+     * learning reset (generation change) is never undone.
+     */
+    fun mergeBatchState(
+        baseline: AiSongsStore.State,
+        current: AiSongsStore.State,
+        batch: AiSongsStore.State,
+    ): AiSongsStore.State {
+        if (current.learningGeneration !=
+            baseline.learningGeneration
+        ) {
+            return current.copy(
+                lastStatus = batch.lastStatus,
+                lastAttemptAtMs = maxOf(
+                    current.lastAttemptAtMs,
+                    batch.lastAttemptAtMs,
+                ),
+            )
+        }
+        fun key(e: AiSongEntry) = e.videoId to e.category
+        val baseByKey = baseline.entries.associateBy(::key)
+        val currentByKey = current.entries.associateBy(::key)
+        val merged = LinkedHashMap<Pair<String, ContentCategory>, AiSongEntry>()
+        current.entries.forEach { merged[key(it)] = it }
+        batch.entries.forEach { entry ->
+            val k = key(entry)
+            val base = baseByKey[k]
+            val fresh = currentByKey[k]
+            when {
+                // New batch entry: add unless the user
+                // already created/removed the same pair.
+                base == null -> {
+                    if (fresh == null) merged[k] = entry
+                }
+                // User verdict changed during the batch
+                // (remove/cleanup/manual status): keep it.
+                fresh != null && fresh != base -> Unit
+                // Category move during the batch: the old
+                // pair is gone from fresh state while the
+                // same video lives in another section.
+                fresh == null && current.entries.any {
+                    it.videoId == entry.videoId &&
+                        it.category != entry.category
+                } -> Unit
+                // Ordinary batch progress on an untouched
+                // row (queued/downloaded/failed/attempts).
+                else -> merged[k] = entry
+            }
+        }
+        return batch.copy(
+            entries = merged.values.toList(),
+            learningGeneration = current.learningGeneration,
+            // A manual action cannot change these, but a
+            // concurrent daily finish must not be rewound.
+            lastBatchAtMs = maxOf(
+                batch.lastBatchAtMs, current.lastBatchAtMs,
+            ),
+            allocationEpoch = maxOf(
+                batch.allocationEpoch, current.allocationEpoch,
+            ),
+        )
     }
 
     const val MAX_RETAINED_ENTRIES = 5_000
@@ -599,9 +673,13 @@ object AiSongsPolicy {
                     weight,
                 )
                 if (!unKept) {
-                    playlists.forEach { name ->
-                        addMoods(name, 8.0)
-                    }
+                    // v4.27: playlist mood is capped distinct
+                    // evidence too; ten playlists carrying
+                    // the same mood must not drown plays.
+                    playlists.distinct().take(3)
+                        .forEach { name ->
+                            addMoods(name, 8.0)
+                        }
                 }
                 // Measured tempo/energy is mood evidence too,
                 // never invented when unmeasured.
@@ -710,11 +788,42 @@ object AiSongsPolicy {
                     .map { it.key to it.value }
             AiCategoryProfile(
                 category = category,
+                // v4.27: allocation follows positive taste
+                // evidence, not mere AI/library bulk. An
+                // unplayed AI download, a skipped song or
+                // an explicitly un-kept song cannot make
+                // its own category claim more of the five.
                 weight = inCategory.sumOf { song ->
-                    songWeight(song) + legacyPlaylistBaseline(
-                        song,
-                        playlistNamesBySongId[song.id].orEmpty(),
-                    )
+                    val record = recordByKey[
+                        song.videoId to category
+                    ] ?: legacyRecordById[song.videoId]?.takeIf {
+                        legacyOwnerById[song.videoId] ==
+                            category
+                    }
+                    val entry = entryByKey[
+                        song.videoId to category
+                    ]
+                    val playlists = playlistNamesBySongId[
+                        song.id
+                    ].orEmpty().distinct()
+                    val positive = record?.keptChoice != false &&
+                        entry?.status != AiSongStatus.REMOVED &&
+                        (song.isFavourite ||
+                            song.playCount > 0 ||
+                            playlists.isNotEmpty() ||
+                            record?.keptChoice == true ||
+                            (record?.fullPlays ?: 0) > 0 ||
+                            (record?.likedPlays ?: 0) > 0)
+                    if (!positive) {
+                        0.0
+                    } else {
+                        (songWeight(song) - 1.0).coerceAtLeast(0.0) +
+                            legacyPlaylistBaseline(
+                                song, playlists,
+                            ) + AiRecordPolicy.signalWeight(record)
+                                .coerceAtLeast(0.0) +
+                            if (playlists.isNotEmpty()) 1.0 else 0.0
+                    }
                 },
                 artists = sorted(artists).map { (key, weight) ->
                     (artistLabels[key] ?: key) to weight
@@ -884,12 +993,18 @@ object AiSongsPolicy {
         ) {
             return local
         }
-        val lower = candidate.lowercase()
         val mood = profile.moods.firstOrNull()?.first
         val artist = profile.artists.firstOrNull()?.first
-        val carriesMood = mood == null || lower.contains(mood)
+        // v4.27: token/alias evidence, never substring —
+        // "saddle" does not carry sad, and دل carries
+        // romantic just as dil does.
+        val carriesMood = mood == null ||
+            mood in moodsIn(candidate)
         val carriesArtist = artist != null &&
-            lower.contains(artist.lowercase())
+            AiGeminiIdeasPolicy.tokenBoundaryContains(
+                AiGeminiIdeasPolicy.normalizeKey(candidate),
+                AiGeminiIdeasPolicy.normalizeKey(artist),
+            )
         return if (carriesMood || carriesArtist) {
             candidate
         } else {
@@ -1669,6 +1784,8 @@ class AiSongsStore(private val context: Context) {
         val owedTopUpCount: Int = 0,
         /** Completed daily batches, for allocation carry. */
         val allocationEpoch: Long = 0L,
+        /** Learning-reset generation (v4.27). */
+        val learningGeneration: Long = 0L,
     )
 
     fun load(): State {
@@ -1707,6 +1824,9 @@ class AiSongsStore(private val context: Context) {
                 },
                 allocationEpoch = root.optLong("allocationEpoch")
                     .coerceIn(0L, 10_000L),
+                learningGeneration = root.optLong(
+                    "learningGeneration",
+                ).coerceAtLeast(0L),
             )
         }.getOrDefault(State())
     }
@@ -1735,6 +1855,10 @@ class AiSongsStore(private val context: Context) {
                 .put(
                     "allocationEpoch",
                     state.allocationEpoch.coerceIn(0L, 10_000L),
+                )
+                .put(
+                    "learningGeneration",
+                    state.learningGeneration.coerceAtLeast(0L),
                 )
         return AiVault.writeResult(
             file, root.toString(), ::isValidSchema,
@@ -1893,7 +2017,34 @@ class AiSongsStore(private val context: Context) {
 
     fun resetLearning() {
         AiGeminiIdeasStore(context).reset()
-        AiVault.delete(file)
+        // v4.27: a generation marker lets a batch that
+        // started before the reset see it and refuse to
+        // resurrect the old entries on its next save.
+        AiVault.locked {
+            save(
+                State(
+                    learningGeneration =
+                        System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Save a batch snapshot without overwriting verdicts
+     * the user made while it ran (v4.27). Fresh state is
+     * reloaded under the vault lock and merged entry by
+     * entry; see [AiSongsPolicy.mergeBatchState].
+     */
+    fun saveBatch(
+        baseline: State,
+        batch: State,
+    ): AiVault.WriteResult = AiVault.locked {
+        save(
+            AiSongsPolicy.mergeBatchState(
+                baseline, load(), batch,
+            ),
+        )
     }
 
     companion object {
@@ -1907,7 +2058,7 @@ class AiSongsStore(private val context: Context) {
             if (listOf(
                     "lastAttemptAtMs", "lastBatchAtMs",
                     "lastVersionCode", "owedTopUpCount",
-                    "allocationEpoch",
+                    "allocationEpoch", "learningGeneration",
                 ).any {
                     root.has(it) && !root.isNull(it) &&
                         root.opt(it) !is Number
@@ -1978,6 +2129,15 @@ object AiDailySongsManager {
             val settings = app.settings
             val store = AiSongsStore(app)
             var state = store.load()
+            var baseline = state
+            fun saveBatch(): Boolean {
+                val result = store.saveBatch(baseline, state)
+                if (result.ok) {
+                    state = store.load()
+                    baseline = state
+                }
+                return result.ok
+            }
             val today = PodcastAiPolicy.today()
             // Side-effect boundary (v3.70): only a daily
             // run that actually ran marks lastRunDay. A
@@ -2046,7 +2206,7 @@ object AiDailySongsManager {
                         state.allocationEpoch
                     },
                 )
-                return store.save(state).ok
+                return saveBatch()
             }
             // Batch due (v3.82): update install ke baad 5
             // lazmi, phir har 2 ghantay; daily hard cap nahi.
@@ -2210,7 +2370,7 @@ object AiDailySongsManager {
                         }
                     },
                 )
-                store.save(state)
+                saveBatch()
             }
             // No daily ceiling (v3.82): every due batch
             // brings five more taste-matched songs.
@@ -2235,8 +2395,9 @@ object AiDailySongsManager {
             val playlistNamesBySongId =
                 mutableMapOf<Long, MutableList<String>>()
             runCatching {
+                // v4.27: every playlist speaks; the old
+                // first-50 cut silently dropped taste.
                 app.libraryRepository.getLibrariesOnce()
-                    .take(50)
                     .forEach { library ->
                         app.libraryRepository
                             .getLibrarySongsOnce(library.id)
@@ -2261,18 +2422,6 @@ object AiDailySongsManager {
             } else {
                 profiles
             }
-            val totals = AiRecordPolicy.totals(
-                AiRecordPolicy.rows(
-                    if (forcedCategory != null) {
-                        state.entries.filter {
-                            it.category == forcedCategory
-                        }
-                    } else {
-                        state.entries
-                    },
-                    songs, records,
-                ),
-            )
             val allocation = if (forcedCategory != null) {
                 mapOf(forcedCategory to remaining)
             } else {
@@ -2281,6 +2430,17 @@ object AiDailySongsManager {
                     epoch = state.allocationEpoch,
                 )
             }
+            // v4.27: totals follow the same allocated-only
+            // rule as profiles — a zero-allocation section
+            // sends no counts to Gemini either.
+            val totals = AiRecordPolicy.totals(
+                AiRecordPolicy.rows(
+                    state.entries.filter {
+                        it.category in allocation.keys
+                    },
+                    songs, records,
+                ),
+            )
             // Gemini writes queries only; local style is
             // the fallback. v4.26: aggregate taste only
             // for categories allocated songs this batch.
@@ -2452,7 +2612,7 @@ object AiDailySongsManager {
                     )
                     state = state.copy(entries = state.entries + entry)
                     if (!AiSongsPolicy.canQueueAfterEntrySave(
-                            store.save(state).ok,
+                            saveBatch(),
                         )
                     ) {
                         // v4.14: roll back only the entry just
@@ -2508,7 +2668,7 @@ object AiDailySongsManager {
                                     state.entries, entry,
                                 ),
                         )
-                        store.save(state)
+                        saveBatch()
                     }
                 }
             }

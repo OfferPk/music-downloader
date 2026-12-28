@@ -375,6 +375,33 @@ fun radioFavouritesOverflow(
 const val MAX_BACKUP_PODCAST_SUBSCRIPTIONS = 500
 
 /**
+ * How many valid new subscriptions fall over the cap
+ * (v4.27): counted in the preview, never silently
+ * dropped. Duplicates/existing/invalid rows are not
+ * overflow — only genuinely new rows past the cap.
+ */
+fun podcastSubscriptionsOverflow(
+    existingUrls: Set<String>,
+    backup: List<BackupPodcastSubscription>,
+): Int {
+    val seen = existingUrls.toMutableSet()
+    var validNew = 0
+    for (sub in backup) {
+        if (sub.url.length > 2048 ||
+            sub.url.any { it.code < 32 || it.code == 127 }
+        ) {
+            continue
+        }
+        val url = com.offerpk.musicdownloader.download
+            .PodcastSubscriptionPlanner
+            .normalizeSubscriptionUrl(sub.url) ?: continue
+        if (seen.add(url)) validNew++
+    }
+    return (validNew - MAX_BACKUP_PODCAST_SUBSCRIPTIONS)
+        .coerceAtLeast(0)
+}
+
+/**
  * Which backup subscriptions are genuinely new on this phone:
  * canonicalised, de-duplicated, capped, and never one the phone
  * already has — import adds, it never overwrites or removes.
@@ -3332,6 +3359,15 @@ class BackupManager(
                         ?: emptySet()
                     podcastSubscriptionsToAdd(existing, carried)
                         .count { it.autoDownload }
+                } ?: 0,
+            podcastSubscriptionsOverflow =
+                backup.podcastSubscriptions?.let { carried ->
+                    val existing = podcastSubscriptionsProvider
+                        ?.invoke()?.map { it.url }?.toSet()
+                        ?: emptySet()
+                    podcastSubscriptionsOverflow(
+                        existing, carried,
+                    )
                 } ?: 0,
             radioFavouritesOverflow = radioFavouritesOverflow(
                 settings?.radioFavouritesRaw,

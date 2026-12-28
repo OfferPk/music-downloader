@@ -448,6 +448,22 @@ object AiGeminiIdeasPolicy {
         if (isNoiseOnlyTitle(title)) "__noise__" else null
 
     /**
+     * Symbol/emoji-only title bucket (v4.27): such a title
+     * normalises blank, so its tombstone used to vanish
+     * while addTombstone still reported success. Artist +
+     * duration + category scope the bucket.
+     */
+    fun symbolOnlyTitleKey(title: String): String? =
+        if (title.isNotBlank() &&
+            normalizeKey(title).isBlank() &&
+            !isNoiseOnlyTitle(title)
+        ) {
+            "__symbol__"
+        } else {
+            null
+        }
+
+    /**
      * Artist prefix ("Artist - Song") and suffix
      * ("Song - Artist", v4.14) both strip, so the same
      * deleted song matches either upload naming.
@@ -566,6 +582,7 @@ object AiGeminiIdeasPolicy {
         // addTombstone/fromJson keep it instead of
         // silently dropping a blank title key.
         titleKey = noiseOnlyTitleKey(title)
+            ?: symbolOnlyTitleKey(title)
             ?: tombstoneTitleKey(title, artist),
         artistKey = canonicalSourceKey(artist)
             .ifBlank { normalizeKey(artist) },
@@ -714,7 +731,9 @@ object AiGeminiIdeasPolicy {
         category: ContentCategory? = null,
     ): Boolean {
         val titleKey = normalizeKey(title)
-        if (titleKey.isBlank() && !isNoiseOnlyTitle(title)) {
+        if (titleKey.isBlank() && !isNoiseOnlyTitle(title) &&
+            symbolOnlyTitleKey(title) == null
+        ) {
             return false
         }
         val legacyTitleKey = legacyNormalizeKey(title)
@@ -741,7 +760,10 @@ object AiGeminiIdeasPolicy {
             // blocks "Cover"/"Music" by the same artist.
             (isNoiseOnlyTitle(title) &&
                 (stone.titleKey == "__noise__" ||
-                    isNoiseOnlyTitle(stone.titleKey)))
+                    isNoiseOnlyTitle(stone.titleKey))) ||
+            // v4.27 symbol-only bucket.
+            (symbolOnlyTitleKey(title) != null &&
+                stone.titleKey == "__symbol__")
         val foldedStoneArtist =
             canonicalSourceKey(stone.artistKey)
         val artistMatches =
@@ -1632,7 +1654,13 @@ class AiGeminiIdeasStore(context: Context) {
     }
 
     fun addTombstone(stone: AiTombstone): AiVault.WriteResult {
-        if (stone.titleKey.isBlank()) return AiVault.WriteResult.Ok
+        // v4.27: a blank key is not a tombstone; claiming
+        // success let permanent delete proceed unguarded.
+        if (stone.titleKey.isBlank()) {
+            return AiVault.WriteResult.Failed(
+                AiVault.FailReason.IO_ERROR,
+            )
+        }
         return AiVault.locked {
             val state = load()
             if (state.tombstones.any {
@@ -1661,7 +1689,9 @@ class AiGeminiIdeasStore(context: Context) {
         durationSec: Long = 0L,
     ) {
         if (AiGeminiIdeasPolicy.normalizeKey(title)
-                .isBlank()
+                .isBlank() &&
+            AiGeminiIdeasPolicy.noiseOnlyTitleKey(title) == null &&
+            AiGeminiIdeasPolicy.symbolOnlyTitleKey(title) == null
         ) return
         AiVault.locked {
             val state = load()
@@ -1696,7 +1726,9 @@ class AiGeminiIdeasStore(context: Context) {
     ) {
         if (from == to) return
         if (AiGeminiIdeasPolicy.normalizeKey(title)
-                .isBlank()
+                .isBlank() &&
+            AiGeminiIdeasPolicy.noiseOnlyTitleKey(title) == null &&
+            AiGeminiIdeasPolicy.symbolOnlyTitleKey(title) == null
         ) return
         AiVault.locked {
             val state = load()

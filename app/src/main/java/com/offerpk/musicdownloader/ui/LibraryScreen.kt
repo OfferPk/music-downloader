@@ -1242,7 +1242,16 @@ fun LibraryScreen(
                     ) {
                         Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
                         Text(
-                            text = stringResource(playAllLabelRes(shuffleEnabled)),
+                            text = stringResource(
+                                R.string.library_play_all_scoped,
+                                stringResource(
+                                    playAllLabelRes(shuffleEnabled),
+                                ),
+                                stringResource(section.labelRes),
+                                shown.size,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 8.dp),
                         )
                     }
@@ -1603,9 +1612,22 @@ fun LibraryScreen(
                             )
                             Text(
                                 text = stringResource(
-                                    playAllLabelRes(shuffleEnabled),
+                                    R.string.library_play_all_scoped,
+                                    stringResource(
+                                        playAllLabelRes(
+                                            shuffleEnabled,
+                                        ),
+                                    ),
+                                    stringResource(
+                                        section.labelRes,
+                                    ),
+                                    groupSongs.size,
                                 ),
-                                modifier = Modifier.padding(start = 8.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(
+                                    start = 8.dp,
+                                ),
                             )
                         }
                         if (!selectionMode) {
@@ -2809,7 +2831,16 @@ private fun SmartCollectionCard(
                     contentDescription = null,
                 )
                 Text(
-                    text = stringResource(playAllLabelRes(shuffleEnabled)),
+                    text = stringResource(
+                        R.string.library_play_all_scoped,
+                        stringResource(
+                            playAllLabelRes(shuffleEnabled),
+                        ),
+                        stringResource(section.labelRes),
+                        collection.count,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }

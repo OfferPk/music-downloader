@@ -108,18 +108,22 @@ class RadioBrowseV367Test {
         )
         assertEquals(
             listOf(
-                "tag" to "islamic", "tag" to "naat",
+                "tag" to "islamic", "tag" to "islam",
+                "tag" to "muslim", "tag" to "naat",
                 "tag" to "quran", "tag" to "اسلامی",
                 "tag" to "نعت", "tag" to "قرآن",
                 "tag" to "اسلامي", "tag" to "قران",
-                // v4.25: qawwali/hamd/tilawat/nasheed too.
                 "tag" to "qawwali", "tag" to "hamd",
                 "tag" to "tilawat", "tag" to "nasheed",
                 "tag" to "قوالی", "tag" to "حمد",
                 "tag" to "تلاوت", "tag" to "نشید",
-                // v4.26: bayan/manqabat too.
                 "tag" to "bayan", "tag" to "manqabat",
                 "tag" to "بیان", "tag" to "منقبت",
+                // v4.27: sufi/darood/seerat too.
+                "tag" to "sufi", "tag" to "darood",
+                "tag" to "durood", "tag" to "seerat",
+                "tag" to "درود", "tag" to "سیرت",
+                "tag" to "صوفی",
             ),
             RadioBrowser.categoryFilters(RadioCategory.ISLAMIC),
         )
@@ -180,7 +184,7 @@ class RadioBrowseV367Test {
                 category = RadioCategory.ISLAMIC,
             ),
         )
-        assertEquals(20, plans.size) // v4.26 bayan/manqabat too
+        assertEquals(29, plans.size) // v4.27 sufi/darood/seerat too
         assertTrue(plans.all { ("countrycode" to "PK") in it.params })
         assertTrue(
             plans.any { ("tag" to "islamic") in it.params },

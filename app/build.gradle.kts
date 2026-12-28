@@ -23,8 +23,8 @@ android {
         applicationId = "com.offerpk.musicdownloader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 229
-        versionName = "4.26"
+        versionCode = 230
+        versionName = "4.27"
         // App speaks English + Urdu only (v3.22 size audit):
         // drop every library translation we never show from
         // the APK instead of shipping ~40 unused locales.

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -52,6 +53,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -375,34 +377,32 @@ fun SearchScreen(
                     val recentCategory = entry.category
                         ?: ContentCategoryClassifier
                             .classify(recent)
+                    // v4.27: Songs scope is named too, the
+                    // filter chip agrees with the search,
+                    // long chips ellipsise, and TalkBack
+                    // hears the full query + section.
+                    val recentLabel = "$recent • " +
+                        stringResource(recentCategory.labelRes)
                     AssistChip(
                         onClick = {
                             query = recent
                             filterCategoryName =
-                                if (recentCategory ==
-                                    ContentCategory.SONGS
-                                ) {
-                                    ""
-                                } else {
-                                    recentCategory.name
-                                }
+                                recentCategory.name
                             viewModel.search(
                                 recent,
                                 category = recentCategory,
                             )
                         },
+                        modifier = Modifier
+                            .widthIn(max = 280.dp)
+                            .semantics {
+                                contentDescription = recentLabel
+                            },
                         label = {
                             Text(
-                                if (recentCategory ==
-                                    ContentCategory.SONGS
-                                ) {
-                                    recent
-                                } else {
-                                    "$recent • " +
-                                        stringResource(
-                                            recentCategory.labelRes,
-                                        )
-                                },
+                                recentLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                     )
