@@ -213,10 +213,13 @@ object SmartPlaylistRules {
             .filter { matches(it, rules) }
             .distinctBy { it.id }
             .sortedWith(
-                compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) {
-                    it.uploader
-                }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-                    .thenBy { it.id },
+                compareBy<Song> {
+                    com.offerpk.musicdownloader.ui
+                        .naturalSortKey(it.uploader)
+                }.thenBy {
+                    com.offerpk.musicdownloader.ui
+                        .naturalSortKey(it.title)
+                }.thenBy { it.id },
             )
         return SmartPlaylistPreview(matched)
     }
@@ -229,22 +232,37 @@ object SmartPlaylistRules {
         .filter { it.rules.category == category }
         .sortedWith(
             compareByDescending<SmartPlaylist> { it.updatedAtMs }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+                .thenBy {
+                    com.offerpk.musicdownloader.ui
+                        .naturalSortKey(it.name)
+                }
                 .thenBy { it.id },
         )
+
+    /** Save outcome: [limitReached] = new one refused. */
+    data class SaveResult(
+        val playlists: List<SmartPlaylist>,
+        val limitReached: Boolean,
+    )
 
     /**
      * Create or update [playlist] in [existing]. An edit keeps its
      * id and creation time; a new playlist is added at the front.
+     * At the 50 cap a NEW playlist is refused whole (v4.24)
+     * instead of silently evicting the oldest saved rule.
      * Manual playlists are a different store and never touched.
      */
-    fun save(
+    fun saveResult(
         existing: List<SmartPlaylist>,
         playlist: SmartPlaylist,
-    ): List<SmartPlaylist> {
+    ): SaveResult {
         val clean = sanitize(listOf(playlist)).firstOrNull()
-            ?: return sanitize(existing)
+            ?: return SaveResult(sanitize(existing), false)
         val current = sanitize(existing)
+        val isEdit = current.any { it.id == clean.id }
+        if (!isEdit && current.size >= MAX_PLAYLISTS) {
+            return SaveResult(current, limitReached = true)
+        }
         val replaced = current.map {
             if (it.id == clean.id) {
                 clean.copy(createdAtMs = it.createdAtMs)
@@ -252,13 +270,19 @@ object SmartPlaylistRules {
                 it
             }
         }
-        val merged = if (current.any { it.id == clean.id }) {
+        val merged = if (isEdit) {
             replaced
         } else {
             listOf(clean) + current
         }
-        return sanitize(merged)
+        return SaveResult(sanitize(merged), false)
     }
+
+    fun save(
+        existing: List<SmartPlaylist>,
+        playlist: SmartPlaylist,
+    ): List<SmartPlaylist> =
+        saveResult(existing, playlist).playlists
 
     /** Remove only this rule; songs and manual playlists stay. */
     fun delete(

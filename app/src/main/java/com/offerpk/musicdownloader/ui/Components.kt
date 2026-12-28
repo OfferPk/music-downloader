@@ -601,6 +601,8 @@ fun MiniPlayer(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
+        // v4.24: mini progress fills left-to-right in Urdu RTL.
+        MediaLtr {
         LinearProgressIndicator(
             progress = {
                 if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
@@ -615,7 +617,10 @@ fun MiniPlayer(
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
+        }
         val openLabel = stringResource(R.string.mini_player_open, LibrarySearchText.bidiIsolate(song.title))
+        // v4.24: artwork left, Next then Play right; labels unchanged.
+        MediaLtr {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -680,6 +685,7 @@ fun MiniPlayer(
                     modifier = Modifier.size(28.dp),
                 )
             }
+        }
         }
     }
 }

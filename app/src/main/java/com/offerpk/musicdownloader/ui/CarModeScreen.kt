@@ -673,6 +673,8 @@ private fun CarNowPlayingCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // v4.24: transport order only; card labels stay RTL.
+                MediaLtr {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -750,6 +752,7 @@ private fun CarNowPlayingCard(
                             ),
                         )
                     }
+                }
                 }
             } else {
                 Text(

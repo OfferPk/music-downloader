@@ -449,7 +449,22 @@ object AiSongsPolicy {
             val inCategory = songs.filter {
                 it.category == category.name && it.trashedAt == null
             }
+            // v4.24: canonical source identity — "X",
+            // "X - Topic", "X VEVO", "X feat. Y" are one
+            // taste source; the shortest label displays.
             val artists = mutableMapOf<String, Double>()
+            val artistLabels = mutableMapOf<String, String>()
+            fun addArtist(raw: String, weight: Double) {
+                val key = AiGeminiIdeasPolicy
+                    .canonicalSourceKey(raw)
+                if (key.isBlank()) return
+                artists[key] = (artists[key] ?: 0.0) + weight
+                val label = raw.trim()
+                val old = artistLabels[key]
+                if (old == null || label.length < old.length) {
+                    artistLabels[key] = label
+                }
+            }
             val genres = mutableMapOf<String, Double>()
             val moods = mutableMapOf<String, Double>()
             val titleWords = mutableMapOf<String, Double>()
@@ -541,8 +556,7 @@ object AiSongsPolicy {
                 // drops non-positive totals from the profile;
                 // clamping to +0.1 erased the skip signal.
                 if (song.uploader.isNotBlank()) {
-                    artists[song.uploader.trim()] =
-                        (artists[song.uploader.trim()] ?: 0.0) + weight
+                    addArtist(song.uploader, weight)
                 }
                 song.genre?.takeIf { it.isNotBlank() }?.let { genre ->
                     genres[genre.trim()] =
@@ -636,10 +650,9 @@ object AiSongsPolicy {
                         ] ?: 0L,
                     )
                 if (entry.artist.isNotBlank()) {
-                    artists[entry.artist.trim()] =
-                        (artists[entry.artist.trim()] ?: 0.0) - penalty
+                    addArtist(entry.artist, -penalty)
                     val artistKey = AiGeminiIdeasPolicy
-                        .normalizeKey(entry.artist)
+                        .canonicalSourceKey(entry.artist)
                     if (artistKey.isNotBlank()) {
                         artistDeleteCounts[artistKey] =
                             (artistDeleteCounts[artistKey] ?: 0) + 1
@@ -651,13 +664,8 @@ object AiSongsPolicy {
                 }
             }
             // v4.10: threshold, not one-delete-forever.
-            val netWeightByArtistKey = artists.entries
-                .groupBy {
-                    AiGeminiIdeasPolicy.normalizeKey(it.key)
-                }
-                .mapValues { (_, rows) ->
-                    rows.sumOf { it.value }
-                }
+            // Artists map is already canonical (v4.24).
+            val netWeightByArtistKey = artists
             artistDeleteCounts.forEach { (key, count) ->
                 if (dislikedArtistBlocked(
                         count,
@@ -679,7 +687,9 @@ object AiSongsPolicy {
                         playlistNamesBySongId[song.id].orEmpty(),
                     )
                 },
-                artists = sorted(artists),
+                artists = sorted(artists).map { (key, weight) ->
+                    (artistLabels[key] ?: key) to weight
+                },
                 genres = sorted(genres),
                 moods = sorted(moods),
                 titleWords = sorted(titleWords),
@@ -891,14 +901,14 @@ object AiSongsPolicy {
             (profile.moods.firstOrNull()?.second ?: 0.0) >= 8.0
         fun artistMatch(result: SearchResult): Double =
             artistWeights.entries.firstOrNull { entry ->
-                val likedKey =
-                    AiGeminiIdeasPolicy.normalizeKey(entry.key)
+                val likedKey = AiGeminiIdeasPolicy
+                    .canonicalSourceKey(entry.key)
                 // v4.11: blank uploader is not evidence; an
                 // unknown candidate needs a real artist hit.
                 AiGeminiIdeasPolicy.artistEvidenceMatch(
                     likedKey,
                     AiGeminiIdeasPolicy
-                        .normalizeKey(result.artist),
+                        .canonicalSourceKey(result.artist),
                 ) || AiGeminiIdeasPolicy.tokenBoundaryContains(
                     AiGeminiIdeasPolicy
                         .normalizeKey(result.title),
@@ -969,7 +979,7 @@ object AiSongsPolicy {
                 // already in this section's library/AI
                 // record never re-downloads as a re-upload.
                 if (owned.any { item ->
-                        AiGeminiIdeasPolicy.sameFingerprint(
+                        AiGeminiIdeasPolicy.sameOwnedVariant(
                             result.title, result.artist,
                             result.durationSec,
                             item.title, item.artist,
@@ -999,12 +1009,14 @@ object AiSongsPolicy {
                         // must not return; blank uploader
                         // alone proves nothing either way.
                         val dislikedKey = AiGeminiIdeasPolicy
-                            .normalizeKey(disliked)
+                            .canonicalSourceKey(disliked)
                         AiGeminiIdeasPolicy
                             .artistEvidenceMatch(
                                 dislikedKey,
                                 AiGeminiIdeasPolicy
-                                    .normalizeKey(result.artist),
+                                    .canonicalSourceKey(
+                                        result.artist,
+                                    ),
                             ) || AiGeminiIdeasPolicy
                             .tokenBoundaryContains(
                                 AiGeminiIdeasPolicy
@@ -1045,7 +1057,7 @@ object AiSongsPolicy {
         val deduped = mutableListOf<SearchResult>()
         for (result in ranked) {
             val duplicate = deduped.any { other ->
-                AiGeminiIdeasPolicy.sameFingerprint(
+                AiGeminiIdeasPolicy.sameOwnedVariant(
                     result.title, result.artist,
                     result.durationSec,
                     other.title, other.artist,
@@ -1063,7 +1075,7 @@ object AiSongsPolicy {
         val perArtist = mutableMapOf<String, Int>()
         for (result in deduped) {
             val key = AiGeminiIdeasPolicy
-                .normalizeKey(result.artist)
+                .canonicalSourceKey(result.artist)
                 .ifBlank { result.videoId }
             val count = perArtist[key] ?: 0
             if (lead.size < batchLimit &&

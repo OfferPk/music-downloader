@@ -131,7 +131,10 @@ object AiRecordPolicy {
             return events.sortedBy { it.updatedAtMs }
         }
         fun rank(e: AiRecordEvent): Int = when {
-            e.kept || e.likedPlays > 0 || e.fullPlays > 0 -> 3
+            // v4.24: explicit un-keep is a verdict, not
+            // neutral — it must survive retention floods.
+            e.keptChoice != null || e.kept ||
+                e.likedPlays > 0 || e.fullPlays > 0 -> 3
             e.earlySkips > 0 || e.skips > 0 -> 2
             e.lastPlayPercent >= 0 -> 1
             else -> 0

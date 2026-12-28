@@ -152,6 +152,11 @@ class PodcastViewModel(
         downloadEngine.scheduleStatus(ScheduleKind.PODCAST)
             .decision == ScheduleDecision.WAIT
 
+    /** Why the podcast scheduler holds work (v4.24). */
+    fun scheduleReasonNow(): ScheduleWaitReason? =
+        downloadEngine.scheduleStatus(ScheduleKind.PODCAST)
+            .reason
+
     /** Manual override: start this episode despite the scheduler. */
     fun downloadEpisodeNowAnyway(id: String) =
         PodcastDownloadManager.queueEpisodeDownload(

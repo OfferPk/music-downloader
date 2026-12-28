@@ -227,7 +227,34 @@ object AiGeminiIdeasPolicy {
         max: Int = 200,
     ): List<AiMutedSource> {
         if (max <= 0) return emptyList()
-        val keep = items.withIndex()
+        // v4.24: "X", "X - Topic" and "X VEVO" are one
+        // source. Merge canonical duplicates first:
+        // latest verdict decides active/inactive, while
+        // deletes/baseline keep the max so an old active
+        // row cannot override a newer unmute.
+        val merged = items.withIndex()
+            .groupBy {
+                canonicalSourceKey(it.value.sourceKey)
+                    .ifBlank { it.value.sourceKey } to
+                    it.value.category
+            }
+            .values.map { rows ->
+                val latest = rows.maxWithOrNull(
+                    compareBy<IndexedValue<AiMutedSource>> {
+                        it.value.atMs
+                    }.thenBy { it.index },
+                )!!.value
+                latest.copy(
+                    sourceKey = canonicalSourceKey(
+                        latest.sourceKey,
+                    ).ifBlank { latest.sourceKey },
+                    deletes = rows.maxOf { it.value.deletes },
+                    baselineDeletes = rows.maxOf {
+                        it.value.baselineDeletes
+                    },
+                )
+            }
+        val keep = merged.withIndex()
             .groupBy { it.value.category }
             .values
             .flatMap { rows ->
@@ -240,7 +267,7 @@ object AiGeminiIdeasPolicy {
             }
             .map { it.index }
             .toSet()
-        return items.filterIndexed { i, _ -> i in keep }
+        return merged.filterIndexed { i, _ -> i in keep }
     }
 
     private val NOISE_WORDS = setOf(
@@ -393,6 +420,27 @@ object AiGeminiIdeasPolicy {
     }
 
     /**
+     * Noise-only title (v4.24): "Live", "Cover", "Music"
+     * and their kin carry no song identity once variant
+     * noise strips. They share one bucket per artist, so
+     * deleting "Live" also blocks the "Cover" re-upload
+     * instead of each noise word slipping past alone.
+     */
+    fun isNoiseOnlyTitle(title: String): Boolean {
+        val tokens = foldScript(title).lowercase()
+            .replace(Regex("[^\\p{L}\\p{M}\\p{N}]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        return tokens.isNotEmpty() && tokens.all {
+            it in NOISE_WORDS || it in TOMBSTONE_NOISE_WORDS
+        }
+    }
+
+    /** Bucket key for a noise-only title, else null. */
+    fun noiseOnlyTitleKey(title: String): String? =
+        if (isNoiseOnlyTitle(title)) "__noise__" else null
+
+    /**
      * Artist prefix ("Artist - Song") and suffix
      * ("Song - Artist", v4.14) both strip, so the same
      * deleted song matches either upload naming.
@@ -507,8 +555,13 @@ object AiGeminiIdeasPolicy {
         durationSec: Long,
         category: ContentCategory? = null,
     ): AiTombstone = AiTombstone(
-        titleKey = tombstoneTitleKey(title, artist),
-        artistKey = normalizeKey(artist),
+        // v4.24: noise-only title stores its bucket, so
+        // addTombstone/fromJson keep it instead of
+        // silently dropping a blank title key.
+        titleKey = noiseOnlyTitleKey(title)
+            ?: tombstoneTitleKey(title, artist),
+        artistKey = canonicalSourceKey(artist)
+            .ifBlank { normalizeKey(artist) },
         durationSec = durationSec.coerceAtLeast(0L),
         category = category,
     )
@@ -520,7 +573,8 @@ object AiGeminiIdeasPolicy {
      * twice in one batch or against the library.
      */
     fun fingerprintKey(title: String, artist: String): String =
-        normalizeKey(title) + "|" + normalizeKey(artist)
+        normalizeKey(title) + "|" +
+            canonicalSourceKey(artist)
 
     /**
      * Same fingerprint AND durations within 3 seconds
@@ -533,6 +587,45 @@ object AiGeminiIdeasPolicy {
     ): Boolean {
         val keyA = fingerprintKey(titleA, artistA)
         if (keyA == "|" || keyA != fingerprintKey(titleB, artistB)) {
+            return false
+        }
+        return durationWithinTolerance(
+            durationA, durationB, exactTitleArtist = true,
+            variantNoise = hasTombstoneNoise(titleA) ||
+                hasTombstoneNoise(titleB),
+        )
+    }
+
+    /**
+     * Owned variant duplicate (v4.24): the library's
+     * "Dil" already covers "Dil (Slowed)", "Dil Live"
+     * and "Dil Piano Version" from the same source, so
+     * AI must not download the variant again. A plain
+     * same-title recording at a genuinely different
+     * duration stays allowed (tight rule), and a variant
+     * far outside its tempo window does too.
+     */
+    fun sameOwnedVariant(
+        titleA: String, artistA: String, durationA: Long,
+        titleB: String, artistB: String, durationB: Long,
+    ): Boolean {
+        if (sameFingerprint(
+                titleA, artistA, durationA,
+                titleB, artistB, durationB,
+            )
+        ) {
+            return true
+        }
+        val keyA = noiseOnlyTitleKey(titleA)
+            ?: tombstoneTitleKey(titleA, artistA)
+        val keyB = noiseOnlyTitleKey(titleB)
+            ?: tombstoneTitleKey(titleB, artistB)
+        if (keyA.isBlank() || keyA != keyB) return false
+        if (!artistKeysMatch(
+                canonicalSourceKey(artistA),
+                canonicalSourceKey(artistB),
+            )
+        ) {
             return false
         }
         return durationWithinTolerance(
@@ -604,9 +697,11 @@ object AiGeminiIdeasPolicy {
         category: ContentCategory? = null,
     ): Boolean {
         val titleKey = normalizeKey(title)
-        if (titleKey.isBlank()) return false
+        if (titleKey.isBlank() && !isNoiseOnlyTitle(title)) {
+            return false
+        }
         val legacyTitleKey = legacyNormalizeKey(title)
-        val artistKey = normalizeKey(artist)
+        val artistKey = canonicalSourceKey(artist)
         val legacyArtistKey = legacyNormalizeKey(artist)
         // v4.10 canonical: noise/prefix variants of the
         // same deleted song match; stored old keys are
@@ -624,8 +719,14 @@ object AiGeminiIdeasPolicy {
             // they still guard the marked spelling.
             (canonicalTitle.isNotBlank() &&
                 canonicalStone ==
-                stripCombiningMarks(canonicalTitle))
-        val foldedStoneArtist = normalizeKey(stone.artistKey)
+                stripCombiningMarks(canonicalTitle)) ||
+            // v4.24: noise-only bucket — deleted "Live"
+            // blocks "Cover"/"Music" by the same artist.
+            (isNoiseOnlyTitle(title) &&
+                (stone.titleKey == "__noise__" ||
+                    isNoiseOnlyTitle(stone.titleKey)))
+        val foldedStoneArtist =
+            canonicalSourceKey(stone.artistKey)
         val artistMatches =
             artistKeysMatch(stone.artistKey, artistKey) ||
                 artistKeysMatch(foldedStoneArtist, artistKey) ||
@@ -687,12 +788,12 @@ object AiGeminiIdeasPolicy {
         // liked "Ali" must not claim "Khalid", and a blank
         // uploader is not evidence at all.
         val likedArtistKeys = profile.artists.map {
-            normalizeKey(it.first)
+            canonicalSourceKey(it.first)
         }.filter { it.isNotBlank() }
         fun likedArtist(result: SearchResult): Boolean =
             likedArtistKeys.any { artistKey ->
                 artistEvidenceMatch(
-                    artistKey, normalizeKey(result.artist),
+                    artistKey, canonicalSourceKey(result.artist),
                 ) || tokenBoundaryContains(
                     normalizeKey(result.title), artistKey,
                 )
@@ -1612,14 +1713,20 @@ class AiGeminiIdeasStore(context: Context) {
             val state = load()
             // Replace any same source+category entry (an
             // unmuted baseline becomes the active mute).
+            fun canon(key: String): String =
+                AiGeminiIdeasPolicy.canonicalSourceKey(key)
+                    .ifBlank { key }
             val freshKeys = sources.map {
-                it.sourceKey to it.category
+                canon(it.sourceKey) to it.category
             }.toSet()
             save(
                 state.copy(
                     muted = state.muted.filter {
-                        (it.sourceKey to it.category) !in freshKeys
-                    } + sources,
+                        (canon(it.sourceKey) to it.category) !in
+                            freshKeys
+                    } + sources.map {
+                        it.copy(sourceKey = canon(it.sourceKey))
+                    },
                 ),
             )
         }
@@ -1642,11 +1749,16 @@ class AiGeminiIdeasStore(context: Context) {
             // others. A legacy unscoped mute is re-scoped
             // to the OTHER categories (still active there)
             // instead of being deleted outright.
+            fun canon(key: String): String =
+                AiGeminiIdeasPolicy.canonicalSourceKey(key)
+                    .ifBlank { key }
+            val wanted = canon(sourceKey)
             val legacy = state.muted.firstOrNull {
-                it.sourceKey == sourceKey && it.category == null
+                canon(it.sourceKey) == wanted &&
+                    it.category == null
             }
             val kept = state.muted.filterNot {
-                it.sourceKey == sourceKey &&
+                canon(it.sourceKey) == wanted &&
                     (it.category == null || category == null ||
                         it.category == category)
             }
@@ -1656,7 +1768,10 @@ class AiGeminiIdeasStore(context: Context) {
                 ContentCategory.entries
                     .filter { it != category }
                     .map { other ->
-                        legacy.copy(category = other)
+                        legacy.copy(
+                            sourceKey = wanted,
+                            category = other,
+                        )
                     }
             } else {
                 emptyList()
@@ -1664,7 +1779,7 @@ class AiGeminiIdeasStore(context: Context) {
             save(
                 state.copy(
                     muted = kept + rescoped + AiMutedSource(
-                        sourceKey = sourceKey,
+                        sourceKey = wanted,
                         deletes = currentDeletes,
                         category = category,
                         baselineDeletes = currentDeletes,

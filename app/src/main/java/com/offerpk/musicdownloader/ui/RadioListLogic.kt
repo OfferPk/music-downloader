@@ -111,11 +111,13 @@ object RadioListLogic {
                 station.language, station.tags,
             ).joinToString(" "),
         )
-        // v4.21: Roman-Urdu alias (dil -> دل) like library.
+        // v4.24: alias word-prefix + boundary compact,
+        // same truth as library search.
+        val words = haystack.split(' ')
+            .filter { it.isNotEmpty() }
         return tokens.all { tok ->
-            LibrarySearchText.expandToken(tok).any { it in haystack }
-        } ||
-            tokens.joinToString("") in haystack.replace(" ", "")
+            LibrarySearchText.matchesToken(tok, words)
+        } || LibrarySearchText.compactMatches(tokens, words)
     }
 
     /** Favourites to show for this applied search, deduped. */

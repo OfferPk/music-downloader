@@ -96,8 +96,14 @@ class RadioBrowseV367Test {
             ),
             RadioBrowser.categoryFilters(RadioCategory.URDU),
         )
+        // v4.24: exactly six — language/tag crossed with
+        // hindi / हिन्दी / हिंदी, in that order.
         assertEquals(
-            listOf("language" to "hindi", "tag" to "hindi"),
+            listOf(
+                "language" to "hindi", "tag" to "hindi",
+                "language" to "हिन्दी", "tag" to "हिन्दी",
+                "language" to "हिंदी", "tag" to "हिंदी",
+            ),
             RadioBrowser.categoryFilters(RadioCategory.HINDI),
         )
         assertEquals(
@@ -111,6 +117,33 @@ class RadioBrowseV367Test {
         )
         assertTrue(
             RadioBrowser.categoryFilters(RadioCategory.ALL).isEmpty(),
+        )
+    }
+
+    @Test
+    fun hindiNoSearchBrowseIsSixPlansOfTwenty() {
+        // v4.24: six Hindi alternatives, existing plan
+        // limit logic gives 20 per plan, no search text.
+        val plans = RadioBrowser.requestPlans(
+            RadioBrowseQuery(
+                countryCode = null,
+                category = RadioCategory.HINDI,
+            ),
+        )
+        assertEquals(6, plans.size)
+        assertEquals(20, RadioBrowser.planLimit(plans.size))
+        assertTrue(
+            plans.all { ("limit" to "20") in it.params },
+        )
+        assertTrue(plans.none { it.localCategoryFilter })
+        val filters = plans.map { plan ->
+            plan.params.first {
+                it.first == "language" || it.first == "tag"
+            }
+        }
+        assertEquals(
+            RadioBrowser.categoryFilters(RadioCategory.HINDI),
+            filters,
         )
     }
 

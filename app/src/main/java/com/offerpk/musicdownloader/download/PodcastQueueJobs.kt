@@ -49,6 +49,8 @@ object PodcastQueueJobs {
          * saved order; null while downloading or failed.
          */
         val position: Int?,
+        /** Scheduler truth for a schedule-held job (v4.24). */
+        val scheduleReason: ScheduleWaitReason? = null,
     ) {
         val isWaiting: Boolean
             get() = kind == Kind.WAITING_WIFI ||
@@ -83,6 +85,7 @@ object PodcastQueueJobs {
     fun fromEpisodes(
         episodes: List<PodcastEpisode>,
         scheduleBlocked: Boolean = false,
+        scheduleReason: ScheduleWaitReason? = null,
     ): List<Job> {
         val seen = HashSet<String>()
         var nextPosition = 0
@@ -143,6 +146,13 @@ object PodcastQueueJobs {
                 },
                 autoWifiOnly = episode.autoWifiOnly,
                 position = position,
+                scheduleReason = if (
+                    kind == Kind.WAITING_SCHEDULE
+                ) {
+                    scheduleReason
+                } else {
+                    null
+                },
             )
         }
     }

@@ -153,7 +153,7 @@ internal fun naturalSortKey(text: String): String {
 }
 
 private val URDU_RANK: Map<Char, Int> =
-    "ابپتٹثجچحخدڈذرڑزژسشصضطظعغفقکگلمنوہیے"
+    "ابپتٹثجچحخدڈذرڑزژسشصضطظعغفقکگلمنںوہیے"
         .withIndex().associate { it.value to it.index }
 
 enum class LibraryBackAction { NONE, CLEAR_SELECTION, CLOSE_BROWSE_GROUP }

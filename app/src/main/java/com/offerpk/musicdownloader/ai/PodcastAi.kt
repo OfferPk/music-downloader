@@ -154,6 +154,22 @@ object PodcastAiPolicy {
         "nonstop", "non-stop", "jukebox", "radio live",
     )
 
+    // v4.24: every text match below folds Arabic/Urdu
+    // script variants (and Latin diacritics) on BOTH the
+    // haystack and the keyword, so an Arabic-spelling
+    // upload (انٹرويو, پوڈكاسٹ, كاروبار) matches the same
+    // Urdu keyword a correctly-spelled one does.
+    private fun folded(text: String): String =
+        AiGeminiIdeasPolicy.foldScript(text).lowercase()
+
+    private fun foldedHaystack(
+        title: String,
+        channel: String,
+    ): String = " ${folded(title)} ${folded(channel)} "
+
+    private val FOLDED_LIVE_MARKERS =
+        LIVE_MARKERS.map { folded(it) }
+
     /**
      * Hard podcast gate (v3.71): a pick must be at least
      * this long, carry podcast evidence, and never be a
@@ -176,6 +192,9 @@ object PodcastAiPolicy {
         "documentary", "پوڈکاسٹ", "گفتگو", "انٹرویو",
         "قسط", "مکالمہ",
     )
+
+    private val FOLDED_PODCAST_EVIDENCE =
+        PODCAST_EVIDENCE.map { folded(it) }.distinct()
 
     private val TOPIC_KEYWORDS: Map<String, List<String>> = mapOf(
         "business" to listOf(
@@ -234,9 +253,40 @@ object PodcastAiPolicy {
         ),
     )
 
+    private val FOLDED_TOPIC_KEYWORDS: Map<String, List<String>> =
+        TOPIC_KEYWORDS.mapValues { (_, words) ->
+            words.map { folded(it) }.distinct()
+        }
+
+    /**
+     * Canonical channel identity (v4.24): "Business Talk",
+     * "Business Talk Podcast", "Business Talk Show",
+     * "Business Talk - Topic", "Business Talk Official"
+     * and "Business Talk VEVO" are ONE channel, so its
+     * like/dislike weight never splits across spellings.
+     * [AiGeminiIdeasPolicy.canonicalSourceKey] already
+     * folds Arabic/Urdu script through normalizeKey and
+     * drops trailing topic/vevo/official; this drops the
+     * podcast dressing too, in any trailing order. A
+     * one-token name is never stripped to nothing: a
+     * channel literally called "Podcast" stays "podcast".
+     */
+    fun canonicalChannelKey(raw: String): String {
+        var tokens = AiGeminiIdeasPolicy
+            .canonicalSourceKey(raw)
+            .split(' ').filter { it.isNotBlank() }
+        while (tokens.size > 1 && tokens.last() in setOf(
+                "podcast", "show", "official", "topic", "vevo",
+            )
+        ) {
+            tokens = tokens.dropLast(1)
+        }
+        return tokens.joinToString(" ")
+    }
+
     fun topicsIn(text: String): List<String> {
-        val lower = " ${text.lowercase()} "
-        return TOPIC_KEYWORDS.filterValues { words ->
+        val lower = " ${folded(text)} "
+        return FOLDED_TOPIC_KEYWORDS.filterValues { words ->
             words.any { word ->
                 if (word.contains(' ')) {
                     word in lower
@@ -278,10 +328,32 @@ object PodcastAiPolicy {
         feedback: List<PodcastFeedback>,
     ): PodcastProfile {
         val topics = mutableMapOf<String, Double>()
-        val channels = mutableMapOf<String, Double>()
+        // v4.24: channels aggregate on the canonical key
+        // ("X Podcast" + "X - Topic" + "X" = one channel);
+        // the profile still carries a display label — the
+        // cleanest/shortest original spelling seen — because
+        // the local search query is built from it on-phone.
+        val channelWeights = linkedMapOf<String, Double>()
+        val channelLabels = mutableMapOf<String, String>()
         fun add(map: MutableMap<String, Double>, key: String, weight: Double) {
             if (key.isBlank() || weight == 0.0) return
             map[key] = (map[key] ?: 0.0) + weight
+        }
+        fun addChannel(raw: String, weight: Double) {
+            if (weight == 0.0) return
+            val key = canonicalChannelKey(raw)
+            // A name that is only dressing/noise ("Official
+            // Video") has no channel identity to aggregate
+            // or to search for; it never enters the profile.
+            if (key.isBlank()) return
+            val label = raw.trim().replace(Regex("\\s+"), " ")
+            if (label.isBlank()) return
+            channelWeights[key] =
+                (channelWeights[key] ?: 0.0) + weight
+            val current = channelLabels[key]
+            if (current == null || label.length < current.length) {
+                channelLabels[key] = label
+            }
         }
         var listened = 0
         var completed = 0
@@ -304,15 +376,21 @@ object PodcastAiPolicy {
             topicsIn("${item.title} ${item.channel}").forEach {
                 add(topics, it, weight)
             }
-            add(channels, item.channel.trim(), weight)
+            addChannel(item.channel, weight)
         }
         // Following a show is a real signal, weaker than listening.
         subscriptionTitles.forEach { title ->
             topicsIn(title).forEach { add(topics, it, 1.5) }
-            add(channels, title.trim(), 1.5)
+            addChannel(title, 1.5)
         }
+        // v4.24: only the latest verdict per episode counts
+        // — a SKIP later overturned by a LISTEN (same id or
+        // same episode fingerprint under a re-upload id)
+        // must not keep dragging topic/channel weight, the
+        // skipped count, or the skipped-episode block.
+        val latest = latestFeedback(feedback)
         var skipped = 0
-        feedback.forEach { event ->
+        latest.forEach { event ->
             val weight = when (event.action) {
                 PodcastFeedbackAction.SKIP -> {
                     skipped++
@@ -323,7 +401,7 @@ object PodcastAiPolicy {
             topicsIn("${event.title} ${event.channel}").forEach {
                 add(topics, it, weight)
             }
-            add(channels, event.channel.trim(), weight)
+            addChannel(event.channel, weight)
         }
         val preferred = if (listenedMinutes.isEmpty()) {
             45
@@ -336,23 +414,27 @@ object PodcastAiPolicy {
                 .filter { it.value > 0 }
                 .sortedByDescending { it.value }
                 .map { it.key to it.value },
-            channels = channels.entries
+            channels = channelWeights.entries
                 .filter { it.value > 0 }
                 .sortedByDescending { it.value }
-                .map { it.key to it.value },
+                .map {
+                    (channelLabels[it.key] ?: it.key) to it.value
+                },
             preferredMinutes = preferred,
             listenedCount = listened,
             completedCount = completed,
             skippedCount = skipped,
-            dislikedChannels = channels.entries
+            dislikedChannels = channelWeights.entries
                 .filter { it.value < 0 }
                 .sortedBy { it.value }
-                .map { it.key to it.value },
+                .map {
+                    (channelLabels[it.key] ?: it.key) to it.value
+                },
             dislikedTopics = topics.entries
                 .filter { it.value < 0 }
                 .sortedBy { it.value }
                 .map { it.key to it.value },
-            skippedEpisodes = feedback
+            skippedEpisodes = latest
                 .filter {
                     it.action == PodcastFeedbackAction.SKIP
                 }
@@ -388,8 +470,8 @@ object PodcastAiPolicy {
      * is not evidence that a video is a podcast.
      */
     fun hasPodcastEvidence(title: String, channel: String): Boolean {
-        val haystack = " ${title.lowercase()} ${channel.lowercase()} "
-        return PODCAST_EVIDENCE.any { word ->
+        val haystack = foldedHaystack(title, channel)
+        return FOLDED_PODCAST_EVIDENCE.any { word ->
             if (word.contains(' ') || word.any { it.code >= 128 }) {
                 word in haystack
             } else {
@@ -420,8 +502,8 @@ object PodcastAiPolicy {
         if (durationSec < MIN_PODCAST_SEC) return false
         if (durationSec > MAX_PODCAST_SEC) return false
         // Live/nonstop streams are not episodes (v3.75).
-        val haystack = " ${title.lowercase()} ${channel.lowercase()} "
-        if (LIVE_MARKERS.any { it in haystack }) return false
+        val haystack = foldedHaystack(title, channel)
+        if (FOLDED_LIVE_MARKERS.any { it in haystack }) return false
         if (!hasPodcastEvidence(title, channel)) return false
         val detected = ContentCategoryClassifier
             .classifyForAi(title, channel)
@@ -431,12 +513,16 @@ object PodcastAiPolicy {
                 !hasStrongPodcastWord(title, channel))
     }
 
+    private val FOLDED_STRONG_WORDS =
+        listOf("podcast", "episode", "پوڈکاسٹ")
+            .map { folded(it) }
+
     private fun hasStrongPodcastWord(
         title: String,
         channel: String,
     ): Boolean {
-        val haystack = " ${title.lowercase()} ${channel.lowercase()} "
-        return listOf("podcast", "episode", "پوڈکاسٹ").any { word ->
+        val haystack = foldedHaystack(title, channel)
+        return FOLDED_STRONG_WORDS.any { word ->
             word in haystack
         }
     }
@@ -485,28 +571,51 @@ object PodcastAiPolicy {
         }
     }
 
+    /**
+     * Profile channel weights by canonical key (v4.24):
+     * a profile built before canonical aggregation (or
+     * built by hand) may still carry raw spellings like
+     * "X Podcast" and "X - Topic" as separate rows —
+     * ranking sums them under one identity instead of
+     * matching only an exact spelling.
+     */
+    private fun channelWeightsByCanonical(
+        entries: List<Pair<String, Double>>,
+    ): Map<String, Double> {
+        val byKey = mutableMapOf<String, Double>()
+        entries.forEach { (name, weight) ->
+            val key = canonicalChannelKey(name)
+            if (key.isNotBlank()) {
+                byKey[key] = (byKey[key] ?: 0.0) + weight
+            }
+        }
+        return byKey
+    }
+
     fun rankCandidates(
         candidates: List<SearchResult>,
         profile: PodcastProfile,
         excludedIds: Set<String>,
     ): List<SearchResult> {
         val topicWeights = profile.topics.toMap()
-        val channelWeights = profile.channels.toMap()
+        val channelWeights =
+            channelWeightsByCanonical(profile.channels)
+        val dislikedWeights =
+            channelWeightsByCanonical(profile.dislikedChannels)
         fun score(result: SearchResult): Double {
             var value = 0.0
             topicsIn("${result.title} ${result.artist}").forEach {
                 value += (topicWeights[it] ?: 0.0) * 2.0
             }
-            channelWeights.entries.firstOrNull {
-                it.key.equals(result.artist.trim(), ignoreCase = true)
-            }?.let { value += it.value * 2.0 }
-            // v4.12: skipped channel/topic sinks below an
-            // unknown one instead of scoring the same.
-            profile.dislikedChannels.firstOrNull {
-                it.first.equals(
-                    result.artist.trim(), ignoreCase = true,
-                )
-            }?.let { value += it.second * 2.0 }
+            val channelKey = canonicalChannelKey(result.artist)
+            if (channelKey.isNotBlank()) {
+                channelWeights[channelKey]
+                    ?.let { value += it * 2.0 }
+                // v4.12: skipped channel/topic sinks below an
+                // unknown one instead of scoring the same.
+                dislikedWeights[channelKey]
+                    ?.let { value += it * 2.0 }
+            }
             topicsIn("${result.title} ${result.artist}")
                 .forEach { topic ->
                     profile.dislikedTopics.firstOrNull {
@@ -578,22 +687,24 @@ object PodcastAiPolicy {
         seenIds: Set<String>,
     ): PodcastHistoryItem? {
         val topicWeights = profile.topics.toMap()
-        val channelWeights = profile.channels.toMap()
+        val channelWeights =
+            channelWeightsByCanonical(profile.channels)
+        val dislikedWeights =
+            channelWeightsByCanonical(profile.dislikedChannels)
         fun score(item: PodcastHistoryItem): Double {
             var value = 0.0
             topicsIn("${item.title} ${item.channel}").forEach {
                 value += (topicWeights[it] ?: 0.0) * 2.0
             }
-            channelWeights.entries.firstOrNull {
-                it.key.equals(item.channel.trim(), ignoreCase = true)
-            }?.let { value += it.value * 2.0 }
-            // v4.13: offline uses the same dislike truth
-            // as online ranking.
-            profile.dislikedChannels.firstOrNull {
-                it.first.equals(
-                    item.channel.trim(), ignoreCase = true,
-                )
-            }?.let { value += it.second * 2.0 }
+            val channelKey = canonicalChannelKey(item.channel)
+            if (channelKey.isNotBlank()) {
+                channelWeights[channelKey]
+                    ?.let { value += it * 2.0 }
+                // v4.13: offline uses the same dislike truth
+                // as online ranking.
+                dislikedWeights[channelKey]
+                    ?.let { value += it * 2.0 }
+            }
             topicsIn("${item.title} ${item.channel}")
                 .forEach { topic ->
                     profile.dislikedTopics.firstOrNull {
@@ -622,9 +733,10 @@ object PodcastAiPolicy {
                     // live stream or >6h compilation the
                     // online gate rejects never picks offline.
                     item.durationMs <= MAX_PODCAST_SEC * 1000L &&
-                    LIVE_MARKERS.none { marker ->
-                        marker in " ${item.title.lowercase()} " +
-                            "${item.channel.lowercase()} "
+                    FOLDED_LIVE_MARKERS.none { marker ->
+                        marker in foldedHaystack(
+                            item.title, item.channel,
+                        )
                     } &&
                     ContentCategoryClassifier.classifyForAi(
                         item.title, item.channel,
@@ -652,10 +764,75 @@ object PodcastAiPolicy {
      * never comes back as a fresh recommendation.
      */
     /**
-     * Negative-memory retention (v4.15): SKIP signals are
-     * the "never again" record, so LISTEN signals evict
-     * first; a plain takeLast let 200 listens erase every
-     * skip and the skipped episode returned. Chronology
+     * Latest verdict per episode (v4.24): two feedback
+     * rows are the same episode when the id matches OR
+     * the episode fingerprint matches (a re-upload under
+     * a new id is still the episode Chief judged). Of
+     * those, the latest [PodcastFeedback.atMs] wins; a
+     * tie goes to the later entry. Survivors keep their
+     * original order. Blank ids and blank fingerprints
+     * ("|") are no identity at all, so corrupt rows can
+     * never supersede unrelated episodes. Episode
+     * numbers stay in the fingerprint: a skipped
+     * Episode 5 never supersedes or blocks Episode 6.
+     */
+    fun latestFeedback(
+        feedback: List<PodcastFeedback>,
+    ): List<PodcastFeedback> {
+        val keep = latestFeedbackIndices(feedback)
+        return feedback.filterIndexed { i, _ -> i in keep }
+    }
+
+    private fun latestFeedbackIndices(
+        feedback: List<PodcastFeedback>,
+    ): Set<Int> {
+        val fingerprints = feedback.map {
+            podcastFingerprintKey(it.title, it.channel)
+        }
+        // An entry is superseded exactly when it is not
+        // the (atMs, index) maximum of its id group or of
+        // its fingerprint group, so two group-max maps
+        // decide it in one pass instead of pairwise.
+        val bestById = HashMap<String, Int>()
+        val bestByFingerprint = HashMap<String, Int>()
+        fun beats(candidate: Int, current: Int?): Boolean =
+            current == null ||
+                feedback[candidate].atMs >
+                feedback[current].atMs ||
+                (feedback[candidate].atMs ==
+                    feedback[current].atMs &&
+                    candidate > current)
+        feedback.forEachIndexed { i, event ->
+            if (event.id.isNotBlank() &&
+                beats(i, bestById[event.id])
+            ) {
+                bestById[event.id] = i
+            }
+            val fingerprint = fingerprints[i]
+            if (fingerprint != "|" &&
+                beats(i, bestByFingerprint[fingerprint])
+            ) {
+                bestByFingerprint[fingerprint] = i
+            }
+        }
+        return feedback.indices.filter { i ->
+            val event = feedback[i]
+            (event.id.isBlank() || bestById[event.id] == i) &&
+                (fingerprints[i] == "|" ||
+                    bestByFingerprint[fingerprints[i]] == i)
+        }.toSet()
+    }
+
+    /**
+     * Negative-memory retention (v4.15, v4.24): when the
+     * store must shrink, superseded verdicts evict first
+     * — they no longer decide anything — then latest
+     * LISTENs, so a latest SKIP ("never again") is the
+     * last thing lost; a plain takeLast let listens
+     * erase every skip and the skipped episode returned.
+     * Within a tier the oldest evicts first. Superseded
+     * rows only ever fill leftover space under the cap,
+     * never displace a latest verdict, and chronology
      * of the survivors is preserved.
      */
     fun retainFeedback(
@@ -664,16 +841,44 @@ object PodcastAiPolicy {
     ): List<PodcastFeedback> {
         if (max <= 0) return emptyList()
         if (items.size <= max) return items
-        val keep = items.withIndex().sortedWith(
-            compareByDescending<IndexedValue<PodcastFeedback>> {
-                it.value.action == PodcastFeedbackAction.SKIP
-            }.thenByDescending { it.index },
-        ).take(max).map { it.index }.toSet()
+        val latest = latestFeedbackIndices(items)
+        fun keepTier(index: Int): Int {
+            val skip =
+                items[index].action == PodcastFeedbackAction.SKIP
+            return when {
+                index in latest && skip -> 3
+                index in latest -> 2
+                skip -> 1
+                else -> 0
+            }
+        }
+        val keep = items.indices.sortedWith(
+            compareByDescending<Int> { keepTier(it) }
+                .thenByDescending { it },
+        ).take(max).toSet()
         return items.filterIndexed { i, _ -> i in keep }
     }
 
     /** Shown-pick memory cap (v4.16): one place only. */
     const val MAX_SEEN = 5_000
+
+    /**
+     * Seen retention (v4.24): blanks drop, a repeated id
+     * keeps its LAST position (a pick seen again is the
+     * newest memory, not the oldest), and the bounded
+     * store keeps the newest [MAX_SEEN]. The old
+     * distinct() kept the first position, so a re-shown
+     * pick could be evicted as "old" while still fresh.
+     */
+    fun retainSeenIds(ids: List<String>): List<String> {
+        val lastIndex = HashMap<String, Int>()
+        ids.forEachIndexed { i, id ->
+            if (id.isNotBlank()) lastIndex[id] = i
+        }
+        return ids.filterIndexed { i, id ->
+            id.isNotBlank() && lastIndex[id] == i
+        }.takeLast(MAX_SEEN)
+    }
 
     /**
      * Append a shown pick to seen memory (v4.16). The UI
@@ -683,19 +888,23 @@ object PodcastAiPolicy {
     fun appendSeen(
         seenIds: List<String>,
         videoId: String,
-    ): List<String> =
-        (seenIds + videoId).filter { it.isNotBlank() }
-            .distinct().takeLast(MAX_SEEN)
+    ): List<String> = retainSeenIds(seenIds + videoId)
 
+    /**
+     * Every seen id in retention order (v4.24): stored
+     * seen first, then feedback in its own order, then
+     * today's pick last — a repeat anywhere becomes the
+     * newest entry instead of keeping its old slot.
+     */
     fun seenIds(
         feedback: List<PodcastFeedback>,
         storedSeenIds: Collection<String>,
         todayPickId: String? = null,
-    ): Set<String> = buildSet {
-        addAll(storedSeenIds.filter { it.isNotBlank() })
-        feedback.forEach { add(it.id) }
-        todayPickId?.takeIf { it.isNotBlank() }?.let { add(it) }
-    }
+    ): Set<String> = retainSeenIds(
+        storedSeenIds.toList() +
+            feedback.map { it.id } +
+            listOfNotNull(todayPickId),
+    ).toSet()
 
     /** Skip-cap verdict for one more Skip tap today. */
     data class SkipDecision(
@@ -716,12 +925,26 @@ object PodcastAiPolicy {
      * LISTEN makes the episode eligible again, LISTEN then
      * SKIP blocks it; both events never net against each
      * other forever.
+     * v4.24: the same holds across a re-upload — an old
+     * verdict with the same id OR the same episode
+     * fingerprint is replaced, so SKIP on the old upload
+     * and LISTEN on the new one cannot both stand (and
+     * Episode 6 never replaces Episode 5's verdict).
      */
     fun feedbackWith(
         existing: List<PodcastFeedback>,
         event: PodcastFeedback,
-    ): List<PodcastFeedback> =
-        existing.filterNot { it.id == event.id } + event
+    ): List<PodcastFeedback> {
+        val eventKey =
+            podcastFingerprintKey(event.title, event.channel)
+        return existing.filterNot { old ->
+            (event.id.isNotBlank() && old.id == event.id) ||
+                (eventKey != "|" &&
+                    podcastFingerprintKey(
+                        old.title, old.channel,
+                    ) == eventKey)
+        } + event
+    }
 
     fun skipDecision(
         skipsDay: String,

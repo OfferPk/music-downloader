@@ -387,7 +387,29 @@ class CookieStore(context: Context) {
             val expiry = fields[4].trim().toLongOrNull()
                 ?: return false
             if (expiry < 0L) return false
-            val name = fields[5].trim()
+            val name = fields[5]
+            val value = fields[6]
+            // v4.24: shape truth — an empty/space-only
+            // value or a non-RFC-token name yt-dlp cannot
+            // send is not a live login. The stored line is
+            // judged exactly as written (no trim truth
+            // split). Control characters in any field
+            // drop only this line; the rest stays usable.
+            // A value may contain '=' and inner spaces.
+            if (name.isEmpty() || name != name.trim() ||
+                value.isBlank() ||
+                name.any { ch ->
+                    !(ch.isLetterOrDigit() ||
+                        ch in "!#$%&'*+-.^_`|~")
+                } ||
+                fields.any { field ->
+                    field.any {
+                        it.code < 32 || it.code == 127
+                    }
+                }
+            ) {
+                return false
+            }
             // v4.19: every kept login cookie must be secure.
             // yt-dlp honours this flag, so secure=FALSE could
             // ride a plaintext hop even though the app itself
@@ -565,9 +587,10 @@ class CookieStore(context: Context) {
 
         fun parse(rawText: String, nowSec: Long): CookieSummary? {
             val text = normalizeImportText(rawText)
-            if (text.any { it.code < 9 || it.code in 11..31 }) {
-                return null
-            }
+            // v4.24: one control-character line drops alone
+            // (lineShapeAllowed); it no longer rejects the
+            // whole file and every good login with it. A
+            // mostly-malformed file still fails below.
             val lines = text.lineSequence().take(MAX_LINES + 1).toList()
             if (lines.size > MAX_LINES) return null
             var total = 0

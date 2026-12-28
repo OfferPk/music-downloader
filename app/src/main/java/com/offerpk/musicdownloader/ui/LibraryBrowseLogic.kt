@@ -71,7 +71,7 @@ internal object LibraryBrowseLogic {
             }
             .sortedWith(
                 compareBy<LibraryBrowseGroup> { it.isUnknown }
-                    .thenBy { it.key },
+                    .thenBy { naturalSortKey(it.key) },
             )
     }
 
@@ -109,12 +109,11 @@ internal object LibraryBrowseLogic {
         val tokens = LibrarySearchText.tokens(query)
         if (tokens.isEmpty()) return groups
         return groups.filter { group ->
-            val label = LibrarySearchText.normalize(group.label)
+            val words = LibrarySearchText.normalize(group.label)
+                .split(' ').filter { it.isNotEmpty() }
             tokens.all { token ->
-                LibrarySearchText.expandToken(token)
-                    .any { it in label }
-            } ||
-                tokens.joinToString("") in label.replace(" ", "")
+                LibrarySearchText.matchesToken(token, words)
+            } || LibrarySearchText.compactMatches(tokens, words)
         }
     }
 

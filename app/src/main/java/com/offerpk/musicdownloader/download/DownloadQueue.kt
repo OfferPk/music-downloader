@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.download
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.diagnostics.ErrorHistoryStore
@@ -15,7 +16,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -178,6 +178,14 @@ object DownloadQueue {
     @Volatile
     private var settings: SettingsStore? = null
     private var lastPersistedFailed: String? = null
+    private var lastEncodeDropped = 0
+    private var persistenceInitialized = false
+
+    private val _failedDroppedCount = MutableStateFlow(0)
+
+    /** Oldest failed rows removed by the cap (v4.24). */
+    val failedDroppedCount: StateFlow<Int> =
+        _failedDroppedCount.asStateFlow()
 
     /**
      * Restore persisted failed jobs into history (v2.95) so
@@ -186,7 +194,14 @@ object DownloadQueue {
      * at app start; a second call never duplicates rows.
      */
     fun initPersistence(settings: SettingsStore) {
+        // Second call must not recount the same trim.
+        if (persistenceInitialized) return
+        persistenceInitialized = true
         this.settings = settings
+        synchronized(lock) {
+            _failedDroppedCount.value =
+                settings.failedDroppedCount
+        }
         val restored = DownloadQueueUx.decodeFailed(
             settings.failedDownloads,
         )
@@ -213,7 +228,7 @@ object DownloadQueue {
                         ),
                     )
                 }
-            while (history.size > 50) history.removeAt(history.lastIndex)
+            recordFailedDroppedLocked(trimHistoryLocked())
         }
         publishStatus()
     }
@@ -222,6 +237,44 @@ object DownloadQueue {
     /** Active + queued + finished jobs, for the Downloads screen. */
     val snapshots: StateFlow<List<Snapshot>> = _snapshots.asStateFlow()
     private val history = mutableListOf<Snapshot>()
+
+    /**
+     * History retention (v4.24): failed links are the
+     * retryable record, so done/cancelled rows evict
+     * first and the cap is 500, not 50 — a failed batch
+     * no longer silently loses its oldest links.
+     * Caller holds [lock].
+     */
+    /** Returns how many FAILED rows the cap removed. */
+    private fun trimHistoryLocked(): Int {
+        var droppedFailed = 0
+        while (history.size > MAX_HISTORY) {
+            val evict = history.indexOfLast {
+                it.status != JobStatus.FAILED
+            }.takeIf { it >= 0 } ?: history.lastIndex
+            if (history[evict].status == JobStatus.FAILED) {
+                droppedFailed++
+            }
+            history.removeAt(evict)
+        }
+        return droppedFailed
+    }
+
+    /** Caller holds [lock]. */
+    private fun recordFailedDroppedLocked(dropped: Int) {
+        if (dropped <= 0) return
+        val next = _failedDroppedCount.value + dropped
+        _failedDroppedCount.value = next
+        settings?.failedDroppedCount = next
+    }
+
+    /** User saw the dropped-failed notice (v4.24). */
+    fun dismissFailedDroppedNotice() {
+        synchronized(lock) {
+            _failedDroppedCount.value = 0
+            settings?.failedDroppedCount = 0
+        }
+    }
 
     fun clearCompleted() {
         synchronized(lock) { history.removeAll { it.status == JobStatus.DONE } }
@@ -254,6 +307,7 @@ object DownloadQueue {
             }
             before - history.size
         }
+        if (owner == null) dismissFailedDroppedNotice()
         publishStatus() // v4.17 backoff-only clear too
         return removed
     }
@@ -540,23 +594,78 @@ object DownloadQueue {
                     task.state.value,
                 )
                 var startFailed = false
+                var startFailure: DownloadState.Error? = null
                 try {
                     task.start()
-                } catch (_: Exception) {
-                    // Never leave the queue stuck on a task that failed to
-                    // start: cancelling puts its state to Idle, which the
-                    // wait below reads as finished.
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // v4.24: an Error (missing class/native
+                    // lib) is a failed download with a
+                    // retryable history row, not a silent
+                    // Cancelled row or a dead worker.
                     startFailed = true
+                    startFailure = DownloadState.Error(
+                        appContext?.getString(
+                            R.string.err_download_generic,
+                        ) ?: "Download could not finish — " +
+                            "try again, or try another " +
+                            "song. Details has the " +
+                            "technical reason.",
+                        "queue start failure: " +
+                            e.javaClass.simpleName,
+                    )
                     // Isolated: a throwing cancel must not kill
                     // this worker and strand the queue.
                     runCatching { task.cancelActive() }
                 }
-                val terminal = task.state.first { state ->
-                    publishStatus()
-                    watcher.accept(state, force = startFailed)
+                // Stall watchdog (v4.24): poll the shared
+                // state; a progress signature unchanged for
+                // the cap ends this job as a retryable
+                // Error (.part kept by the failed path
+                // below) instead of holding its engine —
+                // and every job behind it — forever.
+                val stallWatcher =
+                    DownloadQueueGuard.StallWatcher()
+                var lastPublished: DownloadState? = null
+                var terminal: DownloadState? = startFailure
+                var watchdogFired = false
+                while (terminal == null) {
+                    val state = task.state.value
+                    if (state != lastPublished) {
+                        lastPublished = state
+                        publishStatus()
+                    }
+                    when {
+                        watcher.accept(
+                            state, force = startFailed,
+                        ) -> terminal = state
+                        stallWatcher.observe(
+                            state,
+                            System.currentTimeMillis(),
+                        ) -> {
+                            watchdogFired = true
+                            runCatching { task.cancelActive() }
+                            terminal = DownloadState.Error(
+                                appContext?.getString(
+                                    R.string
+                                        .download_stalled_retry,
+                                ) ?: "The download stopped " +
+                                    "moving, so it was paused " +
+                                    "safely. Your downloaded " +
+                                    "part is kept; please tap " +
+                                    "Retry to continue it.",
+                                "queue-watchdog: no " +
+                                    "progress, timeout; " +
+                                    ".part kept",
+                            )
+                        }
+                        else -> delay(500)
+                    }
                 }
+                val terminalState: DownloadState = terminal!!
                 synchronized(lock) {
-                    if (terminal is DownloadState.Done) {
+                    if (terminalState is DownloadState.Done) {
                         // v3.54: a success clears the same
                         // job's older Failed entry (pair
                         // identity), so a song that downloaded
@@ -575,20 +684,22 @@ object DownloadQueue {
                         0,
                         Snapshot(
                             task.owner, task.label, task.url,
-                            when (terminal) {
+                            when (terminalState) {
                                 is DownloadState.Done -> JobStatus.DONE
                                 is DownloadState.Error -> JobStatus.FAILED
                                 else -> JobStatus.CANCELLED
                             },
-                            terminal,
+                            terminalState,
                             task.category,
                             task.options,
                         ),
                     )
-                    while (history.size > 50) history.removeAt(history.lastIndex)
+                    recordFailedDroppedLocked(
+                        trimHistoryLocked(),
+                    )
                 }
                 publishStatus()
-                if (terminal is DownloadState.Error) {
+                if (terminalState is DownloadState.Error) {
                     // Persistent diagnostics history (v2.46): record the
                     // failure so it survives process death. The store
                     // scrubs links/paths/tokens before storage and caps
@@ -601,26 +712,26 @@ object DownloadQueue {
                                 ErrorHistoryStore.record(
                                     ctx,
                                     task.owner,
-                                    terminal.message,
-                                    terminal.details,
+                                    terminalState.message,
+                                    terminalState.details,
                                 )
                             }
                         }
                     }
                 }
-                if (terminal is DownloadState.Done && task.url.isNotBlank()) {
+                if (terminalState is DownloadState.Done && task.url.isNotBlank()) {
                     // A success clears the auto-retry budget, so a much
                     // later failure of the same link retries afresh.
                     synchronized(lock) { retryCounts.remove(pairKey(task)) }
                 }
-                if (terminal !is DownloadState.Done) {
+                if (terminalState !is DownloadState.Done) {
                     // The short wait lets the killed yt-dlp process
                     // actually stop writing before anything is swept or
                     // the next download starts in the same folder.
                     delay(PART_CLEANUP_DELAY_MS)
                     val now = System.currentTimeMillis()
                     withContext(Dispatchers.IO) {
-                        if (terminal is DownloadState.Idle) {
+                        if (terminalState is DownloadState.Idle) {
                             // Cancelled by the user: remove THIS
                             // task's half-written .part files now
                             // (v3.36 — other songs' kept resume
@@ -646,8 +757,9 @@ object DownloadQueue {
                 // Permanent failures (private/login/unsupported) are not
                 // retried — they would only loop; network and integrity
                 // failures resume the kept .part on the next attempt.
-                if (terminal is DownloadState.Error && autoRetry &&
-                    task.url.isNotBlank()
+                if (terminalState is DownloadState.Error && autoRetry &&
+                    task.url.isNotBlank() && !watchdogFired &&
+                    startFailure == null
                 ) {
                     // v4.10: kind-classified decision; 429
                     // honours Retry-After, bot-check /
@@ -657,7 +769,7 @@ object DownloadQueue {
                     }
                     val retryDelayMs = DownloadIntegrity
                         .queueRetryDelayMs(
-                            terminal.message, terminal.details,
+                            terminalState.message, terminalState.details,
                             count,
                             kotlin.random.Random.nextDouble(),
                         )
@@ -675,10 +787,47 @@ object DownloadQueue {
                 publishStatus()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Contained: finally below frees the owner;
-                // the worker picks the next task.
+            } catch (e: Throwable) {
+                // Contained (v4.24): record the failure so
+                // the link stays retryable, unless this
+                // task already has its terminal row.
                 runCatching { task.cancelActive() }
+                synchronized(lock) {
+                    val alreadyRecorded = history.any {
+                        it.owner == task.owner &&
+                            it.url == task.url &&
+                            it.category == task.category &&
+                            it.options == task.options &&
+                            it.status != JobStatus.ACTIVE &&
+                            it.status != JobStatus.QUEUED
+                    }
+                    if (!alreadyRecorded) {
+                        history.add(
+                            0,
+                            Snapshot(
+                                task.owner, task.label,
+                                task.url, JobStatus.FAILED,
+                                DownloadState.Error(
+                                    appContext?.getString(
+                                        R.string
+                                            .err_download_generic,
+                                    ) ?: "Download could " +
+                                        "not finish — try " +
+                                        "again, or try " +
+                                        "another song. " +
+                                        "Details has the " +
+                                        "technical reason.",
+                                    "queue handling failure: " +
+                                        e.javaClass.simpleName,
+                                ),
+                                task.category, task.options,
+                            ),
+                        )
+                        recordFailedDroppedLocked(
+                            trimHistoryLocked(),
+                        )
+                    }
+                }
             } finally {
                 synchronized(lock) {
                     activeTasks.remove(task)
@@ -762,7 +911,8 @@ object DownloadQueue {
         // could otherwise write an older encoded list after a
         // newer one and resurrect/lose a failed row.
         synchronized(lock) {
-            val encoded = DownloadQueueUx.encodeFailed(
+            val report = DownloadQueueUx
+                .encodeFailedWithReport(
                 history.filter { it.status == JobStatus.FAILED }
                     .map {
                         DownloadQueueUx.FailedJob(
@@ -776,9 +926,17 @@ object DownloadQueue {
                         )
                     },
             )
-            if (encoded != lastPersistedFailed) {
-                store.failedDownloads = encoded
-                lastPersistedFailed = encoded
+            // Encode-cap loss counted once per increase,
+            // never double-counted on every publish.
+            if (report.dropped > lastEncodeDropped) {
+                recordFailedDroppedLocked(
+                    report.dropped - lastEncodeDropped,
+                )
+            }
+            lastEncodeDropped = report.dropped
+            if (report.text != lastPersistedFailed) {
+                store.failedDownloads = report.text
+                lastPersistedFailed = report.text
             }
         }
     }
@@ -885,4 +1043,5 @@ object DownloadQueue {
         DownloadIntegrity.isPartFile(name)
 
     private const val PART_CLEANUP_DELAY_MS = 700L
+    private const val MAX_HISTORY = 500
 }

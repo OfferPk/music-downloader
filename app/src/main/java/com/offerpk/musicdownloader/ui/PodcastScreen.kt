@@ -1405,6 +1405,9 @@ private fun PodcastNowPlayingCard(
             }
             // Jump back / forward — the buttons a long podcast
             // needs when something was missed or is worth skipping.
+            // v4.24: jump order -30s -15s +15s +30s;
+            // speed chips and Play/Stop stay RTL.
+            MediaLtr {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1436,6 +1439,7 @@ private fun PodcastNowPlayingCard(
                         )
                     }
                 }
+            }
             }
 
             // Playback speed. FlowRow so the chips wrap instead of

@@ -14,6 +14,8 @@ enum class ScheduleWaitReason {
     QUIET_HOURS,
     WAITING_WIFI,
     WAITING_CHARGING,
+    /** Window and quiet hours together allow no minute. */
+    NEVER_ALLOWED,
 }
 
 enum class ScheduleDecision { ALLOW, WAIT }
@@ -22,9 +24,11 @@ enum class ScheduleDecision { ALLOW, WAIT }
  * Download scheduler settings (v2.74). Times are minutes of the
  * local day (0..1439). The window is start-inclusive,
  * end-exclusive and may wrap past midnight (22:00-06:00).
- * start == end means the window is open all day. Quiet hours use
- * the same wrap rule and block starts even inside the window;
- * they only apply while [quietEnabled] is on.
+ * start == end means the window is open all day. Quiet hours
+ * wrap the same way and block starts even inside the window,
+ * but quiet start == end is an empty quiet range (v4.24):
+ * it must not silently block the whole day. They only apply
+ * while [quietEnabled] is on.
  */
 data class ScheduleConfig(
     val enabled: Boolean = false,
@@ -125,6 +129,18 @@ object DownloadScheduler {
         }
     }
 
+    /**
+     * Quiet-hours range (v4.24): equal start/end means no
+     * quiet minute at all, unlike the download window where
+     * equal start/end deliberately means open all day.
+     */
+    fun inQuietRange(minute: Int, start: Int, end: Int): Boolean {
+        val s = sanitizeMinute(start)
+        val e = sanitizeMinute(end)
+        if (s == e) return false
+        return inRange(minute, s, e)
+    }
+
     /** Time rules only: inside the window and outside quiet hours. */
     fun timeAllowed(config: ScheduleConfig, minute: Int): Boolean {
         val c = config.sanitized()
@@ -132,7 +148,7 @@ object DownloadScheduler {
             return false
         }
         if (c.quietEnabled &&
-            inRange(minute, c.quietStartMinute, c.quietEndMinute)
+            inQuietRange(minute, c.quietStartMinute, c.quietEndMinute)
         ) {
             return false
         }
@@ -222,7 +238,11 @@ object DownloadScheduler {
         }
         val until = minutesUntilTimeWindow(c, minuteOfDay)
         val reason = when {
-            c.quietEnabled && inRange(
+            // v4.24: name the impossible combination plainly;
+            // the job stays saved and Download Now Anyway
+            // remains the user's own override.
+            until == null -> ScheduleWaitReason.NEVER_ALLOWED
+            c.quietEnabled && inQuietRange(
                 minuteOfDay, c.quietStartMinute, c.quietEndMinute,
             ) -> ScheduleWaitReason.QUIET_HOURS
             !inRange(

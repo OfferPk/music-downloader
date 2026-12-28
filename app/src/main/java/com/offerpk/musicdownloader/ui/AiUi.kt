@@ -2283,7 +2283,7 @@ fun AiDownloadsSection(
                                                         ownedIds &&
                                                     ownedPrints.none {
                                                         AiGeminiIdeasPolicy
-                                                            .sameFingerprint(
+                                                            .sameOwnedVariant(
                                                                 result.title,
                                                                 result.artist,
                                                                 result

@@ -394,10 +394,13 @@ object QueueSearchPolicy {
                     .filterNotNull()
                     .joinToString(separator = " "),
             )
+            val haystackWords = haystack.split(' ')
+                .filter { it.isNotEmpty() }
             words.all { word ->
-                // v4.12: Roman-Urdu aliases here too.
-                LibrarySearchText.expandToken(word)
-                    .any { it in haystack }
+                // v4.24: alias word-prefix here too.
+                LibrarySearchText.matchesToken(
+                    word, haystackWords,
+                )
             }
         }
     }

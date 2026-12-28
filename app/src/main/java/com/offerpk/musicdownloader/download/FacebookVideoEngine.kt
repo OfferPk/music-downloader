@@ -125,8 +125,19 @@ class FacebookVideoEngine(
     @Volatile
     private var currentJob: Job? = null
 
+    /**
+     * The live attempt's cookie request + orphan handle
+     * (v4.24): one holder, so cancel always abandons the
+     * exact pair its callback will finish/release, and a
+     * newer attempt never inherits an older orphan's lease.
+     */
+    private class AttemptLease(
+        val request: YoutubeDLRequest,
+        val orphan: ExtractorUsers.ProcessHandle,
+    )
+
     @Volatile
-    private var currentCookieRequest: YoutubeDLRequest? = null
+    private var currentAttempt: AttemptLease? = null
 
     /** When the running download started (v3.36 cancel scope). */
     @Volatile
@@ -366,24 +377,60 @@ class FacebookVideoEngine(
         DownloadQueueGuard.resetStateIfUnchanged(_state)
     }
 
-    private fun releaseCurrentCookies() {
-        currentCookieRequest?.let {
-            downloadEngine.releaseCookies(it)
+    /** Take the current attempt out of the slot (cancel side). */
+    private fun takeCurrentAttempt(): AttemptLease? {
+        val attempt = currentAttempt
+        currentAttempt = null
+        return attempt
+    }
+
+    /**
+     * Actual process end (callback or synchronous throw):
+     * finish the orphan and release THIS attempt's lease.
+     * The identity check means an old orphan's callback can
+     * never clear a newer attempt's slot. Both steps are
+     * idempotent (finish is a CAS; lease release removes
+     * the request from the lease map exactly once).
+     */
+    private fun finishAttempt(attempt: AttemptLease) {
+        attempt.orphan.finish()
+        downloadEngine.releaseCookies(attempt.request)
+        if (currentAttempt === attempt) {
+            currentAttempt = null
         }
-        currentCookieRequest = null
+    }
+
+    /**
+     * Start the yt-dlp process for [attempt]. A synchronous
+     * throw means no callback will ever arrive, so finish +
+     * release here and rethrow (existing error handling
+     * unchanged); a started process finishes in its
+     * onEndProcess/onError callback instead.
+     */
+    private inline fun <T> startAttemptProcess(
+        attempt: AttemptLease,
+        start: () -> T,
+    ): T = try {
+        start()
+    } catch (error: Throwable) {
+        finishAttempt(attempt)
+        throw error
     }
 
     fun cancelCurrent() {
         if (!DownloadQueue.cancel(OWNER)) {
             // Invalidate + take the job atomically (v2.98),
             // then cancel it outside the gate lock.
-            val job = gate.invalidateAndTake {
+            val (job, attempt) = gate.invalidateAndTake {
                 val taken = currentJob
                 currentJob = null
-                taken
+                taken to takeCurrentAttempt()
             }
             job?.cancel()
-            releaseCurrentCookies()
+            // The process may still be running: abandon the
+            // orphan + its lease to the actual callback
+            // instead of releasing the lease under it (v4.24).
+            attempt?.orphan?.abandon()
             _state.value = DownloadState.Idle
             // Explicit cancel: THIS download's partials go
             // at once (v3.36 — other kept resume bytes in
@@ -406,13 +453,16 @@ class FacebookVideoEngine(
 
     /** Queue callback: cancel the download that is actually running. */
     private fun cancelActiveDownload() {
-        val job = gate.invalidateAndTake {
+        val (job, attempt) = gate.invalidateAndTake {
             val taken = currentJob
             currentJob = null
-            taken
+            taken to takeCurrentAttempt()
         }
         job?.cancel()
-        releaseCurrentCookies()
+        // Same orphan rule as cancelCurrent (v4.24): the
+        // lease is released by the actual callback, never
+        // here while the process may still be running.
+        attempt?.orphan?.abandon()
         _state.value = DownloadState.Idle
     }
 
@@ -1046,9 +1096,18 @@ context.getString(R.string.err_not_facebook_link),
             // Deterministic name: <title>-<videoId>.<ext>.
             .addOption("-o", File(targetDir, "%(title).80B-%(id)s.%(ext)s").absolutePath)
         request.withNetworkTimeouts(NetworkTimeouts.Kind.DOWNLOAD)
-        currentCookieRequest = request
-        downloadEngine.applyDataSaverSpeedLimit(request)
-        val job = YoutubeDL.download(
+        val attemptLease = AttemptLease(
+            request, ExtractorUsers.beginProcess(),
+        )
+        currentAttempt = attemptLease
+        try {
+            downloadEngine.applyDataSaverSpeedLimit(request)
+        } catch (error: Throwable) {
+            // No process will start: finish + release now.
+            finishAttempt(attemptLease)
+            throw error
+        }
+        val job = startAttemptProcess(attemptLease) { YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->
                 // Called on a background thread; StateFlow is thread-safe.
@@ -1059,7 +1118,7 @@ context.getString(R.string.err_not_facebook_link),
             },
             onStartProcess = { },
             onEndProcess = { response ->
-                downloadEngine.releaseCookies(request)
+                finishAttempt(attemptLease)
                 if (!gate.isCurrent(gen)) return@download
                 if (response.exitCode == 0) {
                     scope.launch(
@@ -1258,7 +1317,7 @@ message = context.getString(
                 }
             },
             onError = { error ->
-                downloadEngine.releaseCookies(request)
+                finishAttempt(attemptLease)
                 if (!gate.isCurrent(gen)) return@download
                 val raw = error.message ?: ""
                 if (!audioOnly && merged &&
@@ -1289,14 +1348,21 @@ message = context.getString(
                     )
                 }
             },
-        )
+        ) }
         // Register atomically against cancel (v2.98): if a
         // cancel landed while yt-dlp was starting, this job
         // is refused and cancelled here instead of running
         // orphaned past its own cancellation.
         if (!gate.registerIfCurrent(gen, job) { currentJob = it }) {
             job.cancel()
-            releaseCurrentCookies()
+            // Refused after start: the process may still
+            // run, so abandon THIS attempt (never release
+            // its lease here, never touch a newer attempt's
+            // slot); its callback finishes + releases (v4.24).
+            attemptLease.orphan.abandon()
+            if (currentAttempt === attemptLease) {
+                currentAttempt = null
+            }
         }
     }
 

@@ -1245,6 +1245,15 @@
     <string name="queued_schedule_reason_quiet">Quiet hours on hain (%1$s–%2$s), is liye naye downloads rukay hain.</string>
     <string name="queued_schedule_reason_wifi">Wi-Fi (bina meter walay connection) ka intezar hai.</string>
     <string name="queued_schedule_reason_charging">Phone ke charging par lagne ka intezar hai.</string>
+    <string name="queued_schedule_reason_never">آپ کے ڈاؤن لوڈ کے وقت اور خاموشی کے وقت میں کوئی وقت ایسا نہیں بچتا جب ڈاؤن لوڈ شروع ہو سکے۔ ڈاؤن لوڈ محفوظ رہے گا؛ براہ کرم ایک وقت بدل دیں، یا ”پھر بھی ابھی ڈاؤن لوڈ کریں“ استعمال کریں۔</string>
+    <string name="scheduler_quiet_equal_note">اگر خاموشی کا آغاز اور اختتام ایک ہی وقت ہو تو خاموشی کا وقت بند سمجھیں۔</string>
+    <string name="downloads_failed_dropped_notice">%1$d سب سے پرانے ناکام ڈاؤن لوڈ ہٹا دیے گئے ہیں، کیونکہ صرف تازہ ترین 500 محفوظ رکھے جاتے ہیں۔ نئے ناکام ڈاؤن لوڈ یہیں محفوظ ہوتے رہیں گے۔</string>
+    <string name="err_update_slow_connection">اس وقت رابطہ بہت سست ہے۔ ڈاؤن لوڈ شدہ حصہ محفوظ ہے؛ جہاں رکا تھا وہیں سے جاری رکھنے کے لیے براہ کرم دوبارہ کوشش دبائیں۔</string>
+    <string name="backup_preview_duplicates_merged">دوہرے گانوں کی %1$d قطاریں اور دوہری پلے لسٹس کی %2$d قطاریں ضم کی گئیں؛ آپ کا کوئی گانا یا پلے لسٹ حذف نہیں کی گئی۔</string>
+    <string name="backup_preview_smart_overflow">50 کی حد سے زیادہ %1$d اسمارٹ پلے لسٹیں بحال نہیں ہوں گی۔ آپ کی محفوظ اسمارٹ پلے لسٹیں حذف نہیں ہوں گی۔</string>
+    <string name="download_stalled_retry">ڈاؤن لوڈ آگے بڑھنا رک گیا تھا، اس لیے اسے حفاظت سے روک دیا گیا ہے۔ آپ کا ڈاؤن لوڈ شدہ حصہ محفوظ ہے؛ جاری رکھنے کے لیے براہ کرم دوبارہ کوشش دبائیں۔</string>
+    <string name="smart_playlist_limit_title">اسمارٹ پلے لسٹیں پوری ہو گئی ہیں</string>
+    <string name="smart_playlist_limit_body">آپ کے پاس پہلے ہی 50 اسمارٹ پلے لسٹیں ہیں، اس لیے یہ نئی محفوظ نہیں ہوئی۔ آپ کی کوئی محفوظ پلے لسٹ حذف نہیں ہوئی۔ براہ کرم پہلے ایک حذف کریں، پھر اسے دوبارہ محفوظ کریں۔</string>
     <string name="scheduler_title">ڈاؤن لوڈ کا وقت مقرر کریں</string>
     <string name="scheduler_desc">Naye downloads sirf aap ke tay kiye waqt mein shuru honge. Jo download chal raha hai woh kabhi nahi rukta. Rukay hue downloads app band honay aur phone restart honay par bhi save rehte hain, aur Phir Bhi Abhi Download hamesha schedule ko bypass kar deta hai. Phone gehri neend mein ho to Android scheduled start thoda late kar sakta hai; phir ye aglay jagny par ya app khulne par shuru ho jata hai.</string>
     <string name="scheduler_enable">Download Scheduler Istemal Karein</string>

@@ -992,6 +992,14 @@ fun NetworkBackupSection(
                         )
                     },
                 )
+                Text(
+                    stringResource(
+                        R.string.scheduler_quiet_equal_note,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -1131,6 +1139,9 @@ fun NetworkBackupSection(
                                 ScheduleWaitReason.WAITING_CHARGING ->
                                     R.string
                                         .queued_schedule_reason_charging
+                                ScheduleWaitReason.NEVER_ALLOWED ->
+                                    R.string
+                                        .queued_schedule_reason_never
                                 else -> R.string
                                     .queued_schedule_reason_window
                             },
@@ -2033,6 +2044,28 @@ fun NetworkBackupSection(
                                 R.string
                                     .backup_preview_podcast_auto_download,
                                 preview.podcastAutoDownloadToAdd,
+                            ),
+                        )
+                    }
+                    if (preview.duplicateSongRowsMerged > 0 ||
+                        preview.duplicateLibraryRowsMerged > 0
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_duplicates_merged,
+                                preview.duplicateSongRowsMerged,
+                                preview
+                                    .duplicateLibraryRowsMerged,
+                            ),
+                        )
+                    }
+                    if (preview.smartPlaylistsOverflow > 0) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .backup_preview_smart_overflow,
+                                preview.smartPlaylistsOverflow,
                             ),
                         )
                     }

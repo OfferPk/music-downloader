@@ -263,6 +263,11 @@ class DownloadEngine(
         request: YoutubeDLRequest,
         url: String,
     ): YoutubeDLRequest {
+        // One lease per request (v4.24): a second call
+        // must not add a second --cookies or leak the
+        // first lease. Explicit user Clear still ends
+        // credentials at once through clearCookies().
+        if (cookieLeases.containsKey(request)) return request
         cookieStore.fileForUrl(url)?.let { file ->
             cookieLeases[request] = file
             request.addOption("--cookies", file.absolutePath)
@@ -283,6 +288,15 @@ class DownloadEngine(
      *  callback from an update the watchdog already declared
      *  stuck must not stamp success/failure over the next one. */
     private var ytdlpUpdateGeneration = 0
+
+    /**
+     * Watchdog-abandoned update (v4.24): UI/waiters are
+     * released at the cap, but this release runs only at
+     * the actual callback, so no download or second
+     * update races a binary still being replaced.
+     */
+    private var ytdlpOrphanGeneration = -1
+    private var ytdlpOrphanRelease: (() -> Unit)? = null
 
     /** Completes with the running update's outcome (v3.48),
      *  so a download that starts while the app-open
@@ -650,6 +664,12 @@ class DownloadEngine(
                 return
             }
             if (initRunning) {
+                onDone?.invoke(false)
+                return
+            }
+            // Never unpack over a watchdog-orphaned
+            // update still replacing the binary (v4.24).
+            if (ExtractorUsers.orphanUpdateCount() > 0) {
                 onDone?.invoke(false)
                 return
             }
@@ -1802,11 +1822,17 @@ class DownloadEngine(
                         ),
                     )
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // v4.24: Error too — terminal, never stuck.
                 if (gen == podcastGeneration) {
                     val message = friendlyError(e)
                     _podcastDownloadState.value =
-                        DownloadState.Error(message, e.message)
+                        DownloadState.Error(
+                            message,
+                            SecretScrub.scrub(
+                                e.message.orEmpty(),
+                            ),
+                        )
                     onError(message)
                 }
             }
@@ -2090,8 +2116,8 @@ context.getString(R.string.err_link_unreadable),
                 // cancelCurrent() already put the state back to Idle.
             } catch (e: DownloadFailure) {
                 if (gen == generation) _state.value = e.toErrorState()
-            } catch (e: Exception) {
-                // v4.07: an unexpected DB/MediaStore/copy failure
+            } catch (e: Throwable) {
+                // v4.07/v4.24: DB/MediaStore/copy/Error failure
                 // must end as Error, never leave the queue worker
                 // waiting forever on a non-terminal state.
                 if (gen == generation) {
@@ -2130,8 +2156,8 @@ context.getString(R.string.err_link_unreadable),
                 }
             } catch (_: CancellationException) {
                 // cancelCurrent() already put the state back to Idle.
-            } catch (e: Exception) {
-                // v4.12 terminal guarantee: no path leaves
+            } catch (e: Throwable) {
+                // v4.12/v4.24 terminal guarantee: no path leaves
                 // the queue waiting on a non-terminal state.
                 if (gen == generation) {
                     _state.value = DownloadState.Error(
@@ -2166,8 +2192,10 @@ context.getString(R.string.err_link_unreadable),
                 _state.value =
                     e.toErrorState(youtubeVideoIdFromUrl(url))
             }
-        } catch (e: Exception) {
-            // v4.07: see shared path — queue must never stick.
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // v4.07/v4.24: see shared path — never stick.
             if (gen == generation) {
                 _state.value = DownloadState.Error(
                     friendlyError(e),
@@ -2199,7 +2227,9 @@ context.getString(R.string.err_link_unreadable),
         } catch (e: DownloadFailure) {
             if (gen == generation) _state.value = e.toErrorState()
             return
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             if (gen == generation) {
                 _state.value = DownloadState.Error(
                     friendlyError(e),
@@ -2238,8 +2268,8 @@ context.getString(R.string.err_link_unreadable),
                     repository.getSongsByVideoId(entry.videoId),
                     category?.name,
                 ) { repository.audioFileExists(it) }
-            } catch (e: Exception) {
-                // v4.12: a DB hiccup on one entry counts
+            } catch (e: Throwable) {
+                // v4.12/v4.24: a DB hiccup/Error on one entry
                 // that song failed, never kills the playlist.
                 if (e is CancellationException) throw e
                 failed++
@@ -2283,8 +2313,8 @@ context.getString(R.string.err_link_unreadable),
                 // Private, removed or age-restricted song — count it
                 // and move on to the next one.
                 failed++
-            } catch (e: Exception) {
-                // v4.12: finish-path DB/MediaStore failure
+            } catch (e: Throwable) {
+                // v4.12/v4.24: finish-path failure/Error
                 // counts this song failed; playlist goes on.
                 if (e is CancellationException) throw e
                 failed++
@@ -2459,9 +2489,11 @@ context.getString(R.string.err_link_unreadable),
                     addOption("--extractor-args", args)
                 }
             }
+        val orphan = ExtractorUsers.beginProcess()
         val job = YoutubeDL.download(
             request = request,
             onEndProcess = { response ->
+                orphan.finish()
                 releaseCookies(request)
                 if (cont.isActive) {
                     val entries = parsePlaylistEntries(response.out)
@@ -2476,6 +2508,7 @@ context.getString(R.string.err_link_unreadable),
                 }
             },
             onError = { error ->
+                orphan.finish()
                 releaseCookies(request)
                 if (cont.isActive) {
                     cont.resumeWithException(
@@ -2486,7 +2519,8 @@ context.getString(R.string.err_link_unreadable),
         )
         cont.invokeOnCancellation {
             job.cancel()
-            releaseCookies(request)
+            // Lease/user release at the actual callback.
+            orphan.abandon()
         }
     }
 
@@ -2976,37 +3010,65 @@ context.getString(R.string.err_link_unreadable),
         // no process handle; a late callback is dropped by
         // the isActive guard below.
         request.withNetworkTimeouts(NetworkTimeouts.Kind.METADATA)
+        // v4.24: timeout/cancel stops waiting, not the
+        // process. The orphan stays an extractor user and
+        // keeps its cookie lease until the actual callback.
+        val orphan = ExtractorUsers.beginInfo()
         try {
             return withTimeoutOrNull(NetworkTimeouts.INFO_CAP_MS) {
-                fetchInfoUnbounded(request, url)
-            } ?: throw DownloadFailure(
-                context.getString(R.string.err_timed_out_try_again),
-                NetworkTimeouts.TIMEOUT_MARKER,
-            )
-        } finally {
-            releaseCookies(request)
+                fetchInfoUnbounded(request, url) {
+                    orphan.finish()
+                    releaseCookies(request)
+                }
+            } ?: run {
+                orphan.abandon()
+                throw DownloadFailure(
+                    context.getString(
+                        R.string.err_timed_out_try_again,
+                    ),
+                    NetworkTimeouts.TIMEOUT_MARKER,
+                )
+            }
+        } catch (e: CancellationException) {
+            orphan.abandon()
+            throw e
         }
     }
 
     private suspend fun fetchInfoUnbounded(
         request: YoutubeDLRequest,
         url: String? = null,
+        onActualCallback: () -> Unit,
     ): VideoInfo =
         suspendCancellableCoroutine { cont ->
             // getInfo hands back no process handle to cancel; the
             // isActive guard drops a late callback, and a cancelled
             // coroutine never goes on to start the download.
-            YoutubeDL.getInfo(
-                request = request,
-                onSuccess = { info -> if (cont.isActive) cont.resume(info) },
-                onError = { error ->
-                    if (cont.isActive) {
-                        cont.resumeWithException(
-                            DownloadFailure(friendlyError(error, url), error.message),
-                        )
-                    }
-                },
-            )
+            try {
+                YoutubeDL.getInfo(
+                    request = request,
+                    onSuccess = { info ->
+                        onActualCallback()
+                        if (cont.isActive) cont.resume(info)
+                    },
+                    onError = { error ->
+                        onActualCallback()
+                        if (cont.isActive) {
+                            cont.resumeWithException(
+                                DownloadFailure(
+                                    friendlyError(error, url),
+                                    error.message,
+                                ),
+                            )
+                        }
+                    },
+                )
+            } catch (e: Throwable) {
+                // Synchronous refusal: no callback is coming,
+                // so the lease/user release here is truthful.
+                onActualCallback()
+                throw e
+            }
         }
 
     /** Runs one yt-dlp download; returns its exit code and raw stderr. */
@@ -3026,6 +3088,7 @@ context.getString(R.string.err_link_unreadable),
         // podcast episode) may take as long as it flows, a
         // stalled one fails and --continue resumes it.
         request.withNetworkTimeouts(NetworkTimeouts.Kind.DOWNLOAD)
+        val orphan = ExtractorUsers.beginProcess()
         val job = YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->
@@ -3046,12 +3109,14 @@ context.getString(R.string.err_link_unreadable),
             },
             onStartProcess = { },
             onEndProcess = { response ->
+                orphan.finish()
                 releaseCookies(request)
                 if (cont.isActive) {
                     cont.resume(response.exitCode to (response.err ?: ""))
                 }
             },
             onError = { error ->
+                orphan.finish()
                 releaseCookies(request)
                 if (cont.isActive) {
                     cont.resumeWithException(
@@ -3063,7 +3128,8 @@ context.getString(R.string.err_link_unreadable),
         onJob(job)
         cont.invokeOnCancellation {
             job.cancel()
-            releaseCookies(request)
+            // Lease/user release at the actual callback.
+            orphan.abandon()
         }
     }
 
@@ -3411,6 +3477,10 @@ context.getString(R.string.err_file_missing_song),
      */
     private fun extractorUsersCount(): Int =
         DownloadQueue.activeCount() +
+            // v4.24: timeout/watchdog orphans still use
+            // the binary until their actual callback.
+            ExtractorUsers.activeCount() +
+            ExtractorUsers.orphanUpdateCount() +
             if (_podcastDownloadState.value is
                 DownloadState.FetchingInfo ||
                 _podcastDownloadState.value is
@@ -3520,16 +3590,26 @@ context.getString(R.string.err_file_missing_song),
         gen: Int,
     ) {
         val running = synchronized(this) { ytdlpUpdateRunning }
-        val version = _ytdlpVersion.value ?: runCatching {
-            YoutubeDL.version(context.applicationContext)
-        }.getOrNull()?.also { _ytdlpVersion.value = it }
+        val version = _ytdlpVersion.value ?: if (
+            ExtractorUsers.orphanUpdateCount() > 0
+        ) {
+            null
+        } else {
+            runCatching {
+                YoutubeDL.version(context.applicationContext)
+            }.getOrNull()?.also { _ytdlpVersion.value = it }
+        }
         val needs = YtdlpUpdatePolicy
             .needsUpdateBeforeDownload(
                 lastSuccessMs = settings.lastYtdlpUpdateCheck,
                 version = version,
                 nowMs = System.currentTimeMillis(),
             )
-        if (!running && !needs) return
+        if (!running && !needs &&
+            ExtractorUsers.orphanUpdateCount() == 0
+        ) {
+            return
+        }
         if (gen == generation) {
             _state.value = DownloadState.Downloading(
                 title = context.getString(
@@ -3579,11 +3659,17 @@ context.getString(R.string.err_file_missing_song),
             val ok = withTimeoutOrNull(capMs) {
                 existing.await()
             } ?: return YtdlpUpdateOutcome.STILL_RUNNING
-            return if (ok) {
-                YtdlpUpdateOutcome.UPDATED
-            } else {
-                YtdlpUpdateOutcome.FAILED_CLEAN
+            return when {
+                ok -> YtdlpUpdateOutcome.UPDATED
+                // Watchdog released the waiter, but the
+                // binary may still be mid-replacement.
+                ExtractorUsers.orphanUpdateCount() > 0 ->
+                    YtdlpUpdateOutcome.STILL_RUNNING
+                else -> YtdlpUpdateOutcome.FAILED_CLEAN
             }
+        }
+        if (ExtractorUsers.orphanUpdateCount() > 0) {
+            return YtdlpUpdateOutcome.STILL_RUNNING
         }
         // Another download is using the extractor: do not
         // replace it underneath that task.
@@ -3617,19 +3703,21 @@ context.getString(R.string.err_file_missing_song),
             val ok = withTimeoutOrNull(capMs) {
                 raced.await()
             } ?: return YtdlpUpdateOutcome.STILL_RUNNING
-            return if (ok) {
-                YtdlpUpdateOutcome.UPDATED
-            } else {
-                YtdlpUpdateOutcome.FAILED_CLEAN
+            return when {
+                ok -> YtdlpUpdateOutcome.UPDATED
+                ExtractorUsers.orphanUpdateCount() > 0 ->
+                    YtdlpUpdateOutcome.STILL_RUNNING
+                else -> YtdlpUpdateOutcome.FAILED_CLEAN
             }
         }
         val ok = withTimeoutOrNull(capMs) {
             done.await()
         } ?: return YtdlpUpdateOutcome.STILL_RUNNING
-        return if (ok) {
-            YtdlpUpdateOutcome.UPDATED
-        } else {
-            YtdlpUpdateOutcome.FAILED_CLEAN
+        return when {
+            ok -> YtdlpUpdateOutcome.UPDATED
+            ExtractorUsers.orphanUpdateCount() > 0 ->
+                YtdlpUpdateOutcome.STILL_RUNNING
+            else -> YtdlpUpdateOutcome.FAILED_CLEAN
         }
     }
 
@@ -3667,16 +3755,33 @@ context.getString(R.string.err_file_missing_song),
         }
         _ytdlpUpdateState.value = YtdlpUpdateState.Updating
 
-        // Exactly one outcome per generation wins; a callback
-        // arriving after the watchdog fired is ignored.
-        fun finish(ok: Boolean) {
+        // Exactly one outcome per generation wins. A
+        // callback after the watchdog is ignored for
+        // stamps/UI, but it is the actual end of the
+        // orphan update and releases its extractor user.
+        fun finish(ok: Boolean, watchdog: Boolean = false) {
+            var orphanRelease: (() -> Unit)? = null
             val completion = synchronized(this) {
-                if (!ytdlpUpdateRunning ||
-                    generation != ytdlpUpdateGeneration
-                ) {
+                if (generation != ytdlpUpdateGeneration) {
+                    return
+                }
+                if (!ytdlpUpdateRunning) {
+                    if (!watchdog &&
+                        generation == ytdlpOrphanGeneration
+                    ) {
+                        orphanRelease = ytdlpOrphanRelease
+                        ytdlpOrphanRelease = null
+                        ytdlpOrphanGeneration = -1
+                    }
+                    orphanRelease?.invoke()
                     return
                 }
                 ytdlpUpdateRunning = false
+                if (watchdog) {
+                    ytdlpOrphanGeneration = generation
+                    ytdlpOrphanRelease =
+                        ExtractorUsers.beginOrphanUpdate()
+                }
                 ytdlpUpdateCompletion.also {
                     ytdlpUpdateCompletion = null
                 }
@@ -3706,13 +3811,14 @@ context.getString(R.string.err_file_missing_song),
             onDone?.invoke(ok)
         }
 
-        // Watchdog (v3.37): if neither callback ever fires the
-        // running flag used to stick for the life of the
-        // process, refusing every later update. Declare it
-        // failed after the cap so the next attempt can run.
+        // Watchdog (v3.37, orphan truth v4.24): declare
+        // the wait failed after the cap so UI/waiters are
+        // not stuck, but keep the orphan extractor user
+        // until the actual callback — the next attempt
+        // must not race a binary still being replaced.
         scope.launch {
             delay(YtdlpUpdatePolicy.WATCHDOG_MS)
-            finish(false)
+            finish(false, watchdog = true)
         }
         scope.launch {
             try {

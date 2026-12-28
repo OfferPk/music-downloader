@@ -265,12 +265,12 @@ class AsalGapsV415Test {
     @Test fun negativeMemorySurvivesCaps() {
         val feedback = listOf(
             PodcastFeedback(
-                "skip1", "T", "C",
+                "skip1", "Skip Episode", "C",
                 PodcastFeedbackAction.SKIP, 1L,
             ),
         ) + (1..50).map {
             PodcastFeedback(
-                "listen$it", "T", "C",
+                "listen$it", "Listen Episode $it", "C",
                 PodcastFeedbackAction.LISTEN, 1L + it,
             )
         }
@@ -289,7 +289,7 @@ class AsalGapsV415Test {
         )
         val keptMuted = AiGeminiIdeasPolicy.retainMuted(muted, 4)
         assertTrue(
-            keptMuted.any { it.sourceKey == "naat-old" },
+            keptMuted.any { it.sourceKey == "naat old" },
         )
     }
 

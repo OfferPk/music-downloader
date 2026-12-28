@@ -120,6 +120,9 @@ internal object LibrarySearchText {
         "mehfil" to "محفل", "kalaam" to "کلام",
         "kalam" to "کلام", "manqabat" to "منقبت",
         "yaad" to "یاد", "dard" to "درد",
+        // v4.24 common Roman-Urdu spellings.
+        "muhabbat" to "محبت", "qawali" to "قوالی",
+        "udas" to "اداس", "yad" to "یاد",
     )
     // v4.23: multi-map — گانا expands to gaana AND gana,
     // اداس to sad AND udaas; associate() dropped variants.
@@ -127,17 +130,80 @@ internal object LibrarySearchText {
         ALIASES.entries.groupBy({ it.value }, { it.key })
             .mapValues { it.value.toSet() }
 
-    fun expandToken(token: String): Set<String> =
-        setOfNotNull(token, ALIASES[token]) +
+    /**
+     * Alias closure (v4.24): token -> Urdu canonical ->
+     * every Roman variant, so "muhabbat" also finds a
+     * Roman "Mohabbat" title and "gaana"/"gana" agree.
+     */
+    fun expandToken(token: String): Set<String> {
+        val canonical = ALIASES[token] ?: token
+        return setOf(token, canonical) +
+            ALIASES_REVERSE[canonical].orEmpty() +
             ALIASES_REVERSE[token].orEmpty()
+    }
+
+    private fun isAliasToken(token: String): Boolean =
+        token in ALIASES || token in ALIASES_REVERSE
+
+    /**
+     * One query token against haystack words (v4.24).
+     * Alias-known words match by word-prefix only, so
+     * "dil" finds Dil/Dilbar/دل but not Adil, and "sad"
+     * does not claim Asad. Ordinary words keep the old
+     * substring behaviour ("slam" still finds Aslam).
+     */
+    fun matchesToken(
+        token: String,
+        haystackWords: List<String>,
+    ): Boolean {
+        val forms = expandToken(token)
+        return if (isAliasToken(token)) {
+            haystackWords.any { word ->
+                forms.any { word.startsWith(it) }
+            }
+        } else {
+            haystackWords.any { word ->
+                forms.any { it in word }
+            }
+        }
+    }
+
+    /**
+     * Joined-typing fallback (v4.24), word-boundary
+     * anchored: "دلنشین" finds "دل نشین" and "dil se"
+     * finds "Dilse", but a mid-word substring such as
+     * بنیاد no longer matches a دل query.
+     */
+    fun compactMatches(
+        queryTokens: List<String>,
+        haystackWords: List<String>,
+    ): Boolean {
+        if (queryTokens.isEmpty() || haystackWords.isEmpty()) {
+            return false
+        }
+        // Alias-form combinations, bounded.
+        var queries = setOf("")
+        for (token in queryTokens.take(6)) {
+            queries = queries.flatMap { prefix ->
+                expandToken(token).map { prefix + it }
+            }.toSet()
+            if (queries.size > 256) break
+        }
+        return haystackWords.indices.any { start ->
+            val joined = haystackWords
+                .drop(start).joinToString("")
+            queries.any { it.isNotEmpty() && joined.startsWith(it) }
+        }
+    }
 
     /** Generic folded match for any surface (v4.23). */
     fun matchesText(haystack: String, query: String): Boolean {
         val queryTokens = tokens(query)
         if (queryTokens.isEmpty()) return true
-        val folded = normalize(haystack)
+        val words = normalize(haystack)
+            .split(' ').filter { it.isNotEmpty() }
         return queryTokens.all { tok ->
-            expandToken(tok).any { it in folded }
+            matchesToken(tok, words)
         }
     }
 
@@ -181,7 +247,7 @@ internal object LibrarySearchText {
             artist == query ||
                 aliasQueries.all { artist in it } -> 2
             queryTokens.all { tok ->
-                expandToken(tok).any { it in title }
+                matchesToken(tok, titleWords)
             } -> 1
             else -> 0
         }
@@ -198,9 +264,14 @@ internal object LibrarySearchText {
                 song.releaseYear?.toString(),
             ).joinToString(" "),
         )
-        if (queryTokens.all { tok -> expandToken(tok).any { it in haystack } }) return true
-        val compactQuery = queryTokens.joinToString("")
-        return compactQuery.isNotEmpty() &&
-            compactQuery in haystack.replace(" ", "")
+        val words = haystack.split(' ')
+            .filter { it.isNotEmpty() }
+        if (queryTokens.all { tok ->
+                matchesToken(tok, words)
+            }
+        ) {
+            return true
+        }
+        return compactMatches(queryTokens, words)
     }
 }
