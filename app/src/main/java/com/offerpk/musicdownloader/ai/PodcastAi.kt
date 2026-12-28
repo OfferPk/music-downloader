@@ -450,6 +450,41 @@ object PodcastAiPolicy {
      * fingerprints (same episode re-uploaded) keep only
      * the best-ranked copy.
      */
+    // v4.23: skipped-episode identity ignores trailing
+    // podcast/show/official/topic dressing on title and
+    // channel ("Business Talk" == "Business Talk Podcast"
+    // / "X Podcast"), but episode numbers stay — Episode 6
+    // is never blocked by a skipped Episode 5.
+    fun podcastFingerprintKey(
+        title: String,
+        channel: String,
+    ): String {
+        fun strip(raw: String): String {
+            var tokens = AiGeminiIdeasPolicy.normalizeKey(raw)
+                .split(' ').filter { it.isNotBlank() }
+            while (tokens.size > 1 && tokens.last() in setOf(
+                    "podcast", "show", "official", "topic",
+                )
+            ) {
+                tokens = tokens.dropLast(1)
+            }
+            return tokens.joinToString(" ")
+        }
+        return strip(title) + "|" + strip(channel)
+    }
+
+    fun isSkippedEpisode(
+        title: String,
+        channel: String,
+        skipped: List<Pair<String, String>>,
+    ): Boolean {
+        val key = podcastFingerprintKey(title, channel)
+        if (key == "|") return false
+        return skipped.any {
+            podcastFingerprintKey(it.first, it.second) == key
+        }
+    }
+
     fun rankCandidates(
         candidates: List<SearchResult>,
         profile: PodcastProfile,
@@ -499,13 +534,10 @@ object PodcastAiPolicy {
                     result.videoId !in excludedIds &&
                     // v4.12: a skipped episode re-uploaded
                     // under a new id never returns.
-                    profile.skippedEpisodes.none { skipped ->
-                        AiGeminiIdeasPolicy.sameFingerprint(
-                            result.title, result.artist,
-                            result.durationSec,
-                            skipped.first, skipped.second, 0L,
-                        )
-                    } &&
+                    !isSkippedEpisode(
+                        result.title, result.artist,
+                        profile.skippedEpisodes,
+                    ) &&
                     passesPodcastGate(
                         result.title, result.artist,
                         result.durationSec,
@@ -580,15 +612,20 @@ object PodcastAiPolicy {
                     0.0
                 }
                 item.id.isNotBlank() && item.id !in seenIds &&
-                    profile.skippedEpisodes.none { skipped ->
-                        AiGeminiIdeasPolicy.sameFingerprint(
-                            item.title, item.channel,
-                            item.durationMs / 1000L,
-                            skipped.first, skipped.second, 0L,
-                        )
-                    } &&
+                    !isSkippedEpisode(
+                        item.title, item.channel,
+                        profile.skippedEpisodes,
+                    ) &&
                     !item.played && ratio < 0.2 &&
                     item.durationMs >= MIN_OFFLINE_SEC * 1000L &&
+                    // v4.23: offline gate = online gate — a
+                    // live stream or >6h compilation the
+                    // online gate rejects never picks offline.
+                    item.durationMs <= MAX_PODCAST_SEC * 1000L &&
+                    LIVE_MARKERS.none { marker ->
+                        marker in " ${item.title.lowercase()} " +
+                            "${item.channel.lowercase()} "
+                    } &&
                     ContentCategoryClassifier.classifyForAi(
                         item.title, item.channel,
                     ).let { detected ->
@@ -743,7 +780,14 @@ object PodcastAiPolicy {
         // wins and no song hunt ever starts from Gemini.
         val queryWords = query.lowercase()
             .split(Regex("[^a-z]+")).filter { it.isNotBlank() }
-        if ("podcast" !in queryWords ||
+        // v4.23: Urdu-script query words are invisible to
+        // the [^a-z] split — "قوالی podcast" passed. The
+        // classifier (script-folded) gates them too.
+        val detected = ContentCategoryClassifier
+            .classifyForAi(query)
+        if (detected == ContentCategory.NAAT ||
+            detected == ContentCategory.QAWWALI ||
+            "podcast" !in queryWords ||
             queryWords.size > 10 ||
             queryWords.any {
                 it in setOf(

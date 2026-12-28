@@ -1132,8 +1132,43 @@ object BackupExportSnapshot {
         winner: BackupSong,
         loser: BackupSong,
     ): BackupSong {
-        val djWinner = winner.djBpm != null ||
-            winner.djEnergy != null
+        // v4.23: DJ measurement is one unit — the latest
+        // analysed copy wins whole, missing fields fill
+        // from the other; a BPM-only winner must not drop
+        // the loser's energy/confidence (restore then
+        // rejects the measurement as invented).
+        val djFromWinner = (winner.djAnalyzedAt ?: 0L) >=
+            (loser.djAnalyzedAt ?: 0L)
+        val djPrimary = if (djFromWinner) winner else loser
+        val djOther = if (djFromWinner) loser else winner
+        // Skip start/end are one pair from one copy —
+        // never a Franken-pair joined across copies.
+        val skipFromWinner = (winner.skipUpdatedAt ?: 0L) >=
+            (loser.skipUpdatedAt ?: 0L)
+        val skipPrimary = if (skipFromWinner) winner else loser
+        val mergedLyrics = mergeLyrics(
+            winner.lyrics, loser.lyrics,
+        ).let { merged ->
+            if (merged.syncedLrc == null &&
+                merged.plainLyrics == null
+            ) {
+                null
+            } else {
+                BackupLyrics(
+                    syncedLrc = merged.syncedLrc,
+                    plainLyrics = merged.plainLyrics,
+                    isCustom = merged.isCustom,
+                    offsetMs = merged.offsetMs,
+                    hasOffsetProfile = merged.hasOffsetProfile,
+                    alternateLyrics = merged.alternate?.text,
+                    alternateKind = merged.alternate?.kind?.name,
+                    alternateLanguage =
+                        merged.alternate?.language?.tag,
+                    alternateOriginalChecksum =
+                        merged.alternate?.originalChecksum,
+                )
+            }
+        }
         return winner.copy(
             isFavourite = winner.isFavourite ||
                 loser.isFavourite,
@@ -1147,7 +1182,7 @@ object BackupExportSnapshot {
             dateAddedMs = listOfNotNull(
                 winner.dateAddedMs, loser.dateAddedMs,
             ).minOrNull(),
-            lyrics = winner.lyrics ?: loser.lyrics,
+            lyrics = mergedLyrics,
             album = winner.album ?: loser.album,
             genre = winner.genre ?: loser.genre,
             releaseYear = winner.releaseYear ?: loser.releaseYear,
@@ -1156,37 +1191,34 @@ object BackupExportSnapshot {
             durationSec = maxOf(
                 winner.durationSec, loser.durationSec,
             ),
+            // Cap after merge (v4.23): 150+150 bookmarks
+            // past the parse cap failed export verify.
             bookmarks = (winner.bookmarks + loser.bookmarks)
                 .distinctBy {
                     listOf(
-                        it.positionMs, it.title, it.note, it.kind,
+                        it.positionMs, it.endPositionMs,
+                        it.title, it.note, it.kind, it.category,
                     ).joinToString("|")
-                },
-            skipStartMs = winner.skipStartMs ?: loser.skipStartMs,
-            skipEndMs = winner.skipEndMs ?: loser.skipEndMs,
-            skipUpdatedAt = winner.skipUpdatedAt
-                ?: loser.skipUpdatedAt,
+                }
+                .sortedBy { it.positionMs }
+                .take(BookmarkPolicy.MAX_PER_TRACK),
+            customArtworkFileName =
+                winner.customArtworkFileName
+                    ?: loser.customArtworkFileName,
+            skipStartMs = skipPrimary.skipStartMs,
+            skipEndMs = skipPrimary.skipEndMs,
+            skipUpdatedAt = skipPrimary.skipUpdatedAt,
             boostSpeakerDb = winner.boostSpeakerDb
                 ?: loser.boostSpeakerDb,
             boostHeadphoneDb = winner.boostHeadphoneDb
                 ?: loser.boostHeadphoneDb,
             boostCarDb = winner.boostCarDb ?: loser.boostCarDb,
-            djBpm = if (djWinner) winner.djBpm else loser.djBpm,
-            djEnergy = if (djWinner) {
-                winner.djEnergy
-            } else {
-                loser.djEnergy
-            },
-            djConfidence = if (djWinner) {
-                winner.djConfidence
-            } else {
-                loser.djConfidence
-            },
-            djAnalyzedAt = if (djWinner) {
-                winner.djAnalyzedAt
-            } else {
-                loser.djAnalyzedAt
-            },
+            djBpm = djPrimary.djBpm ?: djOther.djBpm,
+            djEnergy = djPrimary.djEnergy ?: djOther.djEnergy,
+            djConfidence = djPrimary.djConfidence
+                ?: djOther.djConfidence,
+            djAnalyzedAt = djPrimary.djAnalyzedAt
+                ?: djOther.djAnalyzedAt,
         )
     }
 

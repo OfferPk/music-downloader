@@ -83,7 +83,12 @@ object ResponsiveLayout {
      * tab's label (TalkBack still announces every tab by name).
      */
     fun showAllNavLabels(widthDp: Int, fontScale: Float): Boolean =
-        !(widthDp < 600 && fontScale >= 1.1f)
+        // v4.23: at 360dp seven Nastaliq labels render
+        // ~8sp, illegible — compact width shows only the
+        // selected label at readable size; TalkBack names
+        // every tab regardless.
+        !(widthDp < 600 && fontScale >= 1.1f) &&
+            widthDp >= 420
 
     /** Now Playing artwork never grows past this (v3.56). */
     const val MAX_ARTWORK_DP = 260

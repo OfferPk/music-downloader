@@ -530,6 +530,12 @@ object AiSongsPolicy {
                         (record?.keptChoice ?: record?.kept) == true ||
                         (record?.fullPlays ?: 0) > 0)
                 if (aiLoved) weight += 10.0 * freshBoost(entry)
+                // v4.23: explicit un-keep caps ALL positive
+                // evidence (favourite/plays/recent/genre/
+                // mood/titleWords/energy) at zero — v4.22
+                // only stopped playlist/loved, so a favourite
+                // un-kept song still taught +25 taste.
+                if (unKept) weight = minOf(weight, 0.0)
                 // v4.21: a repeatedly skipped song must teach
                 // dislike, not positive taste. sorted() already
                 // drops non-positive totals from the profile;

@@ -101,6 +101,12 @@ fun MainBottomBar(
             maxWidth.value.toInt(),
             LocalDensity.current.fontScale,
         )
+        // v4.23: selected-only label reads at >=11sp.
+        val effectiveNavLabelSp = if (showAllLabels) {
+            navLabelSp
+        } else {
+            maxOf(navLabelSp, 11f)
+        }
         NavigationBar {
             val tab_downloadLabel = stringResource(R.string.tab_download)
             NavigationBarItem(
@@ -112,7 +118,7 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(tab_downloadLabel, navLabelSp) },
+                label = { NavLabel(tab_downloadLabel, effectiveNavLabelSp) },
                 alwaysShowLabel = showAllLabels,
                 modifier = Modifier.semantics {
                     contentDescription = tab_downloadLabel
@@ -128,7 +134,7 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(tab_facebookLabel, navLabelSp) },
+                label = { NavLabel(tab_facebookLabel, effectiveNavLabelSp) },
                 alwaysShowLabel = showAllLabels,
                 modifier = Modifier.semantics {
                     contentDescription = tab_facebookLabel
@@ -144,7 +150,7 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(tab_tiktokLabel, navLabelSp) },
+                label = { NavLabel(tab_tiktokLabel, effectiveNavLabelSp) },
                 alwaysShowLabel = showAllLabels,
                 modifier = Modifier.semantics {
                     contentDescription = tab_tiktokLabel
@@ -160,7 +166,7 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(tab_podcastLabel, navLabelSp) },
+                label = { NavLabel(tab_podcastLabel, effectiveNavLabelSp) },
                 alwaysShowLabel = showAllLabels,
                 modifier = Modifier.semantics {
                     contentDescription = tab_podcastLabel
@@ -176,7 +182,7 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(tab_searchLabel, navLabelSp) },
+                label = { NavLabel(tab_searchLabel, effectiveNavLabelSp) },
                 alwaysShowLabel = showAllLabels,
                 modifier = Modifier.semantics {
                     contentDescription = tab_searchLabel
@@ -192,7 +198,7 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(tab_libraryLabel, navLabelSp) },
+                label = { NavLabel(tab_libraryLabel, effectiveNavLabelSp) },
                 alwaysShowLabel = showAllLabels,
                 modifier = Modifier.semantics {
                     contentDescription = tab_libraryLabel
@@ -208,7 +214,7 @@ fun MainBottomBar(
                         contentDescription = null,
                     )
                 },
-                label = { NavLabel(tab_discoverLabel, navLabelSp) },
+                label = { NavLabel(tab_discoverLabel, effectiveNavLabelSp) },
                 alwaysShowLabel = showAllLabels,
                 modifier = Modifier.semantics {
                     contentDescription = tab_discoverLabel

@@ -138,9 +138,12 @@ object SmartPlaylistRules {
 
     private fun textMatches(field: String?, needle: String): Boolean {
         if (needle.isBlank()) return true
-        val haystack = normalizeText(field.orEmpty())
-        return haystack.isNotEmpty() &&
-            haystack.contains(needle, ignoreCase = true)
+        if (field.isNullOrBlank()) return false
+        // v4.23: folded/alias match — a دل rule matches
+        // "Dil…", Arabic ي matches Urdu ی. Category is
+        // still checked first in matches().
+        return com.offerpk.musicdownloader.ui.LibrarySearchText
+            .matchesText(field, needle)
     }
 
     /**

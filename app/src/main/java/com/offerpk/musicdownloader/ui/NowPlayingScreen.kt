@@ -517,6 +517,7 @@ fun NowPlayingScreen(
                 formatSpokenDurationMillis(durationMs),
             )
         }
+        MediaLtr {
         Slider(
             value = SeekBarPolicy.thumbValue(
                 sliderPosition, positionMs, durationMs,
@@ -693,6 +694,7 @@ fun NowPlayingScreen(
             }
         }
 
+        }
         // Clear 18dp between transport and secondary rows
         // (v3.56): the secondary row can never touch the big
         // Pause button or the navigation bar again.

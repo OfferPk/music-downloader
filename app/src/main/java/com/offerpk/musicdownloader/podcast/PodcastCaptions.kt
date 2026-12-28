@@ -35,6 +35,13 @@ object PodcastCaptions {
 
     /** Hard cap so a broken/huge caption file can never OOM the tab. */
     const val MAX_SENTENCES = 4_000
+
+    // v4.23: title abbreviations that never end a sentence.
+    private val ABBREVIATIONS = setOf(
+        "mr.", "mrs.", "ms.", "dr.", "prof.", "etc.",
+        "e.g.", "i.e.", "vs.", "st.", "sr.", "jr.",
+        "approx.", "dept.", "govt.", "fig.", "no.",
+    )
     const val MAX_OVERLAP_WORDS = 64
 
     /** v3.97: raw cue cap before sentence building. */
@@ -139,11 +146,35 @@ object PodcastCaptions {
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&rsquo;", "'")
+        .replace("&lsquo;", "'")
+        .replace("&ldquo;", "\"")
+        .replace("&rdquo;", "\"")
+        .replace("&hellip;", "…")
+        .replace("&mdash;", "—")
+        .replace("&ndash;", "–")
         .replace("&nbsp;", " ")
         .replace(Regex("""\s+"""), " ")
         .trim()
         .replace(Regex("""^[\[(][^\])]{1,40}[\])]\s*"""), "")
         .replace(Regex("""\s*[\[(][^\])]{1,40}[\])]$"""), "")
+        .trim()
+        // v4.23: speaker labels / dialogue marks are not
+        // speech — Urdu TTS must not read "JOHN:" aloud.
+        // Only a leading label strips; "Note: ye hai"
+        // mid-sentence colon text stays.
+        .replace(
+            Regex(
+                """^>>\s*(?:[A-Za-z][A-Za-z0-9 .'-]{0,30}:\s*)?""",
+            ),
+            "",
+        )
+        .replace(
+            Regex("""^[A-Z][A-Z0-9 .'-]{1,30}:\s+"""),
+            "",
+        )
+        .replace(Regex("""^-\s+"""), "")
         .trim()
     }
 
@@ -262,17 +293,25 @@ object PodcastCaptions {
                 word.word.endsWith('…') ||
                 word.word.endsWith('۔') ||
                 word.word.endsWith('؟')
-            // "e.g." / "Mr." style single-letter stops do not end it.
+            // "e.g." / "Mr." style stops do not end it
+            // (v4.23: abbreviations + decimals too, or
+            // "Dr. Ahmed" splits and translation breaks).
             val singleLetterStop = word.word.length == 2 &&
                 word.word[0].isLetter() && word.word[1] == '.'
-            if ((endsSentence && !singleLetterStop) ||
+            val abbreviationStop = word.word.lowercase()
+                .trim('"', '\'', ')', ']') in ABBREVIATIONS ||
+                Regex("""^\d+\.\d+$""").matches(word.word)
+            if ((endsSentence && !singleLetterStop &&
+                    !abbreviationStop) ||
                 current.size >= MAX_SENTENCE_WORDS
             ) {
                 flush()
             }
             if (sentences.size >= MAX_SENTENCES) break
         }
-        flush()
+        // v4.23: cap is exact — flush must not mint
+        // sentence MAX+1 after the loop break.
+        if (sentences.size < MAX_SENTENCES) flush()
         // Cap each end at the next start; keep ends after starts.
         return sentences.mapIndexed { index, sentence ->
             val nextStart = sentences.getOrNull(index + 1)?.startMs
