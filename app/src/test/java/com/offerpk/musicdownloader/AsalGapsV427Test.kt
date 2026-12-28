@@ -323,12 +323,13 @@ class AsalGapsV427Test {
             5,
             podcastSubscriptionsOverflow(emptySet(), backup),
         )
-        // Existing/duplicate rows are not overflow.
+        // v4.28: cap is total — existing 1 + 504 new
+        // is 5 over the 500 total.
         val existing = setOf(
             "https://www.youtube.com/@show1/videos",
         )
         assertEquals(
-            4,
+            5,
             podcastSubscriptionsOverflow(existing, backup),
         )
     }

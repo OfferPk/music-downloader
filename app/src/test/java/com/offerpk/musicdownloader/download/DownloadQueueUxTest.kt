@@ -110,15 +110,18 @@ class DownloadQueueUxTest {
             listOf(naatAudio, songsVideo),
             groups.getValue("facebook"),
         )
-        // A live copy of the link still blocks both retries:
-        // enqueue refuses a second live copy of one link.
+        // v4.28: a live null-category copy is a different
+        // pair; both failed pair variants stay retryable.
         val busy = DownloadQueueUx.failedGroups(
             listOf(
                 naatAudio, songsVideo,
                 Job("facebook", "f1", JobStatus.QUEUED),
             ),
         )
-        assertTrue(busy.isEmpty())
+        assertEquals(
+            listOf(naatAudio, songsVideo),
+            busy.getValue("facebook"),
+        )
     }
 
     @Test
