@@ -189,11 +189,30 @@ fun DiagnosticsScreen(
                 val settings = SettingsStore(context)
                 val aiState = AiSongsStore(context).load()
                 val today = PodcastAiPolicy.today()
+                val keyState = GeminiKeyStore(context)
+                    .keyState()
                 val ai = DiagnosticsReport.AiCounts(
                     dailyEnabled =
                         settings.aiDailySongsEnabled,
-                    keySaved =
-                        GeminiKeyStore(context).hasKey(),
+                    // v4.32 truthful state: corrupt key
+                    // is unreadable, never "saved".
+                    keySaved = keyState ==
+                        com.offerpk.musicdownloader.ai
+                            .GeminiKeyStore.KeyState.READABLE,
+                    keyState = when (keyState) {
+                        com.offerpk.musicdownloader.ai
+                            .GeminiKeyStore.KeyState.READABLE ->
+                            DiagnosticsReport.AiKeyState.SAVED
+                        com.offerpk.musicdownloader.ai
+                            .GeminiKeyStore.KeyState
+                            .UNREADABLE ->
+                            DiagnosticsReport.AiKeyState
+                                .UNREADABLE
+                        com.offerpk.musicdownloader.ai
+                            .GeminiKeyStore.KeyState.MISSING ->
+                            DiagnosticsReport.AiKeyState
+                                .MISSING
+                    },
                     todayCount = AiSongsPolicy.dailyCountToday(
                         aiState.entries, today,
                     ),
@@ -793,10 +812,17 @@ fun DiagnosticsScreen(
                             },
                         ),
                         stringResource(
-                            if (ai.keySaved) {
-                                R.string.ai_home_key_saved
-                            } else {
-                                R.string.ai_home_key_none
+                            when (ai.keyState) {
+                                DiagnosticsReport.AiKeyState
+                                    .SAVED ->
+                                    R.string.ai_home_key_saved
+                                DiagnosticsReport.AiKeyState
+                                    .UNREADABLE ->
+                                    R.string
+                                        .diagnostics_key_unreadable
+                                DiagnosticsReport.AiKeyState
+                                    .MISSING ->
+                                    R.string.ai_home_key_none
                             },
                         ),
                         ai.todayCount,

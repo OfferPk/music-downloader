@@ -143,6 +143,13 @@ object AudioFxPolicy {
     }
 
     /** Snap a saved speed to an offered chip; corrupt values are 1x. */
+    /** Next offered speed, wrapping (v4.32 chip). */
+    fun nextMusicSpeed(current: Float): Float {
+        val snapped = sanitizeMusicSpeed(current)
+        val index = MUSIC_SPEEDS.indexOf(snapped)
+        return MUSIC_SPEEDS[(index + 1) % MUSIC_SPEEDS.size]
+    }
+
     fun sanitizeMusicSpeed(speed: Float?): Float {
         if (speed == null || speed.isNaN() || speed.isInfinite() ||
             speed <= 0f

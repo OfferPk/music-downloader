@@ -111,6 +111,8 @@ fun DownloadsQueueScreen(
             options = job.options,
             percent = downloading?.percent ?: -1f,
             downloadedBytes = downloading?.downloadedBytes ?: 0L,
+            gateOverride = job.gateOverride,
+            gateOverrideAtMs = job.gateOverrideAtMs,
         )
     }
     val summary = DownloadQueueUx.summarize(jobs)

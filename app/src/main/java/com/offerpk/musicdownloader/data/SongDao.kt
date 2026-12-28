@@ -135,6 +135,17 @@ interface SongDao {
         favoritedAt: Long?,
     )
 
+    /**
+     * v4.32: mark the exact (videoId, category) row as
+     * an AI download. Set-true only; category-scoped so
+     * sections never tag each other.
+     */
+    @Query(
+        "UPDATE songs SET isAiDownload = 1 " +
+            "WHERE videoId = :videoId AND category = :category",
+    )
+    suspend fun markAiDownload(videoId: String, category: String)
+
     @Query("UPDATE songs SET category = :category WHERE id = :id")
     suspend fun setCategory(id: Long, category: String)
 

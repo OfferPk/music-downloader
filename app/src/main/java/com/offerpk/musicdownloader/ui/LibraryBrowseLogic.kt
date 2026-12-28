@@ -3,7 +3,7 @@ package com.offerpk.musicdownloader.ui
 import com.offerpk.musicdownloader.data.Song
 
 /** What the Browse tab groups the section's songs by (v3.18). */
-internal enum class LibraryBrowseDimension { ARTIST, ALBUM, GENRE }
+internal enum class LibraryBrowseDimension { ARTIST, ALBUM, GENRE, YEAR }
 
 /**
  * One artist / album / genre group inside one section.
@@ -38,6 +38,9 @@ internal object LibraryBrowseLogic {
             LibraryBrowseDimension.ARTIST -> song.uploader
             LibraryBrowseDimension.ALBUM -> song.album
             LibraryBrowseDimension.GENRE -> song.genre
+            // v4.32 year browse; unset/invalid = unknown.
+            LibraryBrowseDimension.YEAR -> song.releaseYear
+                ?.takeIf { it > 0 }?.toString()
         }
 
     /** Normalised grouping key; "" when the field is unset. */
@@ -70,8 +73,16 @@ internal object LibraryBrowseLogic {
                 )
             }
             .sortedWith(
-                compareBy<LibraryBrowseGroup> { it.isUnknown }
-                    .thenBy { naturalSortKey(it.key) },
+                if (dimension == LibraryBrowseDimension.YEAR) {
+                    // Newest year first, unknown last.
+                    compareBy<LibraryBrowseGroup> { it.isUnknown }
+                        .thenByDescending {
+                            it.key.toIntOrNull() ?: 0
+                        }
+                } else {
+                    compareBy<LibraryBrowseGroup> { it.isUnknown }
+                        .thenBy { naturalSortKey(it.key) }
+                },
             )
     }
 

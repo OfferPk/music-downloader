@@ -345,6 +345,22 @@ private fun smartRuleSummary(rules: SmartPlaylistRuleSet): String {
             rules.maxPlayCount?.toString() ?: "∞",
         )
     }
+    rules.maxDurationSec?.let { sec ->
+        parts += stringResource(
+            R.string.smart_rule_max_duration_summary,
+            (sec + 59) / 60,
+        )
+    }
+    rules.addedWithinDays?.let { days ->
+        parts += stringResource(
+            R.string.smart_rule_added_within_summary, days,
+        )
+    }
+    rules.notPlayedWithinDays?.let { days ->
+        parts += stringResource(
+            R.string.smart_rule_not_played_summary, days,
+        )
+    }
     val joined = parts.joinToString(" • ")
     return if (rules.match == SmartRuleMatch.ANY) {
         stringResource(R.string.smart_rule_any_summary, joined)
@@ -389,12 +405,30 @@ internal fun SmartPlaylistEditorDialog(
     var maxPlays by remember {
         mutableStateOf(start.maxPlayCount?.toString() ?: "")
     }
+    // v4.32 fields; duration is entered in minutes.
+    var maxDurationMin by remember {
+        mutableStateOf(
+            start.maxDurationSec?.let { (it + 59) / 60 }
+                ?.toString() ?: "",
+        )
+    }
+    var addedWithinDays by remember {
+        mutableStateOf(start.addedWithinDays?.toString() ?: "")
+    }
+    var notPlayedWithinDays by remember {
+        mutableStateOf(
+            start.notPlayedWithinDays?.toString() ?: "",
+        )
+    }
 
     fun parseNumber(text: String): Int? =
         text.trim().takeIf { it.isNotEmpty() }
             ?.let { LibrarySearchText.parseLocalizedInt(it) }
 
-    val numbersValid = listOf(yearFrom, yearTo, minPlays, maxPlays)
+    val numbersValid = listOf(
+        yearFrom, yearTo, minPlays, maxPlays,
+        maxDurationMin, addedWithinDays, notPlayedWithinDays,
+    )
         .all {
             it.isBlank() ||
                 LibrarySearchText.parseLocalizedInt(it.trim()) != null
@@ -411,6 +445,11 @@ internal fun SmartPlaylistEditorDialog(
             favourite = favourite,
             minPlayCount = parseNumber(minPlays),
             maxPlayCount = parseNumber(maxPlays),
+            maxDurationSec = parseNumber(maxDurationMin)
+                ?.takeIf { it > 0 }?.times(60),
+            addedWithinDays = parseNumber(addedWithinDays),
+            notPlayedWithinDays =
+                parseNumber(notPlayedWithinDays),
         ),
     )
     val preview = remember(songs, rules) {
@@ -659,6 +698,61 @@ internal fun SmartPlaylistEditorDialog(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = maxDurationMin,
+                        onValueChange = { maxDurationMin = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .smart_rule_max_duration_min,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = addedWithinDays,
+                        onValueChange = { addedWithinDays = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string
+                                        .smart_rule_added_within_days,
+                                ),
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedTextField(
+                    value = notPlayedWithinDays,
+                    onValueChange = { notPlayedWithinDays = it },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .smart_rule_not_played_days,
+                            ),
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 if (!numbersValid) {
                     Text(
                         text = stringResource(

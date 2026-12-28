@@ -54,6 +54,15 @@ class SongRepository(private val dao: SongDao) {
 
     suspend fun updateSong(song: Song) = dao.update(song)
 
+    /** v4.32: durable AI tag for exact section rows. */
+    suspend fun markAiDownloads(
+        keys: Set<Pair<String, String>>,
+    ) {
+        keys.forEach { (videoId, category) ->
+            dao.markAiDownload(videoId, category)
+        }
+    }
+
     suspend fun toggleFavourite(song: Song) {
         dao.toggleFavourite(song.id, System.currentTimeMillis())
     }

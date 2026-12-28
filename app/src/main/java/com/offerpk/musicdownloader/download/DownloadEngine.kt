@@ -1010,12 +1010,18 @@ class DownloadEngine(
         url: String,
         category: ContentCategory?,
         options: String? = null,
+        // v4.32: only a pre-existing explicit grant is
+        // carried into the held store; gated saves and
+        // automatic releases pass the default false.
+        gateOverride: Boolean = false,
+        gateOverrideAtMs: Long = 0L,
     ) {
         synchronized(this) {
             settings.heldDownloads = DownloadQueueUx.addHeld(
                 settings.heldDownloads,
                 DownloadQueueUx.PendingJob(
                     owner, url, category, options,
+                    gateOverride, gateOverrideAtMs,
                 ),
             )
             refreshHeldJobs()
@@ -1077,6 +1083,9 @@ class DownloadEngine(
                 options = job.options,
                 ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
+                // v4.32 explicit Start Now tap: fresh
+                // grant, persisted on the queued job.
+                explicitGateOverride = true,
             )
         } else {
             download(
@@ -1086,6 +1095,9 @@ class DownloadEngine(
                 options = job.options,
                 ignoreBudgetGate = true,
                 ignoreScheduleGate = true,
+                // v4.32 held-playlist fix: this explicit
+                // tap also exempts per-entry recheck.
+                explicitGateOverride = true,
             )
         }
         val accepted = outcome == ShareDownloadOutcome.QUEUED ||
@@ -1151,7 +1163,16 @@ class DownloadEngine(
         // held-link release (ignore* = true after its own
         // gate check) must recheck again mid-playlist.
         explicitGateOverride: Boolean = false,
+        // v4.32: original grant time on restore; 0 on a
+        // fresh explicit tap means stamp it now.
+        gateOverrideAtMs: Long = 0L,
     ): ShareDownloadOutcome {
+        val grantAtMs = if (explicitGateOverride) {
+            gateOverrideAtMs.takeIf { it > 0L }
+                ?: System.currentTimeMillis()
+        } else {
+            0L
+        }
         // Quality snapshot (v3.40): taken now, at submit time,
         // or restored from the job's own saved snapshot — a
         // later global quality change never rewrites this job.
@@ -1184,13 +1205,21 @@ class DownloadEngine(
             return ShareDownloadOutcome.NOT_STARTED
         }
         if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
+            // v4.32: explicit tap upgrades the live
+            // gated copy instead of duplicating it.
+            if (explicitGateOverride) {
+                DownloadQueue.upgradeGateOverride(
+                    OWNER, url, category, encodedOptions,
+                    grantAtMs,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): outside the window / in
         // quiet hours / waiting for Wi-Fi or charging, hold the
         // job (category rides along) instead of starting it.
         // Download Now Anyway is the manual override.
-        if (!ignoreScheduleGate) {
+        if (!ignoreScheduleGate && !explicitGateOverride) {
             val schedule = scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
                 val held = !DownloadQueue.isBusy(OWNER) &&
@@ -1224,7 +1253,8 @@ class DownloadEngine(
         if (WifiOnlyGate.shouldHold(
                 wifiOnlyEnabled = settings.wifiOnlyDownloads,
                 metered = isMeteredConnection(),
-                ignoreGate = ignoreWifiGate,
+                ignoreGate = ignoreWifiGate ||
+                    explicitGateOverride,
             )
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
@@ -1247,7 +1277,7 @@ class DownloadEngine(
         // action is pause — hold the job like the Wi-Fi gate does,
         // spending nothing, instead of silently using more data.
         // WARN still starts, with a warning toast.
-        if (!ignoreBudgetGate &&
+        if (!ignoreBudgetGate && !explicitGateOverride &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
@@ -1288,7 +1318,7 @@ class DownloadEngine(
                 when {
                     existing == null -> enqueueDownload(
                             url, category, snapshot,
-                            explicitGateOverride,
+                            explicitGateOverride, grantAtMs,
                         )
                     repository.audioFileExists(existing) -> {
                         if (DownloadQueueGuard
@@ -1309,6 +1339,7 @@ class DownloadEngine(
                             saveHeldLink(
                                 OWNER, url, category,
                                 encodedOptions,
+                                explicitGateOverride, grantAtMs,
                             )
                         }
                     }
@@ -1322,7 +1353,7 @@ class DownloadEngine(
                         // points it at the new file instead.
                         enqueueDownload(
                             url, category, snapshot,
-                            explicitGateOverride,
+                            explicitGateOverride, grantAtMs,
                         )
                     }
                 }
@@ -1331,6 +1362,7 @@ class DownloadEngine(
         }
         return enqueueDownload(
             url, category, snapshot, explicitGateOverride,
+            grantAtMs,
         )
     }
 
@@ -1378,6 +1410,7 @@ class DownloadEngine(
                     options = waitingOptions,
                     ignoreBudgetGate = true,
                     ignoreScheduleGate = true,
+                    explicitGateOverride = true,
                 )
                 return
             }
@@ -1603,6 +1636,13 @@ class DownloadEngine(
         }
         if (budgetStatus().decision == BudgetDecision.PAUSE) return
         takeHeldLinks(OWNER).forEach { held ->
+            // v4.32: drain never GRANTS a bypass; it
+            // only carries a still-live explicit grant
+            // the held job already had.
+            val carryGrant = DownloadQueueUx
+                .effectiveGateOverride(
+                    held, System.currentTimeMillis(),
+                )
             val outcome = if (
                 WifiOnlyGate.isSharedAudioUrl(held.url)
             ) {
@@ -1614,6 +1654,8 @@ class DownloadEngine(
                     options = held.options,
                     ignoreBudgetGate = true,
                     ignoreScheduleGate = true,
+                    explicitGateOverride = carryGrant,
+                    gateOverrideAtMs = held.gateOverrideAtMs,
                 )
             } else {
                 download(
@@ -1623,6 +1665,8 @@ class DownloadEngine(
                     options = held.options,
                     ignoreBudgetGate = true,
                     ignoreScheduleGate = true,
+                    explicitGateOverride = carryGrant,
+                    gateOverrideAtMs = held.gateOverrideAtMs,
                 )
             }
             // Refused (v3.44): the same link's other pair
@@ -1635,6 +1679,7 @@ class DownloadEngine(
                 saveHeldLink(
                     held.owner, held.url,
                     held.category, held.options,
+                    carryGrant, held.gateOverrideAtMs,
                 )
             }
         }
@@ -1684,6 +1729,7 @@ class DownloadEngine(
         enqueueDownload(
             url, category, snapshot,
             gateOverride = true,
+            gateOverrideAtMs = System.currentTimeMillis(),
         )
     }
 
@@ -1692,6 +1738,7 @@ class DownloadEngine(
         category: ContentCategory?,
         snapshot: QueueDownloadOptions.Snapshot,
         gateOverride: Boolean = false,
+        gateOverrideAtMs: Long = 0L,
     ): ShareDownloadOutcome {
         // v4.02: exact duplicate must not overwrite the live
         // job's progress with a queued placeholder.
@@ -1699,6 +1746,13 @@ class DownloadEngine(
                 OWNER, url, category, snapshot.encode(),
             )
         ) {
+            if (gateOverride) {
+                DownloadQueue.upgradeGateOverride(
+                    OWNER, url, category, snapshot.encode(),
+                    gateOverrideAtMs.takeIf { it > 0L }
+                        ?: System.currentTimeMillis(),
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // v4.31: usage tracker resets at job START
@@ -1756,6 +1810,13 @@ class DownloadEngine(
                 url = url,
                 category = category,
                 options = snapshot.encode(),
+                gateOverride = gateOverride,
+                gateOverrideAtMs = if (gateOverride) {
+                    gateOverrideAtMs.takeIf { it > 0L }
+                        ?: System.currentTimeMillis()
+                } else {
+                    0L
+                },
             ),
         )
         return if (added) {
@@ -1985,7 +2046,15 @@ class DownloadEngine(
         options: String? = null,
         ignoreBudgetGate: Boolean = false,
         ignoreScheduleGate: Boolean = false,
+        explicitGateOverride: Boolean = false,
+        gateOverrideAtMs: Long = 0L,
     ): ShareDownloadOutcome {
+        val grantAtMs = if (explicitGateOverride) {
+            gateOverrideAtMs.takeIf { it > 0L }
+                ?: System.currentTimeMillis()
+        } else {
+            0L
+        }
         // v3.99 belt-and-braces: a private/local link never
         // reaches yt-dlp, whichever path handed it here.
         if (PrivateHostGuard.isPrivateOrLocalUrl(url)) {
@@ -2009,13 +2078,19 @@ class DownloadEngine(
             return ShareDownloadOutcome.NOT_STARTED
         }
         if (DownloadQueue.isQueued(OWNER, url, category, encodedOptions)) {
+            if (explicitGateOverride) {
+                DownloadQueue.upgradeGateOverride(
+                    OWNER, url, category, encodedOptions,
+                    grantAtMs,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Schedule gate (v3.94): shared links obey the same
         // window/quiet rules as YouTube links; held, never
         // dropped, release routes back here by URL.
         val schedule = scheduleStatus(ScheduleKind.SONG)
-        if (!ignoreScheduleGate &&
+        if (!ignoreScheduleGate && !explicitGateOverride &&
             schedule.decision == ScheduleDecision.WAIT) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
@@ -2046,7 +2121,8 @@ class DownloadEngine(
         if (WifiOnlyGate.shouldHold(
                 wifiOnlyEnabled = settings.wifiOnlyDownloads,
                 metered = isMeteredConnection(),
-                ignoreGate = ignoreWifiGate,
+                ignoreGate = ignoreWifiGate ||
+                    explicitGateOverride,
             )
         ) {
             val held = !DownloadQueue.isBusy(OWNER) &&
@@ -2068,7 +2144,7 @@ class DownloadEngine(
         // Data saver budget pause (v3.94): held like every
         // other gate — release routes shared URLs back to
         // this path, so the link is never lost.
-        if (!ignoreBudgetGate &&
+        if (!ignoreBudgetGate && !explicitGateOverride &&
             budgetDecisionOrWarn() == BudgetDecision.PAUSE) {
             val held = !DownloadQueue.isBusy(OWNER) &&
                 !holdsOtherLink(url, category, encodedOptions)
@@ -2132,6 +2208,8 @@ class DownloadEngine(
                 url = url,
                 category = category,
                 options = encodedOptions,
+                gateOverride = explicitGateOverride,
+                gateOverrideAtMs = grantAtMs,
             ),
         )
         if (!added && placeholderPublished &&

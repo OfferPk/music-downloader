@@ -120,4 +120,12 @@ data class Song(
     val djAnalyzedAt: Long? = null,
     val djFileSize: Long? = null,
     val djFileModifiedAt: Long? = null,
+    /**
+     * AI-download tag (v4.32, DB v20): durable on the
+     * row itself, so the AI badge and the delete
+     * tombstone survive the AI entry being evicted.
+     * Only ever set true (backfill / AI land / backup
+     * merge); an ordinary download never clears it.
+     */
+    val isAiDownload: Boolean = false,
 )

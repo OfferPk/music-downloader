@@ -41,6 +41,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MusicApp : Application(), ImageLoaderFactory {
+    // v4.32 in-app language, applied before any UI.
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(
+            com.offerpk.musicdownloader.data
+                .AppLanguageContext.wrap(newBase),
+        )
+    }
+
     lateinit var database: MusicDatabase
         private set
     lateinit var repository: SongRepository
@@ -197,6 +205,20 @@ class MusicApp : Application(), ImageLoaderFactory {
         // read fails the sweep is skipped entirely — cleanup
         // never runs against an unknown referenced set.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            // v4.32 AI tag backfill: rows whose AI entry
+            // still exists gain the durable column.
+            // Idempotent, set-true only, exact
+            // videoId+category; failure never blocks
+            // app opening.
+            runCatching {
+                val entries = com.offerpk.musicdownloader
+                    .ai.AiSongsStore(this@MusicApp)
+                    .load().entries
+                repository.markAiDownloads(
+                    com.offerpk.musicdownloader.ai
+                        .AiTagPolicy.taggedKeys(entries),
+                )
+            }
             // Move-journal boot prune (v3.85): old batches
             // leave the journal file itself, not just the
             // in-memory view. Persists only when pruning
@@ -365,14 +387,28 @@ class MusicApp : Application(), ImageLoaderFactory {
             // Wi-Fi-waiting job restores through download(), which
             // re-applies the Wi-Fi gate or starts it on Wi-Fi.
             fun submitRestored(pending: DownloadQueueUx.PendingJob) {
+                // v4.32: a live explicit grant (48h)
+                // bypasses gates on restore with its
+                // ORIGINAL timestamp; an expired grant
+                // restores gated and the job is kept.
+                val grant = DownloadQueueUx
+                    .effectiveGateOverride(
+                        pending, System.currentTimeMillis(),
+                    )
                 val outcome = when (pending.owner) {
                     "facebook" -> facebookVideoEngine.download(
                         pending.url, pending.category,
                         options = pending.options,
+                        explicitGateOverride = grant,
+                        gateOverrideAtMs =
+                            pending.gateOverrideAtMs,
                     )
                     "tiktok" -> tiktokAudioEngine.download(
                         pending.url, pending.category,
                         options = pending.options,
+                        explicitGateOverride = grant,
+                        gateOverrideAtMs =
+                            pending.gateOverrideAtMs,
                     )
                     // Instagram/web links ride the youtube
                     // owner (v2.97 Wi-Fi hold): route them back
@@ -388,12 +424,18 @@ class MusicApp : Application(), ImageLoaderFactory {
                             ),
                             pending.category,
                             options = pending.options,
+                            explicitGateOverride = grant,
+                            gateOverrideAtMs =
+                                pending.gateOverrideAtMs,
                         )
                     } else {
                         downloadEngine.download(
                             pending.url,
                             category = pending.category,
                             options = pending.options,
+                            explicitGateOverride = grant,
+                            gateOverrideAtMs =
+                                pending.gateOverrideAtMs,
                         )
                     }
                 }
@@ -408,6 +450,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                     downloadEngine.saveHeldLink(
                         pending.owner, pending.url,
                         pending.category, pending.options,
+                        grant, pending.gateOverrideAtMs,
                     )
                 }
             }
@@ -445,6 +488,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                         DownloadQueueUx.PendingJob(
                             it.owner, it.url, it.category,
                             it.options,
+                            it.gateOverride,
+                            it.gateOverrideAtMs,
                         )
                     }
                 // Wi-Fi-waiting and budget-waiting jobs (v2.67) are

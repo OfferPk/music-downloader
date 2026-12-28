@@ -4,7 +4,18 @@ import com.offerpk.musicdownloader.data.Song
 
 /** How the song list is ordered. Applied in the UI — the database
  *  keeps returning newest first and never changes for a sort choice. */
-internal enum class LibrarySort { NEWEST, TITLE, ARTIST }
+internal enum class LibrarySort {
+    NEWEST, TITLE, ARTIST,
+    // v4.32 listening sorts.
+    MOST_PLAYED, RECENTLY_PLAYED, DURATION,
+    ;
+
+    companion object {
+        /** Persisted name; unknown falls back to NEWEST. */
+        fun parse(stored: String?): LibrarySort =
+            entries.firstOrNull { it.name == stored } ?: NEWEST
+    }
+}
 
 /**
  * Pure list work behind the Library screen, kept out of composition
@@ -107,6 +118,24 @@ internal object LibraryListLogic {
             )
             LibrarySort.ARTIST -> matched.sortedWith(
                 compareBy<Song> { naturalSortKey(it.uploader) }
+                    .thenBy { naturalSortKey(it.title) },
+            )
+            // v4.32: explicit sort wins over relevance;
+            // never-played / unknown values always last.
+            LibrarySort.MOST_PLAYED -> matched.sortedWith(
+                compareByDescending<Song> { it.playCount }
+                    .thenByDescending { it.lastPlayedAt ?: 0L }
+                    .thenByDescending { it.dateAdded },
+            )
+            LibrarySort.RECENTLY_PLAYED -> matched.sortedWith(
+                compareByDescending<Song> {
+                    it.lastPlayedAt ?: 0L
+                }.thenByDescending { it.dateAdded },
+            )
+            LibrarySort.DURATION -> matched.sortedWith(
+                compareBy<Song> {
+                    if (it.durationSec > 0L) 0 else 1
+                }.thenBy { it.durationSec }
                     .thenBy { naturalSortKey(it.title) },
             )
         }

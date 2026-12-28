@@ -466,6 +466,29 @@ object UpdateDownloadPolicy {
         else -> LaunchResumeGate.RESUME
     }
 
+    /**
+     * Mid-transfer / before-retry gate (v4.32): an
+     * AUTO transfer rechecks Wi-Fi-only + budget while
+     * it runs and before every retry attempt, so Wi-Fi
+     * dropping mid-APK cannot spend the whole file on
+     * mobile data. A MANUAL download is the user's
+     * explicit override and always continues. Pausing
+     * keeps the .part exactly as it is.
+     */
+    enum class AutoTransferGate { CONTINUE, PAUSE_WAIT }
+    fun autoTransferGate(
+        manualOverride: Boolean,
+        wifiOnlyDownloads: Boolean,
+        metered: Boolean,
+        budgetPaused: Boolean,
+    ): AutoTransferGate = when {
+        manualOverride -> AutoTransferGate.CONTINUE
+        wifiOnlyDownloads && metered ->
+            AutoTransferGate.PAUSE_WAIT
+        budgetPaused -> AutoTransferGate.PAUSE_WAIT
+        else -> AutoTransferGate.CONTINUE
+    }
+
     /** Check generation gate (v4.02): only latest may publish. */
     fun checkMayPublish(generation: Int, latest: Int): Boolean =
         generation == latest

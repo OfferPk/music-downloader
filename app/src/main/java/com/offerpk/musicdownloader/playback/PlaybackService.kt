@@ -185,6 +185,16 @@ class PlaybackService : MediaLibraryService() {
      * before it stops paused with the plain radio message.
      */
     private var lastLiveEdgeRecoveryAtMs = 0L
+    // v4.32 connectivity hold: one bounded resume try.
+    private val connectivityHold =
+        StreamConnectivityHoldTracker()
+    private var connectivityHoldJob: Job? = null
+
+    private fun cancelConnectivityHold() {
+        connectivityHoldJob?.cancel()
+        connectivityHoldJob = null
+        connectivityHold.reset()
+    }
 
     /**
      * N-times / infinite repeat counter, owned here in the service so
@@ -2812,6 +2822,12 @@ class PlaybackService : MediaLibraryService() {
             playWhenReady: Boolean,
             reason: Int,
         ) {
+            if (!playWhenReady) {
+                // Pause cancels a connectivity hold at
+                // once (v4.32): it must never auto-play
+                // after the user paused.
+                cancelConnectivityHold()
+            }
             if (playWhenReady) {
                 // Ask for the sound before it starts, so a
                 // running call pauses us instead of mixing.
@@ -2989,6 +3005,14 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Track change cancels a connectivity hold
+            // (v4.32); the same media re-preparing keeps it.
+            if (!connectivityHold.alreadyAttempted(
+                    mediaItem?.mediaId,
+                )
+            ) {
+                cancelConnectivityHold()
+            }
             // v3.97: network streams keep Wi-Fi awake with
             // the screen off; library files stay LOCAL so
             // the lock is never held for offline playback.
@@ -3145,6 +3169,9 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
                 consecutiveErrors = 0
+                // Stream truly back: next incident may
+                // hold once again (v4.32).
+                connectivityHold.reset()
                 // The audio session only becomes real once playback
                 // is ready on some phones; bind/retry effects then.
                 if (equalizer == null || bassBoost == null) {
@@ -3214,6 +3241,54 @@ class PlaybackService : MediaLibraryService() {
                     SystemClock.elapsedRealtime()
                 player.seekToDefaultPosition()
                 player.prepare()
+                publishWidgetState()
+                return
+            }
+            // Connectivity hold (v4.32): network codes
+            // 2001/2002 only, stream kinds only, play
+            // intent only — wait once, bounded, then
+            // resume the SAME media. Dead-stream codes
+            // (2003/2004) and library songs never hold,
+            // and the library error budget is not spent.
+            if (StreamRecoveryPolicy
+                    .shouldHoldForConnectivity(
+                        errorCode = error.errorCode,
+                        mediaId = errorMediaId,
+                        playWhenReady = player.playWhenReady,
+                        alreadyAttempted = connectivityHold
+                            .alreadyAttempted(errorMediaId),
+                    )
+            ) {
+                connectivityHold.markAttempted(errorMediaId)
+                val holdMediaId = errorMediaId
+                val holdPositionMs = player.currentPosition
+                    .coerceAtLeast(0L)
+                connectivityHoldJob?.cancel()
+                connectivityHoldJob = serviceScope.launch {
+                    delay(
+                        StreamRecoveryPolicy
+                            .CONNECTIVITY_HOLD_MS,
+                    )
+                    // Resume only if nothing changed:
+                    // same media, still meant to play.
+                    if (player.currentMediaItem?.mediaId ==
+                        holdMediaId &&
+                        player.playWhenReady
+                    ) {
+                        if (!StreamRecoveryPolicy
+                                .isRadioMediaId(holdMediaId) &&
+                            holdPositionMs > 0L
+                        ) {
+                            player.seekTo(
+                                player.currentMediaItemIndex,
+                                holdPositionMs,
+                            )
+                        }
+                        player.prepare()
+                        player.play()
+                    }
+                    connectivityHoldJob = null
+                }
                 publishWidgetState()
                 return
             }

@@ -34,6 +34,38 @@ object BoundedTextReader {
         return out.toString(Charsets.UTF_8.name())
     }
 
+    class DeadlineException :
+        Exception("Read deadline exceeded")
+
+    /**
+     * Deadline-aware read (v4.32): same byte cap, plus
+     * an overall wall deadline checked between reads so
+     * a slow-drip stream cannot hold the caller past
+     * [deadlineMs] (epoch ms). Callers cap the socket
+     * read timeout by the remaining time too.
+     */
+    fun read(
+        input: InputStream,
+        maxBytes: Long,
+        deadlineMs: Long,
+    ): String {
+        require(maxBytes > 0L) { "maxBytes must be positive" }
+        val buffer = ByteArray(8192)
+        val out = java.io.ByteArrayOutputStream()
+        var total = 0L
+        while (true) {
+            if (System.currentTimeMillis() > deadlineMs) {
+                throw DeadlineException()
+            }
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) throw TooLargeException(maxBytes)
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     /** Byte length without copying the text again. */
     fun utf8Length(text: String): Long {
         var bytes = 0L

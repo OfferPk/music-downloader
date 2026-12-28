@@ -347,6 +347,8 @@ class DiagnosticsReportTest {
                 ai = DiagnosticsReport.AiCounts(
                     dailyEnabled = true,
                     keySaved = true,
+                    keyState = DiagnosticsReport
+                        .AiKeyState.SAVED,
                     todayCount = 3,
                     todayRemaining = 2,
                     queued = 4,
@@ -377,7 +379,7 @@ class DiagnosticsReportTest {
         )
         assertTrue(
             report.contains(
-                "AI daily songs: on; key saved: yes; " +
+                "AI daily songs: on; key state: saved; " +
                     "today 3, remaining 2",
             ),
         )

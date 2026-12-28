@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -672,6 +673,7 @@ fun MiniPlayer(
     onTogglePlayPause: () -> Unit,
     onTap: () -> Unit,
     onNext: (() -> Unit)? = null,
+    onPrevious: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -742,6 +744,22 @@ fun MiniPlayer(
                         ),
                     )
                     CategoryPill(song.category)
+                }
+            }
+            // v4.32 Previous beside Next; title
+            // ellipsizes, controls keep 48dp at 360dp.
+            if (onPrevious != null) {
+                IconButton(
+                    onClick = onPrevious,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SkipPrevious,
+                        contentDescription = stringResource(
+                            R.string.content_previous,
+                        ),
+                        modifier = Modifier.size(28.dp),
+                    )
                 }
             }
             if (onNext != null) {

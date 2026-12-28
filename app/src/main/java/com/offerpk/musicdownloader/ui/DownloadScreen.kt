@@ -872,6 +872,59 @@ fun DownloadScreen(
             text = stringResource(R.string.settings_title),
             style = MaterialTheme.typography.titleMedium,
         )
+        // App language (v4.32): Phone / Urdu / English,
+        // Phone default; saving recreates at once.
+        run {
+            val languageContext =
+                androidx.compose.ui.platform.LocalContext.current
+            var appLanguage by remember {
+                mutableStateOf(settings.appLanguage)
+            }
+            Text(
+                text = stringResource(
+                    R.string.settings_app_language,
+                ),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = stringResource(
+                    R.string.settings_app_language_desc,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme
+                    .onSurfaceVariant,
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    com.offerpk.musicdownloader.data
+                        .AppLanguage.PHONE to
+                        stringResource(
+                            R.string.settings_language_phone,
+                        ),
+                    com.offerpk.musicdownloader.data
+                        .AppLanguage.URDU to "اردو",
+                    com.offerpk.musicdownloader.data
+                        .AppLanguage.ENGLISH to "English",
+                ).forEach { (choice, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = appLanguage == choice,
+                        onClick = {
+                            if (appLanguage != choice) {
+                                appLanguage = choice
+                                settings.appLanguage = choice
+                                (languageContext as?
+                                    android.app.Activity)
+                                    ?.recreate()
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        }
         // AI (v3.63): user's own Gemini key + daily AI songs.
         // The anchor box is the exact landing for AI-home /
         // Tools deep links (v3.70); the card itself is the

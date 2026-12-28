@@ -80,19 +80,25 @@ class MusicDatabaseMigrationTest {
         assertEquals(19, MIGRATION_18_19.endVersion)
     }
 
+    /** v4.32 AI tag: one add-only boolean column. */
+    @Test fun aiTagMigrationIs19To20() {
+        assertEquals(19, MIGRATION_19_20.startVersion)
+        assertEquals(20, MIGRATION_19_20.endVersion)
+    }
+
     /**
      * The production chain is contiguous from v1 to the current
-     * database version (19): no gap an old install could fall into,
+     * database version (20): no gap an old install could fall into,
      * no duplicate step. Bump the expected end together with the
      * @Database version and the new migration.
      */
-    @Test fun productionChainIsContiguousFromV1ToV19() {
-        assertEquals(18, ALL_MIGRATIONS.size)
+    @Test fun productionChainIsContiguousFromV1ToV20() {
+        assertEquals(19, ALL_MIGRATIONS.size)
         ALL_MIGRATIONS.forEachIndexed { index, migration ->
             assertEquals(index + 1, migration.startVersion)
             assertEquals(index + 2, migration.endVersion)
         }
-        assertEquals(19, ALL_MIGRATIONS.last().endVersion)
+        assertEquals(20, ALL_MIGRATIONS.last().endVersion)
     }
 
     /**
@@ -317,7 +323,7 @@ class MusicDatabaseMigrationTest {
                     "skipStartMs", "skipEndMs", "skipUpdatedAt",
                     "boostSpeakerDb", "boostHeadphoneDb", "boostCarDb",
                     "djBpm", "djEnergy", "djConfidence", "djAnalyzedAt",
-                    "djFileSize", "djFileModifiedAt",
+                    "djFileSize", "djFileModifiedAt", "isAiDownload",
                 ),
                 conn.columns("songs"),
             )

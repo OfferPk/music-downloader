@@ -1127,14 +1127,28 @@ class LibraryViewModel(
                         it.category.name == song.category &&
                         it.status != com.offerpk.musicdownloader.ai
                             .AiSongStatus.FAILED
+                }
+            // v4.32: entry evicted but the row itself
+            // carries the durable AI tag — tombstone
+            // from the song's own fields so it still
+            // never auto-returns. Non-AI: untouched.
+            if (entry == null && !song.isAiDownload) {
+                return@runCatching true
+            }
+            val category = entry?.category
+                ?: ContentCategory.entries.firstOrNull {
+                    it.name == song.category
                 } ?: return@runCatching true
             com.offerpk.musicdownloader.ai.AiGeminiIdeasStore(
                 context,
             ).addTombstone(
                 com.offerpk.musicdownloader.ai
                     .AiGeminiIdeasPolicy.tombstoneFor(
-                        entry.title, entry.artist,
-                        entry.durationSec, entry.category,
+                        entry?.title ?: song.title,
+                        entry?.artist ?: song.uploader,
+                        entry?.durationSec
+                            ?: song.durationSec,
+                        category,
                     ),
             ).ok
         }.getOrDefault(false)

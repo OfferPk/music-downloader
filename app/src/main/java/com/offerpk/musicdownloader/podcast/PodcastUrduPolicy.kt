@@ -44,6 +44,23 @@ data class CaptionAttempt(
 
 object PodcastUrduPolicy {
 
+    /** Overall caption fetch deadline (v4.32). */
+    const val CAPTION_DEADLINE_MS = 180_000L
+
+    fun captionRemainingMs(
+        deadlineMs: Long,
+        nowMs: Long,
+    ): Long = (deadlineMs - nowMs).coerceAtLeast(0L)
+
+    /** Per-client cap, never past the overall deadline. */
+    fun captionClientTimeoutMs(
+        capMs: Long,
+        deadlineMs: Long,
+        nowMs: Long,
+    ): Long = minOf(
+        capMs, captionRemainingMs(deadlineMs, nowMs),
+    )
+
     /**
      * Caption attempts in strict order: the creator's manual
      * Urdu first (no translation at all), then manual English,
