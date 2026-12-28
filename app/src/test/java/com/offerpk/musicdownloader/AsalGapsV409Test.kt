@@ -178,7 +178,9 @@ class AsalGapsV409Test {
             expectedVersionCode = 212,
         )
         assertTrue(verdict is UpdateLogic.ApkVerdict.Bad)
-        assertFalse(
+        // v4.25: unknown-total range is lawful HTTP;
+        // start/end/length + SHA-256 still guard.
+        assertTrue(
             UpdateDownloadPolicy.bodyMatchesAsset(
                 206, 50, 50, 100, "bytes 50-99/*",
             ),

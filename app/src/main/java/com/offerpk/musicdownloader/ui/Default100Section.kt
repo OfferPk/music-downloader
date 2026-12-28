@@ -15,7 +15,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -323,6 +325,7 @@ fun Default100Section(
                 start = 16.dp, end = 16.dp, top = 4.dp,
             ),
         )
+        val focusManager = LocalFocusManager.current
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -352,6 +355,9 @@ fun Default100Section(
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 imeAction = ImeAction.Search,
+            ),
+            keyboardActions = KeyboardActions(
+                onSearch = { focusManager.clearFocus() },
             ),
             modifier = Modifier
                 .fillMaxWidth()

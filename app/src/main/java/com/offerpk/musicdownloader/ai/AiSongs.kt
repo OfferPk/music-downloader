@@ -403,6 +403,10 @@ object AiSongsPolicy {
             .filter { it.length >= 4 && it !in TITLE_STOP_WORDS }
             .toSet()
 
+    /** v4.25: canonical genre taste key. */
+    fun genreKey(raw: String): String =
+        AiGeminiIdeasPolicy.normalizeKey(raw)
+
     fun profiles(
         songs: List<Song>,
         entries: List<AiSongEntry>,
@@ -559,8 +563,13 @@ object AiSongsPolicy {
                     addArtist(song.uploader, weight)
                 }
                 song.genre?.takeIf { it.isNotBlank() }?.let { genre ->
-                    genres[genre.trim()] =
-                        (genres[genre.trim()] ?: 0.0) + weight
+                    // v4.25: one canonical genre key —
+                    // "Punjabi"/"punjabi"/Urdu spellings
+                    // must not split the taste weight.
+                    val key = genreKey(genre)
+                    if (key.isNotEmpty()) {
+                        genres[key] = (genres[key] ?: 0.0) + weight
+                    }
                 }
                 addMoods(
                     listOf(
@@ -925,8 +934,16 @@ object AiSongsPolicy {
             var value = artistMatch(result) +
                 moodMatch(result) * 2.0 +
                 wordMatch(result)
+            // v4.25: token-boundary genre match on the
+            // canonical key — genre "pop" must not score
+            // on the word "popular".
             genreWeights.entries.firstOrNull {
-                result.title.contains(it.key, ignoreCase = true)
+                AiGeminiIdeasPolicy.tokenBoundaryContains(
+                    AiGeminiIdeasPolicy.normalizeKey(
+                        result.title,
+                    ),
+                    it.key,
+                )
             }?.let { value += it.value }
             val minutes = result.durationSec / 60.0
             value += when {
@@ -1364,6 +1381,30 @@ object AiSongsPolicy {
         saveOk: Boolean,
         markBatch: Boolean,
     ): Boolean = saveOk && markBatch
+
+    /**
+     * v4.25: a partial auto batch tops up only what is
+     * still owed (partial_4_of_5 -> next run brings 1, not
+     * a fresh 5 inside the same 2-3 hour window). Manual
+     * Try More (extra > 0) never reads this.
+     */
+    fun partialTopUpRemaining(
+        lastStatus: String,
+        batchSize: Int = BATCH_SIZE,
+    ): Int {
+        val match = Regex("partial_(\\d+)_of_(\\d+)")
+            .matchEntire(lastStatus.trim()) ?: return batchSize
+        val landed = match.groupValues[1].toIntOrNull()
+            ?: return batchSize
+        val of = match.groupValues[2].toIntOrNull()
+            ?: return batchSize
+        if (of <= 0 || of > batchSize || landed < 0 ||
+            landed >= of
+        ) {
+            return batchSize
+        }
+        return (of - landed).coerceIn(1, batchSize)
+    }
 
     /** v4.06: partial batch keeps the 5-song duty alive. */
     fun batchComplete(
@@ -2047,6 +2088,12 @@ object AiDailySongsManager {
             // brings five more taste-matched songs.
             val remaining = if (extra > 0) {
                 extra
+            } else if (forcedCategory == null) {
+                // v4.25: partial batch tops up only the
+                // songs still owed in this window.
+                AiSongsPolicy.partialTopUpRemaining(
+                    state.lastStatus,
+                )
             } else {
                 AiSongsPolicy.BATCH_SIZE
             }

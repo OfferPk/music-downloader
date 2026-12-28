@@ -12,6 +12,11 @@ import com.offerpk.musicdownloader.ui.LibrarySearchText
  * every rule is unit-testable; the screen and ViewModel only wire
  * these into state and storage.
  */
+data class RecentSearchEntry(
+    val query: String,
+    val category: ContentCategory? = null,
+)
+
 object RecentSearches {
     const val MAX_RECENT = 10
     private const val MAX_QUERY_CHARS = 120
@@ -60,6 +65,75 @@ object RecentSearches {
     fun decode(stored: String?): List<String> =
         if (stored.isNullOrBlank()) emptyList()
         else sanitize(stored.split("\n"))
+
+    /**
+     * v4.25: a recent search remembers the section it was
+     * run under, so re-running it never re-guesses the
+     * category from the query words (a singer named
+     * Mustafa is not a Naat filter; a Naat search must
+     * not come back unfiltered and mixed). Stored as
+     * query + tab + category name; legacy plain lines
+     * decode with no category and are never dropped.
+     */
+    fun addEntry(
+        existing: List<RecentSearchEntry>,
+        query: String,
+        category: ContentCategory?,
+    ): List<RecentSearchEntry> {
+        val clean = normalize(query)
+        if (clean.isEmpty()) return sanitizeEntries(existing)
+        val key = LibrarySearchText.normalize(clean)
+        return (listOf(RecentSearchEntry(clean, category)) +
+            sanitizeEntries(existing).filterNot {
+                LibrarySearchText.normalize(it.query) == key
+            }).take(MAX_RECENT)
+    }
+
+    fun removeEntry(
+        existing: List<RecentSearchEntry>,
+        query: String,
+    ): List<RecentSearchEntry> {
+        val key = LibrarySearchText.normalize(normalize(query))
+        return sanitizeEntries(existing).filterNot {
+            LibrarySearchText.normalize(it.query) == key
+        }
+    }
+
+    fun sanitizeEntries(
+        list: List<RecentSearchEntry>,
+    ): List<RecentSearchEntry> {
+        val seen = mutableSetOf<String>()
+        return list.map {
+            RecentSearchEntry(normalize(it.query), it.category)
+        }.filter {
+            it.query.isNotEmpty() &&
+                seen.add(LibrarySearchText.normalize(it.query))
+        }.take(MAX_RECENT)
+    }
+
+    fun encodeEntries(list: List<RecentSearchEntry>): String =
+        sanitizeEntries(list).joinToString("\n") { entry ->
+            entry.category?.let { entry.query + "\t" + it.name }
+                ?: entry.query
+        }
+
+    fun decodeEntries(stored: String?): List<RecentSearchEntry> {
+        if (stored.isNullOrBlank()) return emptyList()
+        return sanitizeEntries(stored.split("\n").map { line ->
+            val tab = line.lastIndexOf('\t')
+            val category = if (tab > 0) {
+                ContentCategory.entries.firstOrNull {
+                    it.name == line.substring(tab + 1).trim()
+                }
+            } else {
+                null
+            }
+            RecentSearchEntry(
+                if (category != null) line.substring(0, tab) else line,
+                category,
+            )
+        })
+    }
 }
 
 /** The Search tab's result filters. All-default = show everything. */
@@ -254,15 +328,31 @@ object SearchResultsPolicy {
         songs: List<Song>,
         query: String,
         maxResults: Int = 20,
+        category: ContentCategory? = null,
     ): List<Song> {
         val words = LibrarySearchText.tokens(
             RecentSearches.normalize(query),
         )
         if (words.isEmpty()) return emptyList()
         val seen = mutableSetOf<String>()
+        val foldedQuery = LibrarySearchText.normalize(query)
         return songs
-            .filter { song -> LibrarySearchText.matches(song, words) }
-            .sortedByDescending { it.dateAdded }
+            .filter { song ->
+                // v4.25: the active section filter applies
+                // offline too — a Naat search must not list
+                // downloaded Songs/Qawwali mixed in.
+                (category == null ||
+                    song.category == category.name) &&
+                    LibrarySearchText.matches(song, words)
+            }
+            // v4.25: exact title first, then newest —
+            // relevance like Library search, not date only.
+            .sortedWith(
+                compareByDescending<Song> {
+                    LibrarySearchText.normalize(it.title) ==
+                        foldedQuery
+                }.thenByDescending { it.dateAdded },
+            )
             .filter {
                 it.videoId.isNotBlank() &&
                     seen.add(it.videoId + "|" + it.category)
@@ -275,9 +365,10 @@ object SearchResultsPolicy {
         songs: List<Song>,
         query: String,
         maxResults: Int = 20,
+        category: ContentCategory? = null,
     ): Pair<List<Song>, Int> {
         val all = offlineDownloadedMatches(
-            songs, query, Int.MAX_VALUE,
+            songs, query, Int.MAX_VALUE, category,
         )
         return all.take(maxResults.coerceAtLeast(0)) to all.size
     }

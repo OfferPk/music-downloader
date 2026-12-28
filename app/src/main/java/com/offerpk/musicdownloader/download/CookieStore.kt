@@ -585,6 +585,46 @@ class CookieStore(context: Context) {
                 .replace("\r\n", "\n")
                 .replace('\r', '\n')
 
+        /**
+         * v4.25: coverage truth — a cookie only counts
+         * live for a platform when its domain scope and
+         * path would actually be sent to that platform's
+         * target host. An accounts.google.com host-only
+         * SID or a path=/accounts line never reaches
+         * www.youtube.com/watch, so it must not claim
+         * "YouTube cookies active" or suppress the
+         * cookie hint. Counts only; names/values stay
+         * inside this object.
+         */
+        fun scopeMatchesTarget(
+            domain: String,
+            path: String,
+            platform: CookiePlatform,
+        ): Boolean {
+            val target = when (platform) {
+                CookiePlatform.YOUTUBE -> "www.youtube.com"
+                CookiePlatform.TIKTOK -> "www.tiktok.com"
+                CookiePlatform.FACEBOOK -> "www.facebook.com"
+            }
+            val hostOnly = !domain.trim().startsWith(".")
+            val d = domain.trim().lowercase()
+                .removePrefix(".").trimEnd('.')
+            val domainOk = when {
+                hostOnly -> d == target
+                target == d || target.endsWith(".$d") -> true
+                // Google account family on the parent
+                // domain is the YouTube login cookie set.
+                platform == CookiePlatform.YOUTUBE &&
+                    d == "google.com" -> true
+                else -> false
+            }
+            if (!domainOk) return false
+            val p = path.ifBlank { "/" }
+            return p == "/" ||
+                (platform == CookiePlatform.YOUTUBE &&
+                    p == "/watch")
+        }
+
         fun parse(rawText: String, nowSec: Long): CookieSummary? {
             val text = normalizeImportText(rawText)
             // v4.24: one control-character line drops alone
@@ -640,6 +680,8 @@ class CookieStore(context: Context) {
                     .firstOrNull {
                         lineAllowedForPlatform(
                             domain, fields[5].trim(), it,
+                        ) && scopeMatchesTarget(
+                            domain, fields[2].trim(), it,
                         )
                     }
                     ?.let { live[it] = (live[it] ?: 0) + 1 }

@@ -243,36 +243,42 @@ private fun RemixLabSection(
     val speedLabel =
         stringResource(R.string.remix_speed, params.speed)
     Text(speedLabel)
-    Slider(
-        value = params.speed,
-        onValueChange = { params = params.copy(speed = it) },
-        valueRange = 0.70f..1.30f,
-        modifier = Modifier.semantics {
-            contentDescription = speedLabel
-        },
-    )
+    MediaLtr { // v4.25: media slider LTR in Urdu RTL
+        Slider(
+            value = params.speed,
+            onValueChange = { params = params.copy(speed = it) },
+            valueRange = 0.70f..1.30f,
+            modifier = Modifier.semantics {
+                contentDescription = speedLabel
+            },
+        )
+    }
     val reverbLabel =
         stringResource(R.string.remix_reverb, params.reverb)
     Text(reverbLabel)
-    Slider(
-        value = params.reverb.toFloat(),
-        onValueChange = { params = params.copy(reverb = it.toInt()) },
-        valueRange = 0f..100f,
-        modifier = Modifier.semantics {
-            contentDescription = reverbLabel
-        },
-    )
+    MediaLtr { // v4.25: media slider LTR in Urdu RTL
+        Slider(
+            value = params.reverb.toFloat(),
+            onValueChange = { params = params.copy(reverb = it.toInt()) },
+            valueRange = 0f..100f,
+            modifier = Modifier.semantics {
+                contentDescription = reverbLabel
+            },
+        )
+    }
     val bassLabel =
         stringResource(R.string.remix_bass, params.bass)
     Text(bassLabel)
-    Slider(
-        value = params.bass.toFloat(),
-        onValueChange = { params = params.copy(bass = it.toInt()) },
-        valueRange = 0f..100f,
-        modifier = Modifier.semantics {
-            contentDescription = bassLabel
-        },
-    )
+    MediaLtr { // v4.25: media slider LTR in Urdu RTL
+        Slider(
+            value = params.bass.toFloat(),
+            onValueChange = { params = params.copy(bass = it.toInt()) },
+            valueRange = 0f..100f,
+            modifier = Modifier.semantics {
+                contentDescription = bassLabel
+            },
+        )
+    }
     OutlinedButton(onClick = {
         params = RemixParams(); selectedPreset = null
     }) { Text(stringResource(R.string.remix_reset)) }
@@ -1322,18 +1328,20 @@ private fun AmbientSection(settings: SettingsStore) {
         val value = volumes[sound] ?: 0
         val ambientLabel = stringResource(label) + "  $value"
         Text(ambientLabel)
-        Slider(
-            value = value.toFloat(),
-            onValueChange = { v ->
-                val next = volumes + (sound to v.toInt())
-                save(next)
-                AmbientMixerHolder.mixer.setVolume(sound, v / 100f)
-            },
-            valueRange = 0f..100f,
-            modifier = Modifier.semantics {
-                contentDescription = ambientLabel
-            },
-        )
+        MediaLtr { // v4.25: media slider LTR in Urdu RTL
+            Slider(
+                value = value.toFloat(),
+                onValueChange = { v ->
+                    val next = volumes + (sound to v.toInt())
+                    save(next)
+                    AmbientMixerHolder.mixer.setVolume(sound, v / 100f)
+                },
+                valueRange = 0f..100f,
+                modifier = Modifier.semantics {
+                    contentDescription = ambientLabel
+                },
+            )
+        }
     }
     OutlinedButton(onClick = {
         AmbientMixerHolder.mixer.stopAll()

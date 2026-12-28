@@ -178,6 +178,10 @@ object DownloadQueue {
     @Volatile
     private var settings: SettingsStore? = null
     private var lastPersistedFailed: String? = null
+    // v4.25: last failed-row snapshot; progress publishes
+    // with unchanged failed rows skip the full encode.
+    private var lastFailedJobs:
+        List<DownloadQueueUx.FailedJob>? = null
     private var lastEncodeDropped = 0
     private var persistenceInitialized = false
 
@@ -911,21 +915,23 @@ object DownloadQueue {
         // could otherwise write an older encoded list after a
         // newer one and resurrect/lose a failed row.
         synchronized(lock) {
+            val failedJobs = history
+                .filter { it.status == JobStatus.FAILED }
+                .map {
+                    DownloadQueueUx.FailedJob(
+                        owner = it.owner,
+                        url = it.url,
+                        category = it.category,
+                        message = (it.state as?
+                            DownloadState.Error)?.message ?: "",
+                        options = it.options,
+                        label = it.label,
+                    )
+                }
+            if (failedJobs == lastFailedJobs) return
+            lastFailedJobs = failedJobs
             val report = DownloadQueueUx
-                .encodeFailedWithReport(
-                history.filter { it.status == JobStatus.FAILED }
-                    .map {
-                        DownloadQueueUx.FailedJob(
-                            owner = it.owner,
-                            url = it.url,
-                            category = it.category,
-                            message = (it.state as?
-                                DownloadState.Error)?.message ?: "",
-                            options = it.options,
-                            label = it.label,
-                        )
-                    },
-            )
+                .encodeFailedWithReport(failedJobs)
             // Encode-cap loss counted once per increase,
             // never double-counted on every publish.
             if (report.dropped > lastEncodeDropped) {

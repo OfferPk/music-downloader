@@ -360,17 +360,19 @@ internal fun BoostRow(
                 "+%.1f", (value ?: defaultDb).coerceIn(0f, maxDb),
             ),
         )
-        Slider(
-            value = (value ?: defaultDb).coerceIn(0f, maxDb),
-            onValueChange = { onChange((it * 2).toInt() / 2f) },
-            valueRange = 0f..maxDb,
-            steps = (maxDb * 2).toInt() - 1,
-            modifier = Modifier.padding(horizontal = 4.dp)
-                .semantics {
-                    contentDescription = boostLabel
-                    stateDescription = boostState
-                },
-        )
+        MediaLtr { // v4.25: media slider LTR in Urdu RTL
+            Slider(
+                value = (value ?: defaultDb).coerceIn(0f, maxDb),
+                onValueChange = { onChange((it * 2).toInt() / 2f) },
+                valueRange = 0f..maxDb,
+                steps = (maxDb * 2).toInt() - 1,
+                modifier = Modifier.padding(horizontal = 4.dp)
+                    .semantics {
+                        contentDescription = boostLabel
+                        stateDescription = boostState
+                    },
+            )
+        }
     }
 }
 

@@ -112,6 +112,11 @@ class RadioBrowseV367Test {
                 "tag" to "quran", "tag" to "اسلامی",
                 "tag" to "نعت", "tag" to "قرآن",
                 "tag" to "اسلامي", "tag" to "قران",
+                // v4.25: qawwali/hamd/tilawat/nasheed too.
+                "tag" to "qawwali", "tag" to "hamd",
+                "tag" to "tilawat", "tag" to "nasheed",
+                "tag" to "قوالی", "tag" to "حمد",
+                "tag" to "تلاوت", "tag" to "نشید",
             ),
             RadioBrowser.categoryFilters(RadioCategory.ISLAMIC),
         )
@@ -172,7 +177,7 @@ class RadioBrowseV367Test {
                 category = RadioCategory.ISLAMIC,
             ),
         )
-        assertEquals(8, plans.size) // v4.22 Arabic variants too
+        assertEquals(16, plans.size) // v4.25 qawwali/hamd/tilawat/nasheed too
         assertTrue(plans.all { ("countrycode" to "PK") in it.params })
         assertTrue(
             plans.any { ("tag" to "islamic") in it.params },
