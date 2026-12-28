@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -975,6 +976,9 @@ private fun DuplicateGroupCard(
                     RadioButton(
                         selected = song.id == keepId,
                         onClick = { onKeepChange(song.id) },
+                        modifier = Modifier.semantics {
+                            contentDescription = song.title
+                        },
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1075,7 +1079,12 @@ private fun MergeOptionRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxWidth()) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Checkbox(
+            checked = checked, onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics {
+                contentDescription = label
+            },
+        )
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
@@ -1286,6 +1295,9 @@ private fun MovedCopyRow(
             checked = checked && copy.deletable,
             onCheckedChange = onCheckedChange,
             enabled = copy.deletable,
+            modifier = Modifier.semantics {
+                contentDescription = copy.displayName
+            },
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1622,6 +1634,9 @@ private fun RelinkMatchRow(
         Checkbox(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            modifier = Modifier.semantics {
+                contentDescription = match.song.title
+            },
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1670,6 +1685,9 @@ private fun OrphanRow(
             Checkbox(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
+                modifier = Modifier.semantics {
+                    contentDescription = orphan.displayName
+                },
             )
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -1769,6 +1787,10 @@ private fun PublicRenameSection(
                         Row(modifier = Modifier.fillMaxWidth()) {
                             Checkbox(
                                 checked = rename.song.id in selected,
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        rename.desiredName
+                                },
                                 onCheckedChange = { ticked ->
                                     selected = if (ticked) {
                                         selected + rename.song.id

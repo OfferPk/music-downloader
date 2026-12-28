@@ -13,6 +13,7 @@ import androidx.work.WorkerParameters
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.BackupPodcastSubscription
+import com.offerpk.musicdownloader.data.restrictiveBackupSubscription
 import com.offerpk.musicdownloader.data.podcastSubscriptionsToAdd
 import com.offerpk.musicdownloader.search.SearchEngine
 import java.util.concurrent.TimeUnit
@@ -516,7 +517,7 @@ object PodcastSubscriptionManager {
                 PodcastSubscription(
                     url = sub.url,
                     autoDownload = sub.autoDownload,
-                    autoWifiOnly = sub.autoWifiOnly,
+                    autoWifiOnly = restrictiveBackupSubscription(sub).autoWifiOnly,
                     addedAtMs = sub.addedAtMs,
                 )
             },

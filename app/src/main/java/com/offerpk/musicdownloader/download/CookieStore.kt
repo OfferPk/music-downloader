@@ -112,6 +112,19 @@ class CookieStore(context: Context) {
 
     /** Current summary; EMPTY when nothing is imported. */
     fun summary(nowSec: Long = System.currentTimeMillis() / 1000): CookieSummary {
+        // v4.18: after Clear, a dying yt-dlp may write its
+        // lease back; summary must sweep that resurrection
+        // instead of reporting EMPTY over a live credential.
+        if (!file.isFile) synchronized(lock) {
+            if (!file.isFile) {
+                dir.listFiles()?.forEach { candidate ->
+                    if (candidate.name.startsWith("cookies-") &&
+                        candidate.name.endsWith(".lease") &&
+                        candidate.name !in liveLeases
+                    ) candidate.delete()
+                }
+            }
+        }
         val text = runCatching {
             if (file.isFile) file.readText() else null
         }.getOrNull() ?: return CookieSummary.EMPTY
@@ -344,8 +357,11 @@ class CookieStore(context: Context) {
         fun googleCookieNameAllowed(name: String): Boolean {
             val clean = name.trim()
             return clean in GOOGLE_COOKIE_NAMES ||
-                (clean.startsWith("__Secure-") &&
-                    ("PSID" in clean || "PAPISID" in clean))
+                // v4.18 exact family only; a substring match
+                // let __Secure-XYZPSIDevil ride along.
+                Regex(
+                    "__Secure-[13]P(SID|APISID)(CC|TS)?",
+                ).matches(clean)
         }
 
         /**
@@ -420,7 +436,7 @@ class CookieStore(context: Context) {
                 val domain = fields[0].trim()
                 val expiry = fields[4].trim().toLongOrNull()
                     ?: continue
-                if (expiry in 1 until nowSec) continue
+                if (expiry in 1..nowSec) continue
                 val name = fields[5].trim()
                 if (CookiePlatform.entries.any {
                         lineAllowedForPlatform(domain, name, it)
@@ -464,7 +480,7 @@ class CookieStore(context: Context) {
                 // only at import; google.com is name-gated.
                 val expiry = fields.getOrNull(4)?.trim()
                     ?.toLongOrNull()
-                if (expiry != null && expiry in 1 until nowSec) {
+                if (expiry != null && expiry in 1..nowSec) {
                     continue
                 }
                 val name = fields.getOrNull(5)?.trim().orEmpty()
@@ -538,7 +554,7 @@ class CookieStore(context: Context) {
                 }
                 total++
                 // Expiry 0 = session cookie: live for now.
-                if (expiry in 1 until nowSec) {
+                if (expiry in 1..nowSec) {
                     expired++
                     continue
                 }

@@ -69,7 +69,9 @@ class AsalGapsV394Test {
 
     @Test fun podcastRecordUsesRealLibraryAndKeyTruth() {
         val ui = src(base + "ui/AiUi.kt")
-        assertTrue(ui.contains("getAllSongsOnce()"))
+        // v4.18: podcast prompt no longer carries AI-song
+        // record counts (cross-taste), by design.
+        assertFalse(ui.contains("recordSummary"))
         assertTrue(ui.contains("ai_key_delete_failed"))
         assertTrue(ui.contains("updateExisting = true"))
         val store = src(base + "ai/GeminiKeyStore.kt")

@@ -1488,6 +1488,7 @@ private fun MainScreen(
         // (deleted tracks counted/skipped on each row).
         LaunchedEffect(songs) {
             playerViewModel.refreshQueueHistory(songs)
+            playerViewModel.refreshDisplayFromLibrary(songs)
         }
         // 8D chip must never show a stale state (the toggle can
         // also change from a song-row Audio FX dialog).

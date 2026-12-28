@@ -65,7 +65,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -1329,10 +1331,18 @@ private fun PodcastNowPlayingCard(
             )
 
             // Seek bar.
-            var sliderPosition by remember { mutableStateOf<Float?>(null) }
+            var sliderPosition by remember(track.videoId) {
+                mutableStateOf<Float?>(null)
+            }
             val sliderValue = sliderPosition ?: positionMs.toFloat()
             val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
             val seekLabel = stringResource(R.string.content_seek)
+            val seekBackLabel = stringResource(
+                R.string.now_playing_skip_back_10,
+            )
+            val seekForwardLabel = stringResource(
+                R.string.now_playing_skip_forward_10,
+            )
             val remainingMs = SeekBarPolicy.remainingMs(
                 sliderValue.toLong(), durationMs,
             )
@@ -1362,11 +1372,24 @@ private fun PodcastNowPlayingCard(
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = seekLabel
                     stateDescription = seekState
+                    customActions = listOf(
+                        CustomAccessibilityAction(seekBackLabel) {
+                            onJump(-15_000L); true
+                        },
+                        CustomAccessibilityAction(
+                            seekForwardLabel,
+                        ) {
+                            onJump(15_000L); true
+                        },
+                    )
                 },
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = formatDurationMillis(positionMs),
+                    // v4.18 drag target, not stale position.
+                    text = formatDurationMillis(
+                        sliderValue.toLong(),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

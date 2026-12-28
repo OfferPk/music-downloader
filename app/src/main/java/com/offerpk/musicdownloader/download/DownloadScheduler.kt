@@ -156,12 +156,27 @@ object DownloadScheduler {
         untilMinutes: Int?,
         requireWifi: Boolean,
         requireCharging: Boolean,
+        wifiPresent: Boolean = false,
+        chargingPresent: Boolean = false,
     ): Long? = when {
         untilMinutes == null -> null
-        untilMinutes == 0 && !requireWifi &&
-            !requireCharging -> null
+        // v4.18: time allowed AND the actual Wi-Fi/charging
+        // conditions already met means no wake is needed;
+        // arming 5s anyway looped WorkManager forever.
+        untilMinutes == 0 &&
+            (!requireWifi || wifiPresent) &&
+            (!requireCharging || chargingPresent) -> null
         else -> untilMinutes * 60L + 5L
     }
+
+    /** v4.18: wake only for a held kind inside the scope. */
+    fun heldInScope(
+        config: ScheduleConfig,
+        songHeld: Boolean,
+        podcastHeld: Boolean,
+    ): Boolean =
+        (songHeld && config.appliesTo(ScheduleKind.SONG)) ||
+            (podcastHeld && config.appliesTo(ScheduleKind.PODCAST))
 
     fun minutesUntilTimeWindow(
         config: ScheduleConfig,

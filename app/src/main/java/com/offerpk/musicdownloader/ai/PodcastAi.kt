@@ -387,7 +387,10 @@ object PodcastAiPolicy {
                 word in haystack
             } else {
                 Regex(
-                    "(?<![a-z])" + Regex.escape(word) + "(?![a-z])",
+                    // v4.18: "Best Podcasts" / "New Episodes"
+                    // are podcast evidence too.
+                    "(?<![a-z])" + Regex.escape(word) +
+                        "s?(?![a-z])",
                 ).containsMatchIn(haystack)
             }
         }
@@ -735,7 +738,31 @@ object PodcastAiPolicy {
             .replace(Regex("""https?://\S+"""), "")
             .take(180)
             .trim()
-        return GeminiPodcastPlan(query, reason)
+        return GeminiPodcastPlan(query, safeReason(reason))
+    }
+
+    /**
+     * v4.18: Gemini reason reaches the screen verbatim, so
+     * tum-form and bidi/control characters never do; caller
+     * falls back to the local reason on blank.
+     */
+    fun safeReason(reason: String): String {
+        val clean = reason.trim()
+        if (clean.any {
+                it.code < 32 || it.code == 127 ||
+                    it.code in 0x202A..0x202E ||
+                    it.code in 0x2066..0x2069
+            }
+        ) return ""
+        val lower = clean.lowercase()
+        val tumForm = Regex(
+            "\\b(karo|batao|suno|dekho|lao|" +
+                "kar do|de do|le lo)\\b",
+        ).containsMatchIn(lower) || Regex(
+            "(کرو|بتاؤ|سنو|دیکھو|لاؤ|کر دو)" +
+                "(?![\\u0600-\\u06FF])",
+        ).containsMatchIn(clean)
+        return if (tumForm) "" else clean
     }
 
     fun geminiPrompt(profile: PodcastProfile, urdu: Boolean): String =
@@ -743,7 +770,7 @@ object PodcastAiPolicy {
         You help choose ONE podcast episode for a listener.
         Listener profile (aggregate only): ${profile.summaryForGemini()}
         Reply with JSON only, no markdown:
-        {"query":"<YouTube search query, max 8 words, must include the word podcast>","reason":"<one short sentence in ${if (urdu) "Urdu script" else "English"} saying why this fits the listener>"}
+        {"query":"<YouTube search query, max 8 words, must include the word podcast>","reason":"<one short sentence in ${if (urdu) "Urdu script" else "English"} saying why this fits the listener; Urdu must use respectful aap-form, never tum-form>"}
         Do not invent a video, channel name that is not in the profile, or any link.
         """.trimIndent()
 }

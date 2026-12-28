@@ -205,11 +205,16 @@ object AiIndexPolicy {
         if (nameKey.isBlank() || titleKey.isBlank()) {
             return false
         }
+        val titleTokens = titleKey.split(' ')
+            .filter { it.length >= 2 }
         val nameHit = AiGeminiIdeasPolicy
             .tokenBoundaryContains(titleKey, nameKey) ||
-            AiGeminiIdeasPolicy.tokenBoundaryContains(
-                nameKey, titleKey,
-            )
+            // v4.18: reverse match needs real coverage; a
+            // one-word generic result is not the index song.
+            (titleTokens.size >= 2 &&
+                AiGeminiIdeasPolicy.tokenBoundaryContains(
+                    nameKey, titleKey,
+                ))
         if (!nameHit) return false
         val artistKey = AiGeminiIdeasPolicy
             .normalizeKey(entry.artist)

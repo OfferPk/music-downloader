@@ -525,6 +525,7 @@
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes judenge: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">Podcast subscriptions judengi: %1$d</string>
     <string name="backup_preview_podcast_auto_download">Un mein se %1$d restore ke baad nayi episodes khud download karengi.</string>
+    <string name="backup_preview_radio_overflow">%1$d ریڈیو پسندیدہ حد سے زیادہ ہیں اور شامل نہیں ہوں گے؛ آپ کے موجودہ پسندیدہ محفوظ رہیں گے۔</string>
     <string name="backup_preview_podcast_undo_note">Restore se aayi podcast subscriptions Undo se wapas nahi hongi — na chahiyein to khud unsubscribe karein.</string>
     <string name="default100_card_action">%1$s: %2$s, %3$s</string>
     <string name="backup_preview_playlists">Backup mein playlists: %1$d (nayi: %2$d, gaane judenge: %3$d)</string>
@@ -555,7 +556,7 @@
     <string name="trash_expired_count">%1$d gaana/gaanay 30 din se oopar — aapki tasdeeq tak mehfooz hain.</string>
     <string name="trash_days_left">%1$d din baqi · %2$s</string>
     <string name="trash_expired_line">30 din poore — permanent delete ki tasdeeq tak mehfooz hai.</string>
-    <string name="trash_restore">Wapas Lao</string>
+    <string name="trash_restore">Wapas layein</string>
     <string name="trash_delete_permanent">Permanent Delete Karein</string>
     <string name="trash_delete_expired">Expired Delete Karein (%1$d)</string>
     <string name="trash_empty_button">Trash Khaali Karein</string>
@@ -1665,7 +1666,7 @@
     <string name="tools_crossfade_title">کراس فیڈ، آواز کی بلندی اور رفتار</string>
     <string name="tools_crossfade_sub">بغیر وقفہ، فیڈ، آواز کا توازن اور ہر حصے کی رفتار</string>
     <string name="audio_focus_title">Call / prompt par awaz (Audio focus)</string>
-    <string name="audio_focus_duck">Awaz halki kar do</string>
+    <string name="audio_focus_duck">Awaz halki karein</string>
     <string name="audio_focus_pause">Rok dein, phir chalayein</string>
     <string name="audio_focus_note">Navigation ya voice note jaisi chhoti awaz par gaana halka ho jaye ga, ya ruk kar khud chal pare ga — jo aap chunein. Phone call par gaana hamesha rukta hai aur call ke baad khud chal parta hai.</string>
     <string name="battery_guide_title">Battery setting ek dafa dekh lein</string>
@@ -1848,7 +1849,7 @@
     <string name="autodj_one_tap">Auto-DJ</string>
 
     <string name="ai_settings_title">AI — Gemini اور روزانہ گانے</string>
-    <string name="ai_settings_desc">اپنی Gemini API key خود شامل کریں۔ یہ صرف اس فون میں خفیہ محفوظ رہے گی — backup، log یا screenshot میں کبھی نہیں۔ Gemini کو صرف مجموعی خلاصہ ملتا ہے (بڑے گلوکار، مزاج، موضوع اور گنتی) — آپ کی لائبریری کی فہرست، گانوں کے نام، شناخت یا فائلیں کبھی نہیں۔ key نہ ہو تو سفارش آپ کے مقامی سننے کے انداز سے بنے گی۔</string>
+    <string name="ai_settings_desc">اپنی Gemini API key خود شامل کریں۔ یہ صرف اس فون میں خفیہ محفوظ رہے گی — backup، log یا screenshot میں کبھی نہیں۔ Gemini کو صرف مجموعی مزاج، صنف، موضوع اور گنتی ملتی ہے — گلوکار یا چینل کے نام، آپ کی لائبریری کی فہرست، گانوں کے نام، شناخت یا فائلیں کبھی نہیں۔ key نہ ہو تو سفارش آپ کے مقامی سننے کے انداز سے بنے گی۔</string>
     <string name="ai_key_label">Gemini API key</string>
     <string name="ai_key_saved">key اس فون میں محفوظ ہے</string>
     <string name="ai_key_not_saved">ابھی کوئی key محفوظ نہیں</string>
