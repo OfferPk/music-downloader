@@ -892,6 +892,20 @@ object BackupPrivacyMerge {
         "scheduleRequireWifi",
     )
 
+    /**
+     * v4.26 fold key: Urdu/Arabic spelling and Roman-Urdu
+     * aliases dedupe saved searches / smart playlists
+     * ("Dil" == دل), category still part of identity.
+     */
+    private fun backupFoldKey(text: String): String =
+        com.offerpk.musicdownloader.ui.LibrarySearchText
+            .normalize(text)
+            .split(' ')
+            .filter { it.isNotEmpty() }
+            .joinToString(" ") {
+                RomanUrduAliases.canonicalToken(it)
+            }
+
     fun effective(name: String, current: Any?, backup: Any?): Any? {
         if (backup == null) return null
         return when {
@@ -935,8 +949,7 @@ object BackupPrivacyMerge {
                         seen.add(
                             row.kind.name + "|" +
                                 (row.category?.name ?: "") +
-                                "|" + row.query.trim()
-                                    .lowercase(),
+                                "|" + backupFoldKey(row.query),
                         )
                     }.take(planner.MAX_SAVED),
                 )
@@ -951,7 +964,7 @@ object BackupPrivacyMerge {
                     (cur + inc).filter { row ->
                         seen.add(
                             row.rules.category.name + "|" +
-                                row.name.trim().lowercase(),
+                                backupFoldKey(row.name),
                         )
                     }.take(SmartPlaylistRules.MAX_PLAYLISTS),
                 )
@@ -976,6 +989,54 @@ object BackupPrivacyMerge {
                 ListeningGoals.encodeConfigs(
                     byCategory.values.toList(),
                 )
+            }
+            // v4.26 union merge: an older backup must
+            // not un-hide Default 100 entries hidden on
+            // this phone, nor erase ambient volumes set
+            // here. Phone wins an ambient clash.
+            name == "default100HiddenIds" -> {
+                Default100Policy.encodeHidden(
+                    Default100Policy.decodeHidden(
+                        current as? String,
+                    ) + Default100Policy.decodeHidden(
+                        backup as? String,
+                    ),
+                )
+            }
+            name == "ambientVolumes" -> {
+                fun volumes(raw: Any?): Map<String, Int> =
+                    (raw as? String).orEmpty()
+                        .split(",")
+                        .mapNotNull { part ->
+                            val kv = part.split("=")
+                            if (kv.size != 2) {
+                                null
+                            } else {
+                                val sound = runCatching {
+                                    com.offerpk.musicdownloader
+                                        .playback.AmbientSound
+                                        .valueOf(kv[0].trim())
+                                }.getOrNull()
+                                val value = kv[1].trim()
+                                    .toIntOrNull()
+                                if (sound == null ||
+                                    value == null
+                                ) {
+                                    null
+                                } else {
+                                    sound.name to
+                                        value.coerceIn(0, 100)
+                                }
+                            }
+                        }.toMap()
+                val merged = volumes(backup) +
+                    volumes(current)
+                merged.entries
+                    .filter { it.value > 0 }
+                    .sortedBy { it.key }
+                    .joinToString(",") {
+                        "${it.key}=${it.value}"
+                    }
             }
             name == "listeningHistory" -> {
                 val now = java.util.Calendar.getInstance()

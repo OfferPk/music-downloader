@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+import com.offerpk.musicdownloader.data.RomanUrduAliases
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.playback.AutoDjFreshness
@@ -19,6 +20,7 @@ import com.offerpk.musicdownloader.search.SearchResult
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.ln
+import kotlin.math.sqrt
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -257,8 +259,13 @@ object AiSongsPolicy {
     const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
     fun songWeight(song: Song): Double =
-        1.0 + song.playCount.coerceAtLeast(0) * 2.0 +
-            if (song.isFavourite) 5.0 else 0.0
+        // v4.26 diminishing returns: the first play keeps
+        // its old weight, a 100-play song no longer speaks
+        // 100x louder than a 1-play song in allocation or
+        // artist/mood taste.
+        1.0 + 2.0 * sqrt(
+            song.playCount.coerceAtLeast(0).toDouble(),
+        ) + if (song.isFavourite) 5.0 else 0.0
 
     /**
      * Legacy playlist baseline (v3.72, Gemini item 7): a
@@ -398,9 +405,17 @@ object AiSongsPolicy {
     const val MAX_RETAINED_ENTRIES = 5_000
 
     private fun titleWordsIn(text: String): Set<String> =
-        text.lowercase()
-            .split(TITLE_WORD_SPLIT)
-            .filter { it.length >= 4 && it !in TITLE_STOP_WORDS }
+        // v4.26: canonical Roman/Urdu alias words, so a
+        // liked "Dil Mohabbat" teaches دل/محبت and an Urdu
+        // candidate matches the same taste words. Short
+        // alias targets (دل، عشق، یاد) still count.
+        AiGeminiIdeasPolicy.normalizeKey(text)
+            .split(' ')
+            .filter {
+                it.isNotBlank() && it !in TITLE_STOP_WORDS &&
+                    (it.length >= 4 ||
+                        RomanUrduAliases.isCanonicalAlias(it))
+            }
             .toSet()
 
     /** v4.25: canonical genre taste key. */
@@ -530,7 +545,12 @@ object AiSongsPolicy {
                 // teach positive taste through playlist or
                 // loved evidence.
                 val unKept = record?.keptChoice == false
-                if (!unKept) weight += playlists.size * 6.0
+                // v4.26: playlist curation is strong but
+                // bounded — ten playlists must not drown
+                // every play/favourite signal.
+                if (!unKept) {
+                    weight += minOf(playlists.size, 3) * 6.0
+                }
                 // Recently played = current mood.
                 val lastPlayed = song.lastPlayedAt ?: 0L
                 if (lastPlayed > 0) {
@@ -716,6 +736,7 @@ object AiSongsPolicy {
     fun allocation(
         profiles: List<AiCategoryProfile>,
         total: Int = DAILY_LIMIT,
+        epoch: Long = 0L,
     ): Map<ContentCategory, Int> {
         // v3.73 edge guard: a legacy/imported profile can
         // carry a non-finite or duplicate-category weight.
@@ -761,30 +782,60 @@ object AiSongsPolicy {
         if (!sum.isFinite() || sum <= 0.0) {
             return mapOf(ContentCategory.SONGS to safeTotal)
         }
-        // Share first, then scale by the total: the share
-        // is in (0, 1], so this product cannot overflow
-        // the way total * rawWeight could.
-        val exact = active.map {
-            it.key to safeTotal * (it.value / sum)
-        }
-        val result = exact.associate {
-            it.first to it.second.toInt()
-        }.toMutableMap()
-        var left = safeTotal - result.values.sum()
-        // Deterministic largest remainder: fraction first,
-        // then category order, so equal weights never depend
-        // on input order.
-        exact.sortedWith(
-            compareByDescending<Pair<ContentCategory, Double>> {
-                it.second - it.second.toInt()
-            }.thenBy { it.first.ordinal },
-        ).forEach { (category, _) ->
-            if (left > 0) {
-                result[category] = (result[category] ?: 0) + 1
-                left--
+        fun largestRemainder(
+            cumulativeTotal: Int,
+        ): Map<ContentCategory, Int> {
+            // Share first, then scale by the total: the
+            // share is in (0, 1], so this product cannot
+            // overflow the way total * rawWeight could.
+            val exact = active.map {
+                it.key to cumulativeTotal * (it.value / sum)
             }
+            val result = exact.associate {
+                it.first to it.second.toInt()
+            }.toMutableMap()
+            var left = cumulativeTotal - result.values.sum()
+            // Deterministic largest remainder: fraction
+            // first, then category order, so equal weights
+            // never depend on input order.
+            exact.sortedWith(
+                compareByDescending<
+                    Pair<ContentCategory, Double>> {
+                    it.second - it.second.toInt()
+                }.thenBy { it.first.ordinal },
+            ).forEach { (category, _) ->
+                if (left > 0) {
+                    result[category] =
+                        (result[category] ?: 0) + 1
+                    left--
+                }
+            }
+            return result
         }
-        return result.filterValues { it > 0 }
+        // v4.26 deficit carry: a real small category
+        // (90% Songs / 10% Naat) used to lose the 4.5/0.5
+        // remainder tie every batch and starve forever.
+        // Epoch N allocates the cumulative (N+1) batches
+        // minus the cumulative N, so the owed seat lands
+        // in a later batch. Zero-weight categories still
+        // get zero; no taste is invented.
+        val safeEpoch = epoch.coerceIn(0L, 10_000L).toInt()
+        if (safeEpoch == 0) {
+            return largestRemainder(safeTotal)
+                .filterValues { it > 0 }
+        }
+        val before = largestRemainder(safeTotal * safeEpoch)
+        val after = largestRemainder(
+            safeTotal * (safeEpoch + 1),
+        )
+        return ContentCategory.entries.mapNotNull { category ->
+            val count = (after[category] ?: 0) -
+                (before[category] ?: 0)
+            if (count > 0) category to count else null
+        }.toMap().ifEmpty {
+            largestRemainder(safeTotal)
+                .filterValues { it > 0 }
+        }
     }
 
     fun localQuery(profile: AiCategoryProfile): String {
@@ -1118,13 +1169,20 @@ object AiSongsPolicy {
     fun summaryForGemini(
         profiles: List<AiCategoryProfile>,
         totals: AiRecordTotals? = null,
+        allocatedCategories: Set<ContentCategory>? = null,
     ): String {
         // Aggregate only (v3.71, names out v4.14): generic
         // mood/genre words are sanitised (no links/control/
         // instruction punctuation from remote metadata) and
         // capped; artist names, titles, ids, the library
         // list and the key never leave the phone.
-        val base = profiles.filter { it.weight > 0 }
+        // v4.26: only categories receiving songs in this
+        // batch send aggregate taste; a zero-allocation
+        // section's mood/genre words stay on the phone.
+        val base = profiles.filter {
+            it.weight > 0 && (allocatedCategories == null ||
+                it.category in allocatedCategories)
+        }
             .joinToString("; ") { profile ->
                 "${profile.category.name}: " +
                     "${profile.artists.size} artists, moods " +
@@ -1146,10 +1204,11 @@ object AiSongsPolicy {
     fun geminiPrompt(
         profiles: List<AiCategoryProfile>,
         totals: AiRecordTotals? = null,
+        allocatedCategories: Set<ContentCategory>? = null,
     ): String =
         """
         You write YouTube search queries for daily song discovery.
-        Listener style by category (aggregate only): ${summaryForGemini(profiles, totals)}
+        Listener style by category (aggregate only): ${summaryForGemini(profiles, totals, allocatedCategories)}
         The mood is mandatory: every query must keep the same mood and language as the style above, and must contain the mood word. Never change the mood, never use "latest" alone.
         Reply with JSON only, no markdown, one query per category listed:
         {"SONGS":"<query>","NAAT":"<query>","QAWWALI":"<query>"}
@@ -1388,23 +1447,30 @@ object AiSongsPolicy {
      * a fresh 5 inside the same 2-3 hour window). Manual
      * Try More (extra > 0) never reads this.
      */
-    fun partialTopUpRemaining(
+    /** Owed top-up encoded in a partial status, else 0. */
+    fun owedFromStatus(
         lastStatus: String,
         batchSize: Int = BATCH_SIZE,
     ): Int {
         val match = Regex("partial_(\\d+)_of_(\\d+)")
-            .matchEntire(lastStatus.trim()) ?: return batchSize
+            .matchEntire(lastStatus.trim()) ?: return 0
         val landed = match.groupValues[1].toIntOrNull()
-            ?: return batchSize
+            ?: return 0
         val of = match.groupValues[2].toIntOrNull()
-            ?: return batchSize
-        if (of <= 0 || of > batchSize || landed < 0 ||
+            ?: return 0
+        if (of <= 0 || of > batchSize || landed <= 0 ||
             landed >= of
         ) {
-            return batchSize
+            return 0
         }
         return (of - landed).coerceIn(1, batchSize)
     }
+
+    fun partialTopUpRemaining(
+        lastStatus: String,
+        batchSize: Int = BATCH_SIZE,
+    ): Int = owedFromStatus(lastStatus, batchSize)
+        .takeIf { it > 0 } ?: batchSize
 
     /** v4.06: partial batch keeps the 5-song duty alive. */
     fun batchComplete(
@@ -1594,6 +1660,15 @@ class AiSongsStore(private val context: Context) {
         /** Last completed batch + its app version (v3.82). */
         val lastBatchAtMs: Long = 0L,
         val lastVersionCode: Long = 0L,
+        /**
+         * v4.26: songs still owed from a partial daily
+         * batch, persisted separately so a Try More or
+         * gate finish overwriting lastStatus can never
+         * erase the top-up duty. Phone-only, no backup.
+         */
+        val owedTopUpCount: Int = 0,
+        /** Completed daily batches, for allocation carry. */
+        val allocationEpoch: Long = 0L,
     )
 
     fun load(): State {
@@ -1618,6 +1693,20 @@ class AiSongsStore(private val context: Context) {
                     .coerceAtLeast(0L),
                 lastVersionCode = root.optLong("lastVersionCode")
                     .coerceAtLeast(0L),
+                // Old state has no owed field: derive it
+                // once from a partial status (v4.25 form).
+                owedTopUpCount = if (
+                    root.has("owedTopUpCount")
+                ) {
+                    root.optInt("owedTopUpCount")
+                        .coerceIn(0, AiSongsPolicy.BATCH_SIZE)
+                } else {
+                    AiSongsPolicy.owedFromStatus(
+                        root.optString("lastStatus"),
+                    )
+                },
+                allocationEpoch = root.optLong("allocationEpoch")
+                    .coerceIn(0L, 10_000L),
             )
         }.getOrDefault(State())
     }
@@ -1637,6 +1726,16 @@ class AiSongsStore(private val context: Context) {
                 .put("lastAttemptAtMs", state.lastAttemptAtMs)
                 .put("lastBatchAtMs", state.lastBatchAtMs)
                 .put("lastVersionCode", state.lastVersionCode)
+                .put(
+                    "owedTopUpCount",
+                    state.owedTopUpCount.coerceIn(
+                        0, AiSongsPolicy.BATCH_SIZE,
+                    ),
+                )
+                .put(
+                    "allocationEpoch",
+                    state.allocationEpoch.coerceIn(0L, 10_000L),
+                )
         return AiVault.writeResult(
             file, root.toString(), ::isValidSchema,
         )
@@ -1805,9 +1904,14 @@ class AiSongsStore(private val context: Context) {
             if (root.optJSONArray("entries") == null) {
                 return false
             }
-            if (root.has("lastAttemptAtMs") &&
-                !root.isNull("lastAttemptAtMs") &&
-                root.opt("lastAttemptAtMs") !is Number
+            if (listOf(
+                    "lastAttemptAtMs", "lastBatchAtMs",
+                    "lastVersionCode", "owedTopUpCount",
+                    "allocationEpoch",
+                ).any {
+                    root.has(it) && !root.isNull(it) &&
+                        root.opt(it) !is Number
+                }
             ) {
                 return false
             }
@@ -1885,6 +1989,8 @@ object AiDailySongsManager {
                 status: String,
                 markDay: Boolean = false,
                 markBatch: Boolean = false,
+                owedTopUpCount: Int? = null,
+                advanceAllocationEpoch: Boolean = false,
             ): Boolean {
                 state = state.copy(
                     lastRunDay = if (markDay &&
@@ -1916,6 +2022,28 @@ object AiDailySongsManager {
                         versionCode
                     } else {
                         state.lastVersionCode
+                    },
+                    // v4.26: gate/Try More finishes preserve
+                    // the owed top-up and allocation epoch;
+                    // only a daily result may change them.
+                    owedTopUpCount = if (
+                        forcedCategory == null &&
+                        owedTopUpCount != null
+                    ) {
+                        owedTopUpCount.coerceIn(
+                            0, AiSongsPolicy.BATCH_SIZE,
+                        )
+                    } else {
+                        state.owedTopUpCount
+                    },
+                    allocationEpoch = if (
+                        forcedCategory == null &&
+                        advanceAllocationEpoch
+                    ) {
+                        (state.allocationEpoch + 1L)
+                            .coerceAtMost(10_000L)
+                    } else {
+                        state.allocationEpoch
                     },
                 )
                 return store.save(state).ok
@@ -2089,11 +2217,14 @@ object AiDailySongsManager {
             val remaining = if (extra > 0) {
                 extra
             } else if (forcedCategory == null) {
-                // v4.25: partial batch tops up only the
-                // songs still owed in this window.
-                AiSongsPolicy.partialTopUpRemaining(
-                    state.lastStatus,
-                )
+                // v4.26: persisted owed count first; the
+                // partial status is only the old migration
+                // source. Try More/gate finishes cannot
+                // erase it by overwriting lastStatus.
+                state.owedTopUpCount.takeIf { it > 0 }
+                    ?: AiSongsPolicy.partialTopUpRemaining(
+                        state.lastStatus,
+                    )
             } else {
                 AiSongsPolicy.BATCH_SIZE
             }
@@ -2145,12 +2276,18 @@ object AiDailySongsManager {
             val allocation = if (forcedCategory != null) {
                 mapOf(forcedCategory to remaining)
             } else {
-                AiSongsPolicy.allocation(profiles, remaining)
+                AiSongsPolicy.allocation(
+                    profiles, remaining,
+                    epoch = state.allocationEpoch,
+                )
             }
-            // Gemini writes queries only; local style is the fallback.
+            // Gemini writes queries only; local style is
+            // the fallback. v4.26: aggregate taste only
+            // for categories allocated songs this batch.
             val geminiQueries = GeminiKeyStore(app).read()?.let { key ->
                 GeminiPodcastClient.songQueries(
                     key, geminiProfiles, totals,
+                    allocatedCategories = allocation.keys,
                 )
             }.orEmpty()
             // v4.10: excluded is per-category (below), not
@@ -2402,10 +2539,23 @@ object AiDailySongsManager {
             } else {
                 status
             }
+            val owedAfter = when {
+                forcedCategory != null -> null
+                complete -> 0
+                landed > 0 -> (remaining - landed -
+                    alreadyCount).coerceAtLeast(0)
+                // Zero landed: preserve an existing owed
+                // top-up; a fresh batch stays a fresh five
+                // after backoff, as before.
+                else -> state.owedTopUpCount
+            }
             val saved = finish(
                 finalStatus,
                 markDay = complete && landed > 0,
                 markBatch = complete && landed > 0,
+                owedTopUpCount = owedAfter,
+                advanceAllocationEpoch =
+                complete && landed > 0,
             )
             if (AiSongsPolicy.batchClockMayMark(
                     saved, complete && landed > 0,

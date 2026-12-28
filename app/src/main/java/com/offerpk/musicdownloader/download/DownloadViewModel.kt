@@ -30,6 +30,9 @@ class DownloadViewModel(
     val cookieSummary: StateFlow<CookieSummary> =
         engine.cookieSummary
 
+    fun refreshCookieSummary() =
+        engine.refreshCookieSummary()
+
     fun importCookies(uri: android.net.Uri): Boolean =
         engine.importCookies(uri)
 

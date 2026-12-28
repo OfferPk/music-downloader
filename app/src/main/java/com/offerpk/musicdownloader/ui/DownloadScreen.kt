@@ -127,6 +127,9 @@ fun DownloadScreen(
     val ytdlpVersion by viewModel.ytdlpVersion.collectAsState()
     val ytdlpUpdateState by viewModel.ytdlpUpdateState.collectAsState()
     val cookieSummary by viewModel.cookieSummary.collectAsState()
+    // v4.26: expiry/counts refresh when the screen opens,
+    // not only when a download happens to ask.
+    LaunchedEffect(Unit) { viewModel.refreshCookieSummary() }
     var cookieMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmClearCookies by rememberSaveable { mutableStateOf(false) }
     val cookieImportLauncher = rememberLauncherForActivityResult(
@@ -730,6 +733,25 @@ fun DownloadScreen(
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (cookieSummary.soonestExpirySec > 0L) {
+                    Text(
+                        text = stringResource(
+                            R.string.cookies_expiry,
+                            java.text.DateFormat.getDateInstance(
+                                java.text.DateFormat.MEDIUM,
+                                java.util.Locale.getDefault(),
+                            ).format(
+                                java.util.Date(
+                                    cookieSummary
+                                        .soonestExpirySec * 1000L,
+                                ),
+                            ),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
                 when (cookieMessage) {
                     "ok" -> Text(
                         text = stringResource(

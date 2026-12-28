@@ -35,6 +35,7 @@
     <string name="cookies_desc">If YouTube, TikTok or Facebook asks for login, import your own cookies.txt exported from your browser. It stays private on this phone, is never backed up or shared, and you can clear it any time. Without it, everything works as before.</string>
     <string name="cookies_none">No cookies imported.</string>
     <string name="cookies_status">Active cookies — YouTube: %1$d, TikTok: %2$d, Facebook: %3$d. Expired: %4$d.</string>
+    <string name="cookies_expiry">Soonest cookie expiry: %1$s. Please import again before that date if login stops working.</string>
     <string name="cookies_import_button">Import cookies.txt</string>
     <string name="cookies_clear_button">Clear cookies</string>
     <string name="cookies_imported">Cookies imported. They will be used only for their own platform.</string>

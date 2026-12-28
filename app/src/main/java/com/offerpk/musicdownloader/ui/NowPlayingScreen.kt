@@ -796,6 +796,28 @@ fun NowPlayingScreen(
                 active = sleepTimerMinutes != null || sleepEndOfTrack,
                 onClick = { showSleepTimer = !showSleepTimer },
                 modifier = Modifier.weight(1f),
+                // v4.26: TalkBack hears what the sleep
+                // toggle is set to, not only on/off.
+                stateLabel = when {
+                    sleepRemainingMs != null ->
+                        stringResource(
+                            R.string.sleep_in,
+                            formatDurationMillis(
+                                sleepRemainingMs,
+                            ),
+                        )
+                    sleepEndOfTrack -> stringResource(
+                        R.string.sleep_end_of_track,
+                    )
+                    sleepTimerMinutes != null ->
+                        stringResource(
+                            R.string.sleep_in,
+                            formatDurationMillis(
+                                sleepTimerMinutes * 60_000L,
+                            ),
+                        )
+                    else -> null
+                },
             ) {
                 Icon(
                     imageVector = Icons.Filled.Bedtime,

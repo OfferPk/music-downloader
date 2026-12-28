@@ -242,15 +242,20 @@ class DownloadEngine(
         return gone
     }
 
-    fun hasCookiesFor(platform: CookiePlatform): Boolean {
-        // v4.20: summary was process-lifetime stale; cookies
-        // expiring mid-process still claimed live and hid
-        // the re-import hint. Fresh parse, counts only.
+    /** Fresh counts/date summary (v4.26 screen-open). */
+    fun refreshCookieSummary(): CookieSummary {
         val fresh = cookieStore.summary()
         if (fresh != _cookieSummary.value) {
             _cookieSummary.value = fresh
         }
-        return fresh.covers(platform)
+        return fresh
+    }
+
+    fun hasCookiesFor(platform: CookiePlatform): Boolean {
+        // v4.20: summary was process-lifetime stale; cookies
+        // expiring mid-process still claimed live and hid
+        // the re-import hint. Fresh parse, counts only.
+        return refreshCookieSummary().covers(platform)
     }
 
     /**

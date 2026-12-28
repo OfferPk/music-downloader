@@ -165,7 +165,9 @@ private val URDU_RANK: Map<Char, Int> =
     "ابپتٹثجچحخدڈذرڑزژسشصضطظعغفقکگلمنںوہیے"
         .withIndex().associate { it.value to it.index }
 
-enum class LibraryBackAction { NONE, CLEAR_SELECTION, CLOSE_BROWSE_GROUP }
+enum class LibraryBackAction {
+    NONE, CLEAR_SELECTION, CLOSE_BROWSE_GROUP, CLEAR_SEARCH,
+}
 
 /** Back only consumes a visible sub-state (v4.09). */
 object LibraryBackPolicy {
@@ -174,11 +176,17 @@ object LibraryBackPolicy {
         selectionVisible: Boolean,
         browseGroupOpen: Boolean,
         browseVisible: Boolean,
+        searchQuery: String = "",
+        searchVisible: Boolean = true,
     ): LibraryBackAction = when {
         selectionMode && selectionVisible ->
             LibraryBackAction.CLEAR_SELECTION
         browseGroupOpen && browseVisible ->
             LibraryBackAction.CLOSE_BROWSE_GROUP
+        // v4.26: Back clears a visible Library search
+        // before leaving, like Search/Queue already do.
+        searchVisible && searchQuery.isNotBlank() ->
+            LibraryBackAction.CLEAR_SEARCH
         else -> LibraryBackAction.NONE
     }
 }

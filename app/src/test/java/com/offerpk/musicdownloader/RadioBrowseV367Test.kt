@@ -117,6 +117,9 @@ class RadioBrowseV367Test {
                 "tag" to "tilawat", "tag" to "nasheed",
                 "tag" to "قوالی", "tag" to "حمد",
                 "tag" to "تلاوت", "tag" to "نشید",
+                // v4.26: bayan/manqabat too.
+                "tag" to "bayan", "tag" to "manqabat",
+                "tag" to "بیان", "tag" to "منقبت",
             ),
             RadioBrowser.categoryFilters(RadioCategory.ISLAMIC),
         )
@@ -177,7 +180,7 @@ class RadioBrowseV367Test {
                 category = RadioCategory.ISLAMIC,
             ),
         )
-        assertEquals(16, plans.size) // v4.25 qawwali/hamd/tilawat/nasheed too
+        assertEquals(20, plans.size) // v4.26 bayan/manqabat too
         assertTrue(plans.all { ("countrycode" to "PK") in it.params })
         assertTrue(
             plans.any { ("tag" to "islamic") in it.params },
@@ -230,19 +233,23 @@ class RadioBrowseV367Test {
 
     @Test
     fun searchWithSingleFilterCategoryRidesAlong() {
+        // v4.26: NEWS is multi-filter now (Urdu tags too),
+        // so it filters locally; CLASSICAL remains the
+        // single-filter ride-along case.
         val plans = RadioBrowser.requestPlans(
             RadioBrowseQuery(
                 countryCode = null,
-                category = RadioCategory.NEWS,
+                category = RadioCategory.CLASSICAL,
                 search = "lahore",
             ),
         )
-        // Name/country/language requests carry tag=news; the tag
-        // request itself is locally filtered to news stations.
         val byField = plans.associateBy { plan ->
             plan.params.first { it.second == "lahore" }.first
         }
-        assertTrue(("tag" to "news") in byField.getValue("name").params)
+        assertTrue(
+            ("tag" to "classical") in
+                byField.getValue("name").params,
+        )
         assertFalse(byField.getValue("name").localCategoryFilter)
         assertTrue(byField.getValue("tag").localCategoryFilter)
     }
