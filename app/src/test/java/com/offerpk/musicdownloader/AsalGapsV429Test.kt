@@ -79,7 +79,7 @@ class AsalGapsV429Test {
             "src/main/java/com/offerpk/musicdownloader/" +
                 "download/DownloadEngine.kt",
         )
-        assertTrue(engine.contains("delayMs == null"))
+        assertTrue(engine.contains("?: throw lastFailure"))
     }
 
     @Test
