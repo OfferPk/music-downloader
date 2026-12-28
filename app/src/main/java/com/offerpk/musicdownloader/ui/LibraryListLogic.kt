@@ -90,7 +90,15 @@ internal object LibraryListLogic {
             base.filter { song -> LibrarySearchText.matches(song, queryTokens) }
         }
         return when (sort) {
-            LibrarySort.NEWEST -> matched
+            // v4.21: with a query, exact title first (stable
+            // newest order inside each relevance rank).
+            LibrarySort.NEWEST -> if (queryTokens.isEmpty()) {
+                matched
+            } else {
+                matched.sortedByDescending {
+                    LibrarySearchText.relevance(it, queryTokens)
+                }
+            }
             // v4.07: Urdu-normalized + natural numeric order
             // (Track 2 before Track 10, ي/ی together).
             LibrarySort.TITLE -> matched.sortedWith(

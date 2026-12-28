@@ -123,7 +123,8 @@ class AsalGapsV411Test {
         )
         val songsWeight = profiles.first {
             it.category == ContentCategory.SONGS
-        }.artists.first { it.first == "Artist" }.second
+        }.artists.firstOrNull { it.first == "Artist" }
+            ?.second ?: 0.0 // v4.21 skipped taste is negative
         val naatWeight = profiles.first {
             it.category == ContentCategory.NAAT
         }.artists.first { it.first == "Artist" }.second

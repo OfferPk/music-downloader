@@ -55,6 +55,21 @@ class PodcastCaptionFetcher(context: Context) {
         // Cached track from an earlier listen of the same video.
         readCached(videoId)?.let { return it }
         val staleCache = readCached(videoId, allowStale = true)
+        // v4.21 negative cache: a clean no-captions verdict
+        // from the last week answers at once. A usable stale
+        // track always wins over the negative marker.
+        if (staleCache == null && withContext(Dispatchers.IO) {
+                val marker = File(cacheDir(videoId), NO_CAPTIONS)
+                val savedAt = runCatching {
+                    marker.readText().trim().toLongOrNull()
+                }.getOrNull() ?: 0L
+                PodcastUrduPolicy.noCaptionsFresh(
+                    savedAt, System.currentTimeMillis(),
+                )
+            }
+        ) {
+            return CaptionFetchResult.NoCaptions
+        }
         // v4.15: sweep attempt folders orphaned by older
         // versions/process death (only this video's, only
         // old ones — a live concurrent attempt is young).
@@ -85,8 +100,18 @@ class PodcastCaptionFetcher(context: Context) {
         // honest "this video has no captions".
         // Failed refresh keeps the previous usable cache.
         if (staleCache != null) return staleCache
-        return lastError?.let { CaptionFetchResult.Failed(it) }
-            ?: CaptionFetchResult.NoCaptions
+        if (lastError == null) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    File(cacheDir(videoId), NO_CAPTIONS)
+                        .writeText(
+                            System.currentTimeMillis().toString(),
+                        )
+                }
+            }
+            return CaptionFetchResult.NoCaptions
+        }
+        return CaptionFetchResult.Failed(lastError)
     }
 
     private suspend fun readCached(
@@ -256,6 +281,10 @@ class PodcastCaptionFetcher(context: Context) {
                     )
                 ) {
                     withContext(Dispatchers.IO) {
+                      // v4.21: per-video commit lock — two
+                      // concurrent fetches cannot delete each
+                      // other's committed file under the marker.
+                      synchronized(commitLock(videoId)) {
                         runCatching {
                             val target = File(dir, file.name)
                             val tmp = File(
@@ -291,7 +320,9 @@ class PodcastCaptionFetcher(context: Context) {
                                     System.currentTimeMillis() +
                                     "|v416",
                             )
+                            File(dir, NO_CAPTIONS).delete()
                         }
+                      }
                     }
                     return CaptionFetchResult.Found(
                         sentences = sentences,
@@ -414,6 +445,12 @@ class PodcastCaptionFetcher(context: Context) {
     companion object {
         private val VIDEO_ID = Regex("""[A-Za-z0-9_-]{6,20}""")
         private const val MARKER = "track.txt"
+        private const val NO_CAPTIONS = "no-captions.txt"
+        private val commitLocks =
+            java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+        private fun commitLock(videoId: String): Any =
+            commitLocks.computeIfAbsent(videoId) { Any() }
         private const val ATTEMPT_CAP_MS = 90_000L
     }
 }

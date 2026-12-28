@@ -111,7 +111,10 @@ object RadioListLogic {
                 station.language, station.tags,
             ).joinToString(" "),
         )
-        return tokens.all { it in haystack } ||
+        // v4.21: Roman-Urdu alias (dil -> دل) like library.
+        return tokens.all { tok ->
+            LibrarySearchText.expandToken(tok).any { it in haystack }
+        } ||
             tokens.joinToString("") in haystack.replace(" ", "")
     }
 

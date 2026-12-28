@@ -527,6 +527,25 @@ fun LibraryScreen(
             )
         }
 
+        // v4.21: debounced result count, polite live region;
+        // always composed so TalkBack announces the change.
+        LiveStatusText(
+            text = if (debouncedQuery.isNotBlank() &&
+                shown.isNotEmpty()
+            ) {
+                stringResource(
+                    R.string.v421_library_search_results,
+                    shown.size,
+                    stringResource(section.labelRes),
+                )
+            } else {
+                ""
+            },
+            modifier = Modifier.padding(
+                start = 16.dp, end = 16.dp, top = 4.dp,
+            ),
+        )
+
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())

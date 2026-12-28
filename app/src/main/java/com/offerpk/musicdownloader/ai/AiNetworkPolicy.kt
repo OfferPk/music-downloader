@@ -52,6 +52,12 @@ object AiNetworkPolicy {
         else -> AiAutoNetworkDecision.ALLOWED
     }
 
+    /** Pure gate truth, unit-tested without Android. */
+    fun meteredOrUnknown(
+        validatedInternet: Boolean,
+        metered: Boolean,
+    ): Boolean = !validatedInternet || metered
+
     fun mayUseNetwork(decision: AiAutoNetworkDecision): Boolean =
         decision == AiAutoNetworkDecision.ALLOWED ||
             decision == AiAutoNetworkDecision.MANUAL
@@ -88,8 +94,19 @@ object AiNetworkPolicy {
         val network = manager.activeNetwork ?: return true
         val caps = manager.getNetworkCapabilities(network)
             ?: return true
-        return !caps.hasCapability(
-            NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+        // v4.21: captive Wi-Fi is NOT_METERED but has no
+        // validated internet; auto traffic must wait, exactly
+        // like downloads/updater (v4.20), not fail and poison
+        // cache/backoff. Manual taps stay exempt in decide().
+        return meteredOrUnknown(
+            validatedInternet = caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET,
+            ) && caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+            ),
+            metered = !caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            ),
         )
     }
 }

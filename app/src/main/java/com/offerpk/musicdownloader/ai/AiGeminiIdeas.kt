@@ -265,8 +265,13 @@ object AiGeminiIdeasPolicy {
      * never rewritten, only keys compare folded.
      */
     fun foldScript(text: String): String {
+        // v4.21: NFKC first folds Arabic presentation forms
+        // (U+FB50..FEFF) to ordinary letters, then NFD for the
+        // script folding below; a presentation-form re-upload
+        // of a deleted Naat must not bypass the tombstone.
         val decomposed = Normalizer.normalize(
-            text, Normalizer.Form.NFD,
+            Normalizer.normalize(text, Normalizer.Form.NFKC),
+            Normalizer.Form.NFD,
         )
         val out = StringBuilder(decomposed.length)
         for (ch in decomposed) {
@@ -302,6 +307,11 @@ object AiGeminiIdeasPolicy {
 
     fun normalizeKey(text: String): String =
         foldScript(text).lowercase()
+            // v4.21: "don't" == "dont" and "&" == "and", or a
+            // spelling-variant re-upload bypasses tombstone,
+            // mute and fingerprint keys alike.
+            .replace(Regex("(?<=\\p{L})['’](?=\\p{L})"), "")
+            .replace("&", " and ")
             .replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ") // v4.20 marks kept: कि != का
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it !in NOISE_WORDS }
@@ -321,6 +331,9 @@ object AiGeminiIdeasPolicy {
         // containing "Music" keeps its fingerprint.
         "music", "visualizer", "officialmusicvideo",
         "officialvideo",
+        // v4.21 variant re-uploads of a deleted song.
+        "nightcore", "daycore", "spedup", "8d", "acoustic",
+        "unplugged", "mashup", "bassboosted",
     )
 
     // Tempo-shifting variant marks only (v4.11): these earn
@@ -329,10 +342,14 @@ object AiGeminiIdeasPolicy {
     private val TOMBSTONE_VARIANT_WORDS = setOf(
         "slowed", "reverb", "sped", "live", "cover",
         "karaoke", "instrumental", "remix",
+        "nightcore", "daycore", "spedup", "8d", "acoustic",
+        "unplugged", "mashup", "bassboosted",
     )
 
     private fun stripTombstoneNoise(key: String): String =
-        key.split(' ')
+        // v4.21: "Bass Boosted" two-token variant.
+        key.replace(Regex("\\bbass boosted\\b"), " ")
+            .split(' ')
             .filter {
                 it.isNotBlank() && it !in TOMBSTONE_NOISE_WORDS
             }
@@ -437,7 +454,12 @@ object AiGeminiIdeasPolicy {
         foldScript(title).lowercase()
             .replace(Regex("[^\\p{L}\\p{M}\\p{N}]"), " ")
             .split(Regex("\\s+"))
-            .any { it in TOMBSTONE_VARIANT_WORDS }
+            .let { tokens ->
+                tokens.any { it in TOMBSTONE_VARIANT_WORDS } ||
+                    tokens.zipWithNext().any {
+                        it.first == "bass" && it.second == "boosted"
+                    }
+            }
 
     /** Pre-v4.20 key form (combining marks stripped). */
     fun stripCombiningMarks(key: String): String =

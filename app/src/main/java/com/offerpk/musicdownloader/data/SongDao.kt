@@ -266,4 +266,11 @@ interface SongDao {
             "lastPlayedAt = :lastPlayedAt WHERE id = :id",
     )
     suspend fun setPlayStats(id: Long, playCount: Int, lastPlayedAt: Long?)
+
+    /** v4.21 backup restore: only ever move add time earlier. */
+    @Query(
+        "UPDATE songs SET dateAdded = :dateAddedMs WHERE id = :id " +
+            "AND (dateAdded <= 0 OR dateAdded > :dateAddedMs)",
+    )
+    suspend fun setDateAddedEarlier(id: Long, dateAddedMs: Long)
 }

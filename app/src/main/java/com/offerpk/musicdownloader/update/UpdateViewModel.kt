@@ -984,6 +984,12 @@ class UpdateViewModel(
                                 .restartNeedsFreshRequest(
                                     action, status,
                                 ) &&
+                            !UpdateDownloadPolicy
+                                .unknownLengthNeedsFreshRequest(
+                                    status,
+                                    connection.contentLengthLong,
+                                    existingBytes,
+                                ) &&
                             !UpdateDownloadPolicy.bodyMatchesAsset(
                                 httpStatus = status,
                                 contentLength =
@@ -1000,6 +1006,12 @@ class UpdateViewModel(
                         if (UpdateDownloadPolicy
                                 .restartNeedsFreshRequest(
                                     action, status,
+                                ) ||
+                            UpdateDownloadPolicy
+                                .unknownLengthNeedsFreshRequest(
+                                    status,
+                                    connection.contentLengthLong,
+                                    existingBytes,
                                 )
                         ) {
                             // Discard this body unread: it is

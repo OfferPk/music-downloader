@@ -176,6 +176,11 @@ fun normalizeCarText(text: String): String {
             ch == 'ي' -> folded.append('ی')
             ch == 'ك' -> folded.append('ک')
             ch == 'ه' -> folded.append('ہ')
+            // v4.21: Indic vowel marks kept (कि != का).
+            ch.category == CharCategory.NON_SPACING_MARK ||
+                ch.category == CharCategory.COMBINING_SPACING_MARK ||
+                ch.category == CharCategory.ENCLOSING_MARK ->
+                folded.append(ch)
             ch.isLetterOrDigit() -> folded.append(ch.lowercaseChar())
             else -> folded.append(' ')
         }

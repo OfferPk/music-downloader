@@ -188,6 +188,20 @@ object UpdateDownloadPolicy {
             (httpStatus in 400..499 &&
                 httpStatus != 408 && httpStatus != 429)
 
+    /**
+     * v4.21: a chunked 200 answering a resume request can
+     * neither append nor safely truncate kept bytes in place.
+     * Discard it unread and ask once from zero (bounded by the
+     * caller's fresh-restart cap); from zero the same chunked
+     * body is accepted under the write cap + SHA-256.
+     */
+    fun unknownLengthNeedsFreshRequest(
+        httpStatus: Int,
+        contentLength: Long,
+        existingBytes: Long,
+    ): Boolean = httpStatus == 200 && contentLength < 0L &&
+        existingBytes > 0L
+
     /** Parse the end of "bytes 123-456/789", or null. */
     fun contentRangeEnd(header: String?): Long? {
         if (header.isNullOrBlank()) return null
@@ -242,7 +256,12 @@ object UpdateDownloadPolicy {
                     total == expectedBytes &&
                     end != null &&
                     end in existingBytes until expectedBytes &&
-                    contentLength == end - existingBytes + 1L
+                    // v4.21: chunked 206 has no length; the
+                    // range itself + write cap + final SHA-256
+                    // guard it. Rejecting trapped Retry forever.
+                    (contentLength < 0L ||
+                        contentLength ==
+                        end - existingBytes + 1L)
             }
             else -> true
         }

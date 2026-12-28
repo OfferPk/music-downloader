@@ -172,6 +172,12 @@ class SongRepository(private val dao: SongDao) {
         dao.setPlayStats(songId, playCount.coerceAtLeast(0), lastPlayedAt)
     }
 
+    suspend fun setDateAddedEarlier(songId: Long, dateAddedMs: Long) {
+        if (dateAddedMs > 0L) {
+            dao.setDateAddedEarlier(songId, dateAddedMs)
+        }
+    }
+
     /**
      * True when the song's audio file is really on the phone.
      * Imported-by-reference tracks (v2.76) store a SAF content://

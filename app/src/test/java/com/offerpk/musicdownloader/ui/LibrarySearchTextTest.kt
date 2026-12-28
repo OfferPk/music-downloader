@@ -102,7 +102,8 @@ class LibrarySearchTextTest {
         )
         assertEquals(listOf(1L), search(base, "aslam gallan"))
         assertEquals(listOf(1L), search(base, "sufi coke ۲۰۱۷"))
-        assertEquals(listOf(1L, 2L), search(base, "gallan"))
+        // v4.21 relevance: title-prefix before word-prefix.
+        assertEquals(listOf(2L, 1L), search(base, "gallan"))
     }
 
     @Test fun everyWordMustMatch() {
