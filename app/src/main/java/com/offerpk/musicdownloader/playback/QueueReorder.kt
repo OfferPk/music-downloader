@@ -401,7 +401,15 @@ object QueueSearchPolicy {
                 LibrarySearchText.matchesToken(
                     word, haystackWords,
                 )
-            }
+            } || LibrarySearchText.compactMatches(
+                // v4.29: joined typing, like Library /
+                // Browse / Radio — "dilse" finds "Dil Se",
+                // "دلنشین" finds "دل نشین". Word-boundary
+                // anchored, so mid-word false positives
+                // stay excluded and the real queue index
+                // on the row is unchanged.
+                words, haystackWords,
+            )
         }
     }
 

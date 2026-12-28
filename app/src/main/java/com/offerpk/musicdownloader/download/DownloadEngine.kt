@@ -285,6 +285,26 @@ class DownloadEngine(
         cookieStore.releaseLease(cookieLeases.remove(request))
     }
 
+    /**
+     * Start one yt-dlp process (v4.29). A synchronous throw
+     * means no callback will ever arrive, so finish the
+     * extractor user and release the cookie lease here,
+     * exactly once, then rethrow. A started process keeps
+     * its callback finish/release; cancellation still only
+     * abandons the orphan until that actual callback.
+     */
+    private inline fun <T> startExtractorProcess(
+        orphan: ExtractorUsers.ProcessHandle,
+        request: YoutubeDLRequest,
+        start: () -> T,
+    ): T = try {
+        start()
+    } catch (error: Throwable) {
+        orphan.finish()
+        releaseCookies(request)
+        throw error
+    }
+
     /** One yt-dlp self-update at a time, auto or manual. */
     @Volatile
     private var ytdlpUpdateRunning = false
@@ -2495,7 +2515,8 @@ context.getString(R.string.err_link_unreadable),
                 }
             }
         val orphan = ExtractorUsers.beginProcess()
-        val job = YoutubeDL.download(
+        val job = startExtractorProcess(orphan, request) {
+            YoutubeDL.download(
             request = request,
             onEndProcess = { response ->
                 orphan.finish()
@@ -2521,7 +2542,8 @@ context.getString(R.string.err_link_unreadable),
                     )
                 }
             },
-        )
+            )
+        }
         cont.invokeOnCancellation {
             job.cancel()
             // Lease/user release at the actual callback.
@@ -2719,12 +2741,20 @@ context.getString(R.string.err_link_unreadable),
                 // Anti-block pause (v3.31): hammering the next
                 // client instantly makes a bot-check/429 worse.
                 // Bounded, and delay() honours cancellation.
-                AntiBlockPolicy.retryDelayMs(
+                // v4.29: null means STOP, never "no delay".
+                // Past the retry bound, or a server wait
+                // longer than the safe in-process cap, the
+                // next client/plain/native attempt would
+                // hammer the same bot-check/403/429. The
+                // queue auto-retry may decide later with
+                // its own delay; this attempt ends honestly.
+                val retryDelayMs = AntiBlockPolicy.retryDelayMs(
                     classifyDownloadError(raw),
                     attempt = clientIndex + 1,
                     retryAfterSec =
                         AntiBlockPolicy.parseRetryAfterSec(raw),
-                )?.let { delay(it) }
+                ) ?: throw lastFailure!!
+                delay(retryDelayMs)
             }
         }
         // Last resorts, in order (v3.21 — Babar reported this
@@ -2971,7 +3001,14 @@ context.getString(R.string.err_link_unreadable),
             }
             // Deterministic name: <videoId>.mp3 / <videoId>.jpg — easy to find again.
             .addOption("-o", File(musicDir, "%(id)s.%(ext)s").absolutePath)
-        applyDataSaverSpeedLimit(request)
+        try {
+            applyDataSaverSpeedLimit(request)
+        } catch (error: Throwable) {
+            // v4.29: setup threw after the cookie lease was
+            // taken and before any process/callback existed.
+            releaseCookies(request)
+            throw error
+        }
         val (exitCode, rawError) = runDownload(
             request, (progressPrefix ?: "") + title, gen, url = url,
         )
@@ -3094,7 +3131,8 @@ context.getString(R.string.err_link_unreadable),
         // stalled one fails and --continue resumes it.
         request.withNetworkTimeouts(NetworkTimeouts.Kind.DOWNLOAD)
         val orphan = ExtractorUsers.beginProcess()
-        val job = YoutubeDL.download(
+        val job = startExtractorProcess(orphan, request) {
+            YoutubeDL.download(
             request = request,
             progressCallBack = { percent, bytes, status ->
                 // Called on a background thread; StateFlow is thread-safe.
@@ -3129,7 +3167,8 @@ context.getString(R.string.err_link_unreadable),
                     )
                 }
             },
-        )
+            )
+        }
         onJob(job)
         cont.invokeOnCancellation {
             job.cancel()

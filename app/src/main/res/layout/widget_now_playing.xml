@@ -69,6 +69,16 @@
             android:visibility="gone" />
     </LinearLayout>
 
+    <!-- v4.29: media controls stay LTR (previous/play/next)
+         in Urdu RTL too, like the in-app transport; artwork
+         and text above remain RTL-capable. -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layoutDirection="ltr"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
     <ImageButton
         android:id="@+id/widget_previous"
         android:layout_width="48dp"
@@ -105,4 +115,6 @@
         android:contentDescription="@string/widget_next"
         android:padding="12dp"
         android:src="@drawable/ic_widget_next" />
+
+    </LinearLayout>
 </LinearLayout>

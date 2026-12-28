@@ -184,6 +184,96 @@ object AiSongsPolicy {
     /** Songs per batch (v3.82): NO hard daily cap any more. */
     const val BATCH_SIZE = 5
     const val DAILY_LIMIT = BATCH_SIZE
+
+    /**
+     * One verdict per (videoId, category) (v4.29): the
+     * shared dedupe for profiles AND record rows. Latest
+     * verdict time wins, REMOVED breaks ties, and a
+     * user removal beats a cleanup removal at the same
+     * instant — the two surfaces can never disagree
+     * about whether Chief removed a song.
+     */
+    fun dedupeEntries(
+        entries: List<AiSongEntry>,
+    ): List<AiSongEntry> = entries
+        .groupBy { it.videoId to it.category }
+        .values.map { rows ->
+            rows.maxWithOrNull(
+                compareBy<AiSongEntry> {
+                    maxOf(it.addedAtMs, it.removedAtMs)
+                }.thenBy {
+                    it.status == AiSongStatus.REMOVED
+                }.thenBy {
+                    it.removedReason ==
+                        AiSongEntry.REASON_USER
+                }.thenBy { it.addedAtMs },
+            )!!
+        }
+
+    /**
+     * Category-wise owed top-up (v4.29): sanitize a stored
+     * allocation — positive counts only, total capped at
+     * one batch, category order preserved when trimming.
+     * Phone-only state; never backed up or sent out.
+     */
+    fun sanitizeOwedAllocation(
+        allocation: Map<ContentCategory, Int>,
+    ): Map<ContentCategory, Int> {
+        var left = BATCH_SIZE
+        val out = LinkedHashMap<ContentCategory, Int>()
+        for (category in ContentCategory.entries) {
+            val count = allocation[category] ?: continue
+            if (count <= 0 || left <= 0) continue
+            val kept = minOf(count, left)
+            out[category] = kept
+            left -= kept
+        }
+        return out
+    }
+
+    /** Exact category shortfall after a partial batch. */
+    fun owedShortfall(
+        allocation: Map<ContentCategory, Int>,
+        filledByCategory: Map<ContentCategory, Int>,
+        alreadyByCategory: Map<ContentCategory, Int>,
+    ): Map<ContentCategory, Int> = sanitizeOwedAllocation(
+        allocation.mapValues { (category, count) ->
+            count - (filledByCategory[category] ?: 0) -
+                (alreadyByCategory[category] ?: 0)
+        },
+    )
+
+    /**
+     * Which allocation a daily batch runs (v4.29): an app
+     * update always earns a fresh five, even with an owed
+     * top-up pending; otherwise the exact owed categories
+     * run, a legacy count-only duty allocates by profile
+     * once, and no duty means a fresh profile five.
+     */
+    fun batchAllocation(
+        profiles: List<AiCategoryProfile>,
+        owedAllocation: Map<ContentCategory, Int>,
+        owedCount: Int,
+        partialRemaining: Int,
+        versionChanged: Boolean,
+        epoch: Long = 0L,
+    ): Map<ContentCategory, Int> {
+        val owed = sanitizeOwedAllocation(owedAllocation)
+        return when {
+            versionChanged -> allocation(
+                profiles, BATCH_SIZE, epoch = epoch,
+            )
+            owed.isNotEmpty() -> owed
+            owedCount > 0 -> allocation(
+                profiles,
+                owedCount.coerceIn(1, BATCH_SIZE),
+                epoch = epoch,
+            )
+            else -> allocation(
+                profiles, partialRemaining, epoch = epoch,
+            )
+        }
+    }
     /** New batch every 2 hours (Chief: har 2-3 ghantay). */
     const val BATCH_INTERVAL_MS = 2L * 60 * 60 * 1000
     const val MAX_ATTEMPTS = 3
@@ -462,8 +552,34 @@ object AiSongsPolicy {
                 else -> merged[k] = entry
             }
         }
+        // v4.29: an owed duty changed under the batch
+        // (concurrent finish) is never rewound to the
+        // batch snapshot; a reset already returned above,
+        // so owed duty cannot resurrect after reset.
+        val owedChangedUnderBatch =
+            sanitizeOwedAllocation(batch.owedAllocation) ==
+                sanitizeOwedAllocation(
+                    baseline.owedAllocation,
+                ) && batch.owedTopUpCount ==
+                baseline.owedTopUpCount &&
+                (sanitizeOwedAllocation(
+                    current.owedAllocation,
+                ) != sanitizeOwedAllocation(
+                    baseline.owedAllocation,
+                ) || current.owedTopUpCount !=
+                    baseline.owedTopUpCount)
         return batch.copy(
             entries = merged.values.toList(),
+            owedAllocation = if (owedChangedUnderBatch) {
+                current.owedAllocation
+            } else {
+                batch.owedAllocation
+            },
+            owedTopUpCount = if (owedChangedUnderBatch) {
+                current.owedTopUpCount
+            } else {
+                batch.owedTopUpCount
+            },
             learningGeneration = current.learningGeneration,
             // A manual action cannot change these, but a
             // concurrent daily finish must not be rewound.
@@ -507,17 +623,8 @@ object AiSongsPolicy {
         // (old merge / corrupt recovery) must not count one
         // delete two or three times and block a whole
         // artist. Latest verdict wins, REMOVED breaks ties.
-        val dedupedEntries = entries
-            .groupBy { it.videoId to it.category }
-            .values.map { rows ->
-                rows.maxWithOrNull(
-                    compareBy<AiSongEntry> {
-                        maxOf(it.addedAtMs, it.removedAtMs)
-                    }.thenBy {
-                        it.status == AiSongStatus.REMOVED
-                    },
-                )!!
-            }
+        // v4.29: shared verdict with record rows.
+        val dedupedEntries = dedupeEntries(entries)
         // v4.11 claim-once: a legacy unscoped record speaks
         // for ONE section only — the entry's category when
         // known, else the first section holding the song.
@@ -1819,6 +1926,16 @@ class AiSongsStore(private val context: Context) {
          * erase the top-up duty. Phone-only, no backup.
          */
         val owedTopUpCount: Int = 0,
+        /**
+         * v4.29: the owed duty by category, so a partial
+         * 4 Songs + 1 Naat batch that landed the Songs
+         * still owes the Naat — never a reallocated Song.
+         * Empty with a positive [owedTopUpCount] is the
+         * legacy count-only form, allocated by profile
+         * once on the next daily run.
+         */
+        val owedAllocation: Map<ContentCategory, Int> =
+            emptyMap(),
         /** Completed daily batches, for allocation carry. */
         val allocationEpoch: Long = 0L,
         /** Learning-reset generation (v4.27). */
@@ -1859,6 +1976,22 @@ class AiSongsStore(private val context: Context) {
                         root.optString("lastStatus"),
                     )
                 },
+                owedAllocation = AiSongsPolicy
+                    .sanitizeOwedAllocation(
+                        root.optJSONObject("owedAllocation")
+                            ?.let { obj ->
+                                ContentCategory.entries
+                                    .mapNotNull { category ->
+                                        if (obj.has(category.name)) {
+                                            category to obj.optInt(
+                                                category.name,
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                    }.toMap()
+                            } ?: emptyMap(),
+                    ),
                 allocationEpoch = root.optLong("allocationEpoch")
                     .coerceIn(0L, 10_000L),
                 learningGeneration = root.optLong(
@@ -1885,9 +2018,22 @@ class AiSongsStore(private val context: Context) {
                 .put("lastVersionCode", state.lastVersionCode)
                 .put(
                     "owedTopUpCount",
-                    state.owedTopUpCount.coerceIn(
-                        0, AiSongsPolicy.BATCH_SIZE,
-                    ),
+                    AiSongsPolicy.sanitizeOwedAllocation(
+                        state.owedAllocation,
+                    ).values.sum().takeIf { it > 0 }
+                        ?: state.owedTopUpCount.coerceIn(
+                            0, AiSongsPolicy.BATCH_SIZE,
+                        ),
+                )
+                .put(
+                    "owedAllocation",
+                    JSONObject().apply {
+                        AiSongsPolicy.sanitizeOwedAllocation(
+                            state.owedAllocation,
+                        ).forEach { (category, count) ->
+                            put(category.name, count)
+                        }
+                    },
                 )
                 .put(
                     "allocationEpoch",
@@ -2005,33 +2151,54 @@ class AiSongsStore(private val context: Context) {
      * tombstone, no source-delete, no taste penalty. The
      * library file is untouched, exactly as before.
      */
+    /**
+     * Returns false when nothing was cleaned (v4.29):
+     * the fresh deduped verdict is a user removal, the
+     * pair is unknown, or the save failed. Cleanup must
+     * never overwrite Chief's own removal verdict with
+     * a cleanup reason, whatever a stale row claimed.
+     */
     fun removeCleanup(
         videoId: String,
         category: ContentCategory? = null,
-    ) {
-        AiVault.locked {
-            val state = load()
-            save(
-                state.copy(
-                    entries = state.entries.map {
-                        if (it.videoId == videoId &&
-                            (category == null ||
-                                it.category == category)
-                        ) {
-                            it.copy(
-                                status = AiSongStatus.REMOVED,
-                                removedReason =
-                                AiSongEntry.REASON_CLEANUP,
-                                removedAtMs =
-                                System.currentTimeMillis(),
-                            )
-                        } else {
-                            it
-                        }
-                    },
-                ),
-            )
+    ): Boolean = AiVault.locked {
+        val state = load()
+        val verdicts = AiSongsPolicy.dedupeEntries(
+            state.entries,
+        ).filter {
+            it.videoId == videoId &&
+                (category == null || it.category == category)
         }
+        if (verdicts.isEmpty()) return@locked false
+        val protectedPairs = verdicts.filter {
+            it.status == AiSongStatus.REMOVED &&
+                it.removedReason == AiSongEntry.REASON_USER
+        }.map { it.videoId to it.category }.toSet()
+        val cleanable = verdicts.filter {
+            (it.videoId to it.category) !in protectedPairs
+        }
+        if (cleanable.isEmpty()) return@locked false
+        val cleanablePairs = cleanable
+            .map { it.videoId to it.category }.toSet()
+        save(
+            state.copy(
+                entries = state.entries.map {
+                    if ((it.videoId to it.category) in
+                        cleanablePairs
+                    ) {
+                        it.copy(
+                            status = AiSongStatus.REMOVED,
+                            removedReason =
+                            AiSongEntry.REASON_CLEANUP,
+                            removedAtMs =
+                            System.currentTimeMillis(),
+                        )
+                    } else {
+                        it
+                    }
+                },
+            ),
+        ).ok
     }
 
     /** Category move hook (v3.71); see policy above. */
@@ -2107,6 +2274,21 @@ class AiSongsStore(private val context: Context) {
                 }
             ) {
                 return false
+            }
+            if (root.has("owedAllocation") &&
+                !root.isNull("owedAllocation")
+            ) {
+                val obj = root.optJSONObject("owedAllocation")
+                    ?: return false
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (ContentCategory.parseStrict(key) ==
+                        null || obj.opt(key) !is Number
+                    ) {
+                        return false
+                    }
+                }
             }
             return listOf("lastRunDay", "lastStatus").all {
                 !root.has(it) || root.isNull(it) ||
@@ -2192,6 +2374,8 @@ object AiDailySongsManager {
                 markDay: Boolean = false,
                 markBatch: Boolean = false,
                 owedTopUpCount: Int? = null,
+                owedAllocation: Map<ContentCategory, Int>? =
+                    null,
                 advanceAllocationEpoch: Boolean = false,
             ): Boolean {
                 state = state.copy(
@@ -2230,6 +2414,13 @@ object AiDailySongsManager {
                     // only a daily result may change them.
                     owedTopUpCount = if (
                         forcedCategory == null &&
+                        owedAllocation != null
+                    ) {
+                        AiSongsPolicy.sanitizeOwedAllocation(
+                            owedAllocation,
+                        ).values.sum()
+                    } else if (
+                        forcedCategory == null &&
                         owedTopUpCount != null
                     ) {
                         owedTopUpCount.coerceIn(
@@ -2237,6 +2428,19 @@ object AiDailySongsManager {
                         )
                     } else {
                         state.owedTopUpCount
+                    },
+                    // v4.29: Try More never consumes or
+                    // erases the owed duty; gate finishes
+                    // (null) preserve it exactly.
+                    owedAllocation = if (
+                        forcedCategory == null &&
+                        owedAllocation != null
+                    ) {
+                        AiSongsPolicy.sanitizeOwedAllocation(
+                            owedAllocation,
+                        )
+                    } else {
+                        state.owedAllocation
                     },
                     allocationEpoch = if (
                         forcedCategory == null &&
@@ -2434,17 +2638,30 @@ object AiDailySongsManager {
             }
             // No daily ceiling (v3.82): every due batch
             // brings five more taste-matched songs.
+            // v4.29: an update earns a fresh five even
+            // with an owed top-up pending; otherwise the
+            // exact owed categories (or legacy count, or
+            // partial-status migration) size the batch.
+            // A failed package lookup (0) is not an update.
+            val versionChanged = versionCode > 0L &&
+                versionCode != state.lastVersionCode
+            val owedAllocation = AiSongsPolicy
+                .sanitizeOwedAllocation(state.owedAllocation)
             val remaining = if (extra > 0) {
                 extra
             } else if (forcedCategory == null) {
-                // v4.26: persisted owed count first; the
-                // partial status is only the old migration
-                // source. Try More/gate finishes cannot
-                // erase it by overwriting lastStatus.
-                state.owedTopUpCount.takeIf { it > 0 }
-                    ?: AiSongsPolicy.partialTopUpRemaining(
-                        state.lastStatus,
-                    )
+                if (versionChanged) {
+                    AiSongsPolicy.BATCH_SIZE
+                } else {
+                    owedAllocation.values.sum()
+                        .takeIf { it > 0 }
+                        ?: state.owedTopUpCount
+                            .takeIf { it > 0 }
+                        ?: AiSongsPolicy
+                            .partialTopUpRemaining(
+                                state.lastStatus,
+                            )
+                }
             } else {
                 AiSongsPolicy.BATCH_SIZE
             }
@@ -2485,8 +2702,12 @@ object AiDailySongsManager {
             val allocation = if (forcedCategory != null) {
                 mapOf(forcedCategory to remaining)
             } else {
-                AiSongsPolicy.allocation(
-                    profiles, remaining,
+                AiSongsPolicy.batchAllocation(
+                    profiles = profiles,
+                    owedAllocation = owedAllocation,
+                    owedCount = state.owedTopUpCount,
+                    partialRemaining = remaining,
+                    versionChanged = versionChanged,
                     epoch = state.allocationEpoch,
                 )
             }
@@ -2520,6 +2741,13 @@ object AiDailySongsManager {
             var waitingCount = 0
             var checkingCount = 0
             var alreadyCount = 0
+            // v4.29: per-category truth for the owed
+            // shortfall — totals alone lose which
+            // section is still owed its song.
+            val filledByCategory =
+                mutableMapOf<ContentCategory, Int>()
+            val alreadyByCategory =
+                mutableMapOf<ContentCategory, Int>()
             // v4.13: batch-wide claim, across categories.
             val batchClaimedIds = mutableSetOf<String>()
             val batchClaimedFingerprints =
@@ -2746,8 +2974,12 @@ object AiDailySongsManager {
                             waitingCount++
                         AiSongsPolicy.QueueTruth.CHECKING ->
                             checkingCount++
-                        AiSongsPolicy.QueueTruth.ALREADY ->
+                        AiSongsPolicy.QueueTruth.ALREADY -> {
                             alreadyCount++
+                            alreadyByCategory[category] =
+                                (alreadyByCategory[category]
+                                    ?: 0) + 1
+                        }
                         AiSongsPolicy.QueueTruth.NOT_ADDED ->
                             Unit
                     }
@@ -2761,6 +2993,9 @@ object AiDailySongsManager {
                     }
                     if (AiSongsPolicy.fillsBatch(truth)) {
                         filled++
+                        filledByCategory[category] =
+                            (filledByCategory[category]
+                                ?: 0) + 1
                     } else {
                         // Nothing was added by AI: the entry
                         // fails honestly (no AI tag, no daily
@@ -2805,21 +3040,29 @@ object AiDailySongsManager {
             } else {
                 status
             }
-            val owedAfter = when {
+            // v4.29: exact category shortfall. Zero
+            // landed and nothing already-queued preserves
+            // the prior duty; a fresh batch stays a fresh
+            // five after backoff, as before. A partial
+            // fresh-after-update batch replaces the old
+            // duty with its own exact shortfall.
+            val owedAfterAllocation:
+                Map<ContentCategory, Int>? = when {
                 forcedCategory != null -> null
-                complete -> 0
-                landed > 0 -> (remaining - landed -
-                    alreadyCount).coerceAtLeast(0)
-                // Zero landed: preserve an existing owed
-                // top-up; a fresh batch stays a fresh five
-                // after backoff, as before.
-                else -> state.owedTopUpCount
+                complete -> emptyMap()
+                landed > 0 || alreadyCount > 0 ->
+                    AiSongsPolicy.owedShortfall(
+                        allocation,
+                        filledByCategory,
+                        alreadyByCategory,
+                    )
+                else -> owedAllocation
             }
             val saved = finish(
                 finalStatus,
                 markDay = complete && landed > 0,
                 markBatch = complete && landed > 0,
-                owedTopUpCount = owedAfter,
+                owedAllocation = owedAfterAllocation,
                 advanceAllocationEpoch =
                 complete && landed > 0,
             )

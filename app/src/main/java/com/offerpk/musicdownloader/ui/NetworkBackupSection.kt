@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiDailySongsWork
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
@@ -328,6 +329,15 @@ fun NetworkBackupSection(
         refreshJournalUi()
         runCatching { DownloadScheduleWork.sync(context) }
         runCatching { AutoBackupScheduler.sync(context) }
+        // v4.29: restore/undo can flip the AI switches;
+        // periodic AI work must follow at once (cancelled
+        // when restored off, re-armed with fresh Wi-Fi
+        // constraints when restored on), not next launch.
+        runCatching {
+            AiDailySongsWork.sync(
+                context, updateExisting = true,
+            )
+        }
     }
 
     fun showImportSummary(result: ImportResult) {

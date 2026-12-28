@@ -369,6 +369,33 @@ object PodcastDownloadManager {
         manualOverrideId: String? = null,
     ) {
         val eng = engine ?: return
+        // v4.29: if the window closed while episode 1 was
+        // downloading, episode 2 must become WAITING_SCHEDULE
+        // and the wake work must be synced before any early
+        // return (active gate / engine not ready) can strand
+        // it as QUEUED until reopen or a manual tap. An
+        // override episode stays startable below.
+        val scheduleBlocked =
+            eng.scheduleStatus(ScheduleKind.PODCAST).decision ==
+                ScheduleDecision.WAIT
+        if (scheduleBlocked) {
+            val marked = PodcastEpisodePlanner
+                .markScheduleWaiting(_episodes.value)
+            if (marked != _episodes.value) {
+                saveEpisodes(marked)
+            }
+            if (marked.any {
+                    it.status ==
+                        PodcastDownloadStatus.WAITING_SCHEDULE
+                }
+            ) {
+                appContext?.let {
+                    runCatching {
+                        DownloadScheduleWork.sync(it)
+                    }
+                }
+            }
+        }
         if (downloadGate.active() != null) {
             ensureForegroundService()
             return
@@ -387,8 +414,7 @@ object PodcastDownloadManager {
             metered = eng.isMetered(),
             budgetPaused = eng.budgetStatus().decision ==
                 BudgetDecision.PAUSE,
-            scheduleBlocked = eng.scheduleStatus(ScheduleKind.PODCAST)
-                .decision == ScheduleDecision.WAIT,
+            scheduleBlocked = scheduleBlocked,
             onlyId = manualOverrideId,
         )
         if (next == null) {

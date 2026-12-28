@@ -49,6 +49,13 @@ data class PodcastFeedback(
     val channel: String,
     val action: PodcastFeedbackAction,
     val atMs: Long,
+    /**
+     * v4.29: fingerprint computed from the FULL title and
+     * channel before the store truncates them for display
+     * memory. Phone-only; blank on legacy rows, where it
+     * is derived from the stored title/channel instead.
+     */
+    val fingerprint: String = "",
 )
 
 data class PodcastProfile(
@@ -65,6 +72,8 @@ data class PodcastProfile(
     val dislikedTopics: List<Pair<String, Double>> = emptyList(),
     /** Skipped (title, channel) fingerprints (v4.12). */
     val skippedEpisodes: List<Pair<String, String>> = emptyList(),
+    /** v4.29: full-title skipped fingerprint keys. */
+    val skippedFingerprints: List<String> = emptyList(),
 ) {
     val hasHistory: Boolean get() = listenedCount > 0 || topics.isNotEmpty()
     val topTopic: String? get() = topics.firstOrNull()?.first
@@ -443,6 +452,13 @@ object PodcastAiPolicy {
                     it.action == PodcastFeedbackAction.SKIP
                 }
                 .map { it.title to it.channel },
+            skippedFingerprints = latest
+                .filter {
+                    it.action == PodcastFeedbackAction.SKIP
+                }
+                .map { feedbackFingerprint(it) }
+                .filter { it != "|" }
+                .distinct(),
         )
     }
 
@@ -607,12 +623,35 @@ object PodcastAiPolicy {
         title: String,
         channel: String,
         skipped: List<Pair<String, String>>,
+        skippedFingerprints: List<String> = emptyList(),
     ): Boolean {
         val key = podcastFingerprintKey(title, channel)
         if (key == "|") return false
-        return skipped.any {
+        // v4.29: the stored full-title fingerprint wins;
+        // the pair form stays for legacy/hand-built rows.
+        return key in skippedFingerprints || skipped.any {
             podcastFingerprintKey(it.first, it.second) == key
         }
+    }
+
+    /** Stored fingerprint, or derived for legacy rows. */
+    fun feedbackFingerprint(
+        event: PodcastFeedback,
+    ): String = event.fingerprint.takeIf {
+        it.isNotBlank() && it != "|"
+    } ?: podcastFingerprintKey(event.title, event.channel)
+
+    /** Feedback row with its full-title fingerprint set. */
+    fun withFingerprint(
+        event: PodcastFeedback,
+    ): PodcastFeedback = if (event.fingerprint.isNotBlank()) {
+        event
+    } else {
+        event.copy(
+            fingerprint = podcastFingerprintKey(
+                event.title, event.channel,
+            ),
+        )
     }
 
     /**
@@ -690,6 +729,7 @@ object PodcastAiPolicy {
                     !isSkippedEpisode(
                         result.title, result.artist,
                         profile.skippedEpisodes,
+                        profile.skippedFingerprints,
                     ) &&
                     passesPodcastGate(
                         result.title, result.artist,
@@ -770,6 +810,7 @@ object PodcastAiPolicy {
                     !isSkippedEpisode(
                         item.title, item.channel,
                         profile.skippedEpisodes,
+                        profile.skippedFingerprints,
                     ) &&
                     !item.played && ratio < 0.2 &&
                     item.durationMs >= MIN_OFFLINE_SEC * 1000L &&
@@ -831,40 +872,66 @@ object PodcastAiPolicy {
         feedback: List<PodcastFeedback>,
     ): Set<Int> {
         val fingerprints = feedback.map {
-            podcastFingerprintKey(it.title, it.channel)
+            feedbackFingerprint(it)
         }
-        // An entry is superseded exactly when it is not
-        // the (atMs, index) maximum of its id group or of
-        // its fingerprint group, so two group-max maps
-        // decide it in one pass instead of pairwise.
-        val bestById = HashMap<String, Int>()
-        val bestByFingerprint = HashMap<String, Int>()
-        fun beats(candidate: Int, current: Int?): Boolean =
-            current == null ||
-                feedback[candidate].atMs >
-                feedback[current].atMs ||
-                (feedback[candidate].atMs ==
-                    feedback[current].atMs &&
-                    candidate > current)
+        // v4.29 transitive identity: A(id1,titleX),
+        // B(id1,titleY), C(id2,titleY) are ONE connected
+        // episode. Separate id/fingerprint maxima left A
+        // and C both standing; union-find connected
+        // components keep only the latest (atMs, index)
+        // verdict of the whole component. Blank id and
+        // blank fingerprint are no identity at all.
+        val parent = IntArray(feedback.size) { it }
+        fun find(x: Int): Int {
+            var root = x
+            while (parent[root] != root) root = parent[root]
+            var cur = x
+            while (parent[cur] != root) {
+                val next = parent[cur]
+                parent[cur] = root
+                cur = next
+            }
+            return root
+        }
+        fun union(a: Int, b: Int) {
+            val ra = find(a)
+            val rb = find(b)
+            if (ra != rb) parent[rb] = ra
+        }
+        val firstById = HashMap<String, Int>()
+        val firstByFingerprint = HashMap<String, Int>()
         feedback.forEachIndexed { i, event ->
-            if (event.id.isNotBlank() &&
-                beats(i, bestById[event.id])
-            ) {
-                bestById[event.id] = i
+            if (event.id.isNotBlank()) {
+                val first = firstById[event.id]
+                if (first == null) {
+                    firstById[event.id] = i
+                } else {
+                    union(first, i)
+                }
             }
             val fingerprint = fingerprints[i]
-            if (fingerprint != "|" &&
-                beats(i, bestByFingerprint[fingerprint])
-            ) {
-                bestByFingerprint[fingerprint] = i
+            if (fingerprint != "|") {
+                val first = firstByFingerprint[fingerprint]
+                if (first == null) {
+                    firstByFingerprint[fingerprint] = i
+                } else {
+                    union(first, i)
+                }
             }
         }
-        return feedback.indices.filter { i ->
-            val event = feedback[i]
-            (event.id.isBlank() || bestById[event.id] == i) &&
-                (fingerprints[i] == "|" ||
-                    bestByFingerprint[fingerprints[i]] == i)
-        }.toSet()
+        val bestByComponent = HashMap<Int, Int>()
+        feedback.indices.forEach { i ->
+            val component = find(i)
+            val current = bestByComponent[component]
+            if (current == null ||
+                feedback[i].atMs > feedback[current].atMs ||
+                (feedback[i].atMs == feedback[current].atMs &&
+                    i > current)
+            ) {
+                bestByComponent[component] = i
+            }
+        }
+        return bestByComponent.values.toSet()
     }
 
     /**
@@ -979,15 +1046,28 @@ object PodcastAiPolicy {
         existing: List<PodcastFeedback>,
         event: PodcastFeedback,
     ): List<PodcastFeedback> {
-        val eventKey =
-            podcastFingerprintKey(event.title, event.channel)
-        return existing.filterNot { old ->
-            (event.id.isNotBlank() && old.id == event.id) ||
-                (eventKey != "|" &&
-                    podcastFingerprintKey(
-                        old.title, old.channel,
-                    ) == eventKey)
-        } + event
+        val stamped = withFingerprint(event)
+        // v4.29: remove the whole connected component the
+        // new verdict joins (id OR fingerprint, transitively),
+        // so no stale linked verdict survives beside it.
+        val combined = existing + stamped
+        val keep = latestFeedbackIndices(combined)
+        return combined.filterIndexed { i, _ -> i in keep }
+            .let { survivors ->
+                // The new event is the latest tap; if an
+                // older row somehow carries a future atMs,
+                // the explicit new verdict still stands.
+                if (stamped in survivors) {
+                    survivors
+                } else {
+                    survivors.filterNot {
+                        feedbackFingerprint(it) ==
+                            feedbackFingerprint(stamped) ||
+                            (stamped.id.isNotBlank() &&
+                                it.id == stamped.id)
+                    } + stamped
+                }
+            }
     }
 
     fun skipDecision(

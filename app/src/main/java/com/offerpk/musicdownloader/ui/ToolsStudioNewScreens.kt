@@ -509,6 +509,12 @@ private fun LiveRadioSection(
     var loadingMore by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var loadMoreFailed by remember { mutableStateOf(false) }
+    // v4.29: partial load-more made no progress (same
+    // offset, no new station) — stop offering the same
+    // tap forever and say so plainly.
+    var loadMoreNoProgress by remember {
+        mutableStateOf(false)
+    }
     var offlineCache by remember { mutableStateOf(false) }
     var partialResults by remember { mutableStateOf(false) }
     var favouritesFull by remember { mutableStateOf(false) }
@@ -593,6 +599,7 @@ private fun LiveRadioSection(
             // NO Loading spinner; a fresh cache (30 min) is
             // not fetched again at all, so Back never reloads.
             stations = cached
+            loadMoreNoProgress = false
             hasMore = cachedEntry?.hasMore ?: false
             nextOffset = cachedEntry?.nextOffset ?: 0
             failed = false
@@ -630,6 +637,16 @@ private fun LiveRadioSection(
                 } else {
                     RadioBrowser.mergeStations(stations, page.stations)
                 }
+                // v4.29 no-progress truth: a partial page
+                // that added no station and did not advance
+                // the offset would repeat identically on
+                // every Load More tap. Keep the list, stop
+                // the loop, and tell the user plainly. A
+                // fresh browse/retry starts clean.
+                val noProgress = !reset && page.partial &&
+                    merged.size <= stations.size &&
+                    page.nextOffset <= offset
+                loadMoreNoProgress = noProgress
                 stations = merged
                 // v4.21: a favourite whose stream URL moved
                 // heals from the browse page instead of playing
@@ -641,7 +658,7 @@ private fun LiveRadioSection(
                 if (refreshedFavourites != favourites) {
                     saveFavourites(refreshedFavourites)
                 }
-                hasMore = page.hasMore
+                hasMore = page.hasMore && !noProgress
                 nextOffset = page.nextOffset
                 failed = false
                 offlineCache = false
@@ -662,7 +679,8 @@ private fun LiveRadioSection(
                                     savedAtMs =
                                         System.currentTimeMillis(),
                                     stations = merged,
-                                    hasMore = page.hasMore,
+                                    hasMore = page.hasMore &&
+                                        !noProgress,
                                     nextOffset = page.nextOffset,
                                     pageStep = page.pageStep,
                                     partial = page.partial,
@@ -1078,6 +1096,23 @@ private fun LiveRadioSection(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (loadMoreFailed) {
         Text(stringResource(R.string.radio_load_more_failed))
+    }
+    if (loadMoreNoProgress) {
+        Text(
+            stringResource(
+                R.string.v429_radio_partial_no_progress,
+            ),
+        )
+        OutlinedButton(
+            onClick = {
+                browse(
+                    countryCode, category, appliedSearch,
+                    force = true,
+                )
+            },
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp),
+        ) { Text(stringResource(R.string.radio_retry)) }
     }
     // v4.10: load-more follows hasMore alone; a filter
     // hiding every shown station must not hide the way

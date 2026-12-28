@@ -467,13 +467,16 @@ fun BookmarksPanel(
             }
             BookmarkPolicy.sorted(bookmarks).forEach { bookmark ->
               key(bookmark.id) {
-                Row(
+                // v4.29: title/note full width, actions on
+                // their own wrapping row — at 360dp and large
+                // font the four buttons no longer crush the
+                // bookmark text into a sliver.
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = BookmarkPolicy.formatTimestamp(
                                 bookmark.positionMs,
@@ -509,26 +512,38 @@ fun BookmarksPanel(
                     }
                     val bookmarkLabel = BookmarkPolicy
                         .formatTimestamp(bookmark.positionMs)
+                    // Named labels keep the bidi-isolated
+                    // user title (v4.29).
+                    val isolatedBookmarkTitle =
+                        LibrarySearchText.bidiIsolate(
+                            bookmark.title,
+                        )
                     val goLabel = stringResource(
                         R.string.bookmarks_action_named,
                         stringResource(R.string.bookmarks_go),
-                        bookmarkLabel, bookmark.title,
+                        bookmarkLabel, isolatedBookmarkTitle,
                     )
                     val loopLabel = stringResource(
                         R.string.bookmarks_action_named,
                         stringResource(R.string.bookmarks_loop),
-                        bookmarkLabel, bookmark.title,
+                        bookmarkLabel, isolatedBookmarkTitle,
                     )
                     val editLabel = stringResource(
                         R.string.bookmarks_action_named,
                         stringResource(R.string.bookmarks_edit),
-                        bookmarkLabel, bookmark.title,
+                        bookmarkLabel, isolatedBookmarkTitle,
                     )
                     val deleteLabel = stringResource(
                         R.string.bookmarks_action_named,
                         stringResource(R.string.content_delete),
-                        bookmarkLabel, bookmark.title,
+                        bookmarkLabel, isolatedBookmarkTitle,
                     )
+                    FlowRow(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(4.dp),
+                    ) {
                     TextButton(
                         onClick = { onJumpToBookmark(bookmark) },
                         modifier = Modifier.heightIn(min = 48.dp)
@@ -567,6 +582,7 @@ fun BookmarksPanel(
                             },
                     ) {
                         Text(stringResource(R.string.content_delete))
+                    }
                     }
                 }
               }

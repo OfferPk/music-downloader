@@ -549,13 +549,36 @@ fun LibraryScreen(
 
         // v4.21: debounced result count, polite live region;
         // always composed so TalkBack announces the change.
+        // v4.29 scope truth: the count speaks only for the
+        // list actually shown — All/Favourites songs, or
+        // the open Browse group's songs. Browse group list,
+        // Smart, Libraries and Default100 never borrow the
+        // section song count and contradict their own rows.
+        val browseGroupCount = if (
+            filter == LibraryFilter.BROWSE &&
+            browseGroupKey != null
+        ) {
+            LibraryBrowseLogic.songsInGroup(
+                base, browseDimension,
+                browseGroupKey!!, debouncedQuery, sort,
+            ).size
+        } else {
+            null
+        }
+        val searchResultCount = when (filter) {
+            LibraryFilter.ALL,
+            LibraryFilter.FAVOURITES -> shown.size
+            LibraryFilter.BROWSE -> browseGroupCount
+            else -> null
+        }
         LiveStatusText(
             text = if (debouncedQuery.isNotBlank() &&
-                shown.isNotEmpty()
+                searchResultCount != null &&
+                searchResultCount > 0
             ) {
                 stringResource(
                     R.string.v421_library_search_results,
-                    shown.size,
+                    searchResultCount,
                     stringResource(section.labelRes),
                 )
             } else {

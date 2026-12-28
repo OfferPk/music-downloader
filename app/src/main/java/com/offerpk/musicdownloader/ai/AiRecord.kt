@@ -188,13 +188,12 @@ object AiRecordPolicy {
             .filter { it.category == null }
             .associateBy { it.videoId }
             .toMutableMap()
-        // One row per (videoId, category): a duplicated
-        // entry keeps its latest state, never double counts.
-        val deduped = entries
-            .groupBy { it.videoId to it.category }
-            .values.map { group ->
-                group.maxByOrNull { it.addedAtMs } ?: group.first()
-            }
+        // One row per (videoId, category) (v4.29): the
+        // shared verdict with profiles — latest verdict
+        // time, REMOVED tie-break, user removal over
+        // cleanup — never double counts and never shows
+        // QUEUED where Chief already removed the song.
+        val deduped = AiSongsPolicy.dedupeEntries(entries)
         return deduped.map { entry ->
             val song = songByKey[entry.videoId to entry.category.name]
             val event = eventByKey[entry.videoId to entry.category]

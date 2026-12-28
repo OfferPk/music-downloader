@@ -322,15 +322,28 @@ class PodcastAiStore(context: Context) {
                     }.getOrNull() ?: continue
                     val id = obj.optString("id").trim()
                     if (id.isBlank()) continue
+                    val storedTitle = obj.optString("title")
+                    val storedChannel =
+                        obj.optString("channel")
                     add(
                         PodcastFeedback(
                             id = id.take(64),
-                            title = obj.optString("title")
-                                .take(160),
-                            channel = obj.optString("channel")
-                                .take(120),
+                            title = storedTitle.take(160),
+                            channel = storedChannel.take(120),
                             action = action,
                             atMs = obj.optLong("atMs"),
+                            // v4.29: full-title fingerprint
+                            // survives truncation; legacy
+                            // rows derive it from what was
+                            // stored.
+                            fingerprint = obj.optString(
+                                "fingerprint",
+                            ).take(1_000).takeIf {
+                                it.isNotBlank() && it != "|"
+                            } ?: PodcastAiPolicy
+                                .podcastFingerprintKey(
+                                    storedTitle, storedChannel,
+                                ),
                         ),
                     )
                 }
@@ -389,6 +402,11 @@ class PodcastAiStore(context: Context) {
                         PodcastAiPolicy.retainFeedback(
                             state.feedback, MAX_FEEDBACK,
                         ).forEach {
+                            // v4.29: fingerprint from the
+                            // FULL title/channel, computed
+                            // before truncation below.
+                            val stamped = PodcastAiPolicy
+                                .withFingerprint(it)
                             put(
                                 JSONObject()
                                     .put("id", it.id.take(64))
@@ -398,7 +416,12 @@ class PodcastAiStore(context: Context) {
                                         it.channel.take(120),
                                     )
                                     .put("action", it.action.name)
-                                    .put("atMs", it.atMs),
+                                    .put("atMs", it.atMs)
+                                    .put(
+                                        "fingerprint",
+                                        stamped.fingerprint
+                                            .take(1_000),
+                                    ),
                             )
                         }
                     },
