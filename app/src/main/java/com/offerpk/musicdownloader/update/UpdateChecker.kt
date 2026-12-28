@@ -74,6 +74,21 @@ object UpdateChecker {
     private const val TIMEOUT_MS = 10_000
 
     /**
+     * Overall check deadline (v4.30): per-read timeouts
+     * alone let a slow-drip server hold "Checking…"
+     * forever (each byte resets the read clock). Both
+     * sources together must finish inside this budget.
+     */
+    const val CHECK_DEADLINE_MS = 25_000L
+
+    /** Milliseconds left until [deadlineMs]; <=0 = over. */
+    fun remainingMs(deadlineMs: Long, nowMs: Long): Long =
+        deadlineMs - nowMs
+
+    fun deadlineExceeded(deadlineMs: Long, nowMs: Long): Boolean =
+        remainingMs(deadlineMs, nowMs) <= 0L
+
+    /**
      * Returns [CheckResult.Newer] when a newer version exists, [CheckResult.UpToDate]
      * when this is already the newest, and [CheckResult.Unreachable] on any
      * failure (no internet, bad response). Never throws.
@@ -97,8 +112,12 @@ object UpdateChecker {
         // feed publishes one; universal stays the fallback.
         val supportedAbis =
             Build.SUPPORTED_ABIS?.toList() ?: emptyList()
-        val fromVersionJson = fetchFromVersionJson(supportedAbis)
-        val fromReleaseApi = fetchFromReleaseApi(supportedAbis)
+        val deadlineMs = System.currentTimeMillis() +
+            CHECK_DEADLINE_MS
+        val fromVersionJson =
+            fetchFromVersionJson(supportedAbis, deadlineMs)
+        val fromReleaseApi =
+            fetchFromReleaseApi(supportedAbis, deadlineMs)
         return decide(
             installedVersionCode = installed,
             fromVersionJson = fromVersionJson.release,
@@ -166,8 +185,9 @@ object UpdateChecker {
 
     private fun fetchFromVersionJson(
         supportedAbis: List<String>,
+        deadlineMs: Long,
     ): FetchOutcome {
-        val body = httpGet(VERSION_JSON_URL)
+        val body = httpGet(VERSION_JSON_URL, deadlineMs)
         val release = body.text?.let {
             parseVersionJson(it, supportedAbis)
         }
@@ -176,8 +196,9 @@ object UpdateChecker {
 
     private fun fetchFromReleaseApi(
         supportedAbis: List<String>,
+        deadlineMs: Long,
     ): FetchOutcome {
-        val body = httpGet(RELEASE_API_URL)
+        val body = httpGet(RELEASE_API_URL, deadlineMs)
         val release = body.text?.let {
             parseReleaseApi(it, supportedAbis)
         }
@@ -389,18 +410,33 @@ object UpdateChecker {
      * check to another server. The body is capped — version.json and
      * the releases API answer are both small.
      */
-    private fun httpGet(url: String): HttpOutcome {
+    private fun httpGet(
+        url: String,
+        deadlineMs: Long,
+    ): HttpOutcome {
         var current = url
         for (attempt in 0..MAX_REDIRECTS) {
             if (!UpdateLogic.isAllowedMetadataUrl(current)) {
                 return HttpOutcome(null, offline = false)
             }
+            // v4.30 overall deadline: no hop may start or
+            // continue past the budget, however slowly
+            // the server drips.
+            val remaining = remainingMs(
+                deadlineMs, System.currentTimeMillis(),
+            )
+            if (remaining <= 0L) {
+                return HttpOutcome(null, offline = true)
+            }
+            val hopTimeout = minOf(
+                TIMEOUT_MS.toLong(), remaining,
+            ).toInt().coerceAtLeast(1)
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(current).openConnection() as HttpURLConnection)
                     .apply {
-                        connectTimeout = TIMEOUT_MS
-                        readTimeout = TIMEOUT_MS
+                        connectTimeout = hopTimeout
+                        readTimeout = hopTimeout
                         requestMethod = "GET"
                         instanceFollowRedirects = false
                         setRequestProperty("Accept", "application/json")
@@ -423,6 +459,15 @@ object UpdateChecker {
                     val buffer = ByteArray(8192)
                     val out = java.io.ByteArrayOutputStream()
                     while (true) {
+                        if (deadlineExceeded(
+                                deadlineMs,
+                                System.currentTimeMillis(),
+                            )
+                        ) {
+                            return HttpOutcome(
+                                null, offline = true,
+                            )
+                        }
                         val read = input.read(buffer)
                         if (read < 0) break
                         out.write(buffer, 0, read)

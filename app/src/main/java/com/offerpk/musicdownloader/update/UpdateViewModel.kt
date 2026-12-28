@@ -139,6 +139,9 @@ class UpdateViewModel(
         getApplication<Application>().getString(resId)
 
     private var downloadJob: Job? = null
+    // v4.30: dismissing Checking cancels the IO job too,
+    // not only its right to publish.
+    private var checkJob: Job? = null
     // v4.18: cancel/supersede generation; a stale transfer
     // finishing late must not resurrect state or files.
     private val downloadGeneration =
@@ -374,7 +377,8 @@ class UpdateViewModel(
         }
         if (manual) _state.value = UpdateState.Checking
         val generation = checkGeneration.incrementAndGet()
-        viewModelScope.launch(Dispatchers.IO) {
+        checkJob?.cancel()
+        checkJob = viewModelScope.launch(Dispatchers.IO) {
             val result = UpdateChecker.checkForUpdate(getApplication())
             if (!UpdateDownloadPolicy.checkMayPublish(
                     generation, checkGeneration.get(),
@@ -2045,8 +2049,12 @@ class UpdateViewModel(
         } else {
             // v4.20: dismissing Checking cancels its result;
             // the dialog must not pop back on its own.
+            // v4.30: and cancels the job itself; the
+            // overall deadline bounds the blocking read.
             if (_state.value is UpdateState.Checking) {
                 checkGeneration.incrementAndGet()
+                checkJob?.cancel()
+                checkJob = null
             }
             _state.value = UpdateState.Idle
         }

@@ -26,31 +26,45 @@ import java.security.MessageDigest
 enum class LyricsAlternateKind { TRANSLATION, TRANSLITERATION }
 
 /**
- * Language the user wants the alternate text in. These are the two
- * languages the app itself speaks: English and Roman Urdu (the
- * values-ur table is Roman Urdu). Stored by [tag].
+ * Language the user wants the alternate text in: English,
+ * Roman Urdu, or Urdu script (v4.30 — the app's own Urdu
+ * is script, so a pasted script translation must be
+ * labelable as what it is). Stored by [tag]; old stored
+ * "en"/"ur-Latn" values keep their exact meaning.
  */
 enum class LyricsAlternateLanguage(val tag: String) {
     ENGLISH("en"),
     ROMAN_URDU("ur-Latn"),
+    URDU_SCRIPT("ur-Arab"),
     ;
 
     companion object {
         /** Unknown / absent tags fall back to English, never crash. */
-        fun fromTag(tag: String?): LyricsAlternateLanguage =
-            entries.firstOrNull { it.tag.equals(tag?.trim(), ignoreCase = true) }
-                ?: ENGLISH
+        fun fromTag(tag: String?): LyricsAlternateLanguage {
+            val clean = tag?.trim().orEmpty()
+            // Bare "ur" is script Urdu in BCP-47 default.
+            if (clean.equals("ur", ignoreCase = true)) {
+                return URDU_SCRIPT
+            }
+            return entries.firstOrNull {
+                it.tag.equals(clean, ignoreCase = true)
+            } ?: ENGLISH
+        }
 
         /**
-         * Default for a user who never chose: follow the app language
-         * (Urdu UI -> Roman Urdu alternate, anything else -> English).
+         * Default for a user who never chose: follow the app
+         * language. An explicit Arab-script UI tag gets
+         * script; plain Urdu keeps the long-standing Roman
+         * default so nothing changes under existing users.
          */
-        fun defaultForUiLanguage(uiLanguageTag: String?): LyricsAlternateLanguage =
-            if (uiLanguageTag?.trim()?.lowercase()?.startsWith("ur") == true) {
-                ROMAN_URDU
-            } else {
-                ENGLISH
+        fun defaultForUiLanguage(uiLanguageTag: String?): LyricsAlternateLanguage {
+            val clean = uiLanguageTag?.trim()?.lowercase().orEmpty()
+            return when {
+                clean.contains("arab") -> URDU_SCRIPT
+                clean.startsWith("ur") -> ROMAN_URDU
+                else -> ENGLISH
             }
+        }
     }
 }
 

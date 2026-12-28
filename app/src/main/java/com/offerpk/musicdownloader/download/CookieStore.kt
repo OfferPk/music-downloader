@@ -188,7 +188,17 @@ class CookieStore(context: Context) {
     fun importFrom(
         context: Context,
         uri: Uri,
-    ): CookieSummary? = synchronized(lock) {
+    ): CookieSummary? {
+        // v4.30: the provider read + parse run WITHOUT
+        // the shared lock (a slow document provider used
+        // to block every download's cookie lease and the
+        // UI thread that called this). Only the final
+        // store is locked. A Clear landing during the
+        // read bumps the generation and wins: the import
+        // the user just cleared away is not resurrected.
+        val generationAtStart = synchronized(lock) {
+            importGeneration
+        }
         val bytes = runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val buffer = ByteArray(MAX_BYTES + 1)
@@ -218,7 +228,11 @@ class CookieStore(context: Context) {
         ) ?: return null
         // Write beside, then rename over: a crash mid-import
         // never leaves a half-written cookies file behind.
-        return runCatching {
+        return synchronized(lock) {
+          if (generationAtStart != importGeneration) {
+            return null
+          }
+          runCatching {
             dir.mkdirs()
             val tmp = File.createTempFile(
                 "cookies-", ".tmp", dir,
@@ -247,7 +261,8 @@ class CookieStore(context: Context) {
                 }
             }
             storedSummary
-        }.getOrNull()
+          }.getOrNull()
+        }
     }
 
     private fun sweepForeignLeases() {
@@ -304,6 +319,9 @@ class CookieStore(context: Context) {
 
     /** Delete the imported cookies at once. True if gone. */
     fun clear(): Boolean = synchronized(lock) {
+        // v4.30: an import still reading its document
+        // must not store after this clear.
+        importGeneration++
         // v4.12: a running yt-dlp may write its jar back
         // after Clear; forgetting live leases lets the
         // next sweep delete that resurrection.
@@ -330,6 +348,8 @@ class CookieStore(context: Context) {
     companion object {
         private val sharedLock = Any()
         private val liveLeases = mutableSetOf<String>()
+        // v4.30 clear-vs-import generation (see importFrom).
+        private var importGeneration = 0L
         @Volatile
         private var foreignSwept = false
 

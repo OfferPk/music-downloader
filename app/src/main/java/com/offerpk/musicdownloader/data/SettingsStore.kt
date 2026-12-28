@@ -162,6 +162,19 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_LYRICS_ALTERNATE_VISIBLE, value)
             .apply()
 
+    /**
+     * Lyrics text size (v4.30): 14/16/20 sp, remembered
+     * across tracks and restarts instead of resetting
+     * to medium every time the sheet reopened.
+     */
+    var lyricsFontSizeSp: Int
+        get() = prefs.getInt(KEY_LYRICS_FONT_SIZE_SP, 16)
+            .let { if (it in intArrayOf(14, 16, 20)) it else 16 }
+        set(value) = prefs.edit().putInt(
+            KEY_LYRICS_FONT_SIZE_SP,
+            if (value in intArrayOf(14, 16, 20)) value else 16,
+        ).apply()
+
     var wifiOnlyDownloads: Boolean
         get() = prefs.getBoolean(KEY_WIFI_ONLY, false)
         set(value) = prefs.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
@@ -1291,6 +1304,21 @@ class SettingsStore(context: Context) {
         set(value) = prefs.edit()
             .putString(KEY_AUTO_BACKUP_LAST_STATUS, value).apply()
 
+    /** Auto-backup failure notice dedupe (v4.30). */
+    var autoBackupLastNotifiedStatus: String
+        get() = prefs.getString(
+            KEY_AUTO_BACKUP_NOTIFIED_STATUS, "",
+        ) ?: ""
+        set(value) = prefs.edit().putString(
+            KEY_AUTO_BACKUP_NOTIFIED_STATUS, value,
+        ).apply()
+
+    var autoBackupLastNotifiedAt: Long
+        get() = prefs.getLong(KEY_AUTO_BACKUP_NOTIFIED_AT, 0L)
+        set(value) = prefs.edit().putLong(
+            KEY_AUTO_BACKUP_NOTIFIED_AT, value,
+        ).apply()
+
     /** Favourite radio stations, encoded by ui layer (v3.58).
      *  Saved + backed up; format unchanged since v3.58. */
     /**
@@ -1483,6 +1511,8 @@ class SettingsStore(context: Context) {
             "lyrics_alternate_language"
         const val KEY_LYRICS_ALTERNATE_VISIBLE =
             "lyrics_alternate_visible"
+        const val KEY_LYRICS_FONT_SIZE_SP =
+            "lyrics_font_size_sp"
         const val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_MAX_CONCURRENT = "max_concurrent"
         const val KEY_AUTO_RETRY = "auto_retry"
@@ -1575,6 +1605,10 @@ class SettingsStore(context: Context) {
         const val KEY_LAST_INSTALL_RESULT = "last_install_result"
         const val KEY_LAST_SAVE_RECORD = "last_save_record"
         const val KEY_AUTO_BACKUP_FREQUENCY = "auto_backup_frequency"
+        const val KEY_AUTO_BACKUP_NOTIFIED_STATUS =
+            "auto_backup_notified_status"
+        const val KEY_AUTO_BACKUP_NOTIFIED_AT =
+            "auto_backup_notified_at"
         const val KEY_AUTO_BACKUP_FOLDER_URI = "auto_backup_folder_uri"
         const val KEY_AUTO_BACKUP_FOLDER_NAME = "auto_backup_folder_name"
         const val KEY_AUTO_BACKUP_KEEP = "auto_backup_keep"

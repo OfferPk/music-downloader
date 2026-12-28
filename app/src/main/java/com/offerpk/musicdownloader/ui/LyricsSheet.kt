@@ -87,7 +87,9 @@ fun LyricsSheet(
     val scope = rememberCoroutineScope()
     var lyrics by remember(song.id) { mutableStateOf<TrackLyrics?>(null) }
     var loading by remember(song.id) { mutableStateOf(true) }
-    var fontSize by rememberSaveable { mutableStateOf(16) }
+    var fontSize by rememberSaveable {
+        mutableStateOf(settings.lyricsFontSizeSp)
+    }
     var showPaste by rememberSaveable(song.id) { mutableStateOf(false) }
     var pasteText by rememberSaveable(song.id) { mutableStateOf("") }
     var globalOffsetMs by remember(song.id) {
@@ -204,7 +206,11 @@ fun LyricsSheet(
                     .forEach { (label, size) ->
                         FilterChip(
                             selected = fontSize == size,
-                            onClick = { fontSize = size },
+                            onClick = {
+                                fontSize = size
+                                // v4.30: remembered next time.
+                                settings.lyricsFontSizeSp = size
+                            },
                             label = { Text(label) },
                         )
                     }
@@ -297,14 +303,16 @@ fun LyricsSheet(
                                 },
                             ),
                             stringResource(
-                                if (alternate.language ==
-                                    LyricsAlternateLanguage.ROMAN_URDU
-                                ) {
-                                    R.string
-                                        .lyrics_alternate_language_roman_urdu
-                                } else {
-                                    R.string
-                                        .lyrics_alternate_language_english
+                                when (alternate.language) {
+                                    LyricsAlternateLanguage.ROMAN_URDU ->
+                                        R.string
+                                            .lyrics_alternate_language_roman_urdu
+                                    LyricsAlternateLanguage.URDU_SCRIPT ->
+                                        R.string
+                                            .lyrics_alternate_language_urdu_script
+                                    LyricsAlternateLanguage.ENGLISH ->
+                                        R.string
+                                            .lyrics_alternate_language_english
                                 },
                             ),
                         ),
@@ -860,7 +868,7 @@ fun LyricsSheet(
                             },
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = alternateLanguage ==
                                 LyricsAlternateLanguage.ENGLISH,
@@ -889,6 +897,22 @@ fun LyricsSheet(
                                     stringResource(
                                         R.string
                                             .lyrics_alternate_language_roman_urdu,
+                                    ),
+                                )
+                            },
+                        )
+                        FilterChip(
+                            selected = alternateLanguage ==
+                                LyricsAlternateLanguage.URDU_SCRIPT,
+                            onClick = {
+                                alternateLanguageName =
+                                    LyricsAlternateLanguage.URDU_SCRIPT.name
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        R.string
+                                            .lyrics_alternate_language_urdu_script,
                                     ),
                                 )
                             },

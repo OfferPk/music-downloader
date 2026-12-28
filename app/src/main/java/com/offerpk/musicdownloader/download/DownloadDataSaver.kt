@@ -241,6 +241,25 @@ object DownloadDataSaver {
      * downloads on a jhoota-full budget. Undercounting one
      * first tick is the honest side.
      */
+    /**
+     * Final flush delta (v4.30): progress ticks stop
+     * before the last bytes land, so the ledger
+     * undercounted every finished download's tail.
+     * The finished file size closes the gap; a final
+     * size below the last tick (merge shrink) adds
+     * nothing, and no tick at all stays the honest
+     * v4.17 baseline (resumed bytes never recount).
+     */
+    fun finalFlushDelta(
+        lastBytes: Long?,
+        finalBytes: Long,
+    ): Long {
+        if (lastBytes == null || finalBytes <= lastBytes) {
+            return 0L
+        }
+        return finalBytes - lastBytes
+    }
+
     fun progressDelta(lastBytes: Long?, currentBytes: Long): Long {
         if (currentBytes <= 0L) return 0L
         if (lastBytes == null) return 0L

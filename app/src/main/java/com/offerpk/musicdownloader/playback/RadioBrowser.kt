@@ -1054,29 +1054,113 @@ object RadioBrowser {
         )
     }
 
+    /**
+     * One station by uuid (v4.30 favourite heal): a saved
+     * favourite whose stream URL died can be refreshed
+     * from the directory instead of failing forever.
+     * Blocking; mirrors in order; null when no mirror
+     * knows the uuid. Only the exact uuid row counts.
+     */
+    fun fetchByUuid(
+        uuid: String,
+        transport: (String) -> String = ::httpGet,
+    ): RadioStation? {
+        val clean = uuid.trim()
+        if (clean.isEmpty() || clean.length > 64 ||
+            clean.any { it.code <= 32 || it == '/' || it == '?' }
+        ) {
+            return null
+        }
+        for (mirror in MIRRORS) {
+            val url = mirror.removeSuffix("/search") +
+                "/byuuid/" + enc(clean)
+            val parsed = runCatching {
+                tryParse(transport(url))
+            }.getOrNull() ?: continue
+            val station = parsed.stations
+                .firstOrNull { it.uuid == clean }
+            if (station != null) return station
+        }
+        return null
+    }
+
+    /**
+     * Whether a favourite heal may run (v4.30): only for
+     * a favourited station with a uuid, only once per
+     * dead URL (the caller remembers the attempt key),
+     * so a still-broken healed URL cannot loop.
+     */
+    fun healAttemptKey(station: RadioStation): String? =
+        station.uuid.takeIf { it.isNotBlank() }
+            ?.let { it + "|" + station.streamUrl }
+
+    fun shouldHealFavourite(
+        station: RadioStation?,
+        isFavourite: Boolean,
+        attemptedKeys: Set<String>,
+    ): Boolean {
+        if (station == null || !isFavourite) return false
+        val key = healAttemptKey(station) ?: return false
+        return key !in attemptedKeys
+    }
+
     /** Bounded https GET of a directory URL. Throws on failure. */
     private fun httpGet(url: String): String {
         require(url.startsWith("https://", ignoreCase = true)) {
             "Radio directory URL must be https"
         }
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = READ_TIMEOUT_MS
-            connection.setRequestProperty("User-Agent", USER_AGENT)
-            connection.setRequestProperty("Accept", "application/json")
-            val code = connection.responseCode
-            if (code != HttpURLConnection.HTTP_OK) {
-                throw IOException("Radio-Browser HTTP $code")
+        // v4.30: manual redirects, https + public host
+        // only (HttpsRedirectPolicy), never the platform
+        // follow-anywhere default.
+        var current = url
+        var hops = 0
+        while (true) {
+            val connection =
+                URL(current).openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = CONNECT_TIMEOUT_MS
+                connection.readTimeout = READ_TIMEOUT_MS
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty(
+                    "User-Agent", USER_AGENT,
+                )
+                connection.setRequestProperty(
+                    "Accept", "application/json",
+                )
+                val code = connection.responseCode
+                if (com.offerpk.musicdownloader.download
+                        .HttpsRedirectPolicy.isRedirect(code)
+                ) {
+                    if (++hops > com.offerpk.musicdownloader
+                            .download.HttpsRedirectPolicy
+                            .MAX_REDIRECTS
+                    ) {
+                        throw IOException(
+                            "Radio-Browser too many redirects",
+                        )
+                    }
+                    current = com.offerpk.musicdownloader
+                        .download.HttpsRedirectPolicy.nextUrl(
+                            current,
+                            connection.getHeaderField("Location"),
+                        ) ?: throw IOException(
+                            "Radio-Browser unsafe redirect",
+                        )
+                    continue
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw IOException("Radio-Browser HTTP $code")
+                }
+                // Bounded directory response (v3.75): a broken
+                // mirror cannot fill memory with a mega-reply.
+                return connection.inputStream.use { stream ->
+                    com.offerpk.musicdownloader.data
+                        .BoundedTextReader
+                        .read(stream, MAX_RESPONSE_BYTES)
+                }
+            } finally {
+                connection.disconnect()
             }
-            // Bounded directory response (v3.75): a broken
-            // mirror cannot fill memory with a mega-reply.
-            return connection.inputStream.use { stream ->
-                com.offerpk.musicdownloader.data.BoundedTextReader
-                    .read(stream, MAX_RESPONSE_BYTES)
-            }
-        } finally {
-            connection.disconnect()
         }
     }
 

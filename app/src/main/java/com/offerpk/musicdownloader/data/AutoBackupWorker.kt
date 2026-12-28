@@ -1,8 +1,19 @@
 package com.offerpk.musicdownloader.data
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.offerpk.musicdownloader.MainActivity
+import com.offerpk.musicdownloader.R
 import androidx.documentfile.provider.DocumentFile
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -57,9 +68,15 @@ class AutoBackupWorker(
             // grant, so this is a finished run, not a retry loop.
             settings.autoBackupLastStatus =
                 AutoBackupStatus.PERMISSION_LOST.name
+            notifyFailureIfDue(
+                settings, AutoBackupStatus.PERMISSION_LOST,
+            )
             Result.success()
         } catch (e: Exception) {
             settings.autoBackupLastStatus = AutoBackupStatus.FAILED.name
+            notifyFailureIfDue(
+                settings, AutoBackupStatus.FAILED,
+            )
             if (runAttemptCount < MAX_RETRIES) {
                 Result.retry()
             } else {
@@ -173,8 +190,105 @@ class AutoBackupWorker(
         }
     }
 
+    /**
+     * Tell the user a backup is not landing (v4.30),
+     * under [AutoBackupNotifyPolicy]: final failures
+     * only, once a day per status, silent when the
+     * notification permission is off.
+     */
+    private fun notifyFailureIfDue(
+        settings: SettingsStore,
+        status: AutoBackupStatus,
+    ) {
+        val now = System.currentTimeMillis()
+        if (!AutoBackupNotifyPolicy.shouldNotify(
+                status = status,
+                runAttemptCount = runAttemptCount,
+                maxRetries = MAX_RETRIES,
+                lastNotifiedStatus =
+                    settings.autoBackupLastNotifiedStatus,
+                lastNotifiedAtMs =
+                    settings.autoBackupLastNotifiedAt,
+                nowMs = now,
+            )
+        ) {
+            return
+        }
+        settings.autoBackupLastNotifiedStatus = status.name
+        settings.autoBackupLastNotifiedAt = now
+        val context = applicationContext
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        runCatching {
+            val manager = context.getSystemService(
+                Context.NOTIFICATION_SERVICE,
+            ) as NotificationManager
+            if (manager.getNotificationChannel(
+                    CHANNEL_ID,
+                ) == null
+            ) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        context.getString(
+                            R.string.auto_backup_channel,
+                        ),
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ),
+                )
+            }
+            val openApp = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java)
+                    .apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    },
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE,
+            )
+            val body = context.getString(
+                if (status ==
+                    AutoBackupStatus.PERMISSION_LOST
+                ) {
+                    R.string.auto_backup_notify_permission
+                } else {
+                    R.string.auto_backup_notify_failed
+                },
+            )
+            val notification = NotificationCompat.Builder(
+                context, CHANNEL_ID,
+            )
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(
+                    context.getString(
+                        R.string.auto_backup_notify_title,
+                    ),
+                )
+                .setContentText(body)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText(body),
+                )
+                .setAutoCancel(true)
+                .setContentIntent(openApp)
+                .build()
+            NotificationManagerCompat.from(context)
+                .notify(NOTIFICATION_ID, notification)
+        }
+    }
+
     companion object {
         const val MAX_RETRIES = 3
+        private const val CHANNEL_ID = "auto_backup"
+        private const val NOTIFICATION_ID = 2871
     }
 }
 

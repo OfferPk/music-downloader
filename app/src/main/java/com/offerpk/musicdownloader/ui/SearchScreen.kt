@@ -616,6 +616,48 @@ fun SearchScreen(
                 }
             }
             is SearchUiState.Results -> {
+                // v4.30: typed words moved on — say plainly
+                // these are the previous query's results.
+                if (SearchResultsPolicy.isStaleResults(
+                        s.query, query,
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment =
+                            Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.search_stale_results,
+                                com.offerpk.musicdownloader.ui
+                                    .LibrarySearchText
+                                    .bidiIsolate(s.query),
+                            ),
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                                .semantics {
+                                    liveRegion =
+                                        LiveRegionMode.Polite
+                                },
+                        )
+                        TextButton(
+                            onClick = { runSearch() },
+                            enabled = query.isNotBlank(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.search_button,
+                                ),
+                            )
+                        }
+                    }
+                }
                 // Results arrive de-duplicated from the ViewModel;
                 // filters only narrow what is shown.
                 val shown = SearchResultsPolicy.filter(
