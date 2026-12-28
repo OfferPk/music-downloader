@@ -28,7 +28,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -238,32 +237,20 @@ fun DiscoverScreen(
         // Hindi/Urdu filter: on by default, applies to "New & trending"
         // only — the artist/liked sections come from the user's own
         // library and are never filtered.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.discover_hindi_urdu_only),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = stringResource(R.string.discover_hindi_urdu_only_sub),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            val hindiUrduLabel = stringResource(R.string.discover_hindi_urdu_only)
-            Switch(
-                checked = hindiUrduOnly,
-                onCheckedChange = { viewModel.setHindiUrduOnly(it) },
-                modifier = Modifier.semantics {
-                    contentDescription = hindiUrduLabel
-                },
-            )
-        }
+        SwitchRow(
+            title = stringResource(
+                R.string.discover_hindi_urdu_only,
+            ),
+            description = stringResource(
+                R.string.discover_hindi_urdu_only_sub,
+            ),
+            checked = hindiUrduOnly,
+            onCheckedChange = { viewModel.setHindiUrduOnly(it) },
+            modifier = Modifier.padding(
+                start = 16.dp, end = 16.dp,
+                top = 4.dp, bottom = 4.dp,
+            ),
+        )
 
         // Offline packs (v2.78): what is saved on this phone, by
         // category, with each pack's size and freshness. The Wi-Fi
@@ -334,39 +321,18 @@ fun DiscoverScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(
-                                R.string.discover_wifi_only,
-                            ),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.discover_wifi_only_sub,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme
-                                .onSurfaceVariant,
-                        )
-                    }
-                    val wifiOnlyLabel = stringResource(
+                SwitchRow(
+                    title = stringResource(
                         R.string.discover_wifi_only,
-                    )
-                    Switch(
-                        checked = wifiOnlyRefresh,
-                        onCheckedChange = {
-                            viewModel.setWifiOnlyRefresh(it)
-                        },
-                        modifier = Modifier.semantics {
-                            contentDescription = wifiOnlyLabel
-                        },
-                    )
-                }
+                    ),
+                    description = stringResource(
+                        R.string.discover_wifi_only_sub,
+                    ),
+                    checked = wifiOnlyRefresh,
+                    onCheckedChange = {
+                        viewModel.setWifiOnlyRefresh(it)
+                    },
+                )
                 Button(
                     onClick = { viewModel.refresh(networkState) },
                     enabled = !isRefreshing,

@@ -101,6 +101,7 @@ internal fun aiReasonRes(status: String): Int = when {
         R.string.ai_reason_partial
     status.startsWith("already_queued") ->
         R.string.ai_reason_already
+    status == "save_failed" -> R.string.ai_reason_save_failed
     status.startsWith("waiting_") ||
         status.startsWith("checking_") ->
         R.string.ai_reason_waiting
@@ -611,11 +612,14 @@ fun PodcastAiCard(
     // gate: said plainly, with Try again as the manual door.
     var autoBlocked by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
+    // v4.27: search failure is not "no candidates".
+    var searchFailed by remember { mutableStateOf(false) }
 
     suspend fun generate() {
         if (loading) return
         loading = true
         failed = false
+        searchFailed = false
         try {
             val today = PodcastAiPolicy.today()
             var state = store.load()
@@ -664,15 +668,34 @@ fun PodcastAiCard(
             }
             val query = geminiPlan?.query
                 ?: PodcastAiPolicy.localQuery(profile)
-            val candidates = if (engineReady && app != null) {
-                app.searchEngine.search(query, maxResults = 20)
-                    .getOrDefault(emptyList())
-            } else {
-                emptyList()
+            // v4.27: bounded variant queries; a failed
+            // search is remembered separately from an
+            // empty result, and the next wording is tried
+            // before the offline fallback.
+            var best: com.offerpk.musicdownloader.search
+                .SearchResult? = null
+            var anySearchFailed = false
+            var anySearchSucceeded = false
+            if (engineReady && app != null) {
+                for (variant in PodcastAiPolicy
+                    .variantQueries(query, profile)) {
+                    val result = app.searchEngine.search(
+                        variant, maxResults = 20,
+                    )
+                    if (result.isFailure) {
+                        anySearchFailed = true
+                        continue
+                    }
+                    anySearchSucceeded = true
+                    best = PodcastAiPolicy.rankCandidates(
+                        result.getOrDefault(emptyList()),
+                        profile, excluded,
+                    ).firstOrNull()
+                    if (best != null) break
+                }
             }
-            val best = PodcastAiPolicy.rankCandidates(
-                candidates, profile, excluded,
-            ).firstOrNull()
+            searchFailed = anySearchFailed &&
+                !anySearchSucceeded
             val pick = if (best != null) {
                 PodcastRecommendation(
                     videoId = best.videoId,
@@ -682,7 +705,9 @@ fun PodcastAiCard(
                     thumbnailUrl = best.thumbnailUrl,
                     reason = geminiPlan?.reason?.takeIf {
                         it.isNotBlank()
-                    } ?: PodcastAiPolicy.localReason(profile),
+                    } ?: PodcastAiPolicy.localReason(
+                        profile, urdu,
+                    ),
                     fromGemini = geminiPlan != null,
                     day = today,
                 )
@@ -702,7 +727,9 @@ fun PodcastAiCard(
                         channel = episode.show,
                         durationSec = episode.durationMs / 1000L,
                         thumbnailUrl = null,
-                        reason = PodcastAiPolicy.localReason(profile),
+                        reason = PodcastAiPolicy.localReason(
+                            profile, urdu,
+                        ),
                         fromGemini = false,
                         day = today,
                     )
@@ -939,10 +966,12 @@ fun PodcastAiCard(
                 else -> {
                     Text(
                         text = stringResource(
-                            if (autoBlocked) {
-                                R.string.pc_ai_auto_off
-                            } else {
-                                R.string.pc_ai_none
+                            when {
+                                autoBlocked ->
+                                    R.string.pc_ai_auto_off
+                                searchFailed ->
+                                    R.string.pc_ai_search_failed
+                                else -> R.string.pc_ai_none
                             },
                         ),
                         style = MaterialTheme.typography.bodyMedium,
@@ -2135,6 +2164,7 @@ fun AiDownloadsSection(
             // for offline; audio downloads on this phone.
             val allVisibleIndex = AiIndexPolicy.visible(
                 indexEntries, section, indexDeleted,
+                ideasState.tombstones,
             )
             val visibleIndex = allVisibleIndex.take(
                 AiDownloadsListPolicy.visibleCount(

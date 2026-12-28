@@ -459,9 +459,45 @@ object PodcastAiPolicy {
         }
     }
 
-    fun localReason(profile: PodcastProfile): String {
+    /**
+     * Bounded variant queries (v4.27): the planned query
+     * first, then at most two local fallbacks built only
+     * from the on-phone profile. A search that returns
+     * no usable candidate tries the next wording instead
+     * of giving up; seen/skipped/gate rules are unchanged
+     * because every variant goes through rankCandidates.
+     */
+    fun variantQueries(
+        primary: String,
+        profile: PodcastProfile,
+    ): List<String> {
         val topic = profile.topTopic
-        return if (topic != null) {
+        val channel = profile.topChannel
+        val candidates = listOfNotNull(
+            primary.trim().takeIf { it.isNotBlank() },
+            localQuery(profile),
+            topic?.let { "$it podcast Urdu English" },
+            channel?.let { "$it podcast" },
+            "popular podcast Urdu English",
+        )
+        val seen = mutableSetOf<String>()
+        return candidates.filter {
+            seen.add(it.lowercase())
+        }.take(3)
+    }
+
+    fun localReason(
+        profile: PodcastProfile,
+        urdu: Boolean = false,
+    ): String {
+        val topic = profile.topTopic
+        return if (urdu) {
+            if (topic != null) {
+                "آپ $topic پوڈکاسٹ سنتے ہیں، اس لیے یہ انتخاب آپ کے لیے ہے۔"
+            } else {
+                "شروع کرنے کے لیے ایک مقبول پوڈکاسٹ۔"
+            }
+        } else if (topic != null) {
             "Because you listen to $topic podcasts"
         } else {
             "A popular podcast to start with"

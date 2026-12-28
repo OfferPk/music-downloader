@@ -80,6 +80,8 @@ data class BackupPreview(
     val duplicateBookmarksOverCap: Int = 0,
     /** v4.24 smart playlists over cap on restore. */
     val smartPlaylistsOverflow: Int = 0,
+    /** v4.27 podcast subscriptions over cap on restore. */
+    val podcastSubscriptionsOverflow: Int = 0,
 ) {
     /** True when confirming would change nothing on this phone. */
     val changesNothing: Boolean

@@ -110,6 +110,18 @@ object DownloadQueue {
     }
     /** Auto-retry failed jobs up to 3 times with backoff. */
     var autoRetry: Boolean = false
+
+    /**
+     * v4.27: a backoff retry may requeue only if the user
+     * did not cancel it AND auto-retry is still on when
+     * the wait ends. Turning the toggle off during the
+     * wait stops that retry; the failed row stays in
+     * history for a manual retry.
+     */
+    fun retryMayRequeue(
+        autoRetryEnabled: Boolean,
+        cancelled: Boolean,
+    ): Boolean = autoRetryEnabled && !cancelled
     // Pair identity (v3.44): auto-retry budget and cancelled
     // backoffs belong to owner+url+category+options, so one
     // variant's success/failure/cancel never spends or
@@ -167,7 +179,14 @@ object DownloadQueue {
                 retryWaiting.remove(task)
                 val cancelled =
                     retryCancelled.remove(pairKey(task))
-                if (!cancelled) pending.addLast(task)
+                if (retryMayRequeue(autoRetry, cancelled)) {
+                    pending.addLast(task)
+                } else {
+                    // Cancelled or toggle turned off during
+                    // backoff: clear the budget so a later
+                    // manual retry starts fresh (v4.27).
+                    retryCounts.remove(pairKey(task))
+                }
             }
             publishStatus()
             refreshWorkers()
@@ -316,6 +335,7 @@ object DownloadQueue {
             waiting.forEach {
                 retryWaiting.remove(it)
                 retryCancelled.add(pairKey(it))
+                retryCounts.remove(pairKey(it))
             }
             before - history.size
         }

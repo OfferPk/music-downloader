@@ -284,58 +284,56 @@ object RadioBrowser {
      * the language and the tag field; Islamic also accepts Naat
      * stations, which are often tagged only "naat".
      */
-    fun categoryFilters(
+    /**
+     * One category vocabulary table (v4.27): the directory
+     * request and the local safety-net match read the same
+     * words, so a station the directory returns for a new
+     * word can never be dropped locally for lacking it.
+     */
+    private fun categoryVocabulary(
         category: RadioCategory,
     ): List<Pair<String, String>> = when (category) {
         RadioCategory.ALL -> emptyList()
-        // v4.26: Urdu news/sports tags requested too.
         RadioCategory.NEWS -> listOf(
             "tag" to "news", "tag" to "khabar",
-            "tag" to "خبر", "tag" to "خبریں",
+            "tag" to "akhbar", "tag" to "خبر",
+            "tag" to "خبریں", "tag" to "خبرین",
+            "tag" to "اخبار",
         )
         RadioCategory.SPORTS -> listOf(
             "tag" to "sports", "tag" to "sport",
             "tag" to "cricket", "tag" to "khel",
-            "tag" to "کھیل", "tag" to "کرکٹ",
+            "tag" to "football", "tag" to "کھیل",
+            "tag" to "کرکٹ", "tag" to "فٹبال",
         )
-        // v4.21: Urdu-script tags are requested too, not only
-        // recognised locally — a station tagged only اسلامی /
-        // نعت / اردو / پنجابی never arrived from the directory.
         RadioCategory.ISLAMIC -> listOf(
-            "tag" to "islamic", "tag" to "naat",
+            "tag" to "islamic", "tag" to "islam",
+            "tag" to "muslim", "tag" to "naat",
             "tag" to "quran", "tag" to "اسلامی",
             "tag" to "نعت", "tag" to "قرآن",
-            // v4.22: Arabic-spelling variants requested too.
             "tag" to "اسلامي", "tag" to "قران",
-            // v4.25: Qawwali/Hamd/Tilawat/Nasheed stations
-            // belong to Islamic browse too — a station
-            // tagged only "qawwali" never arrived before.
             "tag" to "qawwali", "tag" to "hamd",
             "tag" to "tilawat", "tag" to "nasheed",
             "tag" to "قوالی", "tag" to "حمد",
             "tag" to "تلاوت", "tag" to "نشید",
-            // v4.26: bayan/manqabat stations too.
             "tag" to "bayan", "tag" to "manqabat",
             "tag" to "بیان", "tag" to "منقبت",
+            // v4.27: sufi/darood/seerat stations too.
+            "tag" to "sufi", "tag" to "darood",
+            "tag" to "durood", "tag" to "seerat",
+            "tag" to "درود", "tag" to "سیرت",
+            "tag" to "صوفی",
         )
         RadioCategory.PUNJABI -> listOf(
             "tag" to "punjabi", "language" to "punjabi",
             "tag" to "پنجابی", "tag" to "پنجابي",
             "language" to "پنجابی",
-            // v4.26: Gurmukhi Punjabi requested too.
             "tag" to "ਪੰਜਾਬੀ", "language" to "ਪੰਜਾਬੀ",
         )
         RadioCategory.URDU -> listOf(
             "language" to "urdu", "tag" to "urdu",
             "tag" to "اردو", "language" to "اردو",
         )
-        // v4.24: Devanagari spellings requested too, not
-        // only recognised locally — a station carrying
-        // language/tag हिन्दी or हिंदी never arrived from
-        // the directory. Exactly six alternatives, so the
-        // no-search plan limit stays 20 per plan
-        // (planLimit(6) = 120/6) and the cache format,
-        // keyed by category name, does not change.
         RadioCategory.HINDI -> listOf(
             "language" to "hindi", "tag" to "hindi",
             "language" to "हिन्दी", "tag" to "हिन्दी",
@@ -350,6 +348,10 @@ object RadioBrowser {
         RadioCategory.ROCK -> listOf("tag" to "rock")
         RadioCategory.POP -> listOf("tag" to "pop")
     }
+
+    fun categoryFilters(
+        category: RadioCategory,
+    ): List<Pair<String, String>> = categoryVocabulary(category)
 
     /**
      * The directory requests one browse needs.
@@ -499,41 +501,23 @@ object RadioBrowser {
         // v4.20: station name is evidence too ("Quran
         // Radio", "Punjabi FM", "LoFi Girl") — directory
         // found it, local filter must not drop it.
+        // v4.27: same vocabulary table as the directory
+        // request, folded the same way as station tokens.
         val tokens = tagTokens(station.tags) +
             tagTokens(station.name)
         val languages = tagTokens(station.language)
-        fun tagged(vararg words: String) = words.any { it in tokens }
-        fun spoken(vararg words: String) =
-            words.any { it in languages }
-        return when (category) {
-            RadioCategory.ALL -> true
-            RadioCategory.NEWS -> tagged(
-                "news", "khabar", "خبر", "خبریں", "خبرین",
-            )
-            RadioCategory.SPORTS -> tagged(
-                "sports", "sport", "cricket", "khel",
-                "کھیل", "کرکٹ",
-            )
-            RadioCategory.ISLAMIC -> tagged(
-                "islamic", "naat", "quran", "اسلامی", "قران",
-                "نعت", "qawwali", "hamd", "tilawat",
-                "nasheed", "قوالی", "حمد", "تلاوت", "نشید",
-                "bayan", "manqabat", "بیان", "منقبت",
-            )
-            RadioCategory.PUNJABI ->
-                tagged("punjabi", "پنجابی", "ਪੰਜਾਬੀ") ||
-                    spoken("punjabi", "پنجابی", "ਪੰਜਾਬੀ")
-            RadioCategory.URDU ->
-                spoken("urdu", "اردو") || tagged("urdu", "اردو")
-            RadioCategory.HINDI -> spoken("hindi", "हिन्दी", "हिंदी") || tagged("hindi", "हिन्दी", "हिंदी")
-            RadioCategory.LOFI -> tagged(
-                "lofi", "chill", "chillout",
-            ) || ("lo" in tokens && "fi" in tokens)
-            RadioCategory.CLASSICAL -> tagged("classical")
-            RadioCategory.JAZZ -> tagged("jazz")
-            RadioCategory.ROCK -> tagged("rock")
-            RadioCategory.POP -> tagged("pop")
+        val vocabulary = categoryVocabulary(category)
+        val matched = vocabulary.any { (field, word) ->
+            val folded = tagTokens(word)
+            when (field) {
+                "language" -> folded.any { it in languages }
+                else -> folded.any { it in tokens }
+            }
         }
+        return matched || (
+            category == RadioCategory.LOFI &&
+                "lo" in tokens && "fi" in tokens
+            )
     }
 
     /** True when [search] appears in the station's name, country,

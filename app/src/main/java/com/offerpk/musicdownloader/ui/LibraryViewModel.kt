@@ -1099,9 +1099,15 @@ class LibraryViewModel(
      */
     fun deleteSong(song: Song) {
         viewModelScope.launch {
-            if (repository.trashSong(song, trashDir())) {
-                aiTombstoneOnDelete(song)
+            // v4.27: tombstone first; on failure nothing
+            // moves and the reason is said plainly.
+            if (!aiTombstoneOnDelete(song)) {
+                _bulkMessage.value = context.getString(
+                    R.string.ai_remove_save_failed,
+                )
+                return@launch
             }
+            repository.trashSong(song, trashDir())
         }
     }
 
@@ -1112,8 +1118,8 @@ class LibraryViewModel(
      * returns (re-upload included). Non-AI songs are left
      * exactly as before — no new behaviour for them.
      */
-    private fun aiTombstoneOnDelete(song: Song) {
-        runCatching {
+    private fun aiTombstoneOnDelete(song: Song): Boolean {
+        return runCatching {
             val entry = com.offerpk.musicdownloader.ai
                 .AiSongsStore(context).load().entries
                 .firstOrNull {
@@ -1121,7 +1127,7 @@ class LibraryViewModel(
                         it.category.name == song.category &&
                         it.status != com.offerpk.musicdownloader.ai
                             .AiSongStatus.FAILED
-                } ?: return
+                } ?: return@runCatching true
             com.offerpk.musicdownloader.ai.AiGeminiIdeasStore(
                 context,
             ).addTombstone(
@@ -1130,8 +1136,8 @@ class LibraryViewModel(
                         entry.title, entry.artist,
                         entry.durationSec, entry.category,
                     ),
-            )
-        }
+            ).ok
+        }.getOrDefault(false)
     }
 
     /** Restore one trashed song exactly (Library Health trash). */
@@ -1162,11 +1168,21 @@ class LibraryViewModel(
      */
     fun deleteTrashedPermanently(songs: List<Song>) {
         viewModelScope.launch {
+            var blocked = 0
             songs.forEach { song ->
                 // Permanent delete keeps the AI tombstone
-                // (v3.69): write it before the row goes.
-                aiTombstoneOnDelete(song)
-                repository.deleteTrashedSongPermanently(song)
+                // (v3.69, gate v4.27): write it before the
+                // row goes; failure keeps the row in trash.
+                if (aiTombstoneOnDelete(song)) {
+                    repository.deleteTrashedSongPermanently(song)
+                } else {
+                    blocked++
+                }
+            }
+            if (blocked > 0) {
+                _bulkMessage.value = context.getString(
+                    R.string.ai_remove_save_failed,
+                )
             }
         }
     }

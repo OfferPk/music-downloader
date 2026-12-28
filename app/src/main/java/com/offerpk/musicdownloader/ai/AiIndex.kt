@@ -303,8 +303,14 @@ object AiIndexPolicy {
         entries: List<AiIndexEntry>,
         category: ContentCategory,
         deletedKeys: Set<String>,
+        tombstones: List<AiTombstone> = emptyList(),
     ): List<AiIndexEntry> = entries.filter {
         it.category == category && !isDeleted(it, deletedKeys) &&
+            // v4.27: an AI-section removal also hides the
+            // Index row; the two delete doors agree.
+            !AiGeminiIdeasPolicy.isTombstoned(
+                it.name, it.artist, 0L, tombstones, category,
+            ) &&
             statedCategoryConfirmed(it)
     }
 
@@ -349,8 +355,12 @@ object AiIndexPolicy {
         entries: List<AiIndexEntry>,
         category: ContentCategory,
         deletedKeys: Set<String>,
+        tombstones: List<AiTombstone> = emptyList(),
     ): List<AiIndexEntry> = entries.filter {
         it.category == category && !isDeleted(it, deletedKeys) &&
+            !AiGeminiIdeasPolicy.isTombstoned(
+                it.name, it.artist, 0L, tombstones, category,
+            ) &&
             !statedCategoryConfirmed(it)
     }
 }
@@ -585,6 +595,17 @@ class AiIndexStore(private val context: Context) {
     /** Delete from the index on this phone; never returns. */
     fun delete(entry: AiIndexEntry): AiVault.WriteResult =
         AiVault.locked {
+            // v4.27: Index delete writes the shared AI
+            // tombstone first, so daily AI cannot bring
+            // the same recording back either.
+            val stone = AiGeminiIdeasStore(context)
+                .addTombstone(
+                    AiGeminiIdeasPolicy.tombstoneFor(
+                        entry.name, entry.artist, 0L,
+                        entry.category,
+                    ),
+                )
+            if (!stone.ok) return@locked stone
             // v4.23: write every key form, so a downgrade
             // or old reader still honours the deletion.
             val touched = setOf(

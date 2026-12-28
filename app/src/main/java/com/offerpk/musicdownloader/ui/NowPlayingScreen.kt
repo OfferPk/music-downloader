@@ -424,6 +424,14 @@ fun NowPlayingScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+        // v4.27: section scope is visible; unknown
+        // category shows no pill (never false Songs).
+        CategoryPill(
+            song.category,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 6.dp),
+        )
 
         Spacer(modifier = Modifier.height(spacerDp.dp))
 

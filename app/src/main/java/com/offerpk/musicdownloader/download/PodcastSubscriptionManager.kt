@@ -507,13 +507,40 @@ object PodcastSubscriptionManager {
     fun restoreFromBackup(
         restored: List<BackupPodcastSubscription>,
     ): Int {
+        val current = _subscriptions.value
         val toAdd = podcastSubscriptionsToAdd(
-            existingUrls = _subscriptions.value.map { it.url }.toSet(),
+            existingUrls = current.map { it.url }.toSet(),
             backup = restored,
         )
-        if (toAdd.isEmpty()) return 0
+        // v4.27 restrictive merge: an existing subscription
+        // keeps its title/seen/check state, but a backup
+        // that is MORE restrictive wins on toggles —
+        // auto-download off in the backup turns it off
+        // here, and Wi-Fi-only on in the backup turns it
+        // on here. A backup can never loosen either.
+        val backupByUrl = restored.mapNotNull { sub ->
+            PodcastSubscriptionPlanner
+                .normalizeSubscriptionUrl(sub.url)
+                ?.let { it to sub }
+        }.toMap()
+        var restricted = 0
+        val mergedExisting = current.map { existing ->
+            val incoming = backupByUrl[existing.url]
+                ?: return@map existing
+            val merged = existing.copy(
+                autoDownload = existing.autoDownload &&
+                    incoming.autoDownload,
+                autoWifiOnly = existing.autoWifiOnly ||
+                    incoming.autoWifiOnly ||
+                    (existing.autoDownload &&
+                        incoming.autoDownload),
+            )
+            if (merged != existing) restricted++
+            merged
+        }
+        if (toAdd.isEmpty() && restricted == 0) return 0
         save(
-            _subscriptions.value + toAdd.map { sub ->
+            mergedExisting + toAdd.map { sub ->
                 PodcastSubscription(
                     url = sub.url,
                     autoDownload = sub.autoDownload,

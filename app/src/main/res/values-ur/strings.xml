@@ -140,6 +140,7 @@
     <string name="library_title">آپ کی موسیقی</string>
     <string name="library_play_all">سب چلائیں</string>
     <string name="library_play_all_shuffle">سب چلائیں (شفل)</string>
+    <string name="library_play_all_scoped">%1$s • %2$s • تعداد %3$d</string>
     <string name="library_all">تمام گانے</string>
     <string name="library_favourites">پسندیدہ</string>
     <string name="library_empty">ابھی یہاں کچھ نہیں ہے۔\nڈاؤن لوڈ ٹیب پر یوٹیوب کا لنک چسپاں کریں، وہ یہاں نظر آئے گا۔</string>
@@ -531,6 +532,7 @@
     <string name="backup_preview_bookmarks">Bookmarks/chapters/notes judenge: %1$d</string>
     <string name="backup_preview_podcast_subscriptions">Podcast subscriptions judengi: %1$d</string>
     <string name="backup_preview_podcast_auto_download">Un mein se %1$d restore ke baad nayi episodes khud download karengi.</string>
+    <string name="backup_preview_podcast_overflow">500 کی حد سے زیادہ %1$d پوڈکاسٹ سبسکرپشنز شامل نہیں ہوں گی؛ آپ کی موجودہ سبسکرپشنز محفوظ رہیں گی۔</string>
     <string name="backup_preview_radio_overflow">%1$d ریڈیو پسندیدہ حد سے زیادہ ہیں اور شامل نہیں ہوں گے؛ آپ کے موجودہ پسندیدہ محفوظ رہیں گے۔</string>
     <string name="backup_preview_podcast_undo_note">Restore se aayi podcast subscriptions Undo se wapas nahi hongi — na chahiyein to khud unsubscribe karein.</string>
     <string name="default100_card_action">%1$s: %2$s, %3$s</string>
@@ -1895,6 +1897,7 @@
     <string name="pc_ai_gemini">Gemini کے ساتھ چنی گئی</string>
     <string name="pc_ai_local">آپ کے مقامی انداز سے چنی گئی</string>
     <string name="pc_ai_none">ابھی کوئی پوڈکاسٹ نہیں ملی — رابطہ جانچ کر دوبارہ کوشش کریں۔</string>
+    <string name="pc_ai_search_failed">پوڈکاسٹ تلاش ناکام ہوئی — یہ رابطے یا تلاش کا مسئلہ ہے، خالی نتیجہ نہیں۔ دوبارہ کوشش کریں۔</string>
     <string name="pc_ai_refresh">دوبارہ کوشش کریں</string>
     <string name="pc_ai_minutes">%1$d منٹ</string>
     <string name="ai_downloads_title">AI se download shuda</string>
@@ -2140,6 +2143,7 @@
     <string name="backup_interrupted_snapshot_counts">منصوبہ %1$d کا تھا: %2$d ہدف قسم میں پہنچ گئے، %3$d اصل قسم میں رہے، %4$d بعد میں بدل گئے، %5$d نہیں ملے۔ کچھ واپس نہیں کیا گیا اور کچھ حذف نہیں ہوا۔</string>
     <string name="radio_paused">رکا ہوا ہے</string>
     <string name="ai_reason_unknown">آخری AI کوشش کی وجہ معلوم نہیں۔ ابھی 5 کے لیے دوبارہ آزمائیں دبائیں۔</string>
+    <string name="ai_reason_save_failed">AI گانے فون میں محفوظ نہیں ہو سکے، اس لیے اس کوشش سے کچھ قطار میں شامل نہیں ہوا۔ دوبارہ آزمائیں۔</string>
     <string name="backup_export_marker_failed">برآمد محفوظ طریقے سے شروع نہ ہو سکی، اس لیے کچھ نہیں لکھا گیا۔ دوبارہ کوشش کریں۔</string>
     <string name="err_update_install_no_space">انسٹال کے لیے جگہ کم ہے: اینڈرائیڈ کو اپنی نقل کے لیے تقریباً %1$s خالی جگہ چاہیے، فون میں %2$s خالی ہے۔ ڈاؤن لوڈ شدہ اپڈیٹ محفوظ ہے — کچھ جگہ خالی کر کے دوبارہ کوشش کریں۔ کچھ حذف نہیں ہوا۔</string>
     <string name="update_manual_install">ڈاؤن لوڈ شدہ فائل سے انسٹال کریں</string>
