@@ -1635,7 +1635,22 @@ class DownloadEngine(
             return
         }
         if (budgetStatus().decision == BudgetDecision.PAUSE) return
-        takeHeldLinks(OWNER).forEach { held ->
+        // v4.33 one-by-one, never clear-then-submit: the
+        // old take-all cleared every saved line up front,
+        // so an exception mid-drain lost the links not
+        // yet submitted, and saving ALREADY_QUEUED back
+        // resurrected a job after the user cancelled its
+        // live copy. Now each link is submitted while
+        // its saved line still exists, and only that
+        // line is removed when the outcome says the job
+        // is live/owned (heldDrainAction). A refused or
+        // held-again link simply keeps its line — no
+        // save-back copy is ever written, so no duplicate
+        // can appear either.
+        val mine = DownloadQueueUx
+            .decodePending(settings.heldDownloads)
+            .filter { it.owner == OWNER }
+        for (held in mine) {
             // v4.32: drain never GRANTS a bypass; it
             // only carries a still-live explicit grant
             // the held job already had.
@@ -1643,44 +1658,45 @@ class DownloadEngine(
                 .effectiveGateOverride(
                     held, System.currentTimeMillis(),
                 )
-            val outcome = if (
-                WifiOnlyGate.isSharedAudioUrl(held.url)
-            ) {
-                downloadSharedAudio(
-                    held.url,
-                    WifiOnlyGate.sharedSourceLabel(held.url),
-                    held.category,
-                    ignoreWifiGate = true,
-                    options = held.options,
-                    ignoreBudgetGate = true,
-                    ignoreScheduleGate = true,
-                    explicitGateOverride = carryGrant,
-                    gateOverrideAtMs = held.gateOverrideAtMs,
-                )
-            } else {
-                download(
-                    held.url,
-                    ignoreWifiGate = true,
-                    category = held.category,
-                    options = held.options,
-                    ignoreBudgetGate = true,
-                    ignoreScheduleGate = true,
-                    explicitGateOverride = carryGrant,
-                    gateOverrideAtMs = held.gateOverrideAtMs,
-                )
+            val outcome = try {
+                if (WifiOnlyGate.isSharedAudioUrl(held.url)) {
+                    downloadSharedAudio(
+                        held.url,
+                        WifiOnlyGate.sharedSourceLabel(held.url),
+                        held.category,
+                        ignoreWifiGate = true,
+                        options = held.options,
+                        ignoreBudgetGate = true,
+                        ignoreScheduleGate = true,
+                        explicitGateOverride = carryGrant,
+                        gateOverrideAtMs = held.gateOverrideAtMs,
+                    )
+                } else {
+                    download(
+                        held.url,
+                        ignoreWifiGate = true,
+                        category = held.category,
+                        options = held.options,
+                        ignoreBudgetGate = true,
+                        ignoreScheduleGate = true,
+                        explicitGateOverride = carryGrant,
+                        gateOverrideAtMs = held.gateOverrideAtMs,
+                    )
+                }
+            } catch (e: Exception) {
+                // This link and every link behind it keep
+                // their saved lines for the next wake;
+                // links already submitted stay submitted.
+                return
             }
-            // Refused (v3.44): the same link's other pair
-            // variant is already live, or the engine would
-            // not start it. Save it back — visible on the
-            // queue screen — instead of dropping it.
-            if (outcome == ShareDownloadOutcome.ALREADY_QUEUED ||
-                outcome == ShareDownloadOutcome.NOT_STARTED
+            if (DownloadQueueUx.heldDrainAction(outcome) ==
+                DownloadQueueUx.HeldDrainAction.REMOVE_HELD
             ) {
-                saveHeldLink(
-                    held.owner, held.url,
-                    held.category, held.options,
-                    carryGrant, held.gateOverrideAtMs,
-                )
+                // Only this pair's line goes. If removal
+                // itself fails, the line stays and the
+                // next drain sees ALREADY_QUEUED and
+                // removes it then — never a duplicate job.
+                runCatching { removeHeldLink(held) }
             }
         }
     }

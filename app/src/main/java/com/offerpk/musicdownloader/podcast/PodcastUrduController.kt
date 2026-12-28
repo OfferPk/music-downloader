@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.podcast
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the Podcast screen shows for the Urdu language choice. */
 sealed interface PodcastUrduState {
@@ -67,6 +69,14 @@ class PodcastUrduController(
     private val appContext = context.applicationContext
     private val fetcher = PodcastCaptionFetcher(appContext)
     private val translator = PodcastUrduTranslator()
+
+    // v4.33: verified translations persist in filesDir
+    // (bounded, hash-checked, verdict-checked — see
+    // PodcastUrduStore), so a restart reaches Ready with
+    // no network instead of translating all over again.
+    private val urduStore = PodcastUrduStore(
+        File(appContext.filesDir, "podcast_urdu"),
+    )
     private val speaker = PodcastUrduSpeaker(appContext).also {
         it.onUtteranceDone = { restoreVolume() }
     }
@@ -196,6 +206,25 @@ class PodcastUrduController(
             publishReady(currentText = null)
             return
         }
+        // v4.33: disk before network. A hit was saved only
+        // after the Urdu verdict passed and decode re-checks
+        // verdict + caption hash, so Ready here is the same
+        // verified text, just without the fetch/translate.
+        // A corrupt/oversize/stale file is a clean miss.
+        val stored = withContext(Dispatchers.IO) {
+            urduStore.load(id)
+        }
+        if (!current(gen, id)) return
+        if (stored != null) {
+            sentences = stored.sentences
+            urduTexts = stored.urdu
+            manualCaptions = stored.manual
+            sessionCache[id] = CachedUrdu(
+                sentences, urduTexts, manualCaptions,
+            )
+            publishReady(currentText = null)
+            return
+        }
         val result = fetcher.fetch(id)
         if (!current(gen, id)) return
         when (result) {
@@ -234,6 +263,8 @@ class PodcastUrduController(
                         sessionCache[id] = CachedUrdu(
                             sentences, urduTexts, manualCaptions,
                         )
+                        // Verdict passed above: safe to persist.
+                        persistUrdu(id, alreadyUrdu = true)
                         publishReady(currentText = null)
                         return
                     }
@@ -253,37 +284,131 @@ class PodcastUrduController(
         }
     }
 
+    /**
+     * Translate progressively (v4.33): the window around
+     * the player's current position first, so Ready can
+     * publish — and Urdu can speak — near where the user
+     * actually is, while the rest of the episode finishes
+     * in the background. Sentences not yet translated keep
+     * their original text on screen and are never spoken
+     * (the tick script-checks before speaking, exactly as
+     * for a failed sentence). A seek re-prioritises what
+     * is left around the new position.
+     *
+     * Verdicts are unchanged: Ready publishes early only
+     * when the sentences done so far pass the same Urdu
+     * verdict, and session/disk caching still waits for
+     * the FULL set to pass — a window that passed while
+     * the whole failed stays on screen for this play but
+     * is never cached as poison. When no window passes,
+     * behaviour is exactly the old one: Translating until
+     * the end, then Ready or honest Fallback.
+     */
     private suspend fun translateAll(id: String, gen: Int) {
         val total = sentences.size
-        val translated = ArrayList<String>(total)
+        val center = PodcastUrduPolicy
+            .sentenceIndexAt(sentences, lastPositionMs)
+            .coerceAtLeast(0)
+        var remaining = PodcastUrduWindowPolicy
+            .translationOrder(total, center)
+            .toMutableList()
+        val translated = sentences.map { it.text }.toMutableList()
+        val done = BooleanArray(total)
+        var doneCount = 0
+        var readyPublished = false
+        var lastCenter = center
         _state.value = PodcastUrduState.Translating(0, total)
-        for ((index, sentence) in sentences.withIndex()) {
+        while (remaining.isNotEmpty()) {
             if (!current(gen, id)) return
+            val index = remaining.removeAt(0)
             // A sentence that fails keeps its original text on
             // screen; it is never spoken as fake Urdu (tick
             // checks the script before speaking).
-            val urdu = translator.translate(sentence.text)
-                .getOrDefault(sentence.text)
-            translated.add(urdu)
-            if (index % 10 == 9 || index == total - 1) {
-                _state.value =
-                    PodcastUrduState.Translating(index + 1, total)
+            translated[index] =
+                translator.translate(sentences[index].text)
+                    .getOrDefault(sentences[index].text)
+            done[index] = true
+            doneCount++
+            if (doneCount % 10 == 0 || remaining.isEmpty()) {
+                if (!current(gen, id)) return
+                if (!readyPublished &&
+                    doneCount >=
+                    PodcastUrduWindowPolicy.WINDOW_SIZE
+                ) {
+                    val doneTexts = translated.filterIndexed {
+                        i, _ -> done[i]
+                    }
+                    if (PodcastUrduPolicy
+                            .urduTranslationUsable(doneTexts)
+                    ) {
+                        urduTexts = translated.toList()
+                        publishReady(currentText = null)
+                        readyPublished = true
+                    }
+                }
+                if (readyPublished) {
+                    // Fill in behind the speaking window.
+                    urduTexts = translated.toList()
+                } else {
+                    _state.value = PodcastUrduState.Translating(
+                        doneCount, total,
+                    )
+                }
+                // Seek during translation: what is left
+                // re-orders around the new position.
+                val newCenter = PodcastUrduPolicy
+                    .sentenceIndexAt(sentences, lastPositionMs)
+                if (newCenter >= 0 && newCenter != lastCenter &&
+                    !done[newCenter]
+                ) {
+                    remaining = PodcastUrduWindowPolicy
+                        .reorderRemaining(remaining, newCenter)
+                        .toMutableList()
+                    lastCenter = newCenter
+                }
             }
         }
         if (!current(gen, id)) return
-        // Verdict before Ready/cache (v3.99): mostly-English
+        // Verdict before cache (v3.99): mostly-English
         // output is a failure the user can retry, never
         // "Urdu" on screen and never cached poison.
         if (!PodcastUrduPolicy.urduTranslationUsable(translated)) {
-            urduTexts = emptyList()
-            _state.value = PodcastUrduState.Fallback(
-                PodcastUrduPolicy.Fallback.FAILED,
-            )
+            if (readyPublished) {
+                // The window the user is hearing genuinely
+                // passed; keep it for this play, cache
+                // nothing, so a replay retranslates honestly.
+                urduTexts = translated.toList()
+            } else {
+                urduTexts = emptyList()
+                _state.value = PodcastUrduState.Fallback(
+                    PodcastUrduPolicy.Fallback.FAILED,
+                )
+            }
             return
         }
-        urduTexts = translated
+        urduTexts = translated.toList()
         sessionCache[id] = CachedUrdu(sentences, urduTexts, manualCaptions)
-        publishReady(currentText = null)
+        persistUrdu(id, alreadyUrdu = false)
+        if (!readyPublished) publishReady(currentText = null)
+    }
+
+    /**
+     * Persist the verified translation for [id] (v4.33).
+     * Called ONLY after the Urdu verdict has passed; the
+     * store re-checks verdict + caption hash before any
+     * byte lands. Fire-and-forget on IO: a disk failure
+     * only means the next play translates again.
+     */
+    private fun persistUrdu(id: String, alreadyUrdu: Boolean) {
+        val entry = PodcastUrduStorePolicy.entry(
+            videoId = id,
+            manual = manualCaptions,
+            alreadyUrdu = alreadyUrdu,
+            sentences = sentences,
+            urdu = urduTexts,
+            savedAtMs = System.currentTimeMillis(),
+        )
+        scope.launch(Dispatchers.IO) { urduStore.save(entry) }
     }
 
     private fun publishReady(currentText: String?) {

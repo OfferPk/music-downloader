@@ -31,10 +31,10 @@ class AsalGapsV422Test {
     @Test fun heldCrossPairHalvesStayTwoAsks() {
         val jobs = listOf(
             DownloadQueueUx.PendingJob(
-                "yt", "https://x/1", ContentCategory.NAAT, null,
+                "youtube", "https://x/1", ContentCategory.NAAT, null,
             ),
             DownloadQueueUx.PendingJob(
-                "yt", "https://x/1", null, "video:720",
+                "youtube", "https://x/1", null, "video:720",
             ),
         )
         val decoded = DownloadQueueUx.decodePending(

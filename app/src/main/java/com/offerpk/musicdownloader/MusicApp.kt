@@ -386,7 +386,10 @@ class MusicApp : Application(), ImageLoaderFactory {
             // both restore, so an upgrade loses no queued job. A
             // Wi-Fi-waiting job restores through download(), which
             // re-applies the Wi-Fi gate or starts it on Wi-Fi.
-            fun submitRestored(pending: DownloadQueueUx.PendingJob) {
+            fun submitRestored(
+                pending: DownloadQueueUx.PendingJob,
+            ): com.offerpk.musicdownloader.download
+                .ShareDownloadOutcome {
                 // v4.32: a live explicit grant (48h)
                 // bypasses gates on restore with its
                 // ORIGINAL timestamp; an expired grant
@@ -439,32 +442,37 @@ class MusicApp : Application(), ImageLoaderFactory {
                         )
                     }
                 }
-                // Refused on restore (v3.44): the same link's
-                // other pair variant is already live, so this
-                // ask goes back to the held store — visible
-                // on the queue screen — instead of vanishing.
-                if (outcome ==
-                    com.offerpk.musicdownloader.download
-                        .ShareDownloadOutcome.ALREADY_QUEUED
-                ) {
-                    downloadEngine.saveHeldLink(
-                        pending.owner, pending.url,
-                        pending.category, pending.options,
-                        grant, pending.gateOverrideAtMs,
-                    )
-                }
+                // v4.33: ALREADY_QUEUED means this exact
+                // pair is already live; saving it back to
+                // the held store would resurrect the ask
+                // after the user cancels the live copy.
+                return outcome
             }
             savedJobs.forEach(::submitRestored)
             notYetRestored.set(emptyList())
             // Held overflow links (v2.95): saved behind another
-            // held/running job. Clear-then-submit: each link
-            // re-enters through its engine's gates, and one
-            // that still cannot run is saved again by the
-            // overflow path — never silently dropped.
-            val held = downloadEngine.heldJobs.value
-            if (held.isNotEmpty()) {
-                downloadEngine.clearHeldLinks()
-                held.forEach(::submitRestored)
+            // held/running job. Each link re-enters
+            // through its engine's gates; one that still
+            // cannot run keeps its saved line — never
+            // silently dropped.
+            // v4.33 one-by-one, never clear-then-submit:
+            // an exception mid-restore keeps this link
+            // and every link behind it saved.
+            for (held in downloadEngine.heldJobs.value) {
+                val outcome = try {
+                    submitRestored(held)
+                } catch (e: Exception) {
+                    break
+                }
+                if (DownloadQueueUx.heldDrainAction(
+                        outcome,
+                    ) == DownloadQueueUx.HeldDrainAction
+                        .REMOVE_HELD
+                ) {
+                    runCatching {
+                        downloadEngine.removeHeldLink(held)
+                    }
+                }
             }
         }
         scope.launch {

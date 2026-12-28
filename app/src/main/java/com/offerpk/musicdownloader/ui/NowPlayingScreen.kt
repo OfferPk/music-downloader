@@ -2,6 +2,7 @@ package com.offerpk.musicdownloader.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
@@ -89,6 +91,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -284,6 +287,9 @@ fun NowPlayingScreen(
     // v4.32 per-category speed chip.
     categorySpeed: Float = 1f,
     onCycleCategorySpeed: () -> Unit = {},
+    // v4.33 Go-To-Artist: artist name tap / Info sheet land
+    // on the artist group in the song's own section.
+    onGoToArtist: (Song) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // v2.66: artwork/spacers follow the window so landscape and
@@ -408,6 +414,11 @@ fun NowPlayingScreen(
 
         Spacer(modifier = Modifier.height(spacerDp.dp))
 
+        // Song Info sheet (v4.33), opened from beside the
+        // artist name below.
+        var showSongInfo by remember(song.id) {
+            mutableStateOf(false)
+        }
         Text(
             text = song.title,
             style = MaterialTheme.typography.headlineSmall,
@@ -419,15 +430,68 @@ fun NowPlayingScreen(
                 .fillMaxWidth()
                 .semantics { heading() },
         )
-        Text(
-            text = song.uploader,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
+        // v4.33: artist name taps through to the artist's
+        // group in this song's own section; the info button
+        // beside it opens the Song Info sheet. An unknown
+        // category (or blank artist) leaves the name plain —
+        // never a button that lands in a guessed section.
+        val artistCategory =
+            ContentCategory.parseStrict(song.category)
+        val canGoToArtist = SongInfoPolicy.canGoToArtist(song)
+        val goArtistLabel = stringResource(
+            R.string.song_info_go_artist_a11y,
+            LibrarySearchText.bidiIsolate(song.uploader),
+            artistCategory?.let { stringResource(it.labelRes) }
+                ?: stringResource(
+                    R.string.song_info_category_unknown,
+                ),
         )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = song.uploader,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (canGoToArtist) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .then(
+                        if (canGoToArtist) {
+                            Modifier.clickable(
+                                role = Role.Button,
+                                onClickLabel = goArtistLabel,
+                                onClick = { onGoToArtist(song) },
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+            )
+            IconButton(
+                onClick = { showSongInfo = true },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Info,
+                    contentDescription = stringResource(
+                        R.string.song_info_open_a11y,
+                        LibrarySearchText.bidiIsolate(song.title),
+                    ),
+                    tint = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+        }
         // v4.27: section scope is visible; unknown
         // category shows no pill (never false Songs).
         CategoryPill(
@@ -895,9 +959,28 @@ fun NowPlayingScreen(
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
+            // v4.33 speed chip truth: the label names the
+            // section whose speed this is, TalkBack hears
+            // section + speed + action, and an unknown
+            // category disables the chip (reason below)
+            // instead of silently cycling a guessed section.
+            val speedCategory =
+                ContentCategory.parseStrict(song.category)
+            val speedChipLabel = if (speedCategory != null) {
+                stringResource(
+                    R.string.now_playing_speed_chip_a11y,
+                    stringResource(speedCategory.labelRes),
+                    formatSpeedLabel(categorySpeed),
+                )
+            } else {
+                stringResource(
+                    R.string.now_playing_speed_unknown_category,
+                )
+            }
             FilterChip(
                 selected = categorySpeed != 1f,
                 onClick = onCycleCategorySpeed,
+                enabled = speedCategory != null,
                 label = {
                     Text(
                         stringResource(
@@ -906,7 +989,11 @@ fun NowPlayingScreen(
                         ),
                     )
                 },
-                modifier = Modifier.heightIn(min = 48.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = speedChipLabel
+                    },
             )
             androidx.compose.material3.TextButton(
                 onClick = { showSkipBoost = true },
@@ -918,6 +1005,17 @@ fun NowPlayingScreen(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+        }
+        if (ContentCategory.parseStrict(song.category) == null) {
+            Text(
+                text = stringResource(
+                    R.string.now_playing_speed_unknown_category,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         if (surround8dEnabled) {
             Text(
@@ -939,6 +1037,17 @@ fun NowPlayingScreen(
             ) {
                 showSkipBoost = false
             }
+        }
+        if (showSongInfo) {
+            SongInfoSheet(
+                song = song,
+                isAiDownload = song.isAiDownload,
+                onGoToArtist = { target ->
+                    showSongInfo = false
+                    onGoToArtist(target)
+                },
+                onDismiss = { showSongInfo = false },
+            )
         }
 
         // Bookmarks / chapters / notes + A-B repeat (v2.79): seeks
@@ -1862,6 +1971,8 @@ fun NowPlayingScreen(
                                 },
                                 onToggleFavourite = { onToggleFavourite(nextSong) },
                                 onDelete = { },
+                                isAiDownload = nextSong.isAiDownload,
+                                onGoToArtist = onGoToArtist,
                             )
                             Row(
                                 modifier = Modifier.padding(start = 84.dp),

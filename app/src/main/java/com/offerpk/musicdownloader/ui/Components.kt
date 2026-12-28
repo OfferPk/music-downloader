@@ -1,7 +1,14 @@
 package com.offerpk.musicdownloader.ui
 
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -28,7 +35,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -42,6 +51,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,11 +59,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +77,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -90,6 +103,8 @@ import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.search.SearchResult
 import com.offerpk.musicdownloader.search.SearchResultStats
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal object RowActionPolicy {
     fun removeInline(widthDp: Int): Boolean = widthDp >= 400
@@ -148,9 +163,17 @@ fun SongRow(
      * Default false keeps every other caller untouched.
      */
     isAiDownload: Boolean = false,
+    /**
+     * Go-To-Artist from the Song Info sheet (v4.33): lands
+     * on this artist's group inside the song's own section.
+     * Null hides that button; the Info sheet itself is
+     * always available from the row menu.
+     */
+    onGoToArtist: ((Song) -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
+    var showSongInfo by remember { mutableStateOf(false) }
     // One TalkBack stop for the whole selection row (v3.99).
     val selectionLabel = if (selectionMode) {
         stringResource(
@@ -401,7 +424,10 @@ fun SongRow(
                 )
             }
         }
-        if (!selectionMode && (onAddToLibrary != null || onPlayNext != null || onAddToQueue != null || onCustomArtwork != null || onEditMetadata != null || onRemoveFromLibrary != null || showDelete || onTrim != null || onMoveCategory != null || onCopyPublic != null)) {
+        // v4.33: the menu always exists — Song Info (and
+        // favourite / share / Audio FX) belong to every row,
+        // including queue rows that hide delete.
+        if (!selectionMode) {
             Box {
                 IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
                     Icon(
@@ -419,6 +445,25 @@ fun SongRow(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false },
                 ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    R.string.song_info_menu,
+                                ),
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            showSongInfo = true
+                        },
+                    )
                     if (onPlayNext != null) DropdownMenuItem(
                         text = { Text(stringResource(R.string.queue_play_next)) },
                         onClick = { showMenu = false; onPlayNext(song) },
@@ -517,9 +562,518 @@ fun SongRow(
         if (showSkipBoost) {
             SkipBoostDialog(song = song, positionMs = null) { showSkipBoost = false }
         }
+        if (showSongInfo) {
+            SongInfoSheet(
+                song = song,
+                isAiDownload = isAiDownload,
+                onGoToArtist = onGoToArtist?.let { go ->
+                    { target: Song ->
+                        showSongInfo = false
+                        go(target)
+                    }
+                },
+                onDismiss = { showSongInfo = false },
+            )
+        }
         HorizontalDivider(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
             modifier = Modifier.padding(start = 74.dp, end = 12.dp),
+        )
+    }
+}
+
+/**
+ * Pure Song Info decisions (v4.33): what may honestly be
+ * shown. A value that is not really known is hidden, never
+ * guessed — the download quality label is not a bitrate,
+ * and a content:// reference is not a file path.
+ */
+internal object SongInfoPolicy {
+
+    /** Go-To-Artist is possible only in a known section. */
+    fun canGoToArtist(song: Song): Boolean =
+        ContentCategory.parseStrict(song.category) != null &&
+            LibraryBrowseLogic.keyOf(
+                song, LibraryBrowseDimension.ARTIST,
+            ).isNotEmpty()
+
+    /** Why Go-To-Artist is off, for the reason line. */
+    fun goToArtistBlockedByCategory(song: Song): Boolean =
+        ContentCategory.parseStrict(song.category) == null
+
+    /**
+     * "Folder/name.mp3" for a real path; for content:// the
+     * decoded file name only when the reference truly
+     * carries one, else null (row hidden). The raw
+     * reference itself is never presented as a path.
+     */
+    fun fileDisplay(filePath: String): String? {
+        val path = filePath.trim()
+        if (path.isEmpty()) return null
+        if (path.startsWith("content://", ignoreCase = true)) {
+            val decoded = percentDecode(
+                path.substringAfterLast('/'),
+            )
+            val name = decoded.substringAfterLast('/')
+                .substringAfterLast(':').trim()
+            return name.takeIf {
+                it.contains('.') &&
+                    !it.substringBeforeLast('.')
+                        .all { ch -> ch.isDigit() }
+            }
+        }
+        val clean = path.removePrefix("file://")
+            .substringBefore('?').trimEnd('/')
+        val name = clean.substringAfterLast('/')
+        if (name.isEmpty()) return null
+        val folder = clean.substringBeforeLast('/', "")
+            .substringAfterLast('/')
+        return if (folder.isEmpty()) name else "$folder/$name"
+    }
+
+    /** Uppercase extension ("MP3"), null when there is none. */
+    fun formatLabel(filePath: String): String? {
+        val name = fileDisplay(filePath) ?: return null
+        val ext = name.substringAfterLast('.', "")
+            .trim().uppercase()
+        return ext.takeIf {
+            it.length in 2..5 && it.all { ch ->
+                ch.isLetterOrDigit()
+            }
+        }
+    }
+
+    /** Probed bitrate in kbps; null when not really probed. */
+    fun bitrateKbps(bitrateBps: Long?): Int? =
+        bitrateBps?.takeIf { it > 0L }
+            ?.let { ((it + 500L) / 1000L).toInt() }
+            ?.takeIf { it > 0 }
+
+    /** Probed sample rate in Hz; null when not probed. */
+    fun sampleRateHz(sampleRate: Int?): Int? =
+        sampleRate?.takeIf { it > 0 }
+
+    /** Friendly codec name from a probed MIME type. */
+    fun codecLabel(mimeType: String?): String? {
+        val mime = mimeType?.trim()?.lowercase()
+            ?.substringBefore(';')?.trim().orEmpty()
+        if (mime.isEmpty()) return null
+        return when (mime) {
+            "audio/mpeg", "audio/mp3" -> "MP3"
+            "audio/mp4a-latm", "audio/aac", "audio/x-m4a",
+            "audio/mp4" -> "AAC"
+            "audio/opus" -> "Opus"
+            "audio/vorbis", "audio/ogg" -> "Vorbis"
+            "audio/flac", "audio/x-flac" -> "FLAC"
+            "audio/amr", "audio/amr-wb" -> "AMR"
+            "audio/wav", "audio/x-wav", "audio/wave" -> "WAV"
+            else -> mime.removePrefix("audio/")
+                .takeIf { it.isNotEmpty() && '/' !in it }
+                ?.uppercase()
+        }
+    }
+
+    private fun percentDecode(text: String): String {
+        if ('%' !in text) return text
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val hex = if (text[i] == '%' && i + 2 < text.length) {
+                text.substring(i + 1, i + 3).toIntOrNull(16)
+            } else {
+                null
+            }
+            if (hex != null) {
+                out.append(hex.toChar())
+                i += 3
+            } else {
+                out.append(text[i])
+                i++
+            }
+        }
+        return out.toString()
+    }
+}
+
+/** Real probe result; every field null when not measured. */
+internal data class SongFileProbe(
+    val sizeBytes: Long? = null,
+    val bitrateBps: Long? = null,
+    val codecMime: String? = null,
+    val sampleRateHz: Int? = null,
+)
+
+/**
+ * Probe the actual file (v4.33): size, bitrate, codec and
+ * sample rate from the media itself, on IO. Any failure
+ * leaves that field null and its row hidden — nothing is
+ * inferred from the quality label or the file name.
+ */
+private fun probeSongFile(
+    context: android.content.Context,
+    filePath: String,
+): SongFileProbe {
+    val path = filePath.trim()
+    val isContent = path.startsWith(
+        "content://", ignoreCase = true,
+    )
+    val uri = if (isContent ||
+        path.startsWith("file://", ignoreCase = true)
+    ) {
+        runCatching { Uri.parse(path) }.getOrNull()
+    } else {
+        null
+    }
+    var sizeBytes: Long? = null
+    if (uri != null && isContent) {
+        sizeBytes = runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.SIZE),
+                null, null, null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst() &&
+                    !cursor.isNull(0)
+                ) {
+                    cursor.getLong(0).takeIf { it > 0L }
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    } else {
+        sizeBytes = runCatching {
+            File(path.removePrefix("file://"))
+                .takeIf { it.isFile }
+                ?.length()?.takeIf { it > 0L }
+        }.getOrNull()
+    }
+    var bitrateBps: Long? = null
+    var codecMime: String? = null
+    val retriever = MediaMetadataRetriever()
+    try {
+        if (uri != null) {
+            retriever.setDataSource(context, uri)
+        } else {
+            retriever.setDataSource(path)
+        }
+        bitrateBps = retriever.extractMetadata(
+            MediaMetadataRetriever.METADATA_KEY_BITRATE,
+        )?.toLongOrNull()?.takeIf { it > 0L }
+        codecMime = retriever.extractMetadata(
+            MediaMetadataRetriever.METADATA_KEY_MIMETYPE,
+        )?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        // Unreadable file: probed rows simply stay hidden.
+    } finally {
+        runCatching { retriever.release() }
+    }
+    var sampleRateHz: Int? = null
+    val extractor = MediaExtractor()
+    try {
+        if (uri != null) {
+            extractor.setDataSource(context, uri, null)
+        } else {
+            extractor.setDataSource(path)
+        }
+        for (index in 0 until extractor.trackCount) {
+            val format = extractor.getTrackFormat(index)
+            val mime = format.getString(MediaFormat.KEY_MIME)
+            if (mime?.startsWith("audio/") == true) {
+                if (codecMime == null) codecMime = mime
+                sampleRateHz = runCatching {
+                    format.getInteger(
+                        MediaFormat.KEY_SAMPLE_RATE,
+                    )
+                }.getOrNull()?.takeIf { it > 0 }
+                break
+            }
+        }
+    } catch (_: Exception) {
+        // Same honesty rule: no sample rate, no row.
+    } finally {
+        runCatching { extractor.release() }
+    }
+    return SongFileProbe(
+        sizeBytes = sizeBytes,
+        bitrateBps = bitrateBps,
+        codecMime = codecMime,
+        sampleRateHz = sampleRateHz,
+    )
+}
+
+/**
+ * Song Info sheet (v4.33): the track's real details —
+ * stored metadata, listening history and probed file
+ * facts. Unknown values are hidden, the sheet scrolls,
+ * and every row wraps at 360dp instead of cutting.
+ * Go-To-Artist lands in the song's own section only;
+ * an unknown category keeps the button disabled with
+ * the reason shown.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SongInfoSheet(
+    song: Song,
+    isAiDownload: Boolean = false,
+    onGoToArtist: ((Song) -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var probe by remember(song.id, song.filePath) {
+        mutableStateOf<SongFileProbe?>(null)
+    }
+    LaunchedEffect(song.id, song.filePath) {
+        probe = withContext(Dispatchers.IO) {
+            probeSongFile(context, song.filePath)
+        }
+    }
+    val dateFormat = remember {
+        java.text.DateFormat.getDateInstance(
+            java.text.DateFormat.MEDIUM,
+        )
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.song_info_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SongArtwork(
+                    thumbnailPath = song.effectiveArtworkPath(),
+                    modifier = Modifier.size(56.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = song.title,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (song.uploader.isNotBlank()) {
+                        Text(
+                            text = song.uploader,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (onGoToArtist != null) {
+                val canGo = SongInfoPolicy.canGoToArtist(song)
+                val goLabel = stringResource(
+                    R.string.song_info_go_artist_a11y,
+                    LibrarySearchText.bidiIsolate(song.uploader),
+                    ContentCategory.parseStrict(song.category)
+                        ?.let { stringResource(it.labelRes) }
+                        ?: stringResource(
+                            R.string.song_info_category_unknown,
+                        ),
+                )
+                Button(
+                    onClick = { onGoToArtist(song) },
+                    enabled = canGo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = goLabel
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Person,
+                        contentDescription = null,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.song_info_go_artist,
+                        ),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                if (!canGo) {
+                    Text(
+                        text = stringResource(
+                            if (SongInfoPolicy
+                                    .goToArtistBlockedByCategory(song)
+                            ) {
+                                R.string
+                                    .song_info_go_artist_unknown_category
+                            } else {
+                                R.string.song_info_go_artist_no_artist
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            }
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_artist,
+                ),
+                value = song.uploader.takeIf { it.isNotBlank() },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_album,
+                ),
+                value = song.album?.takeIf { it.isNotBlank() },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_year,
+                ),
+                value = song.releaseYear
+                    ?.takeIf { it > 0 }?.toString(),
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_genre,
+                ),
+                value = song.genre?.takeIf { it.isNotBlank() },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_category,
+                ),
+                value = ContentCategory
+                    .parseStrict(song.category)
+                    ?.let { stringResource(it.labelRes) }
+                    ?: stringResource(
+                        R.string.song_info_category_unknown,
+                    ),
+            )
+            if (isAiDownload || song.isAiDownload) {
+                SongInfoRow(
+                    label = stringResource(
+                        R.string.song_info_field_source,
+                    ),
+                    value = stringResource(
+                        R.string.ai_download_tag,
+                    ),
+                )
+            }
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_duration,
+                ),
+                value = song.durationSec.takeIf { it > 0L }
+                    ?.let { formatDuration(it) },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_play_count,
+                ),
+                value = song.playCount
+                    .coerceAtLeast(0).toString(),
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_last_played,
+                ),
+                value = song.lastPlayedAt
+                    ?.takeIf { it > 0L }
+                    ?.let { dateFormat.format(java.util.Date(it)) },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_date_added,
+                ),
+                value = song.dateAdded.takeIf { it > 0L }
+                    ?.let { dateFormat.format(java.util.Date(it)) },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_file,
+                ),
+                value = SongInfoPolicy.fileDisplay(song.filePath),
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_format,
+                ),
+                value = SongInfoPolicy.formatLabel(song.filePath),
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_file_size,
+                ),
+                value = probe?.sizeBytes
+                    ?.let { formatFileSize(it) },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_bitrate,
+                ),
+                value = SongInfoPolicy
+                    .bitrateKbps(probe?.bitrateBps)
+                    ?.let {
+                        stringResource(
+                            R.string.song_info_bitrate_value, it,
+                        )
+                    },
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_codec,
+                ),
+                value = SongInfoPolicy.codecLabel(probe?.codecMime),
+            )
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_sample_rate,
+                ),
+                value = SongInfoPolicy
+                    .sampleRateHz(probe?.sampleRateHz)
+                    ?.let {
+                        stringResource(
+                            R.string.song_info_sample_rate_value, it,
+                        )
+                    },
+            )
+            // The download badge under its own honest label —
+            // it is never presented as the probed bitrate.
+            SongInfoRow(
+                label = stringResource(
+                    R.string.song_info_field_quality,
+                ),
+                value = song.qualityLabel
+                    ?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+}
+
+/** One label/value pair; hidden when the value is unknown. */
+@Composable
+private fun SongInfoRow(label: String, value: String?) {
+    if (value.isNullOrBlank()) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyLarge,
         )
     }
 }

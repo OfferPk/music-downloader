@@ -56,7 +56,9 @@ import com.offerpk.musicdownloader.data.AutoBackupStatus
 import com.offerpk.musicdownloader.data.BackupImportPolicy
 import com.offerpk.musicdownloader.data.BackupExportReadBackPolicy
 import com.offerpk.musicdownloader.data.BackupFormat
+import com.offerpk.musicdownloader.data.BackupErrorCode
 import com.offerpk.musicdownloader.data.BackupManager
+import com.offerpk.musicdownloader.data.backupErrorCodeOf
 import com.offerpk.musicdownloader.data.BoundedTextReader
 import com.offerpk.musicdownloader.data.BackupPreview
 import com.offerpk.musicdownloader.data.EncryptedBackupCrypto
@@ -512,10 +514,7 @@ fun NetworkBackupSection(
                     interruptedExport = withContext(
                         Dispatchers.IO,
                     ) { backupManager.exportInProgress() }
-                    summary = context.getString(
-                        R.string.backup_export_failed,
-                        e.message ?: "",
-                    )
+                    summary = backupExportErrorText(context, e)
                 } finally {
                     password?.fill('\u0000')
                     exportBusy = false
@@ -2225,23 +2224,42 @@ fun NetworkBackupSection(
  * [DownloadScheduler.sanitizeMinute].
  */
 /**
- * v4.01: corrupt-backup errors show the localized
- * backup_corrupt_toast, never raw English e.message.
+ * v4.33: backup failures show localized text chosen by
+ * the typed [BackupErrorCode], never the raw English
+ * exception message (v4.01 covered corrupt only; too-large,
+ * newer-version, invalid, verification and generic now
+ * map the same way). The raw message stays in
+ * diagnostics/code only.
  */
 private fun backupErrorText(
     context: android.content.Context,
     e: Exception,
-): String =
-    if (e is com.offerpk.musicdownloader.data
-            .BackupCorruptException
-    ) {
+): String = when (backupErrorCodeOf(e)) {
+    BackupErrorCode.TOO_LARGE ->
+        context.getString(R.string.backup_too_large)
+    BackupErrorCode.NEWER_VERSION ->
+        context.getString(R.string.backup_newer_version)
+    BackupErrorCode.INVALID_FILE ->
+        context.getString(R.string.backup_invalid_file)
+    BackupErrorCode.CORRUPT ->
         context.getString(R.string.backup_corrupt_toast)
-    } else {
-        context.getString(
-            R.string.backup_import_failed,
-            e.message ?: "",
-        )
-    }
+    BackupErrorCode.VERIFICATION_FAILED ->
+        context.getString(R.string.backup_verification_failed)
+    BackupErrorCode.GENERIC ->
+        context.getString(R.string.backup_failed_plain)
+}
+
+/** Export twin of [backupErrorText]: same typed mapping. */
+private fun backupExportErrorText(
+    context: android.content.Context,
+    e: Exception,
+): String = when (backupErrorCodeOf(e)) {
+    BackupErrorCode.TOO_LARGE ->
+        context.getString(R.string.backup_export_too_large)
+    BackupErrorCode.VERIFICATION_FAILED ->
+        context.getString(R.string.backup_verification_failed)
+    else -> context.getString(R.string.backup_export_failed_plain)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

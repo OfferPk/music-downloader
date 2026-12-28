@@ -206,7 +206,8 @@ public class UpdateSaveProofTest {
      * against the previously published app, whose Song constructor
      * may have fewer trailing nullable columns than the candidate
      * this test was compiled against (DB v18 added six). Fill the
-     * known prefix and leave every newer trailing field null.
+     * known prefix and leave every newer trailing field at
+     * its zero value (null for reference types).
      */
     private Song newSong(
             String videoId, String title, String filePath,
@@ -235,6 +236,25 @@ public class UpdateSaveProofTest {
         assertNotNull(constructor);
         Object[] args = Arrays.copyOf(
                 known, constructor.getParameterTypes().length);
+        // v4.33: trailing fields are not all nullable any
+        // more (v4.32 isAiDownload is a primitive boolean at
+        // argument 40, and the published app now has it).
+        // Fill primitive trailing parameters with their zero
+        // value instead of null; reference types stay null.
+        Class<?>[] types = constructor.getParameterTypes();
+        for (int i = known.length; i < types.length; i++) {
+            if (types[i] == boolean.class) {
+                args[i] = false;
+            } else if (types[i] == int.class) {
+                args[i] = 0;
+            } else if (types[i] == long.class) {
+                args[i] = 0L;
+            } else if (types[i] == float.class) {
+                args[i] = 0f;
+            } else if (types[i] == double.class) {
+                args[i] = 0d;
+            }
+        }
         constructor.setAccessible(true);
         return (Song) constructor.newInstance(args);
     }

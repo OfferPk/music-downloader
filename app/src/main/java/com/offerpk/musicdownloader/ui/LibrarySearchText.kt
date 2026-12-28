@@ -227,9 +227,94 @@ internal object LibrarySearchText {
         }
     }
 
-    fun matches(song: Song, queryTokens: List<String>): Boolean {
-        if (queryTokens.isEmpty()) return true
-        val haystack = normalize(
+    /**
+     * Phonetic fold for the library-search fallback only
+     * (v4.33): Roman-Urdu q/k and s/z spellings of the same
+     * sound fold together ("qasida" ~ "kasida",
+     * "zindagi" ~ "sindagi"). Latin letters only — Urdu
+     * script, digits and short tokens never fold, so this
+     * cannot widen a precise search. Deliberately separate
+     * from [matchesToken]: queue, radio and smart-playlist
+     * matching keep their exact behaviour.
+     */
+    fun phoneticFold(token: String): String? {
+        if (token.length < 4 || !token.all { it in 'a'..'z' }) {
+            return null
+        }
+        return token.map { ch ->
+            when (ch) {
+                'q' -> 'k'
+                'z' -> 's'
+                else -> ch
+            }
+        }.joinToString("")
+    }
+
+    /**
+     * One token against haystack words under the phonetic
+     * fold (v4.33), keeping the usual rule: alias-known
+     * words match by word-prefix, ordinary words by
+     * substring — both sides folded.
+     */
+    fun phoneticMatchesToken(
+        token: String,
+        haystackWords: List<String>,
+    ): Boolean {
+        val folded = phoneticFold(token) ?: return false
+        val foldedWords = haystackWords.mapNotNull { word ->
+            if (word.all { it in 'a'..'z' }) {
+                word.map { ch ->
+                    when (ch) {
+                        'q' -> 'k'
+                        'z' -> 's'
+                        else -> ch
+                    }
+                }.joinToString("")
+            } else {
+                null
+            }
+        }
+        return if (isAliasToken(token)) {
+            foldedWords.any { it.startsWith(folded) }
+        } else {
+            foldedWords.any { folded in it }
+        }
+    }
+
+    /**
+     * Library/browse fallback match (v4.33): every token
+     * matches exactly/alias as usual or phonetically, so a
+     * mixed query ("atif qasida") still lands. Callers use
+     * this only after the exact search returned nothing.
+     */
+    fun matchesPhonetic(
+        song: Song,
+        queryTokens: List<String>,
+    ): Boolean {
+        if (queryTokens.isEmpty()) return false
+        val words = songWords(song)
+        return queryTokens.all { tok ->
+            matchesToken(tok, words) ||
+                phoneticMatchesToken(tok, words)
+        }
+    }
+
+    /** Phonetic fallback for a browse group label (v4.33). */
+    fun matchesPhoneticText(
+        haystack: String,
+        queryTokens: List<String>,
+    ): Boolean {
+        if (queryTokens.isEmpty()) return false
+        val words = normalize(haystack)
+            .split(' ').filter { it.isNotEmpty() }
+        return queryTokens.all { tok ->
+            matchesToken(tok, words) ||
+                phoneticMatchesToken(tok, words)
+        }
+    }
+
+    private fun songWords(song: Song): List<String> =
+        normalize(
             listOfNotNull(
                 song.title,
                 song.uploader,
@@ -237,9 +322,11 @@ internal object LibrarySearchText {
                 song.genre,
                 song.releaseYear?.toString(),
             ).joinToString(" "),
-        )
-        val words = haystack.split(' ')
-            .filter { it.isNotEmpty() }
+        ).split(' ').filter { it.isNotEmpty() }
+
+    fun matches(song: Song, queryTokens: List<String>): Boolean {
+        if (queryTokens.isEmpty()) return true
+        val words = songWords(song)
         if (queryTokens.all { tok ->
                 matchesToken(tok, words)
             }

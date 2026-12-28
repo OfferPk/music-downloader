@@ -412,8 +412,24 @@ object DownloadQueueUx {
         return kept.joinToString("\n") { encodeLine(it) }
     }
 
-    fun decodePending(saved: String): List<PendingJob> =
-        saved.lineSequence().mapNotNull { line ->
+    /**
+     * The only owners a persisted pending/failed/held
+     * line may name (v4.33): the three engines that
+     * write these formats. Anything else is corruption
+     * or a foreign line — restore used to fall through
+     * to the YouTube engine for an unknown owner and
+     * could download the wrong thing, so the line
+     * drops instead. Podcast episodes persist in their
+     * own store and never ride this format.
+     */
+    val KNOWN_OWNERS: Set<String> =
+        setOf("youtube", "facebook", "tiktok")
+
+    fun isKnownOwner(owner: String): Boolean =
+        owner in KNOWN_OWNERS
+
+    fun decodePending(saved: String): List<PendingJob> {
+        val decoded = saved.lineSequence().mapNotNull { line ->
             if (line.startsWith("v3|")) {
                 // v4.32 pending v3: owner|cat|options|
                 // grant|grantAtMs|url (url last). Legacy
@@ -510,7 +526,33 @@ object DownloadQueueUx {
                     PendingJob(parts[0], line.substringAfter("|"), null)
                 else -> null
             }
-        }.toList()
+        }
+        // v4.33 decode integrity: an unknown-owner line
+        // drops (never restores through the wrong
+        // engine), and exact pair-identity duplicates
+        // collapse to one job — a corrupt saved text
+        // must not restore the same pair twice. Distinct
+        // category/options variants are different jobs
+        // and always survive; when duplicates disagree
+        // on the explicit grant, the grant wins
+        // (mergePendingCopies), exactly as encode does.
+        val kept = mutableListOf<PendingJob>()
+        for (job in decoded) {
+            if (!isKnownOwner(job.owner)) continue
+            val index = kept.indexOfFirst {
+                it.owner == job.owner && it.url == job.url &&
+                    it.category == job.category &&
+                    it.options == job.options
+            }
+            if (index < 0) {
+                kept.add(job)
+            } else {
+                kept[index] =
+                    mergePendingCopies(kept[index], job)
+            }
+        }
+        return kept
+    }
 
     /**
      * Pending lines to persist while saved jobs from the last
@@ -568,6 +610,53 @@ object DownloadQueueUx {
         val all = decodePending(saved)
         return all.filter { it.owner == owner } to
             encodeHeld(all.filter { it.owner != owner })
+    }
+
+    /** What a held-drain submit means for the saved line. */
+    enum class HeldDrainAction {
+        /** Job is live/owned elsewhere: remove the line. */
+        REMOVE_HELD,
+
+        /** Job did not start: the saved line stays. */
+        KEEP_HELD,
+    }
+
+    /**
+     * Held-drain outcome truth (v4.33). The drain now
+     * submits one saved link at a time and removes
+     * only that line when the job really went live:
+     * - QUEUED / CHECKING_DUPLICATE: accepted (the
+     *   duplicate check re-saves to held itself if it
+     *   finds the song already owned while busy).
+     * - ALREADY_QUEUED: the exact pair is already live,
+     *   so the saved line is a duplicate copy. It is
+     *   removed and NEVER saved back — saving it back
+     *   resurrected the job after the user cancelled
+     *   the live copy.
+     * - WAITING_WIFI/BUDGET/SCHEDULE: the engine's
+     *   waiting state owns the job now (and the pending
+     *   mirror persists it); keeping the held line too
+     *   would resurrect it after a waiting-cancel.
+     * - HELD_SAVED: the submit itself saved/merged the
+     *   link back into the held store, so the line
+     *   already present is that save — keep it.
+     * - PAUSED_NOT_SAVED / NOT_STARTED: nothing owns
+     *   the job; the saved line is the only copy.
+     */
+    fun heldDrainAction(
+        outcome: ShareDownloadOutcome,
+    ): HeldDrainAction = when (outcome) {
+        ShareDownloadOutcome.QUEUED,
+        ShareDownloadOutcome.CHECKING_DUPLICATE,
+        ShareDownloadOutcome.ALREADY_QUEUED,
+        ShareDownloadOutcome.WAITING_WIFI,
+        ShareDownloadOutcome.WAITING_BUDGET,
+        ShareDownloadOutcome.WAITING_SCHEDULE,
+        -> HeldDrainAction.REMOVE_HELD
+        ShareDownloadOutcome.HELD_SAVED,
+        ShareDownloadOutcome.PAUSED_NOT_SAVED,
+        ShareDownloadOutcome.NOT_STARTED,
+        -> HeldDrainAction.KEEP_HELD
     }
 
     // ---- Failed-jobs persistence (v2.95) ----
@@ -656,8 +745,8 @@ object DownloadQueueUx {
         )
     }
 
-    fun decodeFailed(saved: String): List<FailedJob> =
-        saved.lineSequence().mapNotNull { line ->
+    fun decodeFailed(saved: String): List<FailedJob> {
+        val decoded = saved.lineSequence().mapNotNull { line ->
             if (line.startsWith("v4|")) {
                 val p = line.split("|", limit = 9)
                 if (p.size < 9 || p[1].isBlank() ||
@@ -752,7 +841,27 @@ object DownloadQueueUx {
                     .firstOrNull { it.name == parts[1] },
                 message = parts[2],
             )
-        }.take(MAX_FAILED_PERSISTED).toList()
+        }
+        // v4.33 decode integrity, same rule as pending:
+        // unknown-owner rows drop instead of retrying
+        // through the wrong engine, and exact
+        // pair-identity duplicates collapse (first —
+        // newest — row wins) before the cap, so corrupt
+        // duplicates cannot eat the persisted budget.
+        // Distinct category/options variants survive.
+        val seen = mutableSetOf<List<String?>>()
+        return decoded
+            .filter { job ->
+                isKnownOwner(job.owner) && seen.add(
+                    listOf(
+                        job.owner, job.url,
+                        job.category?.name, job.options,
+                    ),
+                )
+            }
+            .take(MAX_FAILED_PERSISTED)
+            .toList()
+    }
 
     /**
      * History trim order (v4.24): oldest done/cancelled

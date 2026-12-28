@@ -1,6 +1,7 @@
 package com.offerpk.musicdownloader.ui
 
 import com.offerpk.musicdownloader.data.ContentCategory
+import com.offerpk.musicdownloader.data.Song
 
 /**
  * Exact-landing navigation policy (v3.70 NAV slice).
@@ -94,12 +95,51 @@ object AiNavRouting {
         section = null,
         filterName = "LIBRARIES",
     )
+
+    /**
+     * Go-To-Artist landing (v4.33): the song's own section,
+     * Browse segment, ARTIST dimension, this artist's group
+     * open. Null when the category is unknown or the artist
+     * is blank — the caller keeps the button disabled with
+     * the reason instead of landing in a guessed section,
+     * so Songs / Naat / Qawwali can never mix through here.
+     */
+    fun artistLanding(song: Song): LibraryLanding? {
+        val section = ContentCategory.parseStrict(song.category)
+            ?: return null
+        val key = LibraryBrowseLogic.keyOf(
+            song, LibraryBrowseDimension.ARTIST,
+        )
+        if (key.isEmpty()) return null
+        return LibraryLanding(
+            kind = LibraryLandingKind.BROWSE_GROUP,
+            section = section,
+            filterName = "BROWSE",
+            browseDimensionName =
+                LibraryBrowseDimension.ARTIST.name,
+            browseGroupKey = key,
+            browseGroupLabel = song.uploader.trim(),
+        )
+    }
+
+    /**
+     * A stored/requested browse dimension name, or null
+     * when it names no real dimension — a stale or corrupt
+     * landing then opens no group instead of crashing.
+     */
+    internal fun parseBrowseDimension(
+        name: String?,
+    ): LibraryBrowseDimension? =
+        LibraryBrowseDimension.entries
+            .firstOrNull { it.name == name }
 }
 
 enum class LibraryLandingKind {
     AI_DOWNLOADS, DEFAULT100,
     // Section/filter only, no scroll anchor (v3.71 Tools).
     FILTER_ONLY,
+    // Browse segment with one group open (v4.33 artist).
+    BROWSE_GROUP,
 }
 
 /**
@@ -112,6 +152,18 @@ data class LibraryLanding(
     /** Null = keep the section already open. */
     val section: ContentCategory?,
     val filterName: String,
+    /**
+     * Browse dimension name ("ARTIST" / "ALBUM" / "GENRE" /
+     * "YEAR") for a BROWSE_GROUP landing, null otherwise.
+     * Named, not the enum, so this policy stays free of the
+     * screen's browse types; parse it with
+     * [AiNavRouting.parseBrowseDimension].
+     */
+    val browseDimensionName: String? = null,
+    /** Normalised group key to open; null = group list. */
+    val browseGroupKey: String? = null,
+    /** Group heading until the screen resolves its label. */
+    val browseGroupLabel: String = "",
 )
 
 /**

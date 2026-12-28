@@ -44,8 +44,156 @@ internal object LibraryBrowseLogic {
         }
 
     /** Normalised grouping key; "" when the field is unset. */
-    fun keyOf(song: Song, dimension: LibraryBrowseDimension): String =
-        LibrarySearchText.normalize(fieldOf(song, dimension).orEmpty())
+    fun keyOf(song: Song, dimension: LibraryBrowseDimension): String {
+        val normalized =
+            LibrarySearchText.normalize(fieldOf(song, dimension).orEmpty())
+        // v4.33: channel suffixes are not part of the artist
+        // ("X", "X Official", "X - Topic", "X VEVO" are one
+        // group). Artist dimension only — album / genre / year
+        // keys keep every word, and the stored uploader name
+        // is never rewritten; the group label stays the most
+        // common original spelling.
+        return when (dimension) {
+            LibraryBrowseDimension.ARTIST ->
+                canonicalArtistKey(normalized)
+            // v4.33: genre separators / joined aliases /
+            // ID3 numeric names share one group (genreKey).
+            LibraryBrowseDimension.GENRE ->
+                genreKey(fieldOf(song, dimension))
+            else -> normalized
+        }
+    }
+
+    /**
+     * Genre grouping key (v4.33). Grouping/matching only —
+     * the stored genre is never rewritten and genre never
+     * moves a song between Songs/Naat/Qawwali.
+     *
+     * On top of [LibrarySearchText.normalize] (which
+     * already turns separators ; , / - & into spaces, so
+     * "Sufi; Rock", "Sufi/Rock" and "Sufi-Rock" share one
+     * group):
+     *  - a small joined-alias map folds spellings written
+     *    without the space ("SufiRock", "HipHop", "RnB")
+     *    into the spaced group;
+     *  - an ID3v1 numeric genre ("17" or "(17)") groups
+     *    with its decoded name ("Rock"), and an ID3
+     *    refinement ("(17)Rock") groups by the refinement.
+     */
+    fun genreKey(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val normalized = LibrarySearchText.normalize(
+            genreDisplayLabel(trimmed) ?: trimmed,
+        )
+        val compact = normalized.replace(" ", "")
+        return JOINED_GENRE_ALIASES[compact] ?: normalized
+    }
+
+    /**
+     * Display decode for an ID3 numeric/refined genre, or
+     * null when [raw] is an ordinary genre name (shown
+     * exactly as stored). "17"/"(17)" -> "Rock",
+     * "(17)Rock" -> "Rock", "(RX)" -> "Remix",
+     * "(CR)" -> "Cover". An out-of-range number is not an
+     * ID3 genre and stays as written.
+     */
+    fun genreDisplayLabel(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.equals("(RX)", ignoreCase = true)) {
+            return "Remix"
+        }
+        if (trimmed.equals("(CR)", ignoreCase = true)) {
+            return "Cover"
+        }
+        ID3_REFINEMENT.matchEntire(trimmed)?.let { match ->
+            val refinement = match.groupValues[2].trim()
+            // "(17)17" is just the number again, not a name.
+            if (refinement.isNotEmpty() &&
+                !refinement.all { it.isDigit() }
+            ) {
+                return refinement
+            }
+            return ID3V1_GENRES.getOrNull(
+                match.groupValues[1].toIntOrNull() ?: -1,
+            )
+        }
+        val number = ID3_NUMERIC.matchEntire(trimmed)
+            ?.groupValues?.get(1)?.toIntOrNull()
+            ?: return null
+        return ID3V1_GENRES.getOrNull(number)
+    }
+
+    private val ID3_NUMERIC = Regex("""\(?(\d{1,3})\)?""")
+    private val ID3_REFINEMENT = Regex("""\((\d{1,3})\)(.+)""")
+
+    /** Joined spelling (spaces removed) -> grouping key. */
+    private val JOINED_GENRE_ALIASES = mapOf(
+        "sufirock" to "sufi rock",
+        "sufimusic" to "sufi music",
+        "hiphop" to "hip hop",
+        "rnb" to "r b",
+        "rocknroll" to "rock n roll",
+        "poprock" to "pop rock",
+        "drumandbass" to "drum bass",
+        "dnb" to "drum bass",
+    )
+
+    /** Standard ID3v1 genre table, index = stored number. */
+    private val ID3V1_GENRES = listOf(
+        "Blues", "Classic Rock", "Country", "Dance", "Disco",
+        "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal",
+        "New Age", "Oldies", "Other", "Pop", "R&B",
+        "Rap", "Reggae", "Rock", "Techno", "Industrial",
+        "Alternative", "Ska", "Death Metal", "Pranks",
+        "Soundtrack", "Euro-Techno", "Ambient", "Trip-Hop",
+        "Vocal", "Jazz+Funk", "Fusion", "Trance", "Classical",
+        "Instrumental", "Acid", "House", "Game", "Sound Clip",
+        "Gospel", "Noise", "AlternRock", "Bass", "Soul",
+        "Punk", "Space", "Meditative", "Instrumental Pop",
+        "Instrumental Rock", "Ethnic", "Gothic", "Darkwave",
+        "Techno-Industrial", "Electronic", "Pop-Folk",
+        "Eurodance", "Dream", "Southern Rock", "Comedy",
+        "Cult", "Gangsta", "Top 40", "Christian Rap",
+        "Pop/Funk", "Jungle", "Native American", "Cabaret",
+        "New Wave", "Psychadelic", "Rave", "Showtunes",
+        "Trailer", "Lo-Fi", "Tribal", "Acid Punk", "Acid Jazz",
+        "Polka", "Retro", "Musical", "Rock & Roll", "Hard Rock",
+        "Folk", "Folk-Rock", "National Folk", "Swing",
+        "Fast Fusion", "Bebob", "Latin", "Revival", "Celtic",
+        "Bluegrass", "Avantgarde", "Gothic Rock",
+        "Progressive Rock", "Psychedelic Rock",
+        "Symphonic Rock", "Slow Rock", "Big Band", "Chorus",
+        "Easy Listening", "Acoustic", "Humour", "Speech",
+        "Chanson", "Opera", "Chamber Music", "Sonata",
+        "Symphony", "Booty Bass", "Primus", "Porn Groove",
+        "Satire", "Slow Jam", "Club", "Tango", "Samba",
+        "Folklore", "Ballad", "Power Ballad", "Rhythmic Soul",
+        "Freestyle", "Duet", "Punk Rock", "Drum Solo",
+        "A capella", "Euro-House", "Dance Hall",
+    )
+
+    /**
+     * Artist key with trailing channel tokens dropped
+     * (v4.33). A sole "Official" / "VEVO" / "Topic" is a
+     * name, not a suffix, so it is kept rather than filed
+     * under unknown.
+     */
+    fun canonicalArtistKey(normalizedArtist: String): String {
+        val words = normalizedArtist.split(' ')
+            .filter { it.isNotEmpty() }
+            .toMutableList()
+        while (words.size > 1 &&
+            words.last() in ARTIST_CHANNEL_SUFFIXES
+        ) {
+            words.removeAt(words.lastIndex)
+        }
+        return words.joinToString(" ")
+    }
+
+    private val ARTIST_CHANNEL_SUFFIXES =
+        setOf("official", "vevo", "topic")
 
     /**
      * Groups of [base] for [dimension], A–Z by normalised
@@ -99,12 +247,20 @@ internal object LibraryBrowseLogic {
         val best = counts.values.max()
         // Among equally common spellings prefer the newest
         // song's, which is the spelling the user saw last.
-        return songs
+        val chosen = songs
             .sortedByDescending { it.dateAdded }
             .firstNotNullOf { song ->
                 fieldOf(song, dimension)?.trim()
                     ?.takeIf { it.isNotEmpty() && counts[it] == best }
             }
+        // v4.33: an ID3 numeric genre displays decoded
+        // ("17" -> "Rock"); every other spelling shows
+        // exactly as stored — display only, never a rewrite.
+        return if (dimension == LibraryBrowseDimension.GENRE) {
+            genreDisplayLabel(chosen) ?: chosen
+        } else {
+            chosen
+        }
     }
 
     /**
