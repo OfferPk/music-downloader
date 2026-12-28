@@ -1831,6 +1831,8 @@ private fun MainScreen(
                         podcastEpisodes,
                         scheduleBlocked = podcastViewModel
                             .scheduleBlockedNow(),
+                        scheduleReason = podcastViewModel
+                            .scheduleReasonNow(),
                     ),
                     onPodcastDownloadNowAnyway = { id ->
                         podcastViewModel.downloadEpisodeNowAnyway(id)

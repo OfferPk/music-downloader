@@ -94,11 +94,17 @@ class AsalGapsV397Test {
         val parsed = AiIndexPolicy.parseDeletedKeys(
             """{"keys":$keys}""",
         )
-        assertEquals(20_000, parsed.size)
+        // v4.24: cap 100,000, newest kept; 25,000 all stay.
+        assertEquals(25_000, parsed.size)
         val long = AiIndexPolicy.parseDeletedKeys(
             """{"keys":["${"k".repeat(400)}"]}""",
         )
-        assertEquals(300, long.single().length)
+        assertEquals(400, long.single().length)
+        // Over-long key drops whole, never truncates.
+        val tooLong = AiIndexPolicy.parseDeletedKeys(
+            """{"keys":["${"k".repeat(2_000)}"]}""",
+        )
+        assertEquals(0, tooLong.size)
     }
 
     @Test fun batchPasteTruncatedExactAndBounded() {

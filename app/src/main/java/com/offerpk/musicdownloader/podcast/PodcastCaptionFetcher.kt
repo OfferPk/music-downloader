@@ -4,6 +4,7 @@ import android.content.Context
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.download.CookieStore
+import com.offerpk.musicdownloader.download.ExtractorUsers
 import com.offerpk.musicdownloader.download.NetworkTimeouts
 import com.offerpk.musicdownloader.download.YoutubeClients
 import com.offerpk.musicdownloader.download.withNetworkTimeouts
@@ -413,34 +414,51 @@ class PodcastCaptionFetcher(context: Context) {
                     addOption("--cookies", file.absolutePath)
                 }
         }
-        val job = YoutubeDL.download(
-            request = request,
-            onEndProcess = { response ->
-                cookieStore.releaseLease(cookieLease)
-                if (cont.isActive) {
-                    cont.resume(
-                        if (response.exitCode == 0) {
-                            Result.success(Unit)
-                        } else {
-                            Result.failure(
-                                IllegalStateException(
-                                    response.err?.ifBlank {
-                                        "yt-dlp ${response.exitCode}"
-                                    } ?: "yt-dlp ${response.exitCode}",
-                                ),
-                            )
-                        },
-                    )
-                }
-            },
-            onError = { error ->
-                cookieStore.releaseLease(cookieLease)
-                if (cont.isActive) cont.resume(Result.failure(error))
-            },
-        )
+        val orphan = ExtractorUsers.beginProcess()
+        val job = try {
+            YoutubeDL.download(
+                request = request,
+                onEndProcess = { response ->
+                    orphan.finish()
+                    cookieStore.releaseLease(cookieLease)
+                    if (cont.isActive) {
+                        cont.resume(
+                            if (response.exitCode == 0) {
+                                Result.success(Unit)
+                            } else {
+                                Result.failure(
+                                    IllegalStateException(
+                                        response.err?.ifBlank {
+                                            "yt-dlp ${response.exitCode}"
+                                        } ?: "yt-dlp ${response.exitCode}",
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                },
+                onError = { error ->
+                    orphan.finish()
+                    cookieStore.releaseLease(cookieLease)
+                    if (cont.isActive) {
+                        cont.resume(Result.failure(error))
+                    }
+                },
+            )
+        } catch (error: Throwable) {
+            // Synchronous throw: no callback will arrive,
+            // so finish + release here; the rethrow keeps
+            // the caller's existing exception contract.
+            orphan.finish()
+            cookieStore.releaseLease(cookieLease)
+            throw error
+        }
         cont.invokeOnCancellation {
             job.cancel()
-            cookieStore.releaseLease(cookieLease)
+            // The process may still be running: abandon
+            // the orphan and keep its lease until the
+            // actual callback finishes + releases (v4.24).
+            orphan.abandon()
         }
     }
 

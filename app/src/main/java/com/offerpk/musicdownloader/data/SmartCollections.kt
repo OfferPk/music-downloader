@@ -103,7 +103,10 @@ object SmartCollections {
                     compareByDescending<Song> { it.lastPlayedAt ?: 0L }
                         .thenByDescending { it.playCount }
                         .thenByDescending { it.dateAdded }
-                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        .thenBy {
+                            com.offerpk.musicdownloader.ui
+                                .naturalSortKey(it.title)
+                        }
                         .thenBy { it.id },
                 )
             SmartCollectionKind.MOST_PLAYED -> section
@@ -111,7 +114,10 @@ object SmartCollections {
                 .sortedWith(
                     compareByDescending<Song> { it.playCount }
                         .thenByDescending { it.lastPlayedAt ?: 0L }
-                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        .thenBy {
+                            com.offerpk.musicdownloader.ui
+                                .naturalSortKey(it.title)
+                        }
                         .thenBy { it.id },
                 )
             // Oldest first: the tracks waiting longest surface
@@ -121,13 +127,19 @@ object SmartCollections {
                 .filterNot { isPlayed(it) }
                 .sortedWith(
                     compareBy<Song> { it.dateAdded }
-                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        .thenBy {
+                            com.offerpk.musicdownloader.ui
+                                .naturalSortKey(it.title)
+                        }
                         .thenBy { it.id },
                 )
             SmartCollectionKind.RECENTLY_ADDED -> section
                 .sortedWith(
                     compareByDescending<Song> { it.dateAdded }
-                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        .thenBy {
+                            com.offerpk.musicdownloader.ui
+                                .naturalSortKey(it.title)
+                        }
                         .thenBy { it.id },
                 )
         }

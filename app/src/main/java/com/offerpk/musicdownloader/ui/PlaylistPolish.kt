@@ -84,21 +84,24 @@ internal object PlaylistPolish {
     fun sortSongs(songs: List<Song>, sort: PlaylistSort): List<Song> =
         when (sort) {
             PlaylistSort.CUSTOM -> songs
+            // v4.24: Urdu haroof + natural numbers, same
+            // order as Library; CUSTOM above is untouched
+            // and stable sort keeps custom order on ties.
             PlaylistSort.TITLE -> songs.sortedWith(
-                compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.uploader },
+                compareBy<Song> { naturalSortKey(it.title) }
+                    .thenBy { naturalSortKey(it.uploader) },
             )
             PlaylistSort.ARTIST -> songs.sortedWith(
-                compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.uploader }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+                compareBy<Song> { naturalSortKey(it.uploader) }
+                    .thenBy { naturalSortKey(it.title) },
             )
             PlaylistSort.NEWEST -> songs.sortedWith(
                 compareByDescending<Song> { it.dateAdded }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+                    .thenBy { naturalSortKey(it.title) },
             )
             PlaylistSort.DURATION -> songs.sortedWith(
                 compareBy<Song> { it.durationSec.coerceAtLeast(0L) }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+                    .thenBy { naturalSortKey(it.title) },
             )
         }
 

@@ -307,6 +307,9 @@ fun EqualizerScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         // Vertical band sliders.
+        // v4.24: bands run 60Hz to 14kHz left-to-right;
+        // preset/category/speed chips and switches stay RTL.
+        MediaLtr {
         Row(
             modifier = Modifier.fillMaxWidth().height(220.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -356,12 +359,15 @@ fun EqualizerScreen(
                 }
             }
         }
+        }
         Text(stringResource(R.string.eq_bass_boost), style = MaterialTheme.typography.titleMedium)
         val bassLabel = stringResource(R.string.eq_bass_boost)
         val bassState = stringResource(
             R.string.slider_db_state,
             String.format("%.1f", bass / 100f),
         )
+        // v4.24: bass slider geometry only; its label stays RTL.
+        MediaLtr {
         Slider(
             value = bass,
             onValueChange = { bass = it },
@@ -373,6 +379,7 @@ fun EqualizerScreen(
                 stateDescription = bassState
             },
         )
+        }
         OutlinedButton(enabled = !autoOutput, onClick = {
             preset = "Normal"
             bands = EqualizerPresets.PRESETS.getValue("Normal")
@@ -461,6 +468,8 @@ fun EqualizerScreen(
             val secondsLabel = stringResource(
                 R.string.transition_seconds, crossfadeSeconds.toInt(),
             )
+            // v4.24: crossfade slider geometry only; label/switch stay RTL.
+            MediaLtr {
             Slider(
                 value = crossfadeSeconds,
                 onValueChange = { crossfadeSeconds = it },
@@ -471,6 +480,7 @@ fun EqualizerScreen(
                     contentDescription = secondsLabel
                 },
             )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(

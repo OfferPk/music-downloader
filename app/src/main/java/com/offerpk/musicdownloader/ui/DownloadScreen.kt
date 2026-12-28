@@ -64,6 +64,7 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.SharedFileGuard
 import com.offerpk.musicdownloader.playback.parseSmartShuffleSeed
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.ScheduleWaitReason
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.download.BatchIntakeResult
 import com.offerpk.musicdownloader.download.BatchLinkIntake
@@ -1018,7 +1019,19 @@ fun DownloadScreen(
                     Text(stringResource(R.string.queued_schedule_title))
                 },
                 text = {
-                    Text(stringResource(R.string.queued_schedule_body))
+                    Text(
+                        stringResource(
+                            if (queued.reason ==
+                                ScheduleWaitReason
+                                    .NEVER_ALLOWED
+                            ) {
+                                R.string
+                                    .queued_schedule_reason_never
+                            } else {
+                                R.string.queued_schedule_body
+                            },
+                        ),
+                    )
                 },
                 confirmButton = {
                     androidx.compose.material3.TextButton(

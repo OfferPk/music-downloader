@@ -50,8 +50,10 @@ data class AiIndexEntry(
             // "Dil" must not return as "Dil (Slowed Reverb)",
             // "Dil Piano Version" or artist "X - Topic".
             "${category.name}|" +
-                AiGeminiIdeasPolicy.tombstoneTitleKey(name, artist)
-                    .ifBlank { normalize(name) } + "|" +
+                (AiGeminiIdeasPolicy.noiseOnlyTitleKey(name)
+                    ?: AiGeminiIdeasPolicy
+                        .tombstoneTitleKey(name, artist)
+                        .ifBlank { normalize(name) }) + "|" +
                 AiGeminiIdeasPolicy.canonicalSourceKey(artist)
                     .ifBlank { normalize(artist) }
 
@@ -166,25 +168,79 @@ object AiIndexPolicy {
         return true
     }
 
+    /** Deleted-key retention cap (v4.24, was 20,000). */
+    const val MAX_DELETED_KEYS = 100_000
+    private const val MAX_DELETED_SCAN = 120_000
+    private const val MAX_DELETED_KEY_CHARS = 1_024
+
+    /**
+     * Retention when the cap is hit (v4.24): newest keys
+     * per category first, then newest overall — file
+     * order alone used to evict whichever category sat
+     * at the end, and its deleted songs returned.
+     */
+    internal fun retainDeletedKeys(
+        keys: List<String>,
+        max: Int = MAX_DELETED_KEYS,
+    ): Set<String> {
+        if (max <= 0) return emptySet()
+        // Repeated delete moves the key to newest.
+        val unique = keys.asReversed().distinct()
+            .asReversed()
+        if (unique.size <= max) return unique.toSet()
+        val groups = unique.withIndex()
+            .groupBy { it.value.substringBefore("|") }
+        val quota = (max / groups.size).coerceAtLeast(1)
+        val keep = mutableSetOf<Int>()
+        groups.values.forEach { rows ->
+            rows.takeLast(quota).forEach { keep += it.index }
+        }
+        if (keep.size < max) {
+            unique.indices.reversed()
+                .filter { it !in keep }
+                .take(max - keep.size)
+                .forEach { keep += it }
+        }
+        return unique.filterIndexed { i, _ -> i in keep }
+            .toSet()
+    }
+
     fun parseDeletedKeys(text: String): Set<String> =
         runCatching {
             val array = JSONObject(text).optJSONArray("keys")
                 ?: JSONArray()
-            buildSet {
-                // v3.97 caps: a corrupt mega list cannot
-                // grow memory; real tombstones are far fewer.
-                for (i in 0 until minOf(array.length(), 20_000)) {
-                    array.optString(i).trim().take(300)
-                        .takeIf { it.isNotBlank() }
+            val keys = buildList {
+                // Bounded scan; an over-long key drops
+                // whole instead of truncating into a key
+                // that can never match (v4.24).
+                // Scan the newest tail, not the oldest
+                // head, when a hostile/huge file exceeds
+                // the bounded scan (v4.24).
+                val scanStart = maxOf(
+                    0, array.length() - MAX_DELETED_SCAN,
+                )
+                for (i in scanStart until array.length()) {
+                    array.optString(i).trim()
+                        .takeIf {
+                            it.isNotBlank() &&
+                                it.length <=
+                                MAX_DELETED_KEY_CHARS
+                        }
                         ?.let { add(it) }
                 }
             }
+            retainDeletedKeys(keys)
         }.getOrDefault(emptySet())
 
     fun deletedKeysJson(keys: Set<String>): String =
         JSONObject().put(
             "keys",
-            JSONArray().apply { keys.forEach { put(it) } },
+            JSONArray().apply {
+                // Retention applies on write too, in
+                // chronological survivor order (v4.24).
+                retainDeletedKeys(keys.toList())
+                    .forEach { put(it) }
+            },
         ).toString()
 
     /**
@@ -265,7 +321,23 @@ object AiIndexPolicy {
         ) in deletedKeys ||
         AiIndexEntry.legacyKeyOf(
             entry.name, entry.artist, entry.category,
-        ) in deletedKeys
+        ) in deletedKeys ||
+        // v4.24: an old noise-only tombstone ("Live")
+        // blocks its variant ("Cover") for the same
+        // category + canonical artist.
+        (AiGeminiIdeasPolicy.isNoiseOnlyTitle(entry.name) &&
+            deletedKeys.any { key ->
+                val parts = key.split("|")
+                parts.size >= 3 &&
+                    parts[0] == entry.category.name &&
+                    AiGeminiIdeasPolicy.isNoiseOnlyTitle(
+                        parts[1],
+                    ) &&
+                    AiGeminiIdeasPolicy.canonicalSourceKey(
+                        parts.drop(2).joinToString("|"),
+                    ) == AiGeminiIdeasPolicy
+                        .canonicalSourceKey(entry.artist)
+            })
 
     /**
      * Index rows for [category] held for Review (v3.71):
@@ -332,7 +404,11 @@ internal object AiIndexDeletedMigration {
             val readBack = AiVault.read(
                 target, AiIndexPolicy::isValidDeletedSchema,
             )?.let { AiIndexPolicy.parseDeletedKeys(it) }
-            if (readBack == null || !readBack.containsAll(merged)) {
+            val retained = AiIndexPolicy
+                .retainDeletedKeys(merged.toList())
+            if (readBack == null ||
+                !readBack.containsAll(retained)
+            ) {
                 return false
             }
             // Older quarantines may hold keys the merged set
@@ -511,7 +587,7 @@ class AiIndexStore(private val context: Context) {
         AiVault.locked {
             // v4.23: write every key form, so a downgrade
             // or old reader still honours the deletion.
-            val keys = deletedKeys() + setOf(
+            val touched = setOf(
                 entry.key,
                 AiIndexEntry.v415KeyOf(
                     entry.name, entry.artist, entry.category,
@@ -523,6 +599,7 @@ class AiIndexStore(private val context: Context) {
                     entry.name, entry.artist, entry.category,
                 ),
             )
+            val keys = (deletedKeys() - touched) + touched
             AiVault.writeResult(
                 deletedFile,
                 AiIndexPolicy.deletedKeysJson(keys),
@@ -565,10 +642,12 @@ class AiIndexStore(private val context: Context) {
                 AiIndexEntry.previousKeyOf(name, artist, to),
                 AiIndexEntry.legacyKeyOf(name, artist, to),
             )
-            if (!keys.containsAll(newKeys)) {
+            if (true) {
                 AiVault.writeResult(
                     deletedFile,
-                    AiIndexPolicy.deletedKeysJson(keys + newKeys),
+                    AiIndexPolicy.deletedKeysJson(
+                        (keys - newKeys) + newKeys,
+                    ),
                     AiIndexPolicy::isValidDeletedSchema,
                 )
             }

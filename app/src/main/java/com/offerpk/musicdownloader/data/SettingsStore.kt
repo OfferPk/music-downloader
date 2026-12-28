@@ -729,6 +729,24 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_FAILED_DOWNLOADS, value).commit()
         }
 
+    /**
+     * Failed rows evicted by the history cap (v4.24), so
+     * the queue screen can say exactly how many oldest
+     * retry links were removed instead of losing them
+     * silently. Phone-local UI truth; never backed up.
+     */
+    var failedDroppedCount: Int
+        get() = prefs.getInt(KEY_FAILED_DROPPED_COUNT, 0)
+            .coerceAtLeast(0)
+        set(value) {
+            prefs.edit()
+                .putInt(
+                    KEY_FAILED_DROPPED_COUNT,
+                    value.coerceAtLeast(0),
+                )
+                .commit()
+        }
+
     /** Last played song, for resume + Bluetooth auto-play. -1 = none yet. */
     var lastSongId: Long
         get() = prefs.getLong(KEY_LAST_SONG_ID, -1L)
@@ -1512,6 +1530,8 @@ class SettingsStore(context: Context) {
         const val KEY_PENDING_DOWNLOADS = "pending_downloads"
         const val KEY_HELD_DOWNLOADS = "held_downloads"
         const val KEY_FAILED_DOWNLOADS = "failed_downloads"
+        const val KEY_FAILED_DROPPED_COUNT =
+            "failed_dropped_count"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val KEY_SAVED_SEARCHES = "saved_searches"
         const val KEY_SMART_PLAYLISTS = "smart_playlists"

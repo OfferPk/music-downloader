@@ -26,6 +26,8 @@ object WaitingJobs {
         val url: String,
         val category: ContentCategory?,
         val options: String?,
+        /** Scheduler truth for a schedule-held job (v4.24). */
+        val scheduleReason: ScheduleWaitReason? = null,
     )
 
     /**
@@ -57,6 +59,7 @@ object WaitingJobs {
             is DownloadState.QueuedForSchedule -> Job(
                 owner, Gate.SCHEDULE, state.url,
                 state.category, state.options,
+                scheduleReason = state.reason,
             )
             else -> null
         }?.takeIf { it.url.isNotBlank() }

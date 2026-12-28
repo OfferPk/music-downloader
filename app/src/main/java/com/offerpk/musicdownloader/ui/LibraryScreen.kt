@@ -2440,6 +2440,7 @@ private fun SmartCollectionsSection(
     var smartToDelete by remember {
         mutableStateOf<SmartPlaylist?>(null)
     }
+    var showSmartLimit by remember { mutableStateOf(false) }
     fun persistSmartPlaylists(list: List<SmartPlaylist>) {
         smartPlaylists = SmartPlaylistRules.sanitize(list)
         settings.smartPlaylists =
@@ -2621,16 +2622,50 @@ private fun SmartCollectionsSection(
             defaultCategory = section,
             songs = songs,
             onSave = { playlist ->
-                persistSmartPlaylists(
-                    SmartPlaylistRules.save(smartPlaylists, playlist),
+                val result = SmartPlaylistRules.saveResult(
+                    smartPlaylists, playlist,
                 )
-                selectedSmartId = playlist.id
-                showSmartEditor = false
-                editingSmart = null
+                if (result.limitReached) {
+                    // Editor stays open with the typed rule;
+                    // nothing saved, nothing deleted.
+                    showSmartLimit = true
+                } else {
+                    persistSmartPlaylists(result.playlists)
+                    selectedSmartId = playlist.id
+                    showSmartEditor = false
+                    editingSmart = null
+                }
             },
             onDismiss = {
                 showSmartEditor = false
                 editingSmart = null
+            },
+        )
+    }
+
+    if (showSmartLimit) {
+        ResponsiveAlertDialog(
+            onDismissRequest = { showSmartLimit = false },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.smart_playlist_limit_title,
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.smart_playlist_limit_body,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showSmartLimit = false },
+                ) {
+                    Text(stringResource(R.string.library_cancel))
+                }
             },
         )
     }

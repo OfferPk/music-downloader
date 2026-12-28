@@ -285,6 +285,8 @@ fun PreviewScreen(
             // Previous/Next sit on a light circular background so the
             // white icon reads on the dark screen at a glance (driving);
             // Play/Pause is the filled green circle, dark icon on green.
+            // v4.24: Previous / Play / Next keep media order in Urdu RTL.
+            MediaLtr {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(
@@ -341,6 +343,7 @@ fun PreviewScreen(
                         )
                     }
                 }
+            }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

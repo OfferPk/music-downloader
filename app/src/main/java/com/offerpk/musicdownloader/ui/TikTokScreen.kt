@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.DownloadState
+import com.offerpk.musicdownloader.download.ScheduleWaitReason
 import com.offerpk.musicdownloader.download.DownloadedSong
 import com.offerpk.musicdownloader.download.BatchIntakeResult
 import com.offerpk.musicdownloader.download.PasteAutoDownloadDecision
@@ -509,7 +510,19 @@ fun TikTokScreen(
                 Text(stringResource(R.string.queued_schedule_title))
             },
             text = {
-                Text(stringResource(R.string.queued_schedule_body))
+                Text(
+                        stringResource(
+                            if (queued.reason ==
+                                ScheduleWaitReason
+                                    .NEVER_ALLOWED
+                            ) {
+                                R.string
+                                    .queued_schedule_reason_never
+                            } else {
+                                R.string.queued_schedule_body
+                            },
+                        ),
+                    )
             },
             confirmButton = {
                 TextButton(

@@ -7,6 +7,7 @@ import com.farimarwat.library.YoutubeDL
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.download.AntiBlockPolicy
 import com.offerpk.musicdownloader.download.CookieStore
+import com.offerpk.musicdownloader.download.ExtractorUsers
 import com.offerpk.musicdownloader.download.NetworkTimeouts
 import com.offerpk.musicdownloader.download.PodcastFetchPolicy
 import com.offerpk.musicdownloader.download.YoutubeClients
@@ -63,6 +64,31 @@ class SearchEngine(private val context: Context) {
     private fun releaseCookies(request: YoutubeDLRequest) {
         cookieStore.releaseLease(cookieLeases.remove(request))
     }
+
+    /**
+     * Start one yt-dlp call for [orphan]/[request]. A
+     * synchronous throw means no callback will ever
+     * arrive, so finish the orphan and release the lease
+     * here, then rethrow: the caller's existing exception
+     * contract is unchanged. A started call keeps its
+     * callback finish/release and its cancellation
+     * abandon (the lease then lives until the actual
+     * callback, v4.24). Both cleanup steps are idempotent
+     * (finish is a CAS; lease release removes the request
+     * from the lease map exactly once).
+     */
+    private inline fun <T> startProcess(
+        orphan: ExtractorUsers.ProcessHandle,
+        request: YoutubeDLRequest,
+        start: () -> T,
+    ): T = try {
+        start()
+    } catch (error: Throwable) {
+        orphan.finish()
+        releaseCookies(request)
+        throw error
+    }
+
     /**
      * Searches YouTube for [query] and returns up to [maxResults]
      * results. Each call owns its own yt-dlp process, so several
@@ -147,9 +173,11 @@ class SearchEngine(private val context: Context) {
                     }
                     withCookies()
                 }
-            val job = YoutubeDL.download(
+            val orphan = ExtractorUsers.beginProcess()
+            val job = startProcess(orphan, request) { YoutubeDL.download(
                 request = request,
                 onEndProcess = { response ->
+                    orphan.finish()
                     releaseCookies(request)
                     if (cont.isActive) {
                         val parsed = parseResults(response.out)
@@ -173,13 +201,14 @@ class SearchEngine(private val context: Context) {
                     }
                 },
                 onError = { error ->
+                    orphan.finish()
                     releaseCookies(request)
                     if (cont.isActive) cont.resume(Result.failure(error))
                 },
-            )
+            ) }
             cont.invokeOnCancellation {
                 job.cancel()
-                releaseCookies(request)
+                orphan.abandon()
             }
         }
     }
@@ -203,9 +232,11 @@ class SearchEngine(private val context: Context) {
                     }
                     withCookies()
                 }
-            val job = YoutubeDL.download(
+            val orphan = ExtractorUsers.beginProcess()
+            val job = startProcess(orphan, request) { YoutubeDL.download(
                 request = request,
                 onEndProcess = { response ->
+                    orphan.finish()
                     releaseCookies(request)
                     if (cont.isActive) {
                         val parsed = parseResults(response.out)
@@ -228,13 +259,14 @@ class SearchEngine(private val context: Context) {
                     }
                 },
                 onError = { error ->
+                    orphan.finish()
                     releaseCookies(request)
                     if (cont.isActive) cont.resume(Result.failure(error))
                 },
-            )
+            ) }
             cont.invokeOnCancellation {
                 job.cancel()
-                releaseCookies(request)
+                orphan.abandon()
             }
         }
     }
@@ -303,9 +335,11 @@ class SearchEngine(private val context: Context) {
                     }
                     withCookies()
                 }
-            val job = YoutubeDL.download(
+            val orphan = ExtractorUsers.beginProcess()
+            val job = startProcess(orphan, request) { YoutubeDL.download(
                 request = request,
                 onEndProcess = { response ->
+                    orphan.finish()
                     releaseCookies(request)
                     if (cont.isActive) {
                         val stats = response.out.lineSequence()
@@ -331,15 +365,16 @@ class SearchEngine(private val context: Context) {
                     }
                 },
                 onError = { error ->
+                    orphan.finish()
                     releaseCookies(request)
                     if (cont.isActive) {
                         cont.resume(Result.failure(error))
                     }
                 },
-            )
+            ) }
             cont.invokeOnCancellation {
                 job.cancel()
-                releaseCookies(request)
+                orphan.abandon()
             }
         }
     }
@@ -406,9 +441,11 @@ class SearchEngine(private val context: Context) {
                     }
                     withCookies()
                 }
-            YoutubeDL.getInfo(
+            val orphan = ExtractorUsers.beginInfo()
+            startProcess(orphan, request) { YoutubeDL.getInfo(
                 request = request,
                 onSuccess = { info: VideoInfo ->
+                    orphan.finish()
                     releaseCookies(request)
                     val url = info.url?.takeIf { it.isNotBlank() }
                         ?: info.formats?.firstOrNull { format ->
@@ -440,12 +477,13 @@ IllegalStateException(NO_AUDIO_STREAM),
                     }
                 },
                 onError = { error ->
+                    orphan.finish()
                     releaseCookies(request)
                     if (cont.isActive) cont.resume(Result.failure(error))
                 },
-            )
+            ) }
             cont.invokeOnCancellation {
-                releaseCookies(request)
+                orphan.abandon()
             }
         }
     }
@@ -466,9 +504,11 @@ IllegalStateException(NO_AUDIO_STREAM),
                     }
                     withCookies()
                 }
-            YoutubeDL.getInfo(
+            val orphan = ExtractorUsers.beginInfo()
+            startProcess(orphan, request) { YoutubeDL.getInfo(
                 request = request,
                 onSuccess = { info: VideoInfo ->
+                    orphan.finish()
                     releaseCookies(request)
                     val url = info.url?.takeIf { it.isNotBlank() }
                         ?: info.formats?.firstOrNull { format ->
@@ -484,12 +524,13 @@ IllegalStateException(NO_AUDIO_STREAM),
                     }
                 },
                 onError = { error ->
+                    orphan.finish()
                     releaseCookies(request)
                     if (cont.isActive) cont.resume(Result.failure(error))
                 },
-            )
+            ) }
             cont.invokeOnCancellation {
-                releaseCookies(request)
+                orphan.abandon()
             }
         }
     }

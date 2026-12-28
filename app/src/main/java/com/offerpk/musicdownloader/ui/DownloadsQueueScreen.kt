@@ -47,6 +47,7 @@ import com.offerpk.musicdownloader.download.PodcastQueueJobs
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.QueueAnnouncementPolicy
 import com.offerpk.musicdownloader.download.QueueCardLabel
+import com.offerpk.musicdownloader.download.ScheduleWaitReason
 import com.offerpk.musicdownloader.download.WaitingJobs
 
 /**
@@ -91,6 +92,8 @@ fun DownloadsQueueScreen(
     onCheckSubscriptions: () -> Unit = {},
 ) {
     val snapshots by DownloadQueue.snapshots.collectAsState()
+    val failedDroppedCount by DownloadQueue
+        .failedDroppedCount.collectAsState()
     val active = snapshots.filter { it.status == DownloadQueue.JobStatus.ACTIVE }
     val queued = snapshots.filter { it.status == DownloadQueue.JobStatus.QUEUED }
     val failed = snapshots.filter { it.status == DownloadQueue.JobStatus.FAILED }
@@ -536,8 +539,17 @@ fun DownloadsQueueScreen(
                                         .downloads_wifi_waiting_body
                                     WaitingJobs.Gate.BUDGET -> R.string
                                         .downloads_budget_waiting_body
-                                    WaitingJobs.Gate.SCHEDULE -> R.string
-                                        .downloads_schedule_waiting_body
+                                    WaitingJobs.Gate.SCHEDULE ->
+                                        if (waiting.scheduleReason ==
+                                            ScheduleWaitReason
+                                                .NEVER_ALLOWED
+                                        ) {
+                                            R.string
+                                                .queued_schedule_reason_never
+                                        } else {
+                                            R.string
+                                                .downloads_schedule_waiting_body
+                                        }
                                 },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
@@ -761,7 +773,16 @@ fun DownloadsQueueScreen(
                             PodcastQueueJobs.Kind.WAITING_BUDGET ->
                                 R.string.downloads_podcast_budget_body
                             PodcastQueueJobs.Kind.WAITING_SCHEDULE ->
-                                R.string.downloads_podcast_schedule_body
+                                if (job.scheduleReason ==
+                                    ScheduleWaitReason
+                                        .NEVER_ALLOWED
+                                ) {
+                                    R.string
+                                        .queued_schedule_reason_never
+                                } else {
+                                    R.string
+                                        .downloads_podcast_schedule_body
+                                }
                             PodcastQueueJobs.Kind.FAILED ->
                                 R.string.downloads_podcast_failed_body
                             PodcastQueueJobs.Kind.DOWNLOADING -> null
@@ -1064,6 +1085,39 @@ fun DownloadsQueueScreen(
                    Spacer(modifier = Modifier.weight(1f))
                }
               }
+            }
+        }
+        if (failedDroppedCount > 0) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string
+                                    .downloads_failed_dropped_notice,
+                                failedDroppedCount,
+                            ),
+                            style = MaterialTheme
+                                .typography.bodyMedium,
+                        )
+                        TextButton(
+                            onClick = {
+                                DownloadQueue
+                                    .dismissFailedDroppedNotice()
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    R.string.library_cancel,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
         }
         section(activeTitle, active)

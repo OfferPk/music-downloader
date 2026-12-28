@@ -73,6 +73,54 @@ object DownloadQueueGuard {
     }
 
     /**
+     * Queue stall watchdog (v4.24): a Preparing /
+     * FetchingInfo / Downloading state whose progress
+     * signature does not change for [STALL_TIMEOUT_MS]
+     * is stuck, however alive its process claims to be.
+     * Held/duplicate states wait for the user's own tap
+     * and never stall. Any signature change re-arms the
+     * full window, so a slow-but-moving download is
+     * never cut.
+     */
+    class StallWatcher(
+        private val timeoutMs: Long = STALL_TIMEOUT_MS,
+    ) {
+        private var signature: String? = null
+        private var sinceMs: Long = 0L
+
+        /** True once [state] has not moved for the cap. */
+        fun observe(state: DownloadState, nowMs: Long): Boolean {
+            val next = signatureOf(state)
+            if (next == null) {
+                signature = null
+                return false
+            }
+            if (next != signature) {
+                signature = next
+                sinceMs = nowMs
+                return false
+            }
+            return timeoutMs > 0L && nowMs - sinceMs >= timeoutMs
+        }
+
+        private fun signatureOf(state: DownloadState): String? =
+            when (state) {
+                DownloadState.Preparing -> "preparing"
+                is DownloadState.FetchingInfo ->
+                    "fetching|${state.url}"
+                is DownloadState.Downloading ->
+                    "downloading|${state.title}|" +
+                        "${state.percent}|" +
+                        "${state.downloadedBytes}|" +
+                        "${state.status}|${state.videoId}"
+                else -> null
+            }
+    }
+
+    /** No progress/state change for this long = stuck. */
+    const val STALL_TIMEOUT_MS: Long = 20L * 60L * 1000L
+
+    /**
      * Whether removing a queued job may reset its engine's
      * shared state to Idle. Never while another job of the
      * same engine is active or queued: that Idle would be read

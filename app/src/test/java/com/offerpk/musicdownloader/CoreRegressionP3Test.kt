@@ -167,7 +167,7 @@ class CoreRegressionP3Test {
     }
 
     @Test fun failedPersistenceCapsFlattensAndRoundTrips() {
-        val many = (1..60).map {
+        val many = (1..501).map {
             DownloadQueueUx.FailedJob(
                 "youtube", "https://x/$it", ContentCategory.SONGS,
                 "boom|bad\nline\r" + "y".repeat(300),

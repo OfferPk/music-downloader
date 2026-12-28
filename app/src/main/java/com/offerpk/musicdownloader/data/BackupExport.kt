@@ -242,6 +242,42 @@ fun parseBackupSongKey(key: String): Pair<String, String>? {
     return category to videoId
 }
 
+/**
+ * Library members (v4.24): category-exact keys plus any
+ * legacy ids-only member not already represented by a
+ * key. One duplicate copy carrying keys must not make
+ * the other copy's ids-only members vanish.
+ */
+fun backupLibraryMemberKeys(
+    library: BackupLibrary,
+): List<String> {
+    val keyedIds = library.songKeys.mapNotNull {
+        parseBackupSongKey(it)?.second
+    }.toSet()
+    return library.songKeys + library.songVideoIds
+        .filter { it !in keyedIds }
+        .map { ":$it" }
+}
+
+/** Smart playlists over cap on restore (v4.24). */
+fun smartPlaylistsOverflow(
+    currentEncoded: String?,
+    backupEncoded: String?,
+): Int {
+    if (backupEncoded.isNullOrBlank()) return 0
+    val cur = SmartPlaylistRules.decode(currentEncoded)
+    val inc = SmartPlaylistRules.decode(backupEncoded)
+    val seen = mutableSetOf<String>()
+    val union = (cur + inc).filter { row ->
+        seen.add(
+            row.rules.category.name + "|" +
+                row.name.trim().lowercase(),
+        )
+    }
+    return (union.size - SmartPlaylistRules.MAX_PLAYLISTS)
+        .coerceAtLeast(0)
+}
+
 /** How one backup song resolves against the copies on the phone. */
 enum class BackupSongResolution {
     /** Exact (videoId, category) copy is on the phone. */
@@ -526,6 +562,12 @@ data class BackupData(
     val droppedUnknownCategorySongs: Int = 0,
     /** Bookmarks dropped for unknown category (v4.11). */
     val droppedUnknownCategoryBookmarks: Int = 0,
+    /** Duplicate song rows merged field-wise (v4.24). */
+    val duplicateSongRowsMerged: Int = 0,
+    /** Duplicate library rows merged (v4.24). */
+    val duplicateLibraryRowsMerged: Int = 0,
+    /** Bookmarks past the per-track cap (v4.24). */
+    val duplicateBookmarksOverCap: Int = 0,
 )
 
 /** What an import actually did, for showing the user a summary. */
@@ -1170,6 +1212,12 @@ object BackupExportSnapshot {
             }
         }
         return winner.copy(
+            // v4.24: a richer copy with a blank title or
+            // uploader must not erase the other copy's.
+            title = winner.title.ifBlank { loser.title },
+            uploader = winner.uploader.ifBlank {
+                loser.uploader
+            },
             isFavourite = winner.isFavourite ||
                 loser.isFavourite,
             favoritedAt = listOfNotNull(
@@ -1193,15 +1241,43 @@ object BackupExportSnapshot {
             ),
             // Cap after merge (v4.23): 150+150 bookmarks
             // past the parse cap failed export verify.
-            bookmarks = (winner.bookmarks + loser.bookmarks)
-                .distinctBy {
-                    listOf(
-                        it.positionMs, it.endPositionMs,
-                        it.title, it.note, it.kind, it.category,
-                    ).joinToString("|")
+            bookmarks = run {
+                // Field-wise union (v4.24): same kind/title
+                // within duplicate window is one mark;
+                // note/end/timestamps fill from either.
+                val mergedMarks = mutableListOf<BackupBookmark>()
+                for (mark in winner.bookmarks + loser.bookmarks) {
+                    val idx = mergedMarks.indexOfFirst {
+                        it.kind == mark.kind &&
+                            it.category == mark.category &&
+                            it.title.equals(
+                                mark.title, ignoreCase = true,
+                            ) &&
+                            kotlin.math.abs(
+                                it.positionMs - mark.positionMs,
+                            ) <= BookmarkPolicy
+                                .DUPLICATE_WINDOW_MS
+                    }
+                    if (idx < 0) {
+                        mergedMarks += mark
+                    } else {
+                        val old = mergedMarks[idx]
+                        mergedMarks[idx] = old.copy(
+                            endPositionMs = old.endPositionMs
+                                ?: mark.endPositionMs,
+                            note = old.note.ifBlank { mark.note },
+                            createdAt = listOf(
+                                old.createdAt, mark.createdAt,
+                            ).filter { it > 0L }.minOrNull() ?: 0L,
+                            updatedAt = maxOf(
+                                old.updatedAt, mark.updatedAt,
+                            ),
+                        )
+                    }
                 }
-                .sortedBy { it.positionMs }
-                .take(BookmarkPolicy.MAX_PER_TRACK),
+                mergedMarks.sortedBy { it.positionMs }
+                    .take(BookmarkPolicy.MAX_PER_TRACK)
+            },
             customArtworkFileName =
                 winner.customArtworkFileName
                     ?: loser.customArtworkFileName,
@@ -1292,18 +1368,58 @@ object BackupExportSnapshot {
                     )
                 }
         }
+        val outSongs = byKey.values.toList()
+            .take(BackupImportPolicy.MAX_SONGS)
+        val outLibraries = librariesByName.values.toList()
+            .take(BackupImportPolicy.MAX_LIBRARIES)
+        // Duplicate counts (v4.24): valid input rows
+        // minus merged output rows. Bookmarks over cap:
+        // merged marks kept at cap while input carried
+        // more distinct-window marks than the cap.
+        val validSongRows = data.songs.count {
+            clean(it.videoId, BackupImportPolicy.MAX_ID_CHARS)
+                .isNotEmpty()
+        }
+        val validLibraryRows = data.libraries.count {
+            clean(it.name, BackupImportPolicy.MAX_NAME_CHARS)
+                .isNotEmpty()
+        }
+        val bookmarksOverCap = outSongs.sumOf { song ->
+            if (song.bookmarks.size >=
+                BookmarkPolicy.MAX_PER_TRACK
+            ) {
+                val inputMarks = data.songs.filter {
+                    clean(
+                        it.videoId,
+                        BackupImportPolicy.MAX_ID_CHARS,
+                    ) == song.videoId &&
+                        (it.category?.trim()?.let { c ->
+                            ContentCategory.parseStrict(c)?.name
+                        }) == song.category
+                }.sumOf { it.bookmarks.size }
+                (inputMarks - song.bookmarks.size)
+                    .coerceAtLeast(0)
+            } else {
+                0
+            }
+        }
         return data.copy(
             exportedAt = data.exportedAt.coerceIn(
                 0L, BackupImportPolicy.MAX_TIMESTAMP_MS,
             ),
-            songs = byKey.values.toList()
-                .take(BackupImportPolicy.MAX_SONGS),
-            libraries = librariesByName.values.toList()
-                .take(BackupImportPolicy.MAX_LIBRARIES),
+            songs = outSongs,
+            libraries = outLibraries,
             podcastSubscriptions = data.podcastSubscriptions
                 ?.distinctBy { it.url },
             droppedUnknownCategorySongs = 0,
             droppedUnknownCategoryBookmarks = 0,
+            duplicateSongRowsMerged =
+                (validSongRows - outSongs.size)
+                    .coerceAtLeast(0),
+            duplicateLibraryRowsMerged =
+                (validLibraryRows - outLibraries.size)
+                    .coerceAtLeast(0),
+            duplicateBookmarksOverCap = bookmarksOverCap,
         )
     }
 }
@@ -1825,7 +1941,8 @@ object BackupFormat {
 
     /**
      * Parses a backup document (v1 or v2). Lenient about missing
-     * optional fields and duplicate entries (first one wins), strict
+     * optional fields; duplicate song/library entries merge
+     * field-wise (v4.24, never first-wins), strict
      * about the document being a backup this app understands. Values
      * are validated/clamped here so a hand-edited backup cannot push
      * the app into an impossible state.
@@ -1868,7 +1985,6 @@ object BackupFormat {
         val songs = mutableListOf<BackupSong>()
         var droppedUnknownCategorySongs = 0
         var droppedUnknownCategoryBookmarks = 0
-        val seenVideoIds = mutableSetOf<String>()
         val songsArray = root.optJSONArray(KEY_SONGS) ?: JSONArray()
         for (i in 0 until minOf(
             songsArray.length(), BackupImportPolicy.MAX_SONGS,
@@ -1894,13 +2010,7 @@ object BackupFormat {
                 droppedUnknownCategorySongs++
                 continue
             }
-            if (videoId.isEmpty() ||
-                !seenVideoIds.add(
-                    videoId + "|" + (categoryName ?: ""),
-                )
-            ) {
-                continue
-            }
+            if (videoId.isEmpty()) continue
             songs += BackupSong(
                 videoId = videoId,
                 title = BackupImportPolicy.strictString(
@@ -2006,7 +2116,6 @@ object BackupFormat {
         }
 
         val libraries = mutableListOf<BackupLibrary>()
-        val seenNames = mutableSetOf<String>()
         val librariesArray = root.optJSONArray(KEY_LIBRARIES) ?: JSONArray()
         for (i in 0 until minOf(
             librariesArray.length(),
@@ -2017,7 +2126,7 @@ object BackupFormat {
                 obj.opt(KEY_NAME),
                 BackupImportPolicy.MAX_NAME_CHARS,
             )
-            if (name.isEmpty() || !seenNames.add(name.lowercase())) continue
+            if (name.isEmpty()) continue
             val idsArray = obj.optJSONArray(KEY_SONG_VIDEO_IDS) ?: JSONArray()
             val ids = mutableListOf<String>()
             val seenIds = mutableSetOf<String>()
@@ -2060,18 +2169,30 @@ object BackupFormat {
             )
         }
 
-        return BackupData(
-            version = version,
-            exportedAt = BackupImportPolicy.boundedTimestamp(
-                root.opt(KEY_EXPORTED_AT),
+        // v4.24: duplicate rows merge field-wise through
+        // the same snapshot merge export uses, so preview
+        // counts and import both see the merged truth —
+        // lyrics/bookmarks/favourite/skip pair/title/
+        // uploader and library members all survive.
+        val merged = BackupExportSnapshot.sanitize(
+            BackupData(
+                version = version,
+                exportedAt = BackupImportPolicy
+                    .boundedTimestamp(root.opt(KEY_EXPORTED_AT)),
+                songs = songs,
+                libraries = libraries,
+                settings = root.optJSONObject(KEY_SETTINGS)
+                    ?.let { parseSettings(it) },
+                podcastSubscriptions =
+                    parsePodcastSubscriptions(
+                        root.optJSONArray(
+                            KEY_PODCAST_SUBSCRIPTIONS,
+                        ),
+                    ),
+                integrityVerified = root.has(KEY_INTEGRITY),
             ),
-            songs = songs,
-            libraries = libraries,
-            settings = root.optJSONObject(KEY_SETTINGS)?.let { parseSettings(it) },
-            podcastSubscriptions = parsePodcastSubscriptions(
-                root.optJSONArray(KEY_PODCAST_SUBSCRIPTIONS),
-            ),
-            integrityVerified = root.has(KEY_INTEGRITY),
+        )
+        return merged.copy(
             droppedUnknownCategorySongs =
                 droppedUnknownCategorySongs,
             droppedUnknownCategoryBookmarks =
@@ -3065,10 +3186,8 @@ class BackupManager(
             val existingLibrary =
                 existingLibraries[backupLibrary.name.lowercase()]
             if (existingLibrary == null) librariesToCreate++
-            val memberKeys = backupLibrary.songKeys
-                .ifEmpty {
-                    backupLibrary.songVideoIds.map { ":$it" }
-                }
+            val memberKeys =
+                backupLibraryMemberKeys(backupLibrary)
             memberKeys.forEach { key ->
                 val song = if (key.startsWith(":")) {
                     songRepository.getSongByVideoId(
@@ -3156,6 +3275,16 @@ class BackupManager(
             radioFavouritesOverflow = radioFavouritesOverflow(
                 settings?.radioFavouritesRaw,
                 backupSettings?.radioFavourites,
+            ),
+            duplicateSongRowsMerged =
+                backup.duplicateSongRowsMerged,
+            duplicateLibraryRowsMerged =
+                backup.duplicateLibraryRowsMerged,
+            duplicateBookmarksOverCap =
+                backup.duplicateBookmarksOverCap,
+            smartPlaylistsOverflow = smartPlaylistsOverflow(
+                settings?.smartPlaylists,
+                backupSettings?.smartPlaylists,
             ),
         )
     }
@@ -3328,15 +3457,26 @@ class BackupManager(
             val filledAlbum = existing.album ?: backupSong.album
             val filledYear = existing.releaseYear ?: backupSong.releaseYear
             val filledGenre = existing.genre ?: backupSong.genre
+            // v4.24: blank on-phone title/uploader fills
+            // from backup; non-blank phone values never
+            // replaced. Journal before/after captures it.
+            val filledTitle = existing.title.ifBlank {
+                backupSong.title
+            }
+            val filledUploader = existing.uploader.ifBlank {
+                backupSong.uploader
+            }
             if (filledAlbum != existing.album ||
                 filledYear != existing.releaseYear ||
-                filledGenre != existing.genre
+                filledGenre != existing.genre ||
+                filledTitle != existing.title ||
+                filledUploader != existing.uploader
             ) {
                 songRepository.setMetadata(
                     existing.id,
                     TrackMetadata(
-                        title = existing.title,
-                        artist = existing.uploader,
+                        title = filledTitle,
+                        artist = filledUploader,
                         album = filledAlbum,
                         year = filledYear,
                         genre = filledGenre,
@@ -3586,10 +3726,8 @@ class BackupManager(
             } else {
                 (libraryRepository.maxSortOrder(libraryId) ?: -1L) + 1L
             }
-            val memberKeys = backupLibrary.songKeys
-                .ifEmpty {
-                    backupLibrary.songVideoIds.map { ":$it" }
-                }
+            val memberKeys =
+                backupLibraryMemberKeys(backupLibrary)
             memberKeys.forEach { key ->
                 val song = if (key.startsWith(":")) {
                     songRepository.getSongByVideoId(key.drop(1))

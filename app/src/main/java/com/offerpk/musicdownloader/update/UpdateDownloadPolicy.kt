@@ -35,6 +35,72 @@ object UpdateDownloadPolicy {
     /** Attempts per download tap before giving up honestly. */
     const val MAX_ATTEMPTS: Int = 5
 
+    /**
+     * Slow-drip deadline (v4.24): readTimeout only catches
+     * silence. A server sending a byte every few seconds
+     * held the update forever; below [MIN_WINDOW_BYTES]
+     * in [THROUGHPUT_WINDOW_MS] the attempt ends and the
+     * kept .part resumes on the next attempt.
+     */
+    const val THROUGHPUT_WINDOW_MS: Long = 60_000L
+    const val MIN_WINDOW_BYTES: Long = 128L * 1024L
+    const val THROUGHPUT_GRACE_MS: Long = 60_000L
+
+    /** Marker in the slow-drip IOException message. */
+    const val SLOW_DRIP_MARKER = "update download too slow"
+
+    class ThroughputWindow(
+        startMs: Long,
+        startBytes: Long,
+        private val windowMs: Long = THROUGHPUT_WINDOW_MS,
+        private val minBytes: Long = MIN_WINDOW_BYTES,
+        private val graceMs: Long = THROUGHPUT_GRACE_MS,
+    ) {
+        private val attemptStartMs = startMs
+        private var windowStartMs = startMs
+        private var windowStartBytes = startBytes
+        private var graceEnded = graceMs <= 0L
+
+        /**
+         * True when this attempt is a slow drip. The
+         * first grace minute never aborts; after that a
+         * full window under [minBytes] aborts, while a
+         * steady slow connection resets the window and
+         * keeps going. A backwards clock never aborts.
+         */
+        fun shouldAbort(nowMs: Long, doneBytes: Long): Boolean {
+            if (nowMs < attemptStartMs ||
+                nowMs < windowStartMs
+            ) {
+                return false
+            }
+            if (!graceEnded) {
+                if (nowMs - attemptStartMs < graceMs) {
+                    return false
+                }
+                graceEnded = true
+                // Measured window starts at grace end;
+                // grace bytes/silence never abort. A first
+                // check a full window past grace with too
+                // few bytes is still a drip.
+                if (nowMs - attemptStartMs <
+                    graceMs + windowMs
+                ) {
+                    windowStartMs = nowMs
+                    windowStartBytes = doneBytes
+                    return false
+                }
+            }
+            if (nowMs - windowStartMs < windowMs) return false
+            if (doneBytes - windowStartBytes >= minBytes) {
+                windowStartMs = nowMs
+                windowStartBytes = doneBytes
+                return false
+            }
+            return true
+        }
+    }
+
     enum class ResumeAction {
         /** Server honoured the Range: append to the .part. */
         APPEND,

@@ -74,6 +74,12 @@ data class BackupPreview(
     val droppedUnknownCategoryBookmarks: Int = 0,
     /** v4.18: radio favourites over cap on restore. */
     val radioFavouritesOverflow: Int = 0,
+    /** v4.24 duplicate rows merged / bookmarks over cap. */
+    val duplicateSongRowsMerged: Int = 0,
+    val duplicateLibraryRowsMerged: Int = 0,
+    val duplicateBookmarksOverCap: Int = 0,
+    /** v4.24 smart playlists over cap on restore. */
+    val smartPlaylistsOverflow: Int = 0,
 ) {
     /** True when confirming would change nothing on this phone. */
     val changesNothing: Boolean

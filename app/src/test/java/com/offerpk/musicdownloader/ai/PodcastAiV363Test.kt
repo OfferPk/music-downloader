@@ -253,4 +253,307 @@ class PodcastAiV363Test {
         assertEquals("naat sharif new", queries[ContentCategory.NAAT])
         assertTrue(AiSongsPolicy.parseGeminiQueries("nope").isEmpty())
     }
+
+    // ---- v4.24 asal gaps: canonical channel, fold,
+    // latest verdict, seen retention ----
+
+    @Test
+    fun `canonical channel key strips dressing only`() {
+        val key = PodcastAiPolicy.canonicalChannelKey("Business Talk")
+        assertEquals("business talk", key)
+        for (variant in listOf(
+            "Business Talk Podcast",
+            "Business Talk Show",
+            "Business Talk - Topic",
+            "Business Talk Official",
+            "Business Talk VEVO",
+            "Business Talk Podcast Official",
+            "business   talk  podcast",
+        )) {
+            assertEquals(
+                variant, key,
+                PodcastAiPolicy.canonicalChannelKey(variant),
+            )
+        }
+        // One-token names are never stripped to nothing.
+        assertEquals(
+            "podcast",
+            PodcastAiPolicy.canonicalChannelKey("Podcast"),
+        )
+        // Arabic ي/ك fold to Urdu ی/ک through normalizeKey.
+        assertEquals(
+            PodcastAiPolicy.canonicalChannelKey("یک چینل"),
+            PodcastAiPolicy.canonicalChannelKey("يك چينل"),
+        )
+    }
+
+    @Test
+    fun `profile aggregates channel spellings shortest label`() {
+        val profile = PodcastAiPolicy.buildProfile(
+            listOf(
+                history(
+                    "a", "Business episode one",
+                    channel = "Business Talk Podcast",
+                ),
+                history(
+                    "b", "Business episode two",
+                    channel = "Business Talk",
+                ),
+            ),
+            listOf("Business Talk Show"),
+            emptyList(),
+        )
+        assertEquals(1, profile.channels.size)
+        assertEquals("Business Talk", profile.topChannel)
+        assertEquals(11.5, profile.channels.single().second, 0.001)
+        assertEquals(
+            "business podcast Business Talk",
+            PodcastAiPolicy.localQuery(profile),
+        )
+        // Disliked spellings aggregate the same way.
+        val disliked = PodcastAiPolicy.buildProfile(
+            emptyList(),
+            emptyList(),
+            listOf(
+                PodcastFeedback(
+                    "s1", "Episode one talk", "Sad Show Podcast",
+                    PodcastFeedbackAction.SKIP, 1L,
+                ),
+                PodcastFeedback(
+                    "s2", "Episode two talk", "Sad Show",
+                    PodcastFeedbackAction.SKIP, 2L,
+                ),
+            ),
+        )
+        assertEquals(1, disliked.dislikedChannels.size)
+        assertEquals(
+            "Sad Show", disliked.dislikedChannels.single().first,
+        )
+        assertEquals(
+            -8.0, disliked.dislikedChannels.single().second, 0.001,
+        )
+        assertEquals(2, disliked.skippedCount)
+    }
+
+    @Test
+    fun `rank and offline match canonical old profile rows`() {
+        // A profile carrying the old raw spelling still
+        // matches the bare channel name, and vice versa.
+        val profile = PodcastProfile(
+            topics = emptyList(),
+            channels = listOf("Business Talk Podcast" to 5.0),
+            preferredMinutes = 45,
+            listenedCount = 1,
+            completedCount = 1,
+            skippedCount = 1,
+            dislikedChannels = listOf("Sad Show Podcast" to -4.0),
+        )
+        val ranked = PodcastAiPolicy.rankCandidates(
+            listOf(
+                SearchResult(
+                    "unknown", "Business podcast episode alpha",
+                    "Unknown Channel", 2700, null,
+                ),
+                SearchResult(
+                    "known", "Business podcast episode beta",
+                    "Business Talk", 2700, null,
+                ),
+            ),
+            profile,
+            excludedIds = emptySet(),
+        )
+        assertEquals("known", ranked.first().videoId)
+        fun item(id: String, title: String, channel: String) =
+            PodcastHistoryItem(
+                id = id, title = title, channel = channel,
+                durationMs = 3_600_000, positionMs = 0,
+                played = false,
+            )
+        val pick = PodcastAiPolicy.offlineFallback(
+            listOf(
+                item(
+                    "disliked", "History episode one", "Sad Show",
+                ),
+                item(
+                    "unknown", "History episode two",
+                    "Unknown Channel",
+                ),
+            ),
+            profile,
+            seenIds = emptySet(),
+        )
+        assertEquals("unknown", pick?.id)
+    }
+
+    @Test
+    fun `arabic spellings fold in topics evidence and live`() {
+        // كاروبار with Arabic ك is still business.
+        assertTrue(
+            "business" in PodcastAiPolicy.topicsIn("كاروبار پر بات"),
+        )
+        // انٹرويو with Arabic ي is still podcast evidence.
+        assertTrue(
+            PodcastAiPolicy.hasPodcastEvidence(
+                "انٹرويو خاص", "چينل",
+            ),
+        )
+        assertTrue(
+            PodcastAiPolicy.hasPodcastEvidence(
+                "پوڈكاسٹ قسط", "چینل",
+            ),
+        )
+        // Boundaries/plural evidence do not break.
+        assertTrue(
+            PodcastAiPolicy.hasPodcastEvidence(
+                "Best Podcasts weekly", "Show",
+            ),
+        )
+        assertFalse(
+            PodcastAiPolicy.hasPodcastEvidence(
+                "Podcasters weekly chat", "Show",
+            ),
+        )
+        // A diacritic live marker folds and still rejects.
+        assertFalse(
+            PodcastAiPolicy.passesPodcastGate(
+                "Business Podcast Líve Stream", "Show", 3600,
+            ),
+        )
+    }
+
+    @Test
+    fun `latest verdict by fingerprint wins episode kept`() {
+        val skip = PodcastFeedback(
+            "old-id", "Business Talk Episode 5", "Biz",
+            PodcastFeedbackAction.SKIP, 1L,
+        )
+        val listenReupload = PodcastFeedback(
+            "new-id", "Business Talk Episode 5", "Biz Podcast",
+            PodcastFeedbackAction.LISTEN, 2L,
+        )
+        val overturned = PodcastAiPolicy.buildProfile(
+            emptyList(), emptyList(),
+            listOf(skip, listenReupload),
+        )
+        assertEquals(0, overturned.skippedCount)
+        assertTrue(overturned.skippedEpisodes.isEmpty())
+        // Tie on atMs: the later entry is the verdict.
+        val tie = PodcastAiPolicy.buildProfile(
+            emptyList(), emptyList(),
+            listOf(skip, listenReupload.copy(atMs = 1L)),
+        )
+        assertEquals(0, tie.skippedCount)
+        // Reverse: a later SKIP blocks again.
+        val blocked = PodcastAiPolicy.buildProfile(
+            emptyList(), emptyList(),
+            listOf(
+                listenReupload.copy(atMs = 1L),
+                skip.copy(atMs = 2L),
+            ),
+        )
+        assertEquals(1, blocked.skippedCount)
+        assertEquals(1, blocked.skippedEpisodes.size)
+        // Episode 6 is never blocked by Episode 5's skip.
+        assertFalse(
+            PodcastAiPolicy.isSkippedEpisode(
+                "Business Talk Episode 6", "Biz",
+                blocked.skippedEpisodes,
+            ),
+        )
+        assertTrue(
+            PodcastAiPolicy.isSkippedEpisode(
+                "Business Talk Episode 5", "Biz Podcast",
+                blocked.skippedEpisodes,
+            ),
+        )
+        // feedbackWith replaces by fingerprint, not only id,
+        // and Episode 6 feedback keeps Episode 5's verdict.
+        val replaced = PodcastAiPolicy.feedbackWith(
+            listOf(skip), listenReupload,
+        )
+        assertEquals(1, replaced.size)
+        assertEquals(
+            PodcastFeedbackAction.LISTEN,
+            replaced.single().action,
+        )
+        val both = PodcastAiPolicy.feedbackWith(
+            listOf(skip),
+            PodcastFeedback(
+                "ep6", "Business Talk Episode 6", "Biz",
+                PodcastFeedbackAction.LISTEN, 3L,
+            ),
+        )
+        assertEquals(2, both.size)
+    }
+
+    @Test
+    fun `retain feedback evicts superseded then listens`() {
+        fun fb(
+            id: String, title: String,
+            action: PodcastFeedbackAction, atMs: Long,
+        ) = PodcastFeedback(id, title, "Chan", action, atMs)
+        val items = listOf(
+            fb("a-skip", "Episode A", PodcastFeedbackAction.SKIP, 1L),
+            fb(
+                "a-listen", "Episode A",
+                PodcastFeedbackAction.LISTEN, 2L,
+            ),
+            fb(
+                "b-listen", "Episode B",
+                PodcastFeedbackAction.LISTEN, 3L,
+            ),
+            fb(
+                "c-listen", "Episode C",
+                PodcastFeedbackAction.LISTEN, 4L,
+            ),
+            fb("d-skip", "Episode D", PodcastFeedbackAction.SKIP, 5L),
+        )
+        // Superseded a-skip evicts first even though it is
+        // a SKIP; then the oldest latest LISTEN; the latest
+        // SKIP survives; chronology is preserved.
+        assertEquals(
+            listOf("b-listen", "c-listen", "d-skip"),
+            PodcastAiPolicy.retainFeedback(items, 3).map { it.id },
+        )
+        assertEquals(
+            items, PodcastAiPolicy.retainFeedback(items, 5),
+        )
+        assertTrue(
+            PodcastAiPolicy.retainFeedback(items, 0).isEmpty(),
+        )
+    }
+
+    @Test
+    fun `seen retention repeat becomes newest`() {
+        assertEquals(
+            listOf("a", "c", "b"),
+            PodcastAiPolicy.retainSeenIds(
+                listOf("a", "", "b", "a", " ", "c", "b"),
+            ),
+        )
+        assertEquals(
+            listOf("b", "a"),
+            PodcastAiPolicy.appendSeen(listOf("a", "b"), "a"),
+        )
+        // Stored, then feedback order, then today last.
+        assertEquals(
+            listOf("c", "b", "a"),
+            PodcastAiPolicy.seenIds(
+                listOf(
+                    PodcastFeedback(
+                        "b", "T", "C",
+                        PodcastFeedbackAction.SKIP, 1L,
+                    ),
+                ),
+                listOf("a", "b", "c"),
+                todayPickId = "a",
+            ).toList(),
+        )
+        val capped = PodcastAiPolicy.retainSeenIds(
+            (1..6_000).map { "id$it" },
+        )
+        assertEquals(PodcastAiPolicy.MAX_SEEN, capped.size)
+        assertEquals("id1001", capped.first())
+        assertEquals("id6000", capped.last())
+    }
 }

@@ -354,9 +354,14 @@ class PodcastAiStore(context: Context) {
                 skipsToday = root.optInt("skipsToday").coerceAtLeast(0),
                 // Old files have no seen list: derive it
                 // from feedback + today's pick, never lose it.
-                seenIds = PodcastAiPolicy.seenIds(
-                    feedback, storedSeen, todayPick?.videoId,
-                ).toList(),
+                // v4.24 order: stored seen, then feedback
+                // order, then today's pick last; a repeat
+                // becomes the newest entry.
+                seenIds = PodcastAiPolicy.retainSeenIds(
+                    storedSeen +
+                        feedback.map { it.id } +
+                        listOfNotNull(todayPick?.videoId),
+                ),
             )
         }.getOrDefault(State())
     }
@@ -365,10 +370,14 @@ class PodcastAiStore(context: Context) {
         // Seen policy (v3.71): whatever pick/feedback this
         // save carries is seen from now on, even when the
         // caller did not update the seen list itself.
-        val seen = PodcastAiPolicy.seenIds(
-            state.feedback, state.seenIds,
-            state.today?.videoId,
-        ).toList().takeLast(MAX_SEEN)
+        // v4.24 order: stored seen, then feedback order,
+        // then today's pick last, so a repeat is retained
+        // as the newest entry under the cap.
+        val seen = PodcastAiPolicy.retainSeenIds(
+            state.seenIds +
+                state.feedback.map { it.id } +
+                listOfNotNull(state.today?.videoId),
+        )
         val root = JSONObject()
                 .put(
                     "feedback",
@@ -443,6 +452,5 @@ class PodcastAiStore(context: Context) {
         }
 
         private const val MAX_FEEDBACK = 2_000
-        private const val MAX_SEEN = PodcastAiPolicy.MAX_SEEN
     }
 }

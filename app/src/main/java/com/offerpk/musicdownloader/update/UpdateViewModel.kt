@@ -875,7 +875,18 @@ class UpdateViewModel(
                 }
                 if (attempt >= UpdateDownloadPolicy.MAX_ATTEMPTS) {
                     _state.value = UpdateState.Failed(
-                        text(R.string.err_update_download_interrupted),
+                        text(
+                            if (e.message?.contains(
+                                    UpdateDownloadPolicy
+                                        .SLOW_DRIP_MARKER,
+                                ) == true
+                            ) {
+                                R.string.err_update_slow_connection
+                            } else {
+                                R.string
+                                    .err_update_download_interrupted
+                            },
+                        ),
                         canRetry = true,
                     )
                     return
@@ -1025,8 +1036,10 @@ class UpdateViewModel(
                                     retryAfter(connection)
                             }
                             part.parentFile?.mkdirs()
-                            FileOutputStream(part, false)
-                                .close()
+                            FileOutputStream(part, false).use {
+                                it.flush()
+                                it.fd.sync()
+                            }
                             existingBytes = 0L
                             url = release.apkUrl
                             redirects = 0
@@ -1040,6 +1053,19 @@ class UpdateViewModel(
                             FileOutputStream(part, append).use { out ->
                                 val buffer = ByteArray(64 * 1024)
                                 var lastShown = done
+                                // v4.24: slow-drip deadline +
+                                // periodic fsync, so kept
+                                // resume bytes survive a kill
+                                // and a drip cannot hold the
+                                // update forever.
+                                val throughput =
+                                    UpdateDownloadPolicy
+                                        .ThroughputWindow(
+                                            android.os.SystemClock
+                                                .elapsedRealtime(),
+                                            done,
+                                        )
+                                var lastSynced = done
                                 while (true) {
                                     currentCoroutineContext()
                                         .ensureActive()
@@ -1058,6 +1084,27 @@ class UpdateViewModel(
                                     if (allowed <= 0) break
                                     out.write(buffer, 0, allowed)
                                     done += allowed
+                                    if (done - lastSynced >=
+                                        4L * 1024L * 1024L
+                                    ) {
+                                        out.flush()
+                                        out.fd.sync()
+                                        lastSynced = done
+                                    }
+                                    if (throughput.shouldAbort(
+                                            android.os.SystemClock
+                                                .elapsedRealtime(),
+                                            done,
+                                        )
+                                    ) {
+                                        out.flush()
+                                        out.fd.sync()
+                                        throw IOException(
+                                            "update download " +
+                                                "too slow; " +
+                                                "resume kept",
+                                        )
+                                    }
                                     if (allowed < read) break
                                     if (done - lastShown >=
                                         256 * 1024L
@@ -1080,6 +1127,7 @@ class UpdateViewModel(
                                     }
                                 }
                                 out.flush()
+                                out.fd.sync()
                             }
                         }
                         return null to null
@@ -1113,12 +1161,49 @@ class UpdateViewModel(
         // late must not rename or publish state.
         if (generation != downloadGeneration.get()) return
         val context = getApplication<Application>()
+        // v4.24: a complete old .part is durable before
+        // rename; copy fallback syncs the destination
+        // before the .part is removed.
+        runCatching {
+            java.io.FileOutputStream(part, true).use {
+                it.flush()
+                it.fd.sync()
+            }
+        }.onFailure { e ->
+            if (e is IOException) {
+                _state.value = UpdateState.Failed(
+                    if (UpdateDownloadPolicy
+                            .isStorageError(e.message)
+                    ) {
+                        context.getString(
+                            R.string.err_update_no_space_detail,
+                            UpdateLogic.formatBytes(
+                                release.apkSizeBytes,
+                            ),
+                            UpdateLogic.formatBytes(
+                                availableBytes(context),
+                            ),
+                        )
+                    } else {
+                        text(R.string.err_update_could_not_save)
+                    },
+                    canRetry = true,
+                )
+                return
+            }
+        }
         file.delete()
         if (!part.renameTo(file)) {
             // Same-volume rename should not fail; copy as the
             // fallback so a complete download is never lost.
             try {
-                part.copyTo(file, overwrite = true)
+                part.inputStream().use { input ->
+                    java.io.FileOutputStream(file).use { out ->
+                        input.copyTo(out)
+                        out.flush()
+                        out.fd.sync()
+                    }
+                }
                 part.delete()
             } catch (e: IOException) {
                 _state.value = UpdateState.Failed(

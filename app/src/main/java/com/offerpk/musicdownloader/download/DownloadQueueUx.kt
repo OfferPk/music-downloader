@@ -475,13 +475,25 @@ object DownloadQueueUx {
         val label: String = "",
     )
 
-    fun encodeFailed(jobs: List<FailedJob>): String {
+    /** Encode outcome with exact cap loss (v4.24). */
+    data class EncodedFailed(
+        val text: String,
+        val kept: Int,
+        val dropped: Int,
+    )
+
+    fun encodeFailed(jobs: List<FailedJob>): String =
+        encodeFailedWithReport(jobs).text
+
+    fun encodeFailedWithReport(
+        jobs: List<FailedJob>,
+    ): EncodedFailed {
         // Pair identity (v3.44): the same link failed as
         // Naat/Audio and as Songs/Video is two history rows;
         // owner+url dedupe used to drop one of them from
         // persistence, so a restart lost that retry.
         val seen = mutableSetOf<List<String?>>()
-        return jobs.filter {
+        val eligible = jobs.filter {
             // v4.16: line-breaking owner/url never persists
             // (it would resurrect as a wrong job); the live
             // history row is untouched.
@@ -495,7 +507,9 @@ object DownloadQueueUx {
                         it.category?.name, it.options,
                     ),
                 )
-        }.take(MAX_FAILED_PERSISTED).joinToString("\n") { job ->
+        }
+        val keptJobs = eligible.take(MAX_FAILED_PERSISTED)
+        val text = keptJobs.joinToString("\n") { job ->
             val message = job.message
                 .replace('|', '/')
                 .replace('\n', ' ')
@@ -513,6 +527,11 @@ object DownloadQueueUx {
             "v3|${job.owner}|${job.category?.name.orEmpty()}|" +
                 "${options.orEmpty()}|$message|$label|${job.url}"
         }
+        return EncodedFailed(
+            text = text,
+            kept = keptJobs.size,
+            dropped = eligible.size - keptJobs.size,
+        )
     }
 
     fun decodeFailed(saved: String): List<FailedJob> =
@@ -583,8 +602,33 @@ object DownloadQueueUx {
                     .firstOrNull { it.name == parts[1] },
                 message = parts[2],
             )
-        }.toList()
+        }.take(MAX_FAILED_PERSISTED).toList()
 
-    const val MAX_FAILED_PERSISTED = 50
+    /**
+     * History trim order (v4.24): oldest done/cancelled
+     * evict before any failed retry row. [statuses] is
+     * newest-first, matching DownloadQueue history.
+     * Returns indexes to keep, newest-first.
+     */
+    fun trimHistoryIndexes(
+        statuses: List<DownloadQueue.JobStatus>,
+        max: Int,
+    ): List<Int> {
+        if (max <= 0) return emptyList()
+        val keep = statuses.indices.toMutableSet()
+        while (keep.size > max) {
+            // Oldest = largest index; failed evict last.
+            val evict = keep.filter {
+                statuses[it] != DownloadQueue.JobStatus.FAILED
+            }.maxOrNull() ?: keep.maxOrNull() ?: break
+            keep.remove(evict)
+        }
+        return keep.sorted()
+    }
+
+    // v4.24: 50 silently dropped retryable failed links;
+    // 500 keeps a whole failed batch retryable after a
+    // restart while prefs/UI stay bounded.
+    const val MAX_FAILED_PERSISTED = 500
     private const val MAX_FAILED_MESSAGE_CHARS = 200
 }

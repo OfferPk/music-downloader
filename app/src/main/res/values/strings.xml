@@ -1245,6 +1245,15 @@
     <string name="queued_schedule_reason_quiet">Quiet hours are on (%1$s–%2$s), so new downloads wait.</string>
     <string name="queued_schedule_reason_wifi">Waiting for an unmetered Wi-Fi connection.</string>
     <string name="queued_schedule_reason_charging">Waiting for the phone to be charging.</string>
+    <string name="queued_schedule_reason_never">Your download window and quiet hours leave no time when a download may start. The download stays saved; please change one of the times, or use Download Now Anyway.</string>
+    <string name="scheduler_quiet_equal_note">If quiet start and end are the same time, quiet hours are off.</string>
+    <string name="downloads_failed_dropped_notice">%1$d oldest failed downloads were removed because only the latest 500 are kept. New failures will still be saved here.</string>
+    <string name="err_update_slow_connection">The connection is too slow right now. The downloaded part is kept — please tap Retry to continue from where it stopped.</string>
+    <string name="backup_preview_duplicates_merged">%1$d duplicate song rows and %2$d duplicate playlist rows were merged; none of your songs or playlists was removed.</string>
+    <string name="backup_preview_smart_overflow">%1$d smart playlists over the 50 limit will not be restored. Your saved smart playlists will not be removed.</string>
+    <string name="download_stalled_retry">The download stopped moving, so it was paused safely. Your downloaded part is kept; please tap Retry to continue it.</string>
+    <string name="smart_playlist_limit_title">Smart Playlists Are Full</string>
+    <string name="smart_playlist_limit_body">You already have 50 smart playlists, so this new one was not saved. None of your saved playlists was deleted. Please delete one first, then save this again.</string>
     <string name="scheduler_title">Download Scheduler</string>
     <string name="scheduler_desc">New downloads only start inside your time window. A download already running is never stopped. Held downloads stay saved across app close and phone restart, and Download Now Anyway always overrides. Android may delay a scheduled start while the phone is in deep sleep; it then starts at the next wake or when you open the app.</string>
     <string name="scheduler_enable">Use Download Scheduler</string>

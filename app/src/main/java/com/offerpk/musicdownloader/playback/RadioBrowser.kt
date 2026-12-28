@@ -303,8 +303,17 @@ object RadioBrowser {
             "language" to "urdu", "tag" to "urdu",
             "tag" to "اردو", "language" to "اردو",
         )
+        // v4.24: Devanagari spellings requested too, not
+        // only recognised locally — a station carrying
+        // language/tag हिन्दी or हिंदी never arrived from
+        // the directory. Exactly six alternatives, so the
+        // no-search plan limit stays 20 per plan
+        // (planLimit(6) = 120/6) and the cache format,
+        // keyed by category name, does not change.
         RadioCategory.HINDI -> listOf(
             "language" to "hindi", "tag" to "hindi",
+            "language" to "हिन्दी", "tag" to "हिन्दी",
+            "language" to "हिंदी", "tag" to "हिंदी",
         )
         RadioCategory.LOFI -> listOf(
             "tag" to "lofi", "tag" to "chill",
