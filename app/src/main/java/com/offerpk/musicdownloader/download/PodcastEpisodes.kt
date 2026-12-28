@@ -224,6 +224,39 @@ object PodcastEpisodePlanner {
     }
 
     /**
+     * Scheduler window closed while episodes were queued
+     * (v4.29): every non-override queued/waiting episode
+     * becomes WAITING_SCHEDULE, so the schedule wake work
+     * has a truthful held row to release when the window
+     * opens. A persisted Download Now Anyway override and
+     * its Wi-Fi-only rule are preserved exactly; a running
+     * or finished episode is never touched.
+     */
+    fun markScheduleWaiting(
+        episodes: List<PodcastEpisode>,
+        scheduleBlocked: Boolean = true,
+    ): List<PodcastEpisode> {
+        if (!scheduleBlocked) return episodes
+        return episodes.map { episode ->
+            if (!episode.scheduleOverride &&
+                episode.status in setOf(
+                    PodcastDownloadStatus.QUEUED,
+                    PodcastDownloadStatus.WAITING_WIFI,
+                    PodcastDownloadStatus.WAITING_BUDGET,
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                )
+            ) {
+                episode.copy(
+                    status =
+                    PodcastDownloadStatus.WAITING_SCHEDULE,
+                )
+            } else {
+                episode
+            }
+        }
+    }
+
+    /**
      * Unsubscribe (v3.76): only that subscription's queued /
      * waiting auto episodes leave the queue. Rows, partial
      * files, downloaded and manual episodes stay untouched;

@@ -1771,6 +1771,7 @@
     <string name="radio_favourite_add">Add %1$s to favourites</string>
     <string name="radio_favourite_remove">Remove %1$s from favourites</string>
     <string name="radio_load_more_failed">More stations could not load. The list above is safe — try again.</string>
+    <string name="v429_radio_partial_no_progress">Some stations still could not load, so more could not be added right now. Your list above is safe — please try again later.</string>
     <string name="ambient_rain">Rain</string>
     <string name="ambient_thunder">Soft thunder</string>
     <string name="ambient_wind">Mountain wind</string>

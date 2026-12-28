@@ -963,24 +963,28 @@ private fun OfflineDownloadedList(
                 isDownloading = false,
                 isPreviewLoading = false,
                 onTap = {
-                    onPlayDownloaded(
-                        song.videoId,
-                        ContentCategory.fromName(song.category),
-                    )
+                    // v4.29: strict category only; the
+                    // offline policy already excludes an
+                    // unknown row, this is defence in depth
+                    // against a dead-end Songs tap.
+                    ContentCategory.parseStrict(song.category)
+                        ?.let { exact ->
+                            onPlayDownloaded(song.videoId, exact)
+                        }
                 },
                 onPreview = {
-                    onPlayDownloaded(
-                        song.videoId,
-                        ContentCategory.fromName(song.category),
-                    )
+                    ContentCategory.parseStrict(song.category)
+                        ?.let { exact ->
+                            onPlayDownloaded(song.videoId, exact)
+                        }
                 },
                 onDownload = {},
-                badges = listOf(
+                badges = listOfNotNull(
                     stringResource(R.string.discover_badge_downloaded),
-                    stringResource(
-                        ContentCategory.fromName(song.category)
-                            .labelRes,
-                    ),
+                    ContentCategory.parseStrict(song.category)
+                        ?.let { exact ->
+                            stringResource(exact.labelRes)
+                        },
                 ),
             )
         }

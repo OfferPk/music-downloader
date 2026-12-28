@@ -1574,13 +1574,66 @@ object BackupExportVerifier {
                     .filter { parseBackupSongKey(it) != null }
             ) return "libraries.memberships"
         }
-        val expectedSubs = expected.podcastSubscriptions
-            ?.map { it.url }?.toSet()
-        val parsedSubs = parsed.podcastSubscriptions
-            ?.map { it.url }?.toSet()
+        // v4.29: full subscription rows, not URL set
+        // alone — an autoDownload/autoWifiOnly/addedAtMs
+        // loss is a real backup loss. Canonical distinct
+        // by URL, addedAtMs clamped like the importer.
+        fun canonicalSubs(
+            subs: List<BackupPodcastSubscription>?,
+        ): Map<String, BackupPodcastSubscription>? =
+            subs?.associateBy { it.url }?.mapValues {
+                it.value.copy(
+                    addedAtMs = it.value.addedAtMs
+                        .coerceAtLeast(0L),
+                )
+            }
+        val expectedSubs = canonicalSubs(
+            expected.podcastSubscriptions,
+        )
+        val parsedSubs = canonicalSubs(
+            parsed.podcastSubscriptions,
+        )
         if (expectedSubs != null &&
             expectedSubs != parsedSubs
         ) return "podcastSubscriptions"
+        // v4.29: AI/podcast switches that travel in the
+        // backup must round-trip. Only fields the export
+        // actually carried are compared; the Gemini key,
+        // taste, tombstones and names never enter backup.
+        val expectedSettings = expected.settings
+        if (expectedSettings != null) {
+            val parsedSettings = parsed.settings
+            fun <T> lost(
+                expectedValue: T?,
+                parsedValue: T?,
+            ): Boolean = expectedValue != null &&
+                expectedValue != parsedValue
+            if (lost(
+                    expectedSettings.podcastLanguage,
+                    parsedSettings?.podcastLanguage,
+                ) || lost(
+                    expectedSettings.podcastUrduOriginalVolume,
+                    parsedSettings?.podcastUrduOriginalVolume,
+                )
+            ) return "podcastSettings"
+            if (lost(
+                    expectedSettings.aiDailySongsEnabled,
+                    parsedSettings?.aiDailySongsEnabled,
+                ) || lost(
+                    expectedSettings.aiDailyWifiOnly,
+                    parsedSettings?.aiDailyWifiOnly,
+                ) || lost(
+                    expectedSettings.aiPodcastAutoNetworkEnabled,
+                    parsedSettings?.aiPodcastAutoNetworkEnabled,
+                ) || lost(
+                    expectedSettings.aiIndexAutoNetworkEnabled,
+                    parsedSettings?.aiIndexAutoNetworkEnabled,
+                ) || lost(
+                    expectedSettings.aiAutoNetworkWifiOnly,
+                    parsedSettings?.aiAutoNetworkWifiOnly,
+                )
+            ) return "aiSettings"
+        }
         // v4.13: compare decoded stations, not raw text.
         // Empty/legacy favourites canonicalize to "[]"
         // on parse; raw identity made every backup fail

@@ -226,10 +226,14 @@ object SearchResultsPolicy {
         .filter { it.videoId.isNotBlank() }
         .groupBy { it.videoId }
         .mapValues { (_, copies) ->
-            copies.map {
-                ContentCategory.fromName(it.category)
+            // v4.29: an unknown/corrupt stored category is
+            // not Songs. It earns no downloaded badge, no
+            // category-filter pass and no exact-copy tap.
+            copies.mapNotNull {
+                ContentCategory.parseStrict(it.category)
             }.toSet()
         }
+        .filterValues { it.isNotEmpty() }
 
     /**
      * Exact section for a downloaded result: the caller's
@@ -350,6 +354,10 @@ object SearchResultsPolicy {
                 // v4.25: the active section filter applies
                 // offline too — a Naat search must not list
                 // downloaded Songs/Qawwali mixed in.
+                // v4.29: unknown category never lists
+                // offline as Songs, filter or no filter.
+                ContentCategory.parseStrict(song.category) !=
+                    null &&
                 (category == null ||
                     song.category == category.name) &&
                     LibrarySearchText.matches(song, words)

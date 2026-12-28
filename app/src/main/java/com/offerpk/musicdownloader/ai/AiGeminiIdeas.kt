@@ -343,6 +343,26 @@ object AiGeminiIdeasPolicy {
             .replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ") // v4.20 marks kept: कि != का
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it !in NOISE_WORDS }
+            // v4.29: بے وفا is one word (bewafa); joining
+            // the pair before alias canonicalisation keeps
+            // Roman and Urdu spellings on one tombstone key.
+            .let { tokens ->
+                val joined = mutableListOf<String>()
+                var i = 0
+                while (i < tokens.size) {
+                    if (i + 1 < tokens.size &&
+                        tokens[i] == "بی" &&
+                        tokens[i + 1] == "وفا"
+                    ) {
+                        joined += "بیوفا"
+                        i += 2
+                    } else {
+                        joined += tokens[i]
+                        i++
+                    }
+                }
+                joined
+            }
             // v4.26: Roman-Urdu and Urdu-script spellings
             // are one key (dil == دل, mohabbat == محبت),
             // token-exact, so a deleted song cannot return
@@ -955,9 +975,28 @@ object AiGeminiIdeasPolicy {
             ),
         ).split(' ').filter { it.isNotBlank() }
         while (tokens.size > 1 &&
-            tokens.last() in setOf("topic", "vevo", "official")
+            tokens.last() in setOf(
+                "topic", "vevo", "official", "music",
+            )
         ) {
             tokens = tokens.dropLast(1)
+        }
+        // v4.29: merged channel dressing — SingerMusic,
+        // SingerVEVO, SingerOfficial, SingerTopic are the
+        // same source as Singer. Strip only when a real
+        // artist prefix remains, so an artist literally
+        // named "Music"/"VEVO" is never overblocked.
+        if (tokens.size == 1) {
+            val only = tokens.single()
+            for (suffix in listOf(
+                "official", "music", "vevo", "topic",
+            )) {
+                if (only.length > suffix.length + 2 &&
+                    only.endsWith(suffix)
+                ) {
+                    return only.dropLast(suffix.length)
+                }
+            }
         }
         return tokens.joinToString(" ")
     }

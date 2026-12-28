@@ -949,7 +949,8 @@ fun SearchResultRow(
     // Same hairline divider as SongRow — one list look everywhere.
     val searchRowLabel = stringResource(
         if (isDownloaded) R.string.a11y_search_row_play else R.string.a11y_search_row_preview,
-        result.title,
+        // v4.29: user title bidi-isolated inside the sentence.
+        LibrarySearchText.bidiIsolate(result.title),
     )
     Column(modifier = modifier.fillMaxWidth()) {
     Row(
@@ -1113,7 +1114,8 @@ fun SearchResultRow(
         } else {
             if (isPreviewLoading) {
                 val loadingLabel = stringResource(
-                    R.string.a11y_preview_loading, result.title,
+                    R.string.a11y_preview_loading,
+                    LibrarySearchText.bidiIsolate(result.title),
                 )
                 CircularProgressIndicator(
                     modifier = Modifier
@@ -1129,7 +1131,10 @@ fun SearchResultRow(
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = stringResource(
-                            R.string.search_preview_song, result.title,
+                            R.string.search_preview_song,
+                            LibrarySearchText.bidiIsolate(
+                                result.title,
+                            ),
                         ),
                         modifier = Modifier.size(28.dp),
                     )
@@ -1137,7 +1142,8 @@ fun SearchResultRow(
             }
             if (isDownloading) {
                 val loadingLabel = stringResource(
-                    R.string.a11y_download_loading, result.title,
+                    R.string.a11y_download_loading,
+                    LibrarySearchText.bidiIsolate(result.title),
                 )
                 CircularProgressIndicator(
                     modifier = Modifier
@@ -1153,7 +1159,10 @@ fun SearchResultRow(
                     Icon(
                         imageVector = Icons.Filled.Download,
                         contentDescription = stringResource(
-                            R.string.search_download_song, result.title,
+                            R.string.search_download_song,
+                            LibrarySearchText.bidiIsolate(
+                                result.title,
+                            ),
                         ),
                         modifier = Modifier.size(28.dp),
                     )

@@ -1771,6 +1771,7 @@
     <string name="radio_favourite_add">%1$s pasandeeda mein shamil karein</string>
     <string name="radio_favourite_remove">%1$s pasandeeda se hatayen</string>
     <string name="radio_load_more_failed">Aur station nahi aa sakay. Upar wali fehrist mehfooz hai — dobara koshish karein.</string>
+    <string name="v429_radio_partial_no_progress">کچھ اسٹیشن اب بھی نہیں مل سکے، اس لیے اس وقت مزید اسٹیشن شامل نہیں ہو سکے۔ آپ کی اوپر والی فہرست محفوظ ہے — براہ کرم کچھ دیر بعد دوبارہ کوشش کریں۔</string>
     <string name="ambient_rain">Baarish</string>
     <string name="ambient_thunder">Halki garaj</string>
     <string name="ambient_wind">Pahari hawa</string>

@@ -1346,7 +1346,10 @@ fun NowPlayingScreen(
                 Text(
                     text = stringResource(
                         R.string.queue_moved_position,
-                        announcement.title,
+                        // v4.29: bidi-isolated user title.
+                        LibrarySearchText.bidiIsolate(
+                            announcement.title,
+                        ),
                         announcement.position,
                         announcement.total,
                     ),
@@ -1787,12 +1790,25 @@ fun NowPlayingScreen(
                     val isDragging = draggingQueueIndex == queueIndex
                     val latestQueueIndex by
                         rememberUpdatedState(queueIndex)
+                    // v4.29: bidi-isolated user titles in
+                    // every queue TalkBack sentence.
+                    val isolatedTitle =
+                        LibrarySearchText.bidiIsolate(
+                            nextSong.title,
+                        )
                     val moveUpLabel =
-                        stringResource(R.string.queue_move_up, nextSong.title)
+                        stringResource(
+                            R.string.queue_move_up, isolatedTitle,
+                        )
                     val moveDownLabel =
-                        stringResource(R.string.queue_move_down, nextSong.title)
+                        stringResource(
+                            R.string.queue_move_down, isolatedTitle,
+                        )
                     val dragLabel =
-                        stringResource(R.string.queue_drag_handle, nextSong.title)
+                        stringResource(
+                            R.string.queue_drag_handle,
+                            isolatedTitle,
+                        )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -1903,7 +1919,7 @@ fun NowPlayingScreen(
                                 }
                                 val removeLabel = stringResource(
                                     R.string.queue_remove_named,
-                                    nextSong.title,
+                                    isolatedTitle,
                                 )
                                 androidx.compose.material3.TextButton(
                                     modifier = Modifier.semantics {

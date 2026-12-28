@@ -1840,13 +1840,21 @@ fun AiDownloadsSection(
                         Button(
                             onClick = {
                                 val store = AiSongsStore(context)
-                                staleRows.forEach { row ->
+                                // v4.29: close only when every
+                                // cleanup truly saved; a
+                                // protected user verdict or a
+                                // failed save keeps the dialog
+                                // honest instead of claiming
+                                // success.
+                                val cleaned = staleRows.map { row ->
                                     store.removeCleanup(
                                         row.entry.videoId,
                                         row.entry.category,
                                     )
                                 }
-                                cleanupConfirm = false
+                                if (cleaned.all { it }) {
+                                    cleanupConfirm = false
+                                }
                                 refresh++
                             },
                         ) {

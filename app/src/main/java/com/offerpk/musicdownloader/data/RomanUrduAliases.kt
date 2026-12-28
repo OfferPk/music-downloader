@@ -28,29 +28,62 @@ object RomanUrduAliases {
         "yaad" to "یاد", "dard" to "درد",
         "muhabbat" to "محبت", "qawali" to "قوالی",
         "udas" to "اداس", "yad" to "یاد",
+        // v4.29: mood words already used by AI taste must
+        // share the tombstone/search identity too, or a
+        // deleted "Judai" returns as "جدائی".
+        "judai" to "جدائی", "bewafa" to "بے وفا",
+        "tanha" to "تنہا", "gham" to "غم",
+        "sukoon" to "سکون", "aaram" to "آرام",
+        "khushi" to "خوشی", "shaadi" to "شادی",
+        "shadi" to "شادی", "mehndi" to "مہندی",
+        "rona" to "رونا",
     )
 
+    /**
+     * Alias targets folded exactly like candidate tokens
+     * (v4.29): مدینہ/مدینے and بے وفا/بیوفا must land on
+     * one key, not two spellings of the same word. The
+     * phrase target بے وفا folds to the joined بیوفا;
+     * normalizeKey joins the two candidate tokens the
+     * same way before canonicalising.
+     */
+    private fun foldTarget(raw: String): String =
+        ContentCategoryClassifier.foldScript(raw)
+            .replace(" ", "")
+            .replace("ے", "ی")
+            .replace("ہ", "ی")
+            .lowercase()
+
+    private val CANONICAL: Map<String, String> =
+        ALIASES.mapValues { foldTarget(it.value) }
+
     private val ALIASES_REVERSE: Map<String, Set<String>> =
-        ALIASES.entries.groupBy({ it.value }, { it.key })
+        CANONICAL.entries.groupBy({ it.value }, { it.key })
             .mapValues { it.value.toSet() }
 
     /** Urdu-script canonical form of one normalized token. */
     fun canonicalToken(token: String): String =
-        ALIASES[token] ?: token
+        CANONICAL[token] ?: CANONICAL.entries
+            .firstOrNull { it.value == foldTarget(token) }
+            ?.value ?: token
 
     fun canonicalTokens(tokens: List<String>): List<String> =
         tokens.map { canonicalToken(it) }
 
     fun isAliasToken(token: String): Boolean =
-        token in ALIASES || token in ALIASES_REVERSE
+        token in CANONICAL || token in ALIASES_REVERSE ||
+            foldTarget(token) in ALIASES_REVERSE
 
     /** One Roman spelling for an Urdu alias, if known. */
     fun primaryRomanToken(token: String): String =
-        ALIASES_REVERSE[token]?.sorted()?.firstOrNull() ?: token
+        ALIASES_REVERSE[token]?.sorted()?.firstOrNull()
+            ?: ALIASES_REVERSE[foldTarget(token)]
+                ?.sorted()?.firstOrNull() ?: token
 
     /** True for an Urdu canonical alias target such as دل. */
     fun isCanonicalAlias(token: String): Boolean =
-        token in ALIASES_REVERSE
+        token in ALIASES_REVERSE ||
+            foldTarget(token) in ALIASES_REVERSE
 
     /**
      * Alias closure: token -> Urdu canonical -> every Roman
@@ -59,8 +92,9 @@ object RomanUrduAliases {
      */
     fun expandToken(token: String): Set<String> {
         val canonical = canonicalToken(token)
-        return setOf(token, canonical) +
+        return setOf(token, canonical, foldTarget(token)) +
             ALIASES_REVERSE[canonical].orEmpty() +
-            ALIASES_REVERSE[token].orEmpty()
+            ALIASES_REVERSE[token].orEmpty() +
+            ALIASES_REVERSE[foldTarget(token)].orEmpty()
     }
 }
