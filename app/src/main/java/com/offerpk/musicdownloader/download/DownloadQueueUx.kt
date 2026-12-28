@@ -301,7 +301,16 @@ object DownloadQueueUx {
                         other.category == job.category) &&
                     (other.options == null ||
                         job.options == null ||
-                        other.options == job.options)
+                        other.options == job.options) &&
+                    // v4.22: never cross-pair halves (same
+                    // guard as encodePending) — (Naat, no
+                    // options) + (no category, Video) are two
+                    // asks, not one invented (Naat, Video).
+                    !(other.category != null && other.options == null &&
+                        job.category == null && job.options != null) &&
+                    !(job.category != null && job.options == null &&
+                        other.category == null &&
+                        other.options != null)
             }
             if (index < 0) {
                 kept.add(job)

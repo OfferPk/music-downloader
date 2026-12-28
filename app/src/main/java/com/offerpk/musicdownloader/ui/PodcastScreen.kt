@@ -1349,15 +1349,15 @@ private fun PodcastNowPlayingCard(
             val seekState = if (remainingMs != null) {
                 stringResource(
                     R.string.slider_time_remaining_state,
-                    formatDurationMillis(sliderValue.toLong()),
-                    formatDurationMillis(durationMs),
-                    formatDurationMillis(remainingMs),
+                    formatSpokenDurationMillis(sliderValue.toLong()),
+                    formatSpokenDurationMillis(durationMs),
+                    formatSpokenDurationMillis(remainingMs),
                 )
             } else {
                 stringResource(
                     R.string.slider_time_state,
-                    formatDurationMillis(sliderValue.toLong()),
-                    formatDurationMillis(durationMs),
+                    formatSpokenDurationMillis(sliderValue.toLong()),
+                    formatSpokenDurationMillis(durationMs),
                 )
             }
             Slider(
@@ -1408,11 +1408,22 @@ private fun PodcastNowPlayingCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(-30_000L, -15_000L, 15_000L, 30_000L).forEach { deltaMs ->
+                    val jumpLabel = stringResource(
+                        if (deltaMs < 0) {
+                            R.string.podcast_jump_back
+                        } else {
+                            R.string.podcast_jump_forward
+                        },
+                        (kotlin.math.abs(deltaMs) / 1000).toInt(),
+                    )
                     OutlinedButton(
                         onClick = { onJump(deltaMs) },
                         enabled = durationMs > 0,
                         contentPadding = PaddingValues(horizontal = 4.dp),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f)
+                            .semantics {
+                                contentDescription = jumpLabel
+                            },
                     ) {
                         Text(
                             if (deltaMs < 0) {

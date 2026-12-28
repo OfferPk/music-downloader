@@ -204,14 +204,21 @@ internal fun discoverCachePackInfos(
     }
 
 /** Human size for a pack: "0 B", "812 B", "12 KB", "1.2 MB". */
-internal fun formatDiscoverCacheSize(bytes: Long): String {
+internal fun formatDiscoverCacheSize(
+    bytes: Long,
+    urdu: Boolean = java.util.Locale.getDefault()
+        .language == "ur",
+): String {
     val safe = bytes.coerceAtLeast(0L)
+    val b = if (urdu) "بائٹ" else "B"
+    val kb = if (urdu) "کے بی" else "KB"
+    val mb = if (urdu) "ایم بی" else "MB"
     return when {
-        safe < 1_024L -> "$safe B"
-        safe < 1_024L * 1_024L -> "${safe / 1_024L} KB"
+        safe < 1_024L -> "$safe $b"
+        safe < 1_024L * 1_024L -> "${safe / 1_024L} $kb"
         else -> {
             val tenths = safe * 10L / (1_024L * 1_024L)
-            "${tenths / 10L}.${tenths % 10L} MB"
+            "${tenths / 10L}.${tenths % 10L} $mb"
         }
     }
 }

@@ -506,15 +506,15 @@ fun NowPlayingScreen(
         val seekState = if (remainingMs != null) {
             stringResource(
                 R.string.slider_time_remaining_state,
-                formatDurationMillis(effectivePositionMs),
-                formatDurationMillis(durationMs),
-                formatDurationMillis(remainingMs),
+                formatSpokenDurationMillis(effectivePositionMs),
+                formatSpokenDurationMillis(durationMs),
+                formatSpokenDurationMillis(remainingMs),
             )
         } else {
             stringResource(
                 R.string.slider_time_state,
-                formatDurationMillis(effectivePositionMs),
-                formatDurationMillis(durationMs),
+                formatSpokenDurationMillis(effectivePositionMs),
+                formatSpokenDurationMillis(durationMs),
             )
         }
         Slider(

@@ -334,6 +334,9 @@ object AiGeminiIdeasPolicy {
         // v4.21 variant re-uploads of a deleted song.
         "nightcore", "daycore", "spedup", "8d", "acoustic",
         "unplugged", "mashup", "bassboosted",
+        // v4.22: qualifier variants of a deleted song.
+        "piano", "guitar", "female", "male", "duet",
+        "remastered", "remaster", "extended",
     )
 
     // Tempo-shifting variant marks only (v4.11): these earn
@@ -344,11 +347,21 @@ object AiGeminiIdeasPolicy {
         "karaoke", "instrumental", "remix",
         "nightcore", "daycore", "spedup", "8d", "acoustic",
         "unplugged", "mashup", "bassboosted",
+        "piano", "guitar", "female", "male", "duet",
+        "remastered", "remaster", "extended",
     )
 
     private fun stripTombstoneNoise(key: String): String =
         // v4.21: "Bass Boosted" two-token variant.
+        // v4.22: "Sped Up"/"Slowed Down"/"Radio Edit"/
+        // "Original Mix" two-token variants, and a
+        // feat./ft. tail ("Song feat X" == "Song").
         key.replace(Regex("\\bbass boosted\\b"), " ")
+            .replace(Regex("\\bsped up\\b"), " ")
+            .replace(Regex("\\bslowed down\\b"), " ")
+            .replace(Regex("\\bradio edit\\b"), " ")
+            .replace(Regex("\\boriginal mix\\b"), " ")
+            .replace(Regex("\\b(feat|ft|featuring)\\b.*$"), " ")
             .split(' ')
             .filter {
                 it.isNotBlank() && it !in TOMBSTONE_NOISE_WORDS
@@ -362,7 +375,15 @@ object AiGeminiIdeasPolicy {
      * deleted song matches with or without the prefix.
      */
     fun tombstoneTitleKey(title: String, artist: String): String {
-        var tokens = stripTombstoneNoise(normalizeKey(title))
+        // v4.22: feat./ft. tail stripped before normalize
+        // eats the marker word itself.
+        val noFeat = title.replace(
+            Regex(
+                "(?i)\\b(feat\\.?|ft\\.?|featuring)\\b.*$",
+            ),
+            " ",
+        )
+        var tokens = stripTombstoneNoise(normalizeKey(noFeat))
             .split(' ').filter { it.isNotBlank() }
         val artistTokens = stripTombstoneNoise(
             normalizeKey(artist),
@@ -457,7 +478,14 @@ object AiGeminiIdeasPolicy {
             .let { tokens ->
                 tokens.any { it in TOMBSTONE_VARIANT_WORDS } ||
                     tokens.zipWithNext().any {
-                        it.first == "bass" && it.second == "boosted"
+                        (it.first == "bass" && it.second == "boosted") ||
+                            (it.first == "sped" && it.second == "up") ||
+                            (it.first == "slowed" &&
+                                it.second == "down") ||
+                            (it.first == "radio" &&
+                                it.second == "edit") ||
+                            (it.first == "original" &&
+                                it.second == "mix")
                     }
             }
 

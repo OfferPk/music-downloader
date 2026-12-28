@@ -1122,6 +1122,74 @@ object BackupExportSnapshot {
         )
     }
 
+    /**
+     * v4.22: duplicate copies merge field-wise — the
+     * loser's earlier dateAdded, DJ measurement,
+     * bookmarks, lyrics and stats must not vanish from
+     * the backup just because the other copy was richer.
+     */
+    private fun mergeDuplicateRows(
+        winner: BackupSong,
+        loser: BackupSong,
+    ): BackupSong {
+        val djWinner = winner.djBpm != null ||
+            winner.djEnergy != null
+        return winner.copy(
+            isFavourite = winner.isFavourite ||
+                loser.isFavourite,
+            favoritedAt = listOfNotNull(
+                winner.favoritedAt, loser.favoritedAt,
+            ).maxOrNull(),
+            playCount = maxOf(winner.playCount, loser.playCount),
+            lastPlayedAt = listOfNotNull(
+                winner.lastPlayedAt, loser.lastPlayedAt,
+            ).maxOrNull(),
+            dateAddedMs = listOfNotNull(
+                winner.dateAddedMs, loser.dateAddedMs,
+            ).minOrNull(),
+            lyrics = winner.lyrics ?: loser.lyrics,
+            album = winner.album ?: loser.album,
+            genre = winner.genre ?: loser.genre,
+            releaseYear = winner.releaseYear ?: loser.releaseYear,
+            qualityLabel = winner.qualityLabel
+                ?: loser.qualityLabel,
+            durationSec = maxOf(
+                winner.durationSec, loser.durationSec,
+            ),
+            bookmarks = (winner.bookmarks + loser.bookmarks)
+                .distinctBy {
+                    listOf(
+                        it.positionMs, it.title, it.note, it.kind,
+                    ).joinToString("|")
+                },
+            skipStartMs = winner.skipStartMs ?: loser.skipStartMs,
+            skipEndMs = winner.skipEndMs ?: loser.skipEndMs,
+            skipUpdatedAt = winner.skipUpdatedAt
+                ?: loser.skipUpdatedAt,
+            boostSpeakerDb = winner.boostSpeakerDb
+                ?: loser.boostSpeakerDb,
+            boostHeadphoneDb = winner.boostHeadphoneDb
+                ?: loser.boostHeadphoneDb,
+            boostCarDb = winner.boostCarDb ?: loser.boostCarDb,
+            djBpm = if (djWinner) winner.djBpm else loser.djBpm,
+            djEnergy = if (djWinner) {
+                winner.djEnergy
+            } else {
+                loser.djEnergy
+            },
+            djConfidence = if (djWinner) {
+                winner.djConfidence
+            } else {
+                loser.djConfidence
+            },
+            djAnalyzedAt = if (djWinner) {
+                winner.djAnalyzedAt
+            } else {
+                loser.djAnalyzedAt
+            },
+        )
+    }
+
     fun sanitize(data: BackupData): BackupData {
         val byKey = LinkedHashMap<String, BackupSong>()
         for (raw in data.songs) {
@@ -1130,20 +1198,9 @@ object BackupExportSnapshot {
             val existing = byKey[key]
             byKey[key] = when {
                 existing == null -> song
-                richness(song) > richness(existing) -> song.copy(
-                    isFavourite = song.isFavourite ||
-                        existing.isFavourite,
-                    playCount = maxOf(
-                        song.playCount, existing.playCount,
-                    ),
-                )
-                else -> existing.copy(
-                    isFavourite = existing.isFavourite ||
-                        song.isFavourite,
-                    playCount = maxOf(
-                        existing.playCount, song.playCount,
-                    ),
-                )
+                richness(song) > richness(existing) ->
+                    mergeDuplicateRows(song, existing)
+                else -> mergeDuplicateRows(existing, song)
             }
         }
         val librariesByName =

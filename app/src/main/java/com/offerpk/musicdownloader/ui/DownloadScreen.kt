@@ -1317,8 +1317,7 @@ private fun StorageManagerSection(onCleanupBroken: () -> Unit) {
             )
         }
     }
-    fun mb(bytes: Long): String =
-        "%.1f MB".format(java.util.Locale.US, bytes / 1_000_000.0)
+    fun mb(bytes: Long): String = formatFileSize(bytes)
     Text(
         text = stringResource(R.string.storage_title),
         style = MaterialTheme.typography.titleMedium,

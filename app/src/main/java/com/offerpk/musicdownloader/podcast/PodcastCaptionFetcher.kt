@@ -356,9 +356,11 @@ class PodcastCaptionFetcher(context: Context) {
         val message = lastError?.message ?: ""
         // yt-dlp says so plainly when a video has no subtitles at
         // all; that is NoCaptions, not a failure to frighten with.
+        // v4.22: a mislabelled track is NOT clean
+        // no-captions — it must not write the 7-day
+        // negative marker and hide real captions.
         return if ("no subtitles" in message.lowercase() ||
-            "no automatic captions" in message.lowercase() ||
-            message == "mislabelled caption track"
+            "no automatic captions" in message.lowercase()
         ) {
             CaptionFetchResult.NoCaptions
         } else {

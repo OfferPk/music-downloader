@@ -291,14 +291,17 @@ object RadioBrowser {
             "tag" to "islamic", "tag" to "naat",
             "tag" to "quran", "tag" to "اسلامی",
             "tag" to "نعت", "tag" to "قرآن",
+            // v4.22: Arabic-spelling variants requested too.
+            "tag" to "اسلامي", "tag" to "قران",
         )
         RadioCategory.PUNJABI -> listOf(
             "tag" to "punjabi", "language" to "punjabi",
-            "tag" to "پنجابی",
+            "tag" to "پنجابی", "tag" to "پنجابي",
+            "language" to "پنجابی",
         )
         RadioCategory.URDU -> listOf(
             "language" to "urdu", "tag" to "urdu",
-            "tag" to "اردو",
+            "tag" to "اردو", "language" to "اردو",
         )
         RadioCategory.HINDI -> listOf(
             "language" to "hindi", "tag" to "hindi",
@@ -432,7 +435,7 @@ object RadioBrowser {
             RadioCategory.NEWS -> tagged("news")
             RadioCategory.SPORTS -> tagged("sports", "sport")
             RadioCategory.ISLAMIC ->
-                tagged("islamic", "naat", "quran", "اسلامی", "قرآن", "نعت")
+                tagged("islamic", "naat", "quran", "اسلامی", "قران", "نعت")
             RadioCategory.PUNJABI ->
                 tagged("punjabi", "پنجابی", "ਪੰਜਾਬੀ") ||
                     spoken("punjabi", "پنجابی", "ਪੰਜਾਬੀ")
@@ -461,7 +464,13 @@ object RadioBrowser {
     }
 
     private fun tagTokens(raw: String): Set<String> =
+        // v4.22: fold Arabic-script variants to Urdu forms
+        // so اسلامي/پنجابي/قران match اسلامی/پنجابی/قرآن.
         raw.lowercase()
+            .replace('ي', 'ی').replace('ى', 'ی')
+            .replace('ك', 'ک')
+            .replace('ه', 'ہ').replace('ة', 'ہ')
+            .replace("قرآن", "قران")
             // v4.02 Unicode letters: Urdu-script tags tokenize.
             .split(Regex("[^\\p{L}\\p{M}\\p{N}]+"))
             .filter { it.isNotEmpty() }

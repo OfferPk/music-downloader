@@ -673,14 +673,18 @@ object PodcastAiPolicy {
      * accident — a refresh tap after the cap must not
      * mint a fresh pick either ([generationAllowed]).
      */
-    /** v4.19: one feedback event per episode+action. */
+    /**
+     * v4.19: one feedback event per episode+action.
+     * v4.22: the latest explicit verdict wins — SKIP then
+     * LISTEN makes the episode eligible again, LISTEN then
+     * SKIP blocks it; both events never net against each
+     * other forever.
+     */
     fun feedbackWith(
         existing: List<PodcastFeedback>,
         event: PodcastFeedback,
     ): List<PodcastFeedback> =
-        existing.filterNot {
-            it.id == event.id && it.action == event.action
-        } + event
+        existing.filterNot { it.id == event.id } + event
 
     fun skipDecision(
         skipsDay: String,

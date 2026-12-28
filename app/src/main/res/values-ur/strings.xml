@@ -141,7 +141,7 @@
     <string name="library_play_all_shuffle">سب چلائیں (شفل)</string>
     <string name="library_all">تمام گانے</string>
     <string name="library_favourites">پسندیدہ</string>
-    <string name="library_empty">ابھی کوئی گانا نہیں۔\nڈاؤن لوڈ ٹیب پر یوٹیوب کا لنک چسپاں کریں، وہ یہاں نظر آئے گا۔</string>
+    <string name="library_empty">ابھی یہاں کچھ نہیں ہے۔\nڈاؤن لوڈ ٹیب پر یوٹیوب کا لنک چسپاں کریں، وہ یہاں نظر آئے گا۔</string>
     <string name="library_empty_favourites">ابھی کوئی پسندیدہ گانا نہیں۔\nکسی گانے پر دل کے نشان کو دبا کر اسے یہاں شامل کریں۔</string>
     <string name="library_delete_title">کیا یہ گانا حذف کریں؟</string>
     <string name="library_delete_body">ڈاؤن لوڈ شدہ فائل اس فون سے ہٹا دی جائے گی۔</string>
@@ -324,6 +324,8 @@
     <string name="queue_edit_refused">قطار کی یہ تبدیلی قبول نہیں ہوئی — قطار ویسی کی ویسی ہے۔</string>
     <string name="podcast_skip_back_15">15 سیکنڈ پیچھے</string>
     <string name="podcast_skip_forward_15">15 سیکنڈ آگے</string>
+    <string name="podcast_jump_back">%1$d سیکنڈ پیچھے</string>
+    <string name="podcast_jump_forward">%1$d سیکنڈ آگے</string>
     <string name="v421_library_search_results">%2$s میں %1$d نتائج</string>
     <string name="now_playing_skip_back_10">10 سیکنڈ پیچھے</string>
     <string name="now_playing_skip_forward_10">10 سیکنڈ آگے</string>
@@ -402,7 +404,7 @@
     <string name="library_sort_newest">نئے پہلے</string>
     <string name="library_sort_title">نام الف تا یے</string>
     <string name="library_sort_artist">گلوکار الف تا یے</string>
-    <string name="library_no_match">\"%1$s\" سے کوئی گانا نہیں ملا۔</string>
+    <string name="library_no_match">اس حصے میں \"%1$s\" سے کچھ نہیں ملا۔</string>
     <string name="library_autosort">پرانی لائبریری خود ترتیب دیں</string>
     <string name="library_autosort_running">پرانی لائبریری خود ترتیب ہو رہی ہے…</string>
     <string name="library_autosort_title">پرانی لائبریری خود ترتیب دوں؟</string>

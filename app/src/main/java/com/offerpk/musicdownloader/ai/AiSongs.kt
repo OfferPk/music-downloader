@@ -507,7 +507,11 @@ object AiSongsPolicy {
                 // the strongest mood evidence there is.
                 val playlists = playlistNamesBySongId[song.id]
                     .orEmpty().distinct()
-                weight += playlists.size * 6.0
+                // v4.22: an explicitly un-kept song must not
+                // teach positive taste through playlist or
+                // loved evidence.
+                val unKept = record?.keptChoice == false
+                if (!unKept) weight += playlists.size * 6.0
                 // Recently played = current mood.
                 val lastPlayed = song.lastPlayedAt ?: 0L
                 if (lastPlayed > 0) {
@@ -521,7 +525,7 @@ object AiSongsPolicy {
                 }
                 // Liked / kept / fully played AI song: learn
                 // fast toward exactly that artist and mood.
-                val aiLoved = entry != null &&
+                val aiLoved = entry != null && !unKept &&
                     (song.isFavourite ||
                         (record?.keptChoice ?: record?.kept) == true ||
                         (record?.fullPlays ?: 0) > 0)
@@ -545,7 +549,11 @@ object AiSongsPolicy {
                     ).joinToString(" "),
                     weight,
                 )
-                playlists.forEach { name -> addMoods(name, 8.0) }
+                if (!unKept) {
+                    playlists.forEach { name ->
+                        addMoods(name, 8.0)
+                    }
+                }
                 // Measured tempo/energy is mood evidence too,
                 // never invented when unmeasured.
                 // v3.72: stale analysis does not teach taste.
