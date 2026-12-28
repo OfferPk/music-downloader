@@ -638,6 +638,9 @@ fun LyricsSheet(
                                     Text(
                                         text = pair.alternate,
                                         fontSize = (fontSize - 2).sp,
+                                        lineHeight = lyricsLineHeightSp(
+                                            fontSize - 2, pair.alternate,
+                                        ).sp,
                                         fontWeight = if (index == active) {
                                             FontWeight.Bold
                                         } else {
@@ -703,6 +706,9 @@ fun LyricsSheet(
                                     Text(
                                         text = pair.alternate,
                                         fontSize = (fontSize - 2).sp,
+                                        lineHeight = lyricsLineHeightSp(
+                                            fontSize - 2, pair.alternate,
+                                        ).sp,
                                         color = MaterialTheme.colorScheme
                                             .onSurfaceVariant,
                                         modifier = Modifier.fillMaxWidth()

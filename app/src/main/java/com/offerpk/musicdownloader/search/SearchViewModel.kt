@@ -80,9 +80,10 @@ class SearchViewModel(
      * be cleared from the Search tab.
      */
     private val _recentSearches = MutableStateFlow(
-        RecentSearches.decode(settings?.recentSearches),
+        RecentSearches.decodeEntries(settings?.recentSearches),
     )
-    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+    val recentSearches: StateFlow<List<RecentSearchEntry>> =
+        _recentSearches.asStateFlow()
 
     fun clearRecentSearches() {
         _recentSearches.value = emptyList()
@@ -91,8 +92,9 @@ class SearchViewModel(
 
     fun removeRecentSearch(query: String) {
         _recentSearches.value =
-            RecentSearches.remove(_recentSearches.value, query)
-        settings?.recentSearches = RecentSearches.encode(_recentSearches.value)
+            RecentSearches.removeEntry(_recentSearches.value, query)
+        settings?.recentSearches =
+            RecentSearches.encodeEntries(_recentSearches.value)
     }
 
     /**
@@ -160,10 +162,15 @@ class SearchViewModel(
         persistSavedSearches()
     }
 
-    private fun recordRecentSearch(query: String) {
-        _recentSearches.value =
-            RecentSearches.add(_recentSearches.value, query)
-        settings?.recentSearches = RecentSearches.encode(_recentSearches.value)
+    private fun recordRecentSearch(
+        query: String,
+        category: ContentCategory?,
+    ) {
+        _recentSearches.value = RecentSearches.addEntry(
+            _recentSearches.value, query, category,
+        )
+        settings?.recentSearches =
+            RecentSearches.encodeEntries(_recentSearches.value)
     }
 
     /**
@@ -173,12 +180,17 @@ class SearchViewModel(
      */
     private var previewJob: Job? = null
 
-    fun search(query: String, savedId: String? = null) {
+    fun search(
+        query: String,
+        savedId: String? = null,
+        category: ContentCategory? = null,
+    ) {
         if (query.isBlank()) return
         // Remember the query even if this attempt then fails
         // (offline, engine still starting): it is still what the
-        // user searched for, and one tap retries it.
-        recordRecentSearch(query)
+        // user searched for, and one tap retries it. v4.25:
+        // the section it ran under is remembered with it.
+        recordRecentSearch(query, category)
         pendingSavedId = savedId
         if (!downloadEngine.engineReady.value) {
             _state.value = SearchUiState.Error(

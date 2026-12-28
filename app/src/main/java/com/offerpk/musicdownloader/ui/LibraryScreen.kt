@@ -26,7 +26,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -257,6 +259,10 @@ fun LibraryScreen(
         // "pasandeeda dikhao" lands on its Favourites list.
         // Navigation only either way: nothing plays.
         requestedSection?.let { section = it }
+        // v4.25: a shortcut landing shows the whole
+        // section — a stale search query must not make
+        // the library look empty.
+        searchQuery = ""
         filter = if (requestedFavourites) {
             LibraryFilter.FAVOURITES
         } else {
@@ -271,6 +277,7 @@ fun LibraryScreen(
         val request = landingRequest ?: return@LaunchedEffect
         val landing = request.landing
         landing.section?.let { section = it }
+        searchQuery = ""
         filter = LibraryFilter.valueOf(landing.filterName)
         browseGroupKey = null
         // Let the landed segment compose, then scroll its
@@ -496,6 +503,7 @@ fun LibraryScreen(
             filter != LibraryFilter.SMART &&
             filter != LibraryFilter.DEFAULT100
         ) {
+            val focusManager = LocalFocusManager.current
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -521,6 +529,11 @@ fun LibraryScreen(
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                // v4.25: keyboard Search dismisses the
+                // keyboard; live filtering already ran.
+                keyboardActions = KeyboardActions(
+                    onSearch = { focusManager.clearFocus() },
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, top = 12.dp, end = 16.dp),

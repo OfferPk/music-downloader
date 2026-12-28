@@ -132,7 +132,12 @@ internal object LibraryListLogic {
 
 /** Normalized key with digit runs zero-padded (v4.07). Pure. */
 internal fun naturalSortKey(text: String): String {
-    val normalized = LibrarySearchText.normalize(text)
+    // v4.25: search folding maps bari ye to choti ye,
+    // but sort must keep them apart (بڑی before بڑے) —
+    // park it on a private-use marker through folding.
+    val normalized = LibrarySearchText.normalize(
+        text.replace('ے', '\u06EF'),
+    )
     val padded = Regex("\\d+").replace(normalized) {
         it.value.padStart(12, '0')
     }
@@ -141,7 +146,11 @@ internal fun naturalSortKey(text: String): String {
     // "نام الف تا یے" promise. Rank each Urdu letter.
     return buildString(padded.length * 2) {
         for (ch in padded) {
-            val rank = URDU_RANK[ch]
+            val rank = if (ch == '\u06EF') {
+                URDU_RANK['ے']
+            } else {
+                URDU_RANK[ch]
+            }
             if (rank != null) {
                 append('~')
                 append(rank.toString().padStart(2, '0'))

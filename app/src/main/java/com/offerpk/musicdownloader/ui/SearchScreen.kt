@@ -137,10 +137,11 @@ fun SearchScreen(
         mutableStateOf(20)
     }
     val offlinePage = remember(
-        downloadedSongs, query, offlineLimit,
+        downloadedSongs, query, offlineLimit, filters.category,
     ) {
         SearchResultsPolicy.offlineDownloadedMatchesPage(
             downloadedSongs, query, offlineLimit,
+            filters.category,
         )
     }
     val offlineMatches = offlinePage.first
@@ -159,7 +160,9 @@ fun SearchScreen(
     }
 
     fun runSearch() {
-        if (query.isNotBlank()) viewModel.search(query)
+        if (query.isNotBlank()) {
+            viewModel.search(query, category = filters.category)
+        }
     }
 
     // Saved-search dialogs (save / rename / delete). Delete asks
@@ -352,13 +355,21 @@ fun SearchScreen(
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(recentSearches, key = { it.lowercase() }) { recent ->
-                    // A recent Naat/Qawwali search says so and
-                    // re-runs with that category filter on
-                    // (v3.14), so its results stay in their own
-                    // section instead of mixing with songs.
-                    val recentCategory =
-                        ContentCategoryClassifier.classify(recent)
+                items(
+                    recentSearches,
+                    key = { it.query.lowercase() },
+                ) { entry ->
+                    // v4.25: the section this search ran
+                    // under was saved with it — never
+                    // re-guessed from the query words, so
+                    // a singer named Mustafa keeps Songs
+                    // and a Naat search stays Naat. Legacy
+                    // entries without a saved section fall
+                    // back to the old classifier guess.
+                    val recent = entry.query
+                    val recentCategory = entry.category
+                        ?: ContentCategoryClassifier
+                            .classify(recent)
                     AssistChip(
                         onClick = {
                             query = recent
@@ -370,7 +381,10 @@ fun SearchScreen(
                                 } else {
                                     recentCategory.name
                                 }
-                            viewModel.search(recent)
+                            viewModel.search(
+                                recent,
+                                category = recentCategory,
+                            )
                         },
                         label = {
                             Text(
@@ -402,7 +416,10 @@ fun SearchScreen(
                     query = plan.query
                     filterCategoryName = plan.filters.category?.name ?: ""
                     filterDownloadedOnly = false
-                    viewModel.search(plan.query, plan.savedId)
+                    viewModel.search(
+                        plan.query, plan.savedId,
+                        plan.filters.category,
+                    )
                 },
                 onRename = { renameTargetId = it.id },
                 onDelete = { deleteTargetId = it.id },

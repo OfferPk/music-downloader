@@ -150,15 +150,17 @@ fun TrimmerScreen(song: Song, modifier: Modifier = Modifier) {
                 AudioTrimmer.formatTimestamp(range.start.toLong()),
                 AudioTrimmer.formatTimestamp(range.endInclusive.toLong()),
             )
-            RangeSlider(
-                value = range,
-                onValueChange = { range = it },
-                valueRange = 0f..durationMs.toFloat(),
-                modifier = Modifier.fillMaxWidth().semantics {
-                    contentDescription = trimRangeLabel
-                    stateDescription = trimRangeState
-                },
-            )
+            MediaLtr { // v4.25: media slider LTR in Urdu RTL
+                RangeSlider(
+                    value = range,
+                    onValueChange = { range = it },
+                    valueRange = 0f..durationMs.toFloat(),
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        contentDescription = trimRangeLabel
+                        stateDescription = trimRangeState
+                    },
+                )
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = {

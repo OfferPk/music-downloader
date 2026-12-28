@@ -293,6 +293,13 @@ object RadioBrowser {
             "tag" to "نعت", "tag" to "قرآن",
             // v4.22: Arabic-spelling variants requested too.
             "tag" to "اسلامي", "tag" to "قران",
+            // v4.25: Qawwali/Hamd/Tilawat/Nasheed stations
+            // belong to Islamic browse too — a station
+            // tagged only "qawwali" never arrived before.
+            "tag" to "qawwali", "tag" to "hamd",
+            "tag" to "tilawat", "tag" to "nasheed",
+            "tag" to "قوالی", "tag" to "حمد",
+            "tag" to "تلاوت", "tag" to "نشید",
         )
         RadioCategory.PUNJABI -> listOf(
             "tag" to "punjabi", "language" to "punjabi",
@@ -443,8 +450,11 @@ object RadioBrowser {
             RadioCategory.ALL -> true
             RadioCategory.NEWS -> tagged("news")
             RadioCategory.SPORTS -> tagged("sports", "sport")
-            RadioCategory.ISLAMIC ->
-                tagged("islamic", "naat", "quran", "اسلامی", "قران", "نعت")
+            RadioCategory.ISLAMIC -> tagged(
+                "islamic", "naat", "quran", "اسلامی", "قران",
+                "نعت", "qawwali", "hamd", "tilawat",
+                "nasheed", "قوالی", "حمد", "تلاوت", "نشید",
+            )
             RadioCategory.PUNJABI ->
                 tagged("punjabi", "پنجابی", "ਪੰਜਾਬੀ") ||
                     spoken("punjabi", "پنجابی", "ਪੰਜਾਬੀ")

@@ -176,9 +176,9 @@ class SearchRobustnessTest {
             song(2, "b", "Tum Hi Aana"),
             song(3, "c", "Other Song", uploader = "Tum Hi Ho Channel"),
         )
-        // Newest download first.
+        // v4.25: exact title first, then newest.
         assertEquals(
-            listOf("c", "a"),
+            listOf("a", "c"),
             SearchResultsPolicy.offlineDownloadedMatches(songs, "tum hi ho")
                 .map { it.videoId },
         )

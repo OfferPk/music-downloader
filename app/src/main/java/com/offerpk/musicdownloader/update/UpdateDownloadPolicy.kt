@@ -319,7 +319,13 @@ object UpdateDownloadPolicy {
                 // inside the asset whose length agrees;
                 // the caller resumes for the rest.
                 start == existingBytes &&
-                    total == expectedBytes &&
+                    // v4.25: "bytes a-b/*" (total unknown)
+                    // is lawful HTTP; start/end/length +
+                    // write cap + final SHA-256 still guard.
+                    (total == expectedBytes ||
+                        (total == null &&
+                            contentRangeHeader?.trim()
+                                ?.endsWith("/*") == true)) &&
                     end != null &&
                     end in existingBytes until expectedBytes &&
                     // v4.21: chunked 206 has no length; the

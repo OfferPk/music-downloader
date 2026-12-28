@@ -72,6 +72,30 @@ class ShareStartGate {
  * (auto-classify) is its own pair, as in retry/held identity.
  */
 object QueueDedupe {
+    /**
+     * v4.25: one YouTube video in many link shapes
+     * (youtu.be/X, watch?v=X&si=.., shorts/X,
+     * music.youtube.com) is one job — exact-string
+     * dedupe downloaded it twice. Category and options
+     * stay in the pair key, so the explicit Naat copy
+     * of a Songs job still queues. Playlist links are
+     * never canonicalised into a single video.
+     */
+    fun canonicalUrlKey(url: String): String {
+        val trimmed = url.trim()
+        if ("list=" in trimmed) return trimmed
+        val id = Regex(
+            "(?:youtu\\.be/|youtube(?:-nocookie)?\\.com/" +
+                "(?:watch\\?[^#]*[?&]v=|shorts/|live/|" +
+                "embed/|v/))([A-Za-z0-9_-]{6,})",
+        ).find(trimmed)?.groupValues?.get(1)
+            ?: Regex(
+                "youtube(?:-nocookie)?\\.com/watch\\?v=" +
+                    "([A-Za-z0-9_-]{6,})",
+            ).find(trimmed)?.groupValues?.get(1)
+        return id?.let { "yt:$it" } ?: trimmed
+    }
+
     fun isAlreadyQueued(
         existing: List<List<String?>>,
         owner: String,
@@ -80,6 +104,9 @@ object QueueDedupe {
         options: String? = null,
     ): Boolean = url.isNotBlank() &&
         existing.any {
-            it == listOf(owner, url, category, options)
+            it.size == 4 && it[0] == owner &&
+                it[1]?.let { canonicalUrlKey(it) } ==
+                canonicalUrlKey(url) &&
+                it[2] == category && it[3] == options
         }
 }

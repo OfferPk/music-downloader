@@ -146,6 +146,21 @@ class UpdateViewModel(
     private val checkGeneration =
         java.util.concurrent.atomic.AtomicInteger(0)
 
+    /**
+     * v4.25: every transfer state write goes through the
+     * generation gate — a cancelled/superseded transfer
+     * must not resurrect Failed/Downloading over Idle or
+     * over the newer download.
+     */
+    private fun setStateIfCurrent(
+        generation: Int,
+        state: UpdateState,
+    ): Boolean {
+        if (generation != downloadGeneration.get()) return false
+        _state.value = state
+        return true
+    }
+
     // v3.98 single-flight: downloadUpdate used to guard only on
     // the Downloading state, which is set asynchronously inside
     // the transfer — a fast double-tap started two transfers
@@ -763,7 +778,7 @@ class UpdateViewModel(
             attempt++
             try {
                 val (status, retryAfterMs) =
-                    transferOnce(release, part, existing)
+                    transferOnce(release, part, existing, generation)
                 val nowHave = if (part.exists()) part.length() else 0L
                 if (nowHave == release.apkSizeBytes) {
                     finishDownloaded(release, file, part, generation)
@@ -777,19 +792,19 @@ class UpdateViewModel(
                     UpdateDownloadPolicy
                         .isPermanentServerRefusal(status)
                 ) {
-                    _state.value = UpdateState.Failed(
+                    setStateIfCurrent(generation, UpdateState.Failed(
                         context.getString(
                             R.string.err_update_server_refused,
                             status,
                         ),
                         canRetry = true,
-                    )
+                    ))
                     return
                 }
                 // Stream ended early or a retryable status:
                 // resume after a pause, bytes kept.
                 if (attempt >= UpdateDownloadPolicy.MAX_ATTEMPTS) {
-                    _state.value = UpdateState.Failed(
+                    setStateIfCurrent(generation, UpdateState.Failed(
                         if (status != null && status in 400..599) {
                             context.getString(
                                 R.string.err_update_server_refused,
@@ -799,7 +814,7 @@ class UpdateViewModel(
                             text(R.string.err_update_download_interrupted)
                         },
                         canRetry = true,
-                    )
+                    ))
                     return
                 }
                 // v4.11: server asked for a long wait —
@@ -808,16 +823,16 @@ class UpdateViewModel(
                 if (UpdateDownloadPolicy
                         .retryAfterTooLong(retryAfterMs)
                 ) {
-                    _state.value = UpdateState.Failed(
+                    setStateIfCurrent(generation, UpdateState.Failed(
                         context.getString(
                             R.string.err_update_server_refused,
                             status ?: 429,
                         ),
                         canRetry = true,
-                    )
+                    ))
                     return
                 }
-                showRetrying(release, nowHave)
+                showRetrying(release, nowHave, generation)
                 delay(
                     UpdateDownloadPolicy.retryDelayMs(
                         attempt, retryAfterMs,
@@ -832,13 +847,13 @@ class UpdateViewModel(
                 // is stale — forget it so Retry re-checks
                 // instead of fetching the wrong asset again.
                 lastRelease = null
-                _state.value = UpdateState.Failed(
+                setStateIfCurrent(generation, UpdateState.Failed(
                     context.getString(
                         R.string.err_update_server_refused,
                         e.status,
                     ),
                     canRetry = true,
-                )
+                ))
                 return
             } catch (e: IOException) {
                 val kind = UpdateDownloadPolicy.classifyFailure(
@@ -852,16 +867,16 @@ class UpdateViewModel(
                             e.javaClass.simpleName + " " +
                             (e.message ?: "") + " path=" +
                             part.absolutePath
-                    _state.value = UpdateState.Failed(
+                    setStateIfCurrent(generation, UpdateState.Failed(
                         text(R.string.err_download_save_path),
                         canRetry = true,
-                    )
+                    ))
                     return
                 }
                 if (kind == UpdateDownloadPolicy.FailureKind.STORAGE) {
                     val remaining = release.apkSizeBytes -
                         (if (part.exists()) part.length() else 0L)
-                    _state.value = UpdateState.Failed(
+                    setStateIfCurrent(generation, UpdateState.Failed(
                         context.getString(
                             R.string.err_update_no_space_detail,
                             UpdateLogic.formatBytes(remaining),
@@ -870,11 +885,11 @@ class UpdateViewModel(
                             ),
                         ),
                         canRetry = true,
-                    )
+                    ))
                     return
                 }
                 if (attempt >= UpdateDownloadPolicy.MAX_ATTEMPTS) {
-                    _state.value = UpdateState.Failed(
+                    setStateIfCurrent(generation, UpdateState.Failed(
                         text(
                             if (e.message?.contains(
                                     UpdateDownloadPolicy
@@ -888,20 +903,25 @@ class UpdateViewModel(
                             },
                         ),
                         canRetry = true,
-                    )
+                    ))
                     return
                 }
                 showRetrying(
                     release,
                     if (part.exists()) part.length() else 0L,
+                    generation,
                 )
                 delay(UpdateDownloadPolicy.backoffMs(attempt))
             }
         }
     }
 
-    private fun showRetrying(release: LatestRelease, done: Long) {
-        _state.value = UpdateState.Downloading(
+    private fun showRetrying(
+        release: LatestRelease,
+        done: Long,
+        generation: Int,
+    ) {
+        setStateIfCurrent(generation, UpdateState.Downloading(
             percent = UpdateLogic.percent(done, release.apkSizeBytes),
             doneBytes = done,
             totalBytes = release.apkSizeBytes,
@@ -911,7 +931,7 @@ class UpdateViewModel(
                 UpdateLogic.formatBytes(release.apkSizeBytes),
             ),
             versionName = release.versionName,
-        )
+        ))
     }
 
     /**
@@ -927,6 +947,7 @@ class UpdateViewModel(
         release: LatestRelease,
         part: File,
         existing: Long,
+        generation: Int,
     ): Pair<Int?, Long?> {
         var url = release.apkUrl
         var redirects = 0
@@ -1110,7 +1131,8 @@ class UpdateViewModel(
                                         256 * 1024L
                                     ) {
                                         lastShown = done
-                                        _state.value =
+                                        setStateIfCurrent(
+                                            generation,
                                             UpdateState.Downloading(
                                                 percent = UpdateLogic
                                                     .percent(
@@ -1123,7 +1145,8 @@ class UpdateViewModel(
                                                     .apkSizeBytes,
                                                 versionName = release
                                                     .versionName,
-                                            )
+                                            ),
+                                        )
                                     }
                                 }
                                 out.flush()
