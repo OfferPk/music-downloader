@@ -101,12 +101,9 @@ fun MainBottomBar(
             maxWidth.value.toInt(),
             LocalDensity.current.fontScale,
         )
-        // v4.23: selected-only label reads at >=11sp.
-        val effectiveNavLabelSp = if (showAllLabels) {
-            navLabelSp
-        } else {
-            maxOf(navLabelSp, 11f)
-        }
+        // v4.28: fit size wins — 11sp floor clipped
+        // "Download" to "Downlo…" at 360dp.
+        val effectiveNavLabelSp = navLabelSp
         NavigationBar {
             val tab_downloadLabel = stringResource(R.string.tab_download)
             NavigationBarItem(

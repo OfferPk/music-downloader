@@ -416,9 +416,7 @@ class PodcastAiStore(context: Context) {
     }
 
     /** User's own reset: forget feedback and today's pick. */
-    fun reset() {
-        AiVault.delete(file)
-    }
+    fun reset(): Boolean = AiVault.delete(file)
 
     companion object {
         /**

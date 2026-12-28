@@ -173,7 +173,7 @@ private val AppTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 24.sp,
-        letterSpacing = 0.15.sp,
+        letterSpacing = 0.sp,
     ),
 )
 
@@ -243,14 +243,10 @@ fun MusicDownloaderTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             shapes = AppShapes,
-            typography = if (
-                LocalConfiguration.current.locales[0]
-                    .language == "ur"
-            ) {
-                urduTypography(AppTypography)
-            } else {
-                AppTypography
-            },
+            // v4.28: Urdu titles appear in English UI too;
+            // letter-spacing breaks Nastaliq joining, so
+            // the zero-spacing/tall-line form always applies.
+            typography = urduTypography(AppTypography),
             content = content,
         )
     }

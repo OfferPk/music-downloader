@@ -469,9 +469,7 @@ class AiRecordStore(context: Context) {
         }
     }
 
-    fun reset() {
-        AiVault.delete(file)
-    }
+    fun reset(): Boolean = AiVault.delete(file)
 
     companion object {
         /** Schema check (v3.70): events must be an array. */

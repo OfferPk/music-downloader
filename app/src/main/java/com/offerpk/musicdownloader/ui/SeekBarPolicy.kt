@@ -52,4 +52,32 @@ object SeekBarPolicy {
         if (durationMs <= 0L) return 0L
         return dragPositionMs.toLong().coerceIn(0L, durationMs)
     }
+
+    /**
+     * v4.28: TalkBack setProgress quantised to a 10s
+     * step from the current position, so the default
+     * accessibility jump is never a huge slice.
+     */
+    fun accessibilityTargetMs(
+        requestedMs: Float,
+        positionMs: Long,
+        durationMs: Long,
+        stepMs: Long = 10_000L,
+    ): Long {
+        if (durationMs <= 0L) return 0L
+        val wanted = requestedMs.toLong()
+            .coerceIn(0L, durationMs)
+        val delta = wanted - positionMs
+        val stepped = when {
+            delta > 0L -> positionMs + stepMs
+            delta < 0L -> positionMs - stepMs
+            else -> positionMs
+        }
+        // Near the ends, honour the exact request.
+        return if (wanted == 0L || wanted == durationMs) {
+            wanted
+        } else {
+            stepped.coerceIn(0L, durationMs)
+        }
+    }
 }

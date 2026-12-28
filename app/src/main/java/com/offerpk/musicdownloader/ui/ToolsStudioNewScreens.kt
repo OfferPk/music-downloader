@@ -199,11 +199,25 @@ private fun RemixLabSection(
             )
         }
     }
-    val remixTokens = LibrarySearchText.tokens(remixQuery)
-    songs.filter { song ->
-        (remixCategory == null || song.category == remixCategory) &&
-            LibrarySearchText.matches(song, remixTokens)
-    }.take(50).forEach { song ->
+    // v4.28: remembered filter (slider ticks must not
+    // re-filter the library) + honest showing count.
+    val remixMatches = remember(songs, remixQuery, remixCategory) {
+        val remixTokens = LibrarySearchText.tokens(remixQuery)
+        songs.filter { song ->
+            (remixCategory == null ||
+                song.category == remixCategory) &&
+                LibrarySearchText.matches(song, remixTokens)
+        }
+    }
+    if (remixMatches.size > 50) {
+        Text(
+            stringResource(
+                R.string.remix_showing_count,
+                50, remixMatches.size,
+            ),
+        )
+    }
+    remixMatches.take(50).forEach { song ->
         Card(
             modifier = Modifier.fillMaxWidth()
                 .heightIn(min = 48.dp)

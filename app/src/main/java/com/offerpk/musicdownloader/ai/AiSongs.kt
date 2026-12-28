@@ -309,27 +309,27 @@ object AiSongsPolicy {
      * on a guess.
      */
     private val MOOD_KEYWORDS: Map<String, List<String>> = mapOf(
-        "punjabi" to listOf("punjabi", "bhangra", "پنجابی", "بھنگڑا"),
+        "punjabi" to listOf("punjabi", "panjabi", "bhangra", "پنجابی", "بھنگڑا"),
         "sad" to listOf(
             "sad", "dard", "judai", "bewafa", "heartbreak",
-            "alone", "rona", "tanha", "اداس", "درد", "جدائی", "بے وفا", "تنہا",
+            "alone", "rona", "tanha", "gham", "udasi", "اداس", "اداسی", "درد", "جدائی", "بے وفا", "تنہا", "غم",
         ),
         "romantic" to listOf(
-            "romantic", "love", "ishq", "mohabbat", "pyaar",
+            "romantic", "love", "ishq", "mohabbat", "pyaar", "khushi", "happy",
             "pyar", "dil", "محبت", "عشق", "دل", "پیار",
         ),
         "party" to listOf(
             "party", "dance", "dj", "remix", "bass", "club",
-            "wedding", "shaadi", "shadi", "شادی", "مہندی",
+            "wedding", "shaadi", "shadi", "mehndi", "شادی", "مہندی",
             "رقص",
         ),
         "chill" to listOf(
             "chill", "lofi", "lo-fi", "slow", "acoustic",
-            "unplugged", "sukoon", "سکون", "آرام",
+            "unplugged", "sukoon", "aaram", "سکون", "آرام",
         ),
         "sufi" to listOf("sufi", "kalam", "kalaam", "صوفی", "کلام"),
         "classic" to listOf(
-            "old", "classic", "golden", "retro", "90s",
+            "old", "classic", "golden", "retro", "90s", "purana",
             "پرانا", "پرانے", "کلاسک",
         ),
         "drive" to listOf(
@@ -1213,9 +1213,12 @@ object AiSongsPolicy {
                 val candidateMoods = moodsIn(
                     "${result.title} ${result.artist}",
                 )
+                // v4.28: a deleted mood is vetoed unless
+                // taste for it is strongly positive; one
+                // old liked song no longer resurrects it.
                 if (candidateMoods.any {
                         it in profile.dislikedMoods &&
-                            (moodWeights[it] ?: 0.0) <= 0.0
+                            (moodWeights[it] ?: 0.0) <= 2.0
                     }
                 ) {
                     return@filter false
@@ -1520,6 +1523,40 @@ object AiSongsPolicy {
     /** v4.09: no persisted AI entry, no download queue. */
     fun canQueueAfterEntrySave(saveOk: Boolean): Boolean =
         saveOk
+
+    /** v4.28: settings truth re-read before every queue. */
+    fun freshBatchBlock(
+        enabled: Boolean,
+        wifiOnly: Boolean,
+        metered: Boolean,
+    ): String? = when {
+        !enabled -> "off"
+        wifiOnly && metered -> "waiting_wifi"
+        else -> null
+    }
+
+    /** v4.28: reset during a batch stops all queueing. */
+    fun generationIntact(
+        baselineGeneration: Long,
+        currentGeneration: Long,
+    ): Boolean = baselineGeneration == currentGeneration
+
+    /** v4.28: entry must survive the merge to queue. */
+    fun entryPresentAfterSave(
+        entries: List<AiSongEntry>,
+        entry: AiSongEntry,
+    ): Boolean = entries.any {
+        it.videoId == entry.videoId &&
+            it.category == entry.category &&
+            it.day == entry.day &&
+            it.origin == entry.origin
+    }
+
+    /** v4.28: monotonic reset token, same-ms safe. */
+    fun nextLearningGeneration(
+        current: Long,
+        nowMs: Long,
+    ): Long = maxOf(nowMs, current + 1L)
 
     /**
      * Remove exactly the appended [entry] (last equal
@@ -2015,19 +2052,24 @@ class AiSongsStore(private val context: Context) {
         }
     }
 
-    fun resetLearning() {
-        AiGeminiIdeasStore(context).reset()
+    fun resetLearning(): Boolean {
+        val ideasOk = AiGeminiIdeasStore(context).reset()
         // v4.27: a generation marker lets a batch that
         // started before the reset see it and refuse to
         // resurrect the old entries on its next save.
-        AiVault.locked {
+        // v4.28: monotonic token + honest result.
+        val saved = AiVault.locked {
             save(
                 State(
                     learningGeneration =
-                        System.currentTimeMillis(),
+                        AiSongsPolicy.nextLearningGeneration(
+                            load().learningGeneration,
+                            System.currentTimeMillis(),
+                        ),
                 ),
             )
         }
+        return ideasOk && saved.ok
     }
 
     /**
@@ -2316,13 +2358,31 @@ object AiDailySongsManager {
             // ALREADY_QUEUED burns no attempt (the job is
             // already in flight); NOT_ADDED burns one and
             // exhausts honestly at the bound.
-            AiSongsPolicy.retryable(
+            for (entry in AiSongsPolicy.retryable(
                 state.entries, today, forcedCategory,
-            ).forEach { entry ->
+            )) {
+                // v4.28: fresh settings/tombstones/mutes —
+                // a delete, mute or AI-off during the long
+                // search must stop the very next queue.
+                if (AiSongsPolicy.freshBatchBlock(
+                        app.settings.aiDailySongsEnabled,
+                        app.settings.aiDailyWifiOnly,
+                        app.downloadEngine.isMetered(),
+                    ) != null ||
+                    !AiSongsPolicy.generationIntact(
+                        baseline.learningGeneration,
+                        store.load().learningGeneration,
+                    )
+                ) break
+                ideas = ideasStore.load()
+                val freshMuted =
+                    AiGeminiIdeasPolicy.activeMutedKeys(
+                        ideas.muted,
+                    )
                 val block = AiGeminiIdeasPolicy.gateBlock(
                     entry.title, entry.artist,
                     entry.durationSec, entry.category,
-                    ideas.tombstones, mutedKeys,
+                    ideas.tombstones, freshMuted,
                     userChoseCategory =
                     entry.origin == AiSongEntry.ORIGIN_REVIEW ||
                         entry.origin == AiSongEntry.ORIGIN_INDEX,
@@ -2567,13 +2627,29 @@ object AiDailySongsManager {
                 // Anti-Mix Firewall (v3.68, unknown v3.71):
                 // doubtful/unknown category candidates are
                 // held for Review, never auto-downloaded.
-                ideasStore.addReview(
-                    AiGeminiIdeasPolicy.reviewCandidates(
-                        candidates, profile, excluded,
-                        ideas.tombstones, mutedKeys,
-                        ideas.dismissedReviewIds.toSet(),
-                    ).map { it.copy(sourceQuery = query) },
-                )
+                // v4.28: reset during search must not
+                // resurrect Review taste; fresh tombstones.
+                if (AiSongsPolicy.generationIntact(
+                        baseline.learningGeneration,
+                        store.load().learningGeneration,
+                    )
+                ) {
+                    val freshIdeas = ideasStore.load()
+                    ideasStore.addReview(
+                        AiGeminiIdeasPolicy.reviewCandidates(
+                            candidates, profile, excluded,
+                            freshIdeas.tombstones,
+                            AiGeminiIdeasPolicy
+                                .activeMutedKeys(
+                                    freshIdeas.muted,
+                                ),
+                            freshIdeas.dismissedReviewIds
+                                .toSet(),
+                        ).map {
+                            it.copy(sourceQuery = query)
+                        },
+                    )
+                }
                 // Bounded fill (v3.70): backfill past a
                 // failed/already-queued start from the
                 // ranked list, at most maxFillAttempts
@@ -2586,6 +2662,32 @@ object AiDailySongsManager {
                         AiSongsPolicy.maxFillAttempts(count)
                     ) {
                         break
+                    }
+                    // v4.28: fresh gate per candidate.
+                    if (AiSongsPolicy.freshBatchBlock(
+                            app.settings.aiDailySongsEnabled,
+                            app.settings.aiDailyWifiOnly,
+                            app.downloadEngine.isMetered(),
+                        ) != null ||
+                        !AiSongsPolicy.generationIntact(
+                            baseline.learningGeneration,
+                            store.load().learningGeneration,
+                        )
+                    ) break
+                    val freshIdeas = ideasStore.load()
+                    if (AiGeminiIdeasPolicy.gateBlock(
+                            result.title, result.artist,
+                            result.durationSec, category,
+                            freshIdeas.tombstones,
+                            AiGeminiIdeasPolicy
+                                .activeMutedKeys(
+                                    freshIdeas.muted,
+                                ),
+                            unknownAllowed = true,
+                        ) != null
+                    ) {
+                        excluded += result.videoId
+                        continue
                     }
                     fillAttempts++
                     excluded += result.videoId
@@ -2611,8 +2713,12 @@ object AiDailySongsManager {
                         ),
                     )
                     state = state.copy(entries = state.entries + entry)
+                    val savedOk = saveBatch()
                     if (!AiSongsPolicy.canQueueAfterEntrySave(
-                            saveBatch(),
+                            savedOk,
+                        ) ||
+                        !AiSongsPolicy.entryPresentAfterSave(
+                            state.entries, entry,
                         )
                     ) {
                         // v4.14: roll back only the entry just

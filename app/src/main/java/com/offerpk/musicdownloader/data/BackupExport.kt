@@ -397,8 +397,10 @@ fun podcastSubscriptionsOverflow(
             .normalizeSubscriptionUrl(sub.url) ?: continue
         if (seen.add(url)) validNew++
     }
-    return (validNew - MAX_BACKUP_PODCAST_SUBSCRIPTIONS)
-        .coerceAtLeast(0)
+    // v4.28: cap is TOTAL subscriptions, not new rows —
+    // existing 400 + 500 new must not become 900.
+    return (existingUrls.size + validNew -
+        MAX_BACKUP_PODCAST_SUBSCRIPTIONS).coerceAtLeast(0)
 }
 
 /**
@@ -431,7 +433,10 @@ fun podcastSubscriptionsToAdd(
             url = url,
             addedAtMs = sub.addedAtMs.coerceAtLeast(0L),
         )
-    }.take(MAX_BACKUP_PODCAST_SUBSCRIPTIONS).toList()
+    }.take(
+        (MAX_BACKUP_PODCAST_SUBSCRIPTIONS - existingUrls.size)
+            .coerceAtLeast(0),
+    ).toList()
 }
 
 /**

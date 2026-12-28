@@ -509,13 +509,22 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                     confirmButton = {
                         Button(
                             onClick = {
-                                PodcastAiStore(context).reset()
-                                AiSongsStore(context).resetLearning()
-                                AiRecordStore(context).reset()
-                                // Reset wording promises blocked
-                                // songs can return (v3.81).
-                                AiIndexStore(context).resetDeleted()
-                                statusRes = R.string.ai_reset_done
+                                // v4.28: success only when
+                                // every store verified.
+                                val resetOk =
+                                    PodcastAiStore(context)
+                                        .reset() &&
+                                        AiSongsStore(context)
+                                            .resetLearning() &&
+                                        AiRecordStore(context)
+                                            .reset() &&
+                                        AiIndexStore(context)
+                                            .resetDeleted().ok
+                                statusRes = if (resetOk) {
+                                    R.string.ai_reset_done
+                                } else {
+                                    R.string.ai_reset_failed
+                                }
                                 confirmReset = false
                             },
                         ) {
@@ -739,14 +748,31 @@ fun PodcastAiCard(
                 failed = true
                 recommendation = null
             } else {
-                state = state.copy(
-                    today = pick,
-                    seenIds = PodcastAiPolicy.appendSeen(
-                        state.seenIds, pick.videoId,
-                    ),
+                // v4.28: merge into FRESH state — a reset,
+                // skip or feedback during the long search
+                // must not be overwritten by the snapshot.
+                val fresh = store.load()
+                val freshExcluded = PodcastAiPolicy.seenIds(
+                    fresh.feedback, fresh.seenIds,
                 )
-                saveFailed = !store.save(state).ok
-                recommendation = pick
+                if (pick.videoId in freshExcluded &&
+                    fresh.today?.videoId != pick.videoId
+                ) {
+                    failed = true
+                    recommendation = fresh.today
+                } else {
+                    val merged = fresh.copy(
+                        today = pick,
+                        seenIds = PodcastAiPolicy.appendSeen(
+                            fresh.seenIds, pick.videoId,
+                        ),
+                    )
+                    saveFailed = !store.save(merged).ok
+                    // Save failed: pick is shown for this
+                    // session only, never claimed durable;
+                    // saveFailed banner + retry stays.
+                    recommendation = pick
+                }
             }
         } finally {
             loading = false

@@ -109,7 +109,13 @@ internal object LibraryBrowseLogic {
         val tokens = LibrarySearchText.tokens(query)
         if (tokens.isEmpty()) return groups
         return groups.filter { group ->
-            val words = LibrarySearchText.normalize(group.label)
+            // v4.28: unknown group searchable EN/UR.
+            val label = if (group.isUnknown) {
+                "unknown نامعلوم"
+            } else {
+                group.label
+            }
+            val words = LibrarySearchText.normalize(label)
                 .split(' ').filter { it.isNotEmpty() }
             tokens.all { token ->
                 LibrarySearchText.matchesToken(token, words)

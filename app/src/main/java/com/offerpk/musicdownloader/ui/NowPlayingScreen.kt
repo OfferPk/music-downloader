@@ -94,6 +94,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.zIndex
@@ -549,6 +550,14 @@ fun NowPlayingScreen(
                 // v4.15: fine seek for TalkBack — the
                 // default slider jump is a large slice of
                 // the track; +-10s matches the buttons.
+                setProgress { requested ->
+                    onSeek(
+                        SeekBarPolicy.accessibilityTargetMs(
+                            requested, positionMs, durationMs,
+                        ),
+                    )
+                    true
+                }
                 customActions = listOf(
                     CustomAccessibilityAction(seekBackLabel) {
                         onSeek(

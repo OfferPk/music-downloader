@@ -232,18 +232,26 @@ fun DownloadsQueueScreen(
         // submitting both pair variants — or a link already
         // active/queued — used to drop the refused row from
         // history and lose that retry. Unselected rows stay.
-        val busy = snapshots.filter {
+        // v4.28: busy is exact pair identity.
+        val busyPairs = snapshots.filter {
             it.status == DownloadQueue.JobStatus.ACTIVE ||
                 it.status == DownloadQueue.JobStatus.QUEUED
-        }.map { it.owner to it.url }.toSet()
+        }.map {
+            listOf(it.owner, it.url, it.category?.name, it.options)
+        }.toSet()
         val selected = DownloadQueueUx.retryNowSelection(
-            targets.map {
+            targets.filter {
+                listOf(
+                    it.owner, it.url,
+                    it.category?.name, it.options,
+                ) !in busyPairs
+            }.map {
                 DownloadQueueUx.Job(
                     it.owner, it.url, it.status,
                     it.category, it.options,
                 )
             },
-            busy,
+            emptySet(),
         )
         val chosen = targets.filter { target ->
             selected.any {

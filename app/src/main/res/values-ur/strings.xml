@@ -1889,6 +1889,8 @@
     <string name="ai_daily_status">آج کے AI گانے: %1$d (روزانہ حد نہیں)</string>
     <string name="ai_reset_learning">AI سیکھا ہوا صاف کریں</string>
     <string name="ai_reset_done">AI سیکھا ہوا صاف ہو گیا — ہٹائے گئے گانے واپس آ سکتے ہیں</string>
+    <string name="ai_reset_failed">صاف کرنا مکمل نہیں ہو سکا — براہ کرم دوبارہ کوشش کریں</string>
+    <string name="remix_showing_count">%2$d میں سے %1$d دکھائے جا رہے ہیں — تلاش سے کم کریں</string>
     <string name="pc_ai_title">آج کی AI پوڈکاسٹ</string>
     <string name="pc_ai_desc">ہر روز آپ کے سننے کے انداز کی ایک پوڈکاسٹ۔ Skip دبانے سے AI سیکھتا ہے کہ یہ پسند نہیں۔</string>
     <string name="pc_ai_loading">آج کی پوڈکاسٹ تلاش ہو رہی ہے…</string>
