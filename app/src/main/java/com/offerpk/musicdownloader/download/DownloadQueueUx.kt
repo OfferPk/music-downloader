@@ -120,10 +120,14 @@ object DownloadQueueUx {
      * hand, auto-retry, restore) is never enqueued a second time.
      */
     fun failedGroups(jobs: List<Job>): Map<String, List<Job>> {
+        // v4.28: busy is pair identity — a live Songs
+        // variant must not hide a failed Naat variant.
         val busy = jobs.filter {
             it.status == DownloadQueue.JobStatus.ACTIVE ||
                 it.status == DownloadQueue.JobStatus.QUEUED
-        }.map { it.owner to it.url }.toSet()
+        }.map {
+            listOf(it.owner, it.url, it.category?.name, it.options)
+        }.toSet()
         // Pair identity (v3.39): the same link failed as
         // Naat/Audio and as Songs/Video-480 is two jobs, not
         // one — dedupe on owner+url+category+options, while
@@ -138,9 +142,7 @@ object DownloadQueueUx {
                 job.owner, job.url,
                 job.category?.name, job.options,
             )
-            if ((job.owner to job.url) in busy ||
-                !seen.add(key)
-            ) continue
+            if (key in busy || !seen.add(key)) continue
             groups.getOrPut(job.owner) { mutableListOf() }.add(job)
         }
         return groups
@@ -188,11 +190,18 @@ object DownloadQueueUx {
         targets: List<Job>,
         busy: Set<Pair<String, String>>,
     ): List<Job> {
-        val seen = mutableSetOf<Pair<String, String>>()
+        // v4.28: pair identity; busy set stays owner+url
+        // for legacy callers, but two pair variants of
+        // one link may both retry (enqueue dedupes pair).
+        val seen = mutableSetOf<List<String?>>()
         return targets.filter { job ->
             job.url.isNotBlank() &&
-                (job.owner to job.url) !in busy &&
-                seen.add(job.owner to job.url)
+                seen.add(
+                    listOf(
+                        job.owner, job.url,
+                        job.category?.name, job.options,
+                    ),
+                )
         }
     }
 

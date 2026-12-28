@@ -1839,9 +1839,7 @@ class AiGeminiIdeasStore(context: Context) {
         }
     }
 
-    fun reset() {
-        AiVault.delete(file)
-    }
+    fun reset(): Boolean = AiVault.delete(file)
 
     companion object {
         /**

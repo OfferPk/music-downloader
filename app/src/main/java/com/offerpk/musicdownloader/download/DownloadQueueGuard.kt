@@ -108,11 +108,12 @@ object DownloadQueueGuard {
                 DownloadState.Preparing -> "preparing"
                 is DownloadState.FetchingInfo ->
                     "fetching|${state.url}"
+                // v4.28: status text (ETA/speed) is not
+                // progress; frozen bytes must stall out.
                 is DownloadState.Downloading ->
-                    "downloading|${state.title}|" +
-                        "${state.percent}|" +
+                    "downloading|${state.percent}|" +
                         "${state.downloadedBytes}|" +
-                        "${state.status}|${state.videoId}"
+                        "${state.videoId}"
                 else -> null
             }
     }

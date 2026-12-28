@@ -152,13 +152,19 @@ class UpdateViewModel(
      * must not resurrect Failed/Downloading over Idle or
      * over the newer download.
      */
+    // v4.28: generation check + assignment atomic, so a
+    // cancel in between cannot be overwritten stale.
+    private val stateGate = Any()
     private fun setStateIfCurrent(
         generation: Int,
         state: UpdateState,
-    ): Boolean {
-        if (generation != downloadGeneration.get()) return false
-        _state.value = state
-        return true
+    ): Boolean = synchronized(stateGate) {
+        if (generation != downloadGeneration.get()) {
+            false
+        } else {
+            _state.value = state
+            true
+        }
     }
 
     // v3.98 single-flight: downloadUpdate used to guard only on
@@ -1411,7 +1417,9 @@ class UpdateViewModel(
                 }
             }
         _downloadDialogHidden.value = false
-        _state.value = UpdateState.Idle
+        synchronized(stateGate) {
+            _state.value = UpdateState.Idle
+        }
     }
 
     /**
@@ -1427,6 +1435,10 @@ class UpdateViewModel(
         // Single-flight (v3.57): an install already in
         // flight is never joined by a second launch.
         if (_state.value is UpdateState.Installing) return
+        // v4.28: claim synchronously; a dismiss during
+        // hash validation must stop the launch.
+        val claimGeneration = downloadGeneration.get()
+        val claimedState = _state.value
         // Verification hashes the whole APK — never on the UI thread.
         if (!validating.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -1491,6 +1503,14 @@ class UpdateViewModel(
                     keptInstallFile = file
                     _state.value =
                         UpdateState.NeedsPermission(file, versionName)
+                    return@launch
+                }
+                if (claimGeneration !=
+                    downloadGeneration.get() ||
+                    (_state.value != claimedState &&
+                        _state.value !is
+                        UpdateState.NeedsPermission)
+                ) {
                     return@launch
                 }
                 keptInstallFile = file

@@ -148,12 +148,20 @@ internal object LibrarySearchText {
             return false
         }
         // Alias-form combinations, bounded.
+        // v4.28: every token must verify — a 7th word
+        // was silently ignored (false positive). Cap
+        // combinations by keeping the plain form plus
+        // bounded variants, never by dropping tokens.
         var queries = setOf("")
-        for (token in queryTokens.take(6)) {
+        for (token in queryTokens) {
+            val forms = expandToken(token)
             queries = queries.flatMap { prefix ->
-                expandToken(token).map { prefix + it }
+                forms.map { prefix + it }
             }.toSet()
-            if (queries.size > 256) break
+            if (queries.size > 256) {
+                queries = queries.take(255).toSet() +
+                    queryTokens.joinToString("")
+            }
         }
         return haystackWords.indices.any { start ->
             val joined = haystackWords
@@ -170,7 +178,7 @@ internal object LibrarySearchText {
             .split(' ').filter { it.isNotEmpty() }
         return queryTokens.all { tok ->
             matchesToken(tok, words)
-        }
+        } || compactMatches(queryTokens, words)
     }
 
     /** Bidi-isolate user text inside RTL sentences (v4.23). */

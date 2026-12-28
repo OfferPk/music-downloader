@@ -73,7 +73,8 @@ class AsalGapsV400Test {
         assertEquals(1, grouped[ContentCategory.SONGS]?.size)
         assertEquals(1, grouped[ContentCategory.NAAT]?.size)
         assertEquals(1, grouped[null]?.size)
-        // Busy same link: no category retry is offered.
+        // v4.28: busy Songs pair does not hide the
+        // failed Naat pair of the same link.
         val busy = DownloadQueueUx.failedByCategory(
             listOf(
                 job(ContentCategory.NAAT),
@@ -83,7 +84,7 @@ class AsalGapsV400Test {
                 ),
             ),
         )
-        assertTrue(busy.isEmpty())
+        assertEquals(1, busy[ContentCategory.NAAT]?.size)
     }
 
     @Test fun announcementDiffSilentInitialAndCoalesces() {

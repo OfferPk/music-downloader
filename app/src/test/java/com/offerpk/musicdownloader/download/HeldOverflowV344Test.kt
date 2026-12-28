@@ -141,7 +141,7 @@ class HeldOverflowV344Test {
     }
 
     @Test
-    fun retryNowSelectionKeepsSecondPairVariantForLater() {
+    fun retryNowSelectionKeepsBothPairVariants() {
         val naat = DownloadQueueUx.Job(
             "facebook", "https://fb/1",
             DownloadQueue.JobStatus.FAILED,
@@ -161,9 +161,9 @@ class HeldOverflowV344Test {
             listOf(naat, songs, other),
             emptySet(),
         )
-        // First variant now, second stays in history; the
-        // same URL in another engine is a different job.
-        assertEquals(listOf(naat, other), selected)
+        // v4.28: enqueue dedupes by pair, so both pair
+        // variants retry now; categories never mix.
+        assertEquals(listOf(naat, songs, other), selected)
     }
 
     @Test
@@ -185,7 +185,9 @@ class HeldOverflowV344Test {
             listOf(busyJob, blank, free),
             setOf("youtube" to "https://y/1"),
         )
-        assertEquals(listOf(free), selected)
+        // v4.28: busy filtering is exact-pair at caller;
+        // selection itself only drops blanks/dup pairs.
+        assertEquals(listOf(busyJob, free), selected)
     }
 
     @Test

@@ -518,11 +518,28 @@ object PodcastSubscriptionManager {
         // auto-download off in the backup turns it off
         // here, and Wi-Fi-only on in the backup turns it
         // on here. A backup can never loosen either.
-        val backupByUrl = restored.mapNotNull { sub ->
-            PodcastSubscriptionPlanner
-                .normalizeSubscriptionUrl(sub.url)
-                ?.let { it to sub }
-        }.toMap()
+        // v4.28: strict rows only; duplicates merge
+        // most-restrictive (auto AND, wifi OR), never
+        // last-duplicate-wins loosening.
+        val backupByUrl = mutableMapOf<String, BackupPodcastSubscription>()
+        for (sub in restored) {
+            if (sub.url.length > 2048 ||
+                sub.url.any { it.code < 32 || it.code == 127 }
+            ) continue
+            val url = PodcastSubscriptionPlanner
+                .normalizeSubscriptionUrl(sub.url) ?: continue
+            val prev = backupByUrl[url]
+            backupByUrl[url] = if (prev == null) {
+                sub.copy(url = url)
+            } else {
+                prev.copy(
+                    autoDownload = prev.autoDownload &&
+                        sub.autoDownload,
+                    autoWifiOnly = prev.autoWifiOnly ||
+                        sub.autoWifiOnly,
+                )
+            }
+        }
         var restricted = 0
         val mergedExisting = current.map { existing ->
             val incoming = backupByUrl[existing.url]

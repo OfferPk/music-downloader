@@ -122,9 +122,11 @@ class CookieStore(context: Context) {
         // present. Live leases are never touched.
         synchronized(lock) {
             dir.listFiles()?.forEach { candidate ->
-                if (candidate.name.startsWith("cookies-") &&
-                    candidate.name.endsWith(".lease") &&
-                    candidate.name !in liveLeases
+                // v4.28: crash-import .tmp copies too.
+                if ((candidate.name.startsWith("cookies-") &&
+                        candidate.name.endsWith(".lease") &&
+                        candidate.name !in liveLeases) ||
+                    candidate.name.endsWith(".tmp")
                 ) candidate.delete()
             }
         }

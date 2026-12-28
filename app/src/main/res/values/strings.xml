@@ -1889,6 +1889,8 @@
     <string name="ai_daily_status">AI songs today: %1$d (no daily limit)</string>
     <string name="ai_reset_learning">Reset AI learning</string>
     <string name="ai_reset_done">AI learning reset — removed songs can return</string>
+    <string name="ai_reset_failed">Reset could not finish — please try again</string>
+    <string name="remix_showing_count">Showing %1$d of %2$d — search to narrow</string>
     <string name="pc_ai_title">AI podcast for today</string>
     <string name="pc_ai_desc">One podcast a day in your listening style. Skip teaches the AI what you do not like.</string>
     <string name="pc_ai_loading">Finding today\'s podcast…</string>

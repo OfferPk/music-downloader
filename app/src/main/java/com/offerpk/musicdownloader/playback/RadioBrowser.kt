@@ -340,13 +340,23 @@ object RadioBrowser {
             "language" to "हिंदी", "tag" to "हिंदी",
         )
         RadioCategory.LOFI -> listOf(
-            "tag" to "lofi", "tag" to "chill",
-            "tag" to "chillout",
+            "tag" to "lofi", "tag" to "lo-fi",
+            "tag" to "chill", "tag" to "chillout",
         )
-        RadioCategory.CLASSICAL -> listOf("tag" to "classical")
-        RadioCategory.JAZZ -> listOf("tag" to "jazz")
-        RadioCategory.ROCK -> listOf("tag" to "rock")
-        RadioCategory.POP -> listOf("tag" to "pop")
+        // v4.28: Urdu/Roman aliases too.
+        RadioCategory.CLASSICAL -> listOf(
+            "tag" to "classical", "tag" to "classic",
+            "tag" to "کلاسک",
+        )
+        RadioCategory.JAZZ -> listOf(
+            "tag" to "jazz", "tag" to "جاز",
+        )
+        RadioCategory.ROCK -> listOf(
+            "tag" to "rock", "tag" to "راک",
+        )
+        RadioCategory.POP -> listOf(
+            "tag" to "pop", "tag" to "پاپ",
+        )
     }
 
     fun categoryFilters(
@@ -538,10 +548,10 @@ object RadioBrowser {
     private fun tagTokens(raw: String): Set<String> =
         // v4.22: fold Arabic-script variants to Urdu forms
         // so اسلامي/پنجابي/قران match اسلامی/پنجابی/قرآن.
-        raw.lowercase()
-            .replace('ي', 'ی').replace('ى', 'ی')
-            .replace('ك', 'ک')
-            .replace('ه', 'ہ').replace('ة', 'ہ')
+        // v4.28: shared fold (diacritics, tatweel, ZWNJ,
+        // presentation forms) like AI/search.
+        com.offerpk.musicdownloader.ai.AiGeminiIdeasPolicy
+            .foldScript(raw).lowercase()
             .replace("قرآن", "قران")
             // v4.02 Unicode letters: Urdu-script tags tokenize.
             .split(Regex("[^\\p{L}\\p{M}\\p{N}]+"))

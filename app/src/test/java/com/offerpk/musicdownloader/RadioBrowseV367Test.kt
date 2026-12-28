@@ -196,14 +196,15 @@ class RadioBrowseV367Test {
 
     @Test
     fun allCountriesBrowseHasNoCountryFilter() {
-        val url = RadioBrowser.browseUrls(
+        // v4.28: JAZZ has Urdu alias too — multi-plan.
+        val urls = RadioBrowser.browseUrls(
             RadioBrowseQuery(
                 countryCode = null,
                 category = RadioCategory.JAZZ,
             ),
-        ).single()
-        assertFalse(url.contains("countrycode="))
-        assertTrue(url.contains("tag=jazz"))
+        )
+        assertTrue(urls.none { it.contains("countrycode=") })
+        assertTrue(urls.any { it.contains("tag=jazz") })
     }
 
     @Test
@@ -237,9 +238,8 @@ class RadioBrowseV367Test {
 
     @Test
     fun searchWithSingleFilterCategoryRidesAlong() {
-        // v4.26: NEWS is multi-filter now (Urdu tags too),
-        // so it filters locally; CLASSICAL remains the
-        // single-filter ride-along case.
+        // v4.28: CLASSICAL has Urdu/Roman aliases now,
+        // so it is multi-filter and filters locally.
         val plans = RadioBrowser.requestPlans(
             RadioBrowseQuery(
                 countryCode = null,
@@ -250,11 +250,7 @@ class RadioBrowseV367Test {
         val byField = plans.associateBy { plan ->
             plan.params.first { it.second == "lahore" }.first
         }
-        assertTrue(
-            ("tag" to "classical") in
-                byField.getValue("name").params,
-        )
-        assertFalse(byField.getValue("name").localCategoryFilter)
+        assertTrue(byField.getValue("name").localCategoryFilter)
         assertTrue(byField.getValue("tag").localCategoryFilter)
     }
 
