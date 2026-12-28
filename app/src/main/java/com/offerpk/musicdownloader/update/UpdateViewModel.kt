@@ -725,6 +725,45 @@ class UpdateViewModel(
         )
     }
 
+    /**
+     * Data-saver budget standing (v4.31): the ~48MB APK
+     * auto-resume used to ignore the budget pause and
+     * its bytes never reached the usage ledger.
+     */
+    private fun budgetPaused(): Boolean {
+        val usage = settings.dataUsageLedger()
+        return com.offerpk.musicdownloader.download
+            .DownloadDataSaver.evaluateBudget(
+                metered = isMetered(getApplication()),
+                wifiUnlimited = settings.wifiUnlimitedDataSaver,
+                dailyUsedBytes = usage.dayBytes,
+                monthlyUsedBytes = usage.monthBytes,
+                dailyBudgetMb = settings.mobileDailyBudgetMb,
+                monthlyBudgetMb =
+                    settings.mobileMonthlyBudgetMb,
+                action = com.offerpk.musicdownloader.download
+                    .DownloadDataSaver.parseBudgetAction(
+                        settings.budgetAction,
+                    ),
+            ).decision ==
+            com.offerpk.musicdownloader.download
+                .BudgetDecision.PAUSE
+    }
+
+    /** Record transferred APK bytes in the usage ledger. */
+    private fun recordUpdateUsage(bytes: Long) {
+        if (bytes <= 0L) return
+        if (com.offerpk.musicdownloader.download
+                .DownloadDataSaver.shouldRecordUsage(
+                    metered = isMetered(getApplication()),
+                    wifiUnlimited =
+                        settings.wifiUnlimitedDataSaver,
+                )
+        ) {
+            settings.recordDownloadUsage(bytes)
+        }
+    }
+
     /** True on a metered (mobile data) connection. */
     private fun isMetered(context: Context): Boolean = try {
         val manager = context.getSystemService(
@@ -1115,6 +1154,12 @@ class UpdateViewModel(
                                     if (allowed <= 0) break
                                     out.write(buffer, 0, allowed)
                                     done += allowed
+                                    // v4.31: APK bytes count
+                                    // in the same ledger as
+                                    // song downloads.
+                                    recordUpdateUsage(
+                                        allowed.toLong(),
+                                    )
                                     if (done - lastSynced >=
                                         4L * 1024L * 1024L
                                     ) {
@@ -1377,6 +1422,7 @@ class UpdateViewModel(
             installing = _state.value is UpdateState.Installing,
             wifiOnlyDownloads = settings.wifiOnlyDownloads,
             metered = isMetered(getApplication()),
+            budgetPaused = budgetPaused(),
         )) {
             UpdateDownloadPolicy.LaunchResumeGate.WAIT_INSTALLING ->
                 return

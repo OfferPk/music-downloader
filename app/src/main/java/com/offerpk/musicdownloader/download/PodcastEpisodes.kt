@@ -1006,6 +1006,19 @@ class PodcastDownloadGate {
 object PodcastStallPolicy {
     const val STALL_TIMEOUT_MS: Long = 15L * 60L * 1000L
 
+    /**
+     * Progress moved (v4.31): percent OR bytes. An
+     * unknown-total or very large episode can flow
+     * bytes for a long time at one integer percent;
+     * percent-only watching falsely failed it.
+     */
+    fun moved(
+        lastPercent: Int,
+        lastBytes: Long,
+        percent: Int,
+        bytes: Long,
+    ): Boolean = percent != lastPercent || bytes != lastBytes
+
     fun isStalled(
         lastProgressAtMs: Long,
         nowMs: Long,

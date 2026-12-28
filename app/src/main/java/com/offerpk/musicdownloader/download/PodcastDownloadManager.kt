@@ -70,6 +70,13 @@ object PodcastDownloadManager {
     @Volatile
     private var lastProgressPercent: Int = -1
     @Volatile
+    private var lastProgressBytes: Long = -1L
+    // v4.31: one lock for every episodes read-modify-
+    // write; the subscription worker (IO thread) and UI
+    // callbacks (Main) used to overwrite each other's
+    // fresh change (cancelled episode back to queued).
+    private val episodesLock = Any()
+    @Volatile
     private var lastProgressAtMs: Long = 0L
     private var lastPositionSavedId: String? = null
     private var lastPositionSavedMs: Long = -1L
@@ -127,6 +134,26 @@ object PodcastDownloadManager {
         list: List<PodcastEpisode>,
         commit: Boolean = false,
     ) {
+        synchronized(episodesLock) {
+            saveEpisodesLocked(list, commit)
+        }
+    }
+
+    /** Transform-and-save atomically under the lock. */
+    private fun updateEpisodes(
+        commit: Boolean = false,
+        transform: (List<PodcastEpisode>) ->
+            List<PodcastEpisode>,
+    ): List<PodcastEpisode> = synchronized(episodesLock) {
+        val next = transform(_episodes.value)
+        saveEpisodesLocked(next, commit)
+        next
+    }
+
+    private fun saveEpisodesLocked(
+        list: List<PodcastEpisode>,
+        commit: Boolean,
+    ) {
         _episodes.value = list
         val editor = prefs()?.edit()
             ?.putString(KEY_EPISODES, PodcastEpisodeStoreCodec.encode(list))
@@ -174,44 +201,40 @@ object PodcastDownloadManager {
 
     /** Unsubscribe: dequeue only that show's queued auto work. */
     fun dequeueSubscription(sourceSubscriptionUrl: String) {
-        saveEpisodes(
+        updateEpisodes { current ->
             PodcastEpisodePlanner.dequeueSubscription(
-                _episodes.value, sourceSubscriptionUrl,
-            ),
-        )
+                current, sourceSubscriptionUrl,)
+        }
     }
 
     /** Wi-Fi-only toggle on: queued episodes take the rule now. */
     fun applyAutoWifiOnly(sourceSubscriptionUrl: String) {
         val eng = engine ?: return
-        saveEpisodes(
+        updateEpisodes { current ->
             PodcastEpisodePlanner.applyAutoWifiOnly(
-                _episodes.value, sourceSubscriptionUrl,
-                metered = eng.isMetered(),
-            ),
-        )
+                current, sourceSubscriptionUrl,
+                metered = eng.isMetered(),)
+        }
         pauseActiveIfMetered()
     }
 
     /** Wi-Fi rule off (v3.81): waiting episodes may start now. */
     fun clearAutoWifiOnly(sourceSubscriptionUrl: String) {
-        saveEpisodes(
+        updateEpisodes(commit = true) { current ->
             PodcastEpisodePlanner.clearAutoWifiOnly(
-                _episodes.value, sourceSubscriptionUrl,
-            ),
-            commit = true,
-        )
+                current, sourceSubscriptionUrl,
+            )
+        }
         refreshEpisodeQueue()
     }
 
     /** Auto-download off (v3.81): only auto-queued work leaves. */
     fun dequeueAutoQueued(sourceSubscriptionUrl: String) {
-        saveEpisodes(
+        updateEpisodes(commit = true) { current ->
             PodcastEpisodePlanner.dequeueAutoQueued(
-                _episodes.value, sourceSubscriptionUrl,
-            ),
-            commit = true,
-        )
+                current, sourceSubscriptionUrl,
+            )
+        }
     }
 
     /**
@@ -232,9 +255,9 @@ object PodcastDownloadManager {
         stopStallWatchdog()
         downloadGate.invalidate()
         eng.cancelPodcastDownload()
-        saveEpisodes(
-            PodcastEpisodePlanner.pauseForWifi(_episodes.value, activeId),
-        )
+        updateEpisodes { current ->
+            PodcastEpisodePlanner.pauseForWifi(current, activeId)
+        }
     }
 
     fun clearEpisodeError() {
@@ -244,8 +267,8 @@ object PodcastDownloadManager {
     /** Mark episodes held only by the auto cap (v3.84). */
     fun markCapHeld(ids: Set<String>) {
         if (ids.isEmpty()) return
-        saveEpisodes(
-            _episodes.value.map { episode ->
+        updateEpisodes { current ->
+            current.map { episode ->
                 if (episode.id in ids &&
                     episode.status ==
                     PodcastDownloadStatus.NOT_DOWNLOADED
@@ -254,27 +277,29 @@ object PodcastDownloadManager {
                 } else {
                     episode
                 }
-            },
-        )
+            }
+        }
     }
 
     /** Clear stale cap-held markers (auto off / unsubscribed). */
     fun clearCapHeld(ids: Set<String>) {
         if (ids.isEmpty()) return
-        saveEpisodes(
-            _episodes.value.map { episode ->
+        updateEpisodes { current ->
+            current.map { episode ->
                 if (episode.id in ids && episode.capHeld) {
                     episode.copy(capHeld = false)
                 } else {
                     episode
                 }
-            },
-        )
+            }
+        }
     }
 
     /** Refresh title/show from a resolved stream; never loses state. */
     fun upsertResolved(episode: PodcastEpisode) {
-        saveEpisodes(PodcastEpisodePlanner.upsert(_episodes.value, episode))
+        updateEpisodes { current ->
+            PodcastEpisodePlanner.upsert(current, episode)
+        }
     }
 
     /**
@@ -333,9 +358,9 @@ object PodcastDownloadManager {
         val scheduleBlocked = !manualOverride &&
             eng.scheduleStatus(ScheduleKind.PODCAST).decision ==
             ScheduleDecision.WAIT
-        saveEpisodes(
+        updateEpisodes { current ->
             PodcastEpisodePlanner.enqueue(
-                _episodes.value, id,
+                current, id,
                 // A subscription's Wi-Fi-only auto rule (v2.84)
                 // holds its episodes on metered data even when
                 // the global setting is off.
@@ -350,9 +375,8 @@ object PodcastDownloadManager {
                 // instead of starting on metered data.
                 keepAutoWifiOnly = manualOverride,
                 scheduleOverride = manualOverride,
-                autoQueued = autoQueued,
-            ),
-        )
+                autoQueued = autoQueued,)
+        }
         if (scheduleBlocked) {
             appContext?.let {
                 runCatching { DownloadScheduleWork.sync(it) }
@@ -389,10 +413,9 @@ object PodcastDownloadManager {
             eng.scheduleStatus(ScheduleKind.PODCAST).decision ==
                 ScheduleDecision.WAIT
         if (scheduleBlocked) {
-            val marked = PodcastEpisodePlanner
-                .markScheduleWaiting(_episodes.value)
-            if (marked != _episodes.value) {
-                saveEpisodes(marked)
+            val marked = updateEpisodes { current ->
+                PodcastEpisodePlanner
+                    .markScheduleWaiting(current)
             }
             if (marked.any {
                     it.status ==
@@ -432,26 +455,37 @@ object PodcastDownloadManager {
             return
         }
         val token = downloadGate.begin(next.id)
-        saveEpisodes(
-            PodcastEpisodePlanner.markDownloading(_episodes.value, next.id),
-        )
+        updateEpisodes { current ->
+            PodcastEpisodePlanner.markDownloading(current, next.id)
+        }
         ensureForegroundService()
         startStallWatchdog(next.id, token)
         eng.downloadPodcastEpisode(
             url = next.url,
-            onProgress = { percent ->
+            onProgress = { percent, bytes ->
                 if (downloadGate.isCurrent(next.id, token)) {
-                    // v4.30: movement re-arms the stall window.
-                    if (percent.toInt() != lastProgressPercent) {
+                    // v4.31: percent OR bytes movement
+                    // re-arms the stall window.
+                    if (PodcastStallPolicy.moved(
+                            lastProgressPercent,
+                            lastProgressBytes,
+                            percent.toInt(), bytes,
+                        )
+                    ) {
                         lastProgressPercent = percent.toInt()
+                        lastProgressBytes = bytes
                         lastProgressAtMs =
                             System.currentTimeMillis()
                     }
                     // Progress is display-only: update state without
                     // rewriting prefs on every tick.
-                    _episodes.value = PodcastEpisodePlanner.markProgress(
-                        _episodes.value, next.id, percent.toInt(),
-                    )
+                    synchronized(episodesLock) {
+                        _episodes.value =
+                            PodcastEpisodePlanner.markProgress(
+                                _episodes.value, next.id,
+                                percent.toInt(),
+                            )
+                    }
                     publishStatus()
                 }
             },
@@ -459,16 +493,15 @@ object PodcastDownloadManager {
                 if (downloadGate.isCurrent(next.id, token)) {
                     stopStallWatchdog()
                     downloadGate.invalidate()
-                    saveEpisodes(
-                        PodcastEpisodePlanner.markDownloaded(
-                            _episodes.value, next.id,
+                    updateEpisodes { current ->
+            PodcastEpisodePlanner.markDownloaded(
+                            current, next.id,
                             fileName = result.file.name,
                             sizeBytes = result.file.length(),
                             title = result.title,
                             show = result.show,
-                            durationMs = result.durationMs,
-                        ),
-                    )
+                            durationMs = result.durationMs,)
+        }
                     onAutoSlotFreed?.invoke()
                     startNextEpisodeDownload()
                 }
@@ -478,11 +511,10 @@ object PodcastDownloadManager {
                     stopStallWatchdog()
                     downloadGate.invalidate()
                     _episodeError.value = message
-                    saveEpisodes(
-                        PodcastEpisodePlanner.markFailed(
-                            _episodes.value, next.id,
-                        ),
-                    )
+                    updateEpisodes { current ->
+            PodcastEpisodePlanner.markFailed(
+                            current, next.id,)
+        }
                     onAutoSlotFreed?.invoke()
                     startNextEpisodeDownload()
                 }
@@ -501,6 +533,7 @@ object PodcastDownloadManager {
     private fun startStallWatchdog(id: String, token: Long) {
         stopStallWatchdog()
         lastProgressPercent = -1
+        lastProgressBytes = -1L
         lastProgressAtMs = System.currentTimeMillis()
         stallJob = scope.launch {
             while (isActive) {
@@ -518,11 +551,10 @@ object PodcastDownloadManager {
                     _episodeError.value = appContext?.getString(
                         R.string.pc_episode_stalled,
                     )
-                    saveEpisodes(
-                        PodcastEpisodePlanner.markFailed(
-                            _episodes.value, id,
-                        ),
-                    )
+                    updateEpisodes { current ->
+            PodcastEpisodePlanner.markFailed(
+                            current, id,)
+        }
                     onAutoSlotFreed?.invoke()
                     startNextEpisodeDownload()
                     return@launch
@@ -548,7 +580,9 @@ object PodcastDownloadManager {
             downloadGate.invalidate()
             engine?.cancelPodcastDownload()
         }
-        saveEpisodes(PodcastEpisodePlanner.dequeue(_episodes.value, id))
+        updateEpisodes { current ->
+            PodcastEpisodePlanner.dequeue(current, id)
+        }
         onAutoSlotFreed?.invoke()
         startNextEpisodeDownload()
     }
@@ -566,7 +600,9 @@ object PodcastDownloadManager {
             downloadGate.invalidate()
             engine?.cancelPodcastDownload()
         }
-        saveEpisodes(PodcastEpisodePlanner.cancelAllQueued(_episodes.value))
+        updateEpisodes { current ->
+            PodcastEpisodePlanner.cancelAllQueued(current)
+        }
     }
 
     /**
@@ -601,16 +637,16 @@ object PodcastDownloadManager {
             )
             return false
         }
-        saveEpisodes(
-            PodcastEpisodePlanner.markDownloadDeleted(_episodes.value, id),
-        )
+        updateEpisodes { current ->
+            PodcastEpisodePlanner.markDownloadDeleted(current, id)
+        }
         return true
     }
 
     fun setEpisodePlayed(id: String, played: Boolean) {
-        saveEpisodes(
-            PodcastEpisodePlanner.setPlayed(_episodes.value, id, played),
-        )
+        updateEpisodes { current ->
+            PodcastEpisodePlanner.setPlayed(current, id, played)
+        }
     }
 
     /**
@@ -649,12 +685,11 @@ object PodcastDownloadManager {
         }
         lastPositionSavedId = id
         lastPositionSavedMs = positionMs
-        saveEpisodes(
+        updateEpisodes(commit = force) { current ->
             PodcastEpisodePlanner.updatePosition(
-                _episodes.value, id, positionMs, durationMs,
-            ),
-            commit = force,
-        )
+                current, id, positionMs, durationMs,
+            )
+        }
     }
 
     /**

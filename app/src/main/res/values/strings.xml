@@ -2236,4 +2236,9 @@
     <string name="auto_backup_notify_title">Auto backup is not landing</string>
     <string name="auto_backup_notify_permission">The backup folder permission was lost, so automatic backups have stopped. Open the app and pick the folder again — your manual backup still works.</string>
     <string name="auto_backup_notify_failed">Automatic backup failed after retries. Open the app to check the backup folder — your manual backup still works.</string>
+    <string name="ai_rate_paused">AI is paused by the Gemini limit — about %1$d minute(s) left. Local picks keep working.</string>
+    <string name="lyrics_size_xlarge">Extra large</string>
+    <string name="bookmarks_discard_title">Discard this draft?</string>
+    <string name="bookmarks_discard_desc">You have unsaved bookmark writing. Discard it and continue?</string>
+    <string name="bookmarks_discard_yes">Discard</string>
 </resources>

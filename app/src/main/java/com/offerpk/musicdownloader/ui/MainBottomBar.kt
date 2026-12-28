@@ -101,9 +101,16 @@ fun MainBottomBar(
             maxWidth.value.toInt(),
             LocalDensity.current.fontScale,
         )
-        // v4.28: fit size wins — 11sp floor clipped
-        // "Download" to "Downlo…" at 360dp.
-        val effectiveNavLabelSp = navLabelSp
+        // v4.31: compact bar shows one label; it gets
+        // the item-width fit, not the seven-label fit.
+        val effectiveNavLabelSp = if (showAllLabels) {
+            navLabelSp
+        } else {
+            ResponsiveLayout.selectedNavLabelSp(
+                maxWidth.value.toInt(),
+                LocalDensity.current.fontScale,
+            )
+        }
         NavigationBar {
             val tab_downloadLabel = stringResource(R.string.tab_download)
             NavigationBarItem(

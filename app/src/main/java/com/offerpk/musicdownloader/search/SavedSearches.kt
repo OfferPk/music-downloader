@@ -67,7 +67,10 @@ object SavedSearchPlanner {
         category: ContentCategory?,
         kind: SavedSearchKind,
     ): String = "${kind.name}|${category?.name ?: ""}|" +
-        RecentSearches.normalize(query).lowercase()
+        // v4.31: same Urdu fold as recents — ي/ی and
+        // airaab variants are one saved search.
+        com.offerpk.musicdownloader.ui.LibrarySearchText
+            .normalize(RecentSearches.normalize(query))
 
     private fun identity(saved: SavedSearch): String =
         identity(saved.query, saved.category, saved.kind)
@@ -244,10 +247,15 @@ object SavedSearchPlanner {
         query: String,
         category: ContentCategory?,
     ): SavedSearch? {
-        val clean = RecentSearches.normalize(query).lowercase()
+        val clean = com.offerpk.musicdownloader.ui
+            .LibrarySearchText.normalize(
+                RecentSearches.normalize(query),
+            )
         if (clean.isEmpty()) return null
         val candidates = sanitize(existing).filter {
-            it.query.lowercase() == clean &&
+            com.offerpk.musicdownloader.ui
+                .LibrarySearchText.normalize(it.query) ==
+                clean &&
                 it.cachedResults.isNotEmpty() &&
                 (category == null || it.category == category ||
                     it.category == null)

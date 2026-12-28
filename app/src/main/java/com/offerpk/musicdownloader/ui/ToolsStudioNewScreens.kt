@@ -568,20 +568,25 @@ private fun LiveRadioSection(
                     favourites, station,
                 ),
                 attemptedKeys = attempted,
+                errorCode = playerError?.errorCode,
             )
         ) {
             return@LaunchedEffect
         }
         val key = RadioBrowser.healAttemptKey(station)
             ?: return@LaunchedEffect
-        healAttempted = (attempted + key).toList()
-            .takeLast(20).joinToString("\n")
         healScope.launch {
             val healed = withContext(Dispatchers.IO) {
                 runCatching {
                     RadioBrowser.fetchByUuid(station.uuid)
                 }.getOrNull()
-            } ?: return@launch
+            }
+            // v4.31: the attempt burns only when the
+            // directory actually answered; a failed
+            // fetch (offline) keeps the heal for later.
+            if (healed == null) return@launch
+            healAttempted = (attempted + key).toList()
+                .takeLast(20).joinToString("\n")
             if (healed.streamUrl != station.streamUrl) {
                 val refreshed = RadioListLogic.dedupe(
                     RadioBrowser.refreshFavourites(

@@ -202,7 +202,7 @@ fun LyricsSheet(
         ) {
             Text(stringResource(R.string.lyrics_title), style = MaterialTheme.typography.titleLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(stringResource(R.string.lyrics_size_small) to 14, stringResource(R.string.lyrics_size_medium) to 16, stringResource(R.string.lyrics_size_large) to 20)
+                listOf(stringResource(R.string.lyrics_size_small) to 14, stringResource(R.string.lyrics_size_medium) to 16, stringResource(R.string.lyrics_size_large) to 20, stringResource(R.string.lyrics_size_xlarge) to 24)
                     .forEach { (label, size) ->
                         FilterChip(
                             selected = fontSize == size,

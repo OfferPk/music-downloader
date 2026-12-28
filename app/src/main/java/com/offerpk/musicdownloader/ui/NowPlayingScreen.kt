@@ -929,6 +929,7 @@ fun NowPlayingScreen(
         // and loops stay inside this track and section only.
         key(song.id) {
         BookmarksPanel(
+            trackId = song.id,
             bookmarks = bookmarks,
             positionMs = positionMs,
             durationMs = durationMs,

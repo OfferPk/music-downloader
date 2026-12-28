@@ -960,10 +960,18 @@ object RadioBrowser {
      * results beat an error); the browse throws [IOException]
      * only when nothing at all could be fetched.
      */
+    /** Overall browse deadline (v4.31), all plans. */
+    const val BROWSE_DEADLINE_MS: Long = 25_000L
+
     fun fetchPage(
         query: RadioBrowseQuery,
+        deadlineMs: Long = BROWSE_DEADLINE_MS,
+        nowMs: () -> Long = System::currentTimeMillis,
+        // Transport stays last so trailing-lambda callers
+        // keep binding to it (v4.31 deadline params).
         transport: (String) -> String = ::httpGet,
     ): RadioPage {
+        val startedAtMs = nowMs()
         val plans = requestPlans(query)
         var workingMirror = 0
         var anySuccess = false
@@ -972,10 +980,22 @@ object RadioBrowser {
         var merged: List<RadioStation> = emptyList()
         var lastFailure: Exception? = null
         for (plan in plans) {
+            // v4.31: overall deadline — plans x mirrors
+            // with per-read timeouts could spin for
+            // minutes on slow-drip mirrors. Past the
+            // deadline the page returns partial (or
+            // throws when nothing arrived), never hangs.
+            if (nowMs() - startedAtMs >= deadlineMs) {
+                failedPlans++
+                continue
+            }
             var parsed: ParsedStations? = null
             val order = (listOf(workingMirror) +
                 MIRRORS.indices.filter { it != workingMirror })
             for (mirrorIndex in order) {
+                if (nowMs() - startedAtMs >= deadlineMs) {
+                    break
+                }
                 try {
                     val body = transport(
                         urlWith(MIRRORS[mirrorIndex], plan.params),
@@ -1098,11 +1118,25 @@ object RadioBrowser {
         station: RadioStation?,
         isFavourite: Boolean,
         attemptedKeys: Set<String>,
+        // v4.31: only a definitive dead-stream error
+        // heals. Plain network loss (2001/2002) used to
+        // burn the one heal for that URL while offline.
+        // Media3 codes: 2004 bad HTTP status, 2005 file
+        // not found, 2003 invalid content type.
+        errorCode: Int? = null,
     ): Boolean {
         if (station == null || !isFavourite) return false
+        if (errorCode != null &&
+            errorCode !in HEALABLE_ERROR_CODES
+        ) {
+            return false
+        }
         val key = healAttemptKey(station) ?: return false
         return key !in attemptedKeys
     }
+
+    val HEALABLE_ERROR_CODES: Set<Int> =
+        setOf(2003, 2004, 2005)
 
     /** Bounded https GET of a directory URL. Throws on failure. */
     private fun httpGet(url: String): String {
