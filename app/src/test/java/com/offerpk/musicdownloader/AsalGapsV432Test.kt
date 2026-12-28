@@ -568,6 +568,8 @@ class AsalGapsV432Test {
             "downloads_owner_facebook",
             "downloads_owner_tiktok",
             "batch_preview_counts",
+            // Format-only, no words to translate.
+            "pc_storage_show",
         )
         val romanOnly = entries.filter { (key, value) ->
             prefixes.any { key.startsWith(it) } &&
