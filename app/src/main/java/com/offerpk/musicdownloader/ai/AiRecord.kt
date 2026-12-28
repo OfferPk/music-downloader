@@ -25,6 +25,8 @@ data class AiRecordEvent(
     val fullPlays: Int = 0,
     val skips: Int = 0,
     val kept: Boolean = false,
+    /** Explicit Keep choice (v4.19); null = never chosen. */
+    val keptChoice: Boolean? = null,
     /** Skips before 20% played = clear dislike (v3.68). */
     val earlySkips: Int = 0,
     /** Plays reaching 80%+ = clear like (v3.68). */
@@ -44,6 +46,10 @@ data class AiRecordEvent(
         .put("fullPlays", fullPlays)
         .put("skips", skips)
         .put("kept", kept)
+        .put(
+            "keptChoice",
+            when (keptChoice) { true -> 1; false -> 0; null -> -1 },
+        )
         .put("earlySkips", earlySkips)
         .put("likedPlays", likedPlays)
         .put("lastPlayPercent", lastPlayPercent)
@@ -59,6 +65,9 @@ data class AiRecordEvent(
                 fullPlays = obj.optInt("fullPlays").coerceIn(0, 10_000),
                 skips = obj.optInt("skips").coerceIn(0, 10_000),
                 kept = obj.optBoolean("kept", false),
+                keptChoice = when (obj.optInt("keptChoice", -1)) {
+                    1 -> true; 0 -> false; else -> null
+                },
                 earlySkips = obj.optInt("earlySkips")
                     .coerceIn(0, 10_000),
                 likedPlays = obj.optInt("likedPlays")
@@ -193,10 +202,11 @@ object AiRecordPolicy {
                 fullPlays = event?.fullPlays ?: 0,
                 skips = event?.skips ?: 0,
                 liked = song?.isFavourite == true,
-                kept = event?.kept == true ||
+                // v4.19: explicit choice wins over derived.
+                kept = event?.keptChoice ?: (event?.kept == true ||
                     (entry.status == AiSongStatus.DOWNLOADED &&
                         song != null && song.trashedAt == null &&
-                        (song.isFavourite || song.playCount > 0)),
+                        (song.isFavourite || song.playCount > 0))),
                 removed = entry.status == AiSongStatus.REMOVED,
                 cleanupRemoved = entry.status ==
                     AiSongStatus.REMOVED &&
@@ -249,7 +259,8 @@ object AiRecordPolicy {
             videoId = a.videoId,
             fullPlays = (a.fullPlays + b.fullPlays).coerceIn(0, 10_000),
             skips = (a.skips + b.skips).coerceIn(0, 10_000),
-            kept = a.kept || b.kept,
+            kept = newest.keptChoice ?: (a.kept || b.kept),
+            keptChoice = newest.keptChoice ?: a.keptChoice ?: b.keptChoice,
             earlySkips = (a.earlySkips + b.earlySkips).coerceIn(0, 10_000),
             likedPlays = (a.likedPlays + b.likedPlays).coerceIn(0, 10_000),
             lastPlayPercent = newest.lastPlayPercent,
@@ -419,7 +430,9 @@ class AiRecordStore(context: Context) {
         videoId: String,
         kept: Boolean,
         category: ContentCategory? = null,
-    ) = update(videoId, category) { it.copy(kept = kept) }
+    ) = update(videoId, category) {
+        it.copy(kept = kept, keptChoice = kept)
+    }
 
     /** Category move hook (v3.71); see policy above. */
     fun migrateCategory(

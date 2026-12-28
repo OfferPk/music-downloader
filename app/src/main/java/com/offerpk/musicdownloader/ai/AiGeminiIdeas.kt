@@ -647,6 +647,16 @@ object AiGeminiIdeasPolicy {
                     isMutedSource(
                         result.artist, profile.category,
                         mutedSources,
+                    ) ||
+                    // v4.19: Review must not show a row the
+                    // common gate will always refuse, nor a
+                    // short/live upload.
+                    isMutedInTitle(
+                        result.title, profile.category,
+                        mutedSources,
+                    ) ||
+                    !AiSongsPolicy.passesDurationLiveGate(
+                        result, profile.category,
                     )
                 ) {
                     return@mapNotNull null
@@ -1409,9 +1419,9 @@ class AiGeminiIdeasStore(context: Context) {
         }
     }
 
-    fun addTombstone(stone: AiTombstone) {
-        if (stone.titleKey.isBlank()) return
-        AiVault.locked {
+    fun addTombstone(stone: AiTombstone): AiVault.WriteResult {
+        if (stone.titleKey.isBlank()) return AiVault.WriteResult.Ok
+        return AiVault.locked {
             val state = load()
             if (state.tombstones.any {
                     AiGeminiIdeasPolicy.tombstoneIdentity(it) ==
@@ -1419,7 +1429,7 @@ class AiGeminiIdeasStore(context: Context) {
                             .tombstoneIdentity(stone)
                 }
             ) {
-                return@locked
+                return@locked AiVault.WriteResult.Ok
             }
             save(state.copy(tombstones = state.tombstones + stone))
         }

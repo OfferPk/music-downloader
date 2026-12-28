@@ -158,6 +158,7 @@ object DownloadScheduler {
         requireCharging: Boolean,
         wifiPresent: Boolean = false,
         chargingPresent: Boolean = false,
+        secondOfMinute: Int = 0,
     ): Long? = when {
         untilMinutes == null -> null
         // v4.18: time allowed AND the actual Wi-Fi/charging
@@ -166,7 +167,12 @@ object DownloadScheduler {
         untilMinutes == 0 &&
             (!requireWifi || wifiPresent) &&
             (!requireCharging || chargingPresent) -> null
-        else -> untilMinutes * 60L + 5L
+        // v4.19: land 5s into the allowed minute, not up
+        // to 64s late when sync happens at second :59.
+        else -> if (untilMinutes == 0) 5L else
+            (untilMinutes * 60L -
+                secondOfMinute.coerceIn(0, 59) + 5L)
+                .coerceAtLeast(5L)
     }
 
     /** v4.18: wake only for a held kind inside the scope. */

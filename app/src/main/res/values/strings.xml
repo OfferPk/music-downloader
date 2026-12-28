@@ -1379,6 +1379,8 @@
     <string name="discover_blocked_offline">You are offline — showing saved packs. They update when you refresh online.</string>
     <string name="discover_no_packs">No offline pack saved yet. Refresh Discover once while online and suggestions will be saved here by category.</string>
     <string name="bookmarks_title">Bookmarks &amp; Chapters</string>
+    <string name="bookmarks_expanded">Expanded</string>
+    <string name="bookmarks_collapsed">Collapsed</string>
     <string name="bookmarks_count">%1$d saved</string>
     <string name="bookmarks_add">Add at %1$s</string>
     <string name="bookmarks_empty">No bookmarks yet. Add a chapter, bookmark or note at any moment of this track.</string>
@@ -2186,6 +2188,7 @@
     <string name="a11y_favourite_on_remove">Favourite. Tap to remove from favourites.</string>
     <string name="a11y_favourite_off_add">Not favourite. Tap to add to favourites.</string>
     <string name="pc_ai_save_failed">This choice could not be saved on the phone. Please try again.</string>
+    <string name="ai_remove_save_failed">This could not be saved on the phone, so nothing was removed. Please try again.</string>
     <string name="lyrics_follow">Follow</string>
     <string name="lyrics_active_line">Current line</string>
     <string name="a11y_row_play">Play %1$s</string>

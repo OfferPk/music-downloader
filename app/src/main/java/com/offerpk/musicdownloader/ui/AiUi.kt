@@ -866,7 +866,8 @@ fun PodcastAiCard(
                                 val state = store.load()
                                 saveFailed = !store.save(
                                     state.copy(
-                                        feedback = state.feedback +
+                                        feedback = PodcastAiPolicy.feedbackWith(
+                                            state.feedback,
                                             PodcastFeedback(
                                                 id = pick.videoId,
                                                 title = pick.title,
@@ -876,6 +877,7 @@ fun PodcastAiCard(
                                                 atMs =
                                                 System.currentTimeMillis(),
                                             ),
+                                        ),
                                     ),
                                 ).ok
                                 onListen(pick.watchUrl)
@@ -897,8 +899,10 @@ fun PodcastAiCard(
                                     )
                                 val skips = decision.skipsToday
                                 state = state.copy(
-                                    feedback = state.feedback +
-                                        PodcastFeedback(
+                                    feedback = PodcastAiPolicy
+                                        .feedbackWith(
+                                            state.feedback,
+                                            PodcastFeedback(
                                             id = pick.videoId,
                                             title = pick.title,
                                             channel = pick.channel,
@@ -906,6 +910,7 @@ fun PodcastAiCard(
                                             PodcastFeedbackAction.SKIP,
                                             atMs =
                                             System.currentTimeMillis(),
+                                            ),
                                         ),
                                     today = null,
                                     skipsDay = today,
@@ -2064,8 +2069,14 @@ fun AiDownloadsSection(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    AiSongsStore(context)
-                                        .remove(entry.videoId, section)
+                                    if (!AiSongsStore(context)
+                                            .remove(
+                                                entry.videoId, section,
+                                            )
+                                    ) {
+                                        gateStatusRes = R.string
+                                            .ai_remove_save_failed
+                                    }
                                     refresh++
                                 },
                             ) {
@@ -2211,15 +2222,35 @@ fun AiDownloadsSection(
                                         // Common gate (v3.69):
                                         // category truth +
                                         // tombstone + mute.
-                                        val ownedIds =
+                                        val aiEntries =
                                             AiSongsStore(context)
                                                 .load().entries
-                                                .filter {
+                                        // v4.19: same excluded
+                                        // policy as auto picks;
+                                        // cleanup/old FAILED
+                                        // may be picked again.
+                                        val ownedIds =
+                                            AiSongsPolicy
+                                                .excludedIdsForCategory(
+                                                    aiEntries, section,
+                                                    System
+                                                        .currentTimeMillis(),
+                                                ) + songs.filter {
                                                     it.category ==
-                                                        section
-                                                }
-                                                .map { it.videoId }
-                                                .toSet()
+                                                        section.name
+                                                }.map { it.videoId }
+                                        val ownedPrints = songs
+                                            .filter {
+                                                it.category ==
+                                                    section.name
+                                            }.map {
+                                                AiSongsPolicy
+                                                    .OwnedFingerprint(
+                                                        it.title,
+                                                        it.uploader,
+                                                        it.durationSec,
+                                                    )
+                                            }
                                         val best = results
                                             .firstOrNull { result ->
                                                 // v4.12: must BE
@@ -2240,6 +2271,18 @@ fun AiDownloadsSection(
                                                         ) &&
                                                     result.videoId !in
                                                         ownedIds &&
+                                                    ownedPrints.none {
+                                                        AiGeminiIdeasPolicy
+                                                            .sameFingerprint(
+                                                                result.title,
+                                                                result.artist,
+                                                                result
+                                                                    .durationSec,
+                                                                it.title,
+                                                                it.artist,
+                                                                it.durationSec,
+                                                            )
+                                                    } &&
                                                     AiGeminiIdeasPolicy
                                                         .gateBlock(
                                                             result.title,
@@ -2291,9 +2334,10 @@ fun AiDownloadsSection(
                                                 best.watchUrl,
                                                 category = section,
                                             )
-                                        if (outcome ==
-                                            ShareDownloadOutcome
-                                                .NOT_STARTED
+                                        if (AiSongsPolicy
+                                                .queueTruth(outcome) ==
+                                            AiSongsPolicy.QueueTruth
+                                                .NOT_ADDED
                                         ) {
                                             store.setStatus(
                                                 best.videoId,
@@ -2372,10 +2416,18 @@ fun AiDownloadsSection(
                     confirmButton = {
                         Button(
                             onClick = {
-                                AiIndexStore(context).delete(item)
-                                indexDeleted = AiIndexStore(context)
-                                    .deletedKeys()
-                                indexDeleteItem = null
+                                if (AiIndexStore(context)
+                                        .delete(item).ok
+                                ) {
+                                    indexDeleted =
+                                        AiIndexStore(context)
+                                            .deletedKeys()
+                                    indexDeleteItem = null
+                                } else {
+                                    gateStatusRes = R.string
+                                        .ai_remove_save_failed
+                                    indexDeleteItem = null
+                                }
                             },
                         ) {
                             Text(

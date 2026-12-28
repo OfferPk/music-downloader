@@ -666,6 +666,15 @@ object PodcastAiPolicy {
      * accident — a refresh tap after the cap must not
      * mint a fresh pick either ([generationAllowed]).
      */
+    /** v4.19: one feedback event per episode+action. */
+    fun feedbackWith(
+        existing: List<PodcastFeedback>,
+        event: PodcastFeedback,
+    ): List<PodcastFeedback> =
+        existing.filterNot {
+            it.id == event.id && it.action == event.action
+        } + event
+
     fun skipDecision(
         skipsDay: String,
         skipsToday: Int,
@@ -750,16 +759,19 @@ object PodcastAiPolicy {
         val clean = reason.trim()
         if (clean.any {
                 it.code < 32 || it.code == 127 ||
+                    it.code in 0x200B..0x200F ||
+                    it.code == 0xFEFF ||
                     it.code in 0x202A..0x202E ||
                     it.code in 0x2066..0x2069
             }
         ) return ""
         val lower = clean.lowercase()
         val tumForm = Regex(
-            "\\b(karo|batao|suno|dekho|lao|" +
+            "\\b(tum|tumhara|tumhare|tumhari|karo|batao|" +
+                "suno|dekho|lao|bajao|sun lo|dekh lo|" +
                 "kar do|de do|le lo)\\b",
         ).containsMatchIn(lower) || Regex(
-            "(کرو|بتاؤ|سنو|دیکھو|لاؤ|کر دو)" +
+            "(تم|تمہارے|تمہارا|تمہاری|کرو|بتاؤ|سنو|دیکھو|لاؤ|بجاؤ|کر دو)" +
                 "(?![\\u0600-\\u06FF])",
         ).containsMatchIn(clean)
         return if (tumForm) "" else clean

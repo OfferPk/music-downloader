@@ -391,10 +391,14 @@ internal fun SmartPlaylistEditorDialog(
     }
 
     fun parseNumber(text: String): Int? =
-        text.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
+        text.trim().takeIf { it.isNotEmpty() }
+            ?.let { LibrarySearchText.parseLocalizedInt(it) }
 
     val numbersValid = listOf(yearFrom, yearTo, minPlays, maxPlays)
-        .all { it.isBlank() || it.trim().toIntOrNull() != null }
+        .all {
+            it.isBlank() ||
+                LibrarySearchText.parseLocalizedInt(it.trim()) != null
+        }
     val rules = SmartPlaylistRules.sanitize(
         SmartPlaylistRuleSet(
             category = category,
@@ -463,7 +467,7 @@ internal fun SmartPlaylistEditorDialog(
                         FilterChip(
                             selected = category == entry,
                             onClick = { category = entry },
-                            label = { Text(entry.label) },
+                            label = { Text(stringResource(entry.labelRes)) },
                         )
                     }
                 }

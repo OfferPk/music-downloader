@@ -50,7 +50,13 @@ const val DEFAULT_SMART_SHUFFLE_SEED: Long = 20261218L
  * saving a broken one.
  */
 fun parseSmartShuffleSeed(text: String): Long? {
-    val trimmed = text.trim()
+    val trimmed = text.trim().map { ch ->
+        when (ch.code) {
+            in 0x0660..0x0669 -> '0' + (ch.code - 0x0660)
+            in 0x06F0..0x06F9 -> '0' + (ch.code - 0x06F0)
+            else -> ch
+        }
+    }.joinToString("")
     if (!Regex("-?\\d{1,18}").matches(trimmed)) return null
     return trimmed.toLongOrNull()
 }

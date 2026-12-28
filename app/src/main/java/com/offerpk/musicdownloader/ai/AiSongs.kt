@@ -1628,21 +1628,25 @@ class AiSongsStore(private val context: Context) {
     fun remove(
         videoId: String,
         category: ContentCategory? = null,
-    ) {
-        AiVault.locked {
+    ): Boolean {
+        return AiVault.locked {
             val state = load()
-            state.entries.firstOrNull {
+            val entry = state.entries.firstOrNull {
                 it.videoId == videoId &&
                     (category == null || it.category == category)
             }
-                ?.let { entry ->
-                    AiGeminiIdeasStore(context).addTombstone(
+            // v4.19: tombstone must persist before the row
+            // claims REMOVED, or deleted style can return.
+            if (entry != null && !AiGeminiIdeasStore(context)
+                    .addTombstone(
                         AiGeminiIdeasPolicy.tombstoneFor(
                             entry.title, entry.artist,
                             entry.durationSec, entry.category,
                         ),
-                    )
-                }
+                    ).ok
+            ) {
+                return@locked false
+            }
             save(
                 state.copy(
                     entries = state.entries.map {
@@ -1662,7 +1666,7 @@ class AiSongsStore(private val context: Context) {
                         }
                     },
                 ),
-            )
+            ).ok
         }
     }
 

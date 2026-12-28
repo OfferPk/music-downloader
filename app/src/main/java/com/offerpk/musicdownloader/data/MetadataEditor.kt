@@ -137,8 +137,16 @@ object MetadataEditor {
         val yearText = draft.year.trim()
         var year: Int? = null
         if (yearText.isNotEmpty()) {
-            val parsed = yearText.takeIf { it.length == 4 && it.all(Char::isDigit) }
-                ?.toIntOrNull()
+            val foldedYear = yearText.map { ch ->
+                when (ch.code) {
+                    in 0x0660..0x0669 -> '0' + (ch.code - 0x0660)
+                    in 0x06F0..0x06F9 -> '0' + (ch.code - 0x06F0)
+                    else -> ch
+                }
+            }.joinToString("")
+            val parsed = foldedYear.takeIf {
+                it.length == 4 && it.all(Char::isDigit)
+            }?.toIntOrNull()
             when {
                 parsed == null -> errors += MetadataError.YEAR_NOT_A_YEAR
                 parsed !in MIN_YEAR..MAX_YEAR ->

@@ -424,15 +424,14 @@ object RadioBrowser {
             RadioCategory.ISLAMIC ->
                 tagged("islamic", "naat", "quran", "اسلامی", "قرآن", "نعت")
             RadioCategory.PUNJABI ->
-                tagged("punjabi", "پنجابی") ||
-                    spoken("punjabi", "پنجابی")
+                tagged("punjabi", "پنجابی", "ਪੰਜਾਬੀ") ||
+                    spoken("punjabi", "پنجابی", "ਪੰਜਾਬੀ")
             RadioCategory.URDU ->
                 spoken("urdu", "اردو") || tagged("urdu", "اردو")
             RadioCategory.HINDI -> spoken("hindi", "हिन्दी", "हिंदी") || tagged("hindi", "हिन्दी", "हिंदी")
-            RadioCategory.LOFI -> tagged("lofi", "chill", "chillout") ||
-                station.tags.lowercase()
-                    .replace("-", "").replace(" ", "")
-                    .contains("lofi")
+            RadioCategory.LOFI -> tagged(
+                "lofi", "chill", "chillout",
+            ) || ("lo" in tokens && "fi" in tokens)
             RadioCategory.CLASSICAL -> tagged("classical")
             RadioCategory.JAZZ -> tagged("jazz")
             RadioCategory.ROCK -> tagged("rock")

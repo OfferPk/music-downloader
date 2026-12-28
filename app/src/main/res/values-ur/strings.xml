@@ -1378,7 +1378,9 @@
     <string name="discover_blocked_wifi">صرف وائی فائی آن ہے اور آپ وائی فائی پر نہیں ہیں — محفوظ شدہ پیک دکھائے جا رہے ہیں۔ وائی فائی سے جڑ کر ریفریش کریں۔</string>
     <string name="discover_blocked_offline">آپ آف لائن ہیں — محفوظ شدہ پیک دکھائے جا رہے ہیں۔ آن لائن ریفریش کرنے پر یہ تازہ ہو جائیں گے۔</string>
     <string name="discover_no_packs">ابھی کوئی آف لائن پیک محفوظ نہیں۔ آن لائن ہوتے ہوئے ایک بار Discover ریفریش کریں، تجاویز یہاں زمرے کے حساب سے محفوظ ہو جائیں گی۔</string>
-    <string name="bookmarks_title">Bookmarks aur Chapters</string>
+    <string name="bookmarks_title">نشانات اور ابواب</string>
+    <string name="bookmarks_expanded">کھلا ہوا ہے</string>
+    <string name="bookmarks_collapsed">بند ہے</string>
     <string name="bookmarks_count">%1$d save hain</string>
     <string name="bookmarks_add">%1$s par add karein</string>
     <string name="bookmarks_empty">Abhi koi bookmark nahi. Is track ke kisi bhi waqt par chapter, bookmark ya note add karein.</string>
@@ -2186,6 +2188,7 @@
     <string name="a11y_favourite_on_remove">پسندیدہ ہے۔ چھوئیں تو پسندیدہ سے ہٹے گا۔</string>
     <string name="a11y_favourite_off_add">پسندیدہ نہیں ہے۔ چھوئیں تو پسندیدہ میں شامل ہوگا۔</string>
     <string name="pc_ai_save_failed">یہ انتخاب فون میں محفوظ نہیں ہو سکا۔ دوبارہ کوشش کریں۔</string>
+    <string name="ai_remove_save_failed">یہ فون پر محفوظ نہیں ہو سکا، اس لیے کچھ نہیں ہٹایا گیا۔ براہ کرم دوبارہ کوشش کریں۔</string>
     <string name="lyrics_follow">ساتھ چلیں</string>
     <string name="lyrics_active_line">موجودہ سطر</string>
     <string name="a11y_row_play">%1$s چلائیں</string>

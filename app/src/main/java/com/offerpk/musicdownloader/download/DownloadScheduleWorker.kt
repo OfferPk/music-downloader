@@ -86,6 +86,7 @@ object DownloadScheduleWork {
             until, config.requireWifi, config.requireCharging,
             wifiPresent = hasUnmeteredInternet(context),
             chargingPresent = isCharging(context),
+            secondOfMinute = now.get(Calendar.SECOND),
         )
         if (wakeDelay == null) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
@@ -151,6 +152,8 @@ object DownloadScheduleWork {
                 NetworkCapabilities.NET_CAPABILITY_INTERNET,
             ) && caps.hasCapability(
                 NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            ) && caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_VALIDATED,
             )
         } catch (_: Exception) { false }
 
