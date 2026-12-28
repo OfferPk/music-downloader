@@ -288,8 +288,9 @@ class AsalGapsV415Test {
             category = ContentCategory.NAAT,
         )
         val keptMuted = AiGeminiIdeasPolicy.retainMuted(muted, 4)
+        // v4.26: naat canonicalises to نعت in source keys.
         assertTrue(
-            keptMuted.any { it.sourceKey == "naat old" },
+            keptMuted.any { it.sourceKey == "نعت old" },
         )
     }
 

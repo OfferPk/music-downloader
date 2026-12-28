@@ -6,6 +6,7 @@ import com.offerpk.musicdownloader.data.Song
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.sqrt
 
 /**
  * AI record (v3.64): a local, phone-only account of every
@@ -241,8 +242,16 @@ object AiRecordPolicy {
      */
     fun signalWeight(event: AiRecordEvent?): Double {
         if (event == null) return 0.0
-        return event.fullPlays * 3.0 - event.skips * 2.0 +
-            event.likedPlays * 3.0 - event.earlySkips * 3.0 +
+        // v4.26 diminishing returns: one mega-played (or
+        // mega-skipped) song must not drown every other
+        // taste signal. First plays keep their old weight;
+        // repeats add less and less. Sign never flips.
+        fun diminishing(count: Int, per: Double): Double =
+            per * sqrt(count.coerceAtLeast(0).toDouble())
+        return diminishing(event.fullPlays, 3.0) -
+            diminishing(event.skips, 2.0) +
+            diminishing(event.likedPlays, 3.0) -
+            diminishing(event.earlySkips, 3.0) +
             // v4.21: explicit un-keep wins over stale kept.
             // v4.22: explicit un-keep is negative evidence,
             // not neutral.

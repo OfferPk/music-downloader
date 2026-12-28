@@ -76,13 +76,14 @@ class AsalGapsV407Test {
         assertEquals(60, RadioBrowser.planLimit(2))
         assertEquals(40, RadioBrowser.planLimit(3))
         assertEquals(30, RadioBrowser.planLimit(4))
-        // Search browse: 4 plans, each limit 30, merged <= 120.
+        // v4.26 alias search: dil + دل forms x 4 fields
+        // = 8 plans, each limit 15, merged <= 120.
         val plans = RadioBrowser.requestPlans(
             RadioBrowseQuery(countryCode = null, search = "dil"),
         )
-        assertEquals(4, plans.size)
+        assertEquals(8, plans.size)
         assertTrue(plans.all {
-            ("limit" to "30") in it.params
+            ("limit" to "15") in it.params
         })
     }
 

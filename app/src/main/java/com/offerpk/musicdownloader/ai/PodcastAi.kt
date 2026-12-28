@@ -189,8 +189,9 @@ object PodcastAiPolicy {
         "podcast", "episode", "interview", "talk show",
         "conversation", "guftagu", "baat cheet", "bayan",
         "lecture", "discussion", "debate", "storytelling",
-        "documentary", "پوڈکاسٹ", "گفتگو", "انٹرویو",
-        "قسط", "مکالمہ",
+        "documentary", "dars", "khutba",
+        "پوڈکاسٹ", "گفتگو", "انٹرویو",
+        "قسط", "مکالمہ", "بیان", "درس", "خطبہ",
     )
 
     private val FOLDED_PODCAST_EVIDENCE =
@@ -242,10 +243,13 @@ object PodcastAiPolicy {
         ),
         "islamic talk" to listOf(
             "islamic", "bayan", "lecture", "seerat", "quran",
-            "deen", "mufti", "scholar",
+            "deen", "mufti", "scholar", "dars", "khutba",
+            "aalim", "بیان", "درس", "خطبہ", "سیرت",
+            "قرآن", "دین", "مفتی", "عالم",
         ),
         "true crime" to listOf(
             "crime", "murder", "mystery", "case", "investigation",
+            "jurm", "qatal", "جرم", "قتل",
         ),
         "interview" to listOf(
             "interview", "conversation", "talk show", "guest",
@@ -472,16 +476,20 @@ object PodcastAiPolicy {
     fun hasPodcastEvidence(title: String, channel: String): Boolean {
         val haystack = foldedHaystack(title, channel)
         return FOLDED_PODCAST_EVIDENCE.any { word ->
-            if (word.contains(' ') || word.any { it.code >= 128 }) {
-                word in haystack
+            // v4.26: word boundaries in every script —
+            // درس inside مدرسہ is not podcast evidence,
+            // and بیان/خطبہ count only as whole words.
+            // Latin plurals still count (v4.18).
+            val plural = if (word.all { it.code < 128 }) {
+                "s?"
             } else {
-                Regex(
-                    // v4.18: "Best Podcasts" / "New Episodes"
-                    // are podcast evidence too.
-                    "(?<![a-z])" + Regex.escape(word) +
-                        "s?(?![a-z])",
-                ).containsMatchIn(haystack)
+                ""
             }
+            Regex(
+                "(?<![\\p{L}\\p{M}\\p{N}])" +
+                    Regex.escape(word) + plural +
+                    "(?![\\p{L}\\p{M}\\p{N}])",
+            ).containsMatchIn(haystack)
         }
     }
 
@@ -1136,10 +1144,15 @@ object GeminiPodcastClient {
         apiKey: String,
         profiles: List<AiCategoryProfile>,
         totals: AiRecordTotals? = null,
+        allocatedCategories:
+            Set<com.offerpk.musicdownloader.data.ContentCategory>? =
+            null,
     ): Map<com.offerpk.musicdownloader.data.ContentCategory, String> =
         generateText(
             apiKey,
-            AiSongsPolicy.geminiPrompt(profiles, totals),
+            AiSongsPolicy.geminiPrompt(
+                profiles, totals, allocatedCategories,
+            ),
         )
             ?.let { AiSongsPolicy.parseGeminiQueries(it) }
             .orEmpty()

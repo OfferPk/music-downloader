@@ -124,8 +124,16 @@ data class RadioBrowseQuery(
             category.name,
             // v4.16: Urdu/Arabic spelling, spacing and
             // locale fold to one cache key (offline hit).
+            // v4.26: dil / دل / mohabbat / محبت are one
+            // cache entry, not separate offline lists.
             com.offerpk.musicdownloader.ui.LibrarySearchText
-                .normalize(trimmedSearch),
+                .normalize(trimmedSearch)
+                .split(' ')
+                .filter { it.isNotEmpty() }
+                .joinToString(" ") {
+                    com.offerpk.musicdownloader.data
+                        .RomanUrduAliases.canonicalToken(it)
+                },
         ).joinToString("|")
 }
 
@@ -280,9 +288,15 @@ object RadioBrowser {
         category: RadioCategory,
     ): List<Pair<String, String>> = when (category) {
         RadioCategory.ALL -> emptyList()
-        RadioCategory.NEWS -> listOf("tag" to "news")
+        // v4.26: Urdu news/sports tags requested too.
+        RadioCategory.NEWS -> listOf(
+            "tag" to "news", "tag" to "khabar",
+            "tag" to "خبر", "tag" to "خبریں",
+        )
         RadioCategory.SPORTS -> listOf(
             "tag" to "sports", "tag" to "sport",
+            "tag" to "cricket", "tag" to "khel",
+            "tag" to "کھیل", "tag" to "کرکٹ",
         )
         // v4.21: Urdu-script tags are requested too, not only
         // recognised locally — a station tagged only اسلامی /
@@ -300,11 +314,16 @@ object RadioBrowser {
             "tag" to "tilawat", "tag" to "nasheed",
             "tag" to "قوالی", "tag" to "حمد",
             "tag" to "تلاوت", "tag" to "نشید",
+            // v4.26: bayan/manqabat stations too.
+            "tag" to "bayan", "tag" to "manqabat",
+            "tag" to "بیان", "tag" to "منقبت",
         )
         RadioCategory.PUNJABI -> listOf(
             "tag" to "punjabi", "language" to "punjabi",
             "tag" to "پنجابی", "tag" to "پنجابي",
             "language" to "پنجابی",
+            // v4.26: Gurmukhi Punjabi requested too.
+            "tag" to "ਪੰਜਾਬੀ", "language" to "ਪੰਜਾਬੀ",
         )
         RadioCategory.URDU -> listOf(
             "language" to "urdu", "tag" to "urdu",
@@ -375,21 +394,61 @@ object RadioBrowser {
         fields += "tag"
         fields += "language"
         val filters = categoryFilters(query.category)
-        val limit = planLimit(fields.size)
-        return fields.map { field ->
-            val extra = mutableListOf(field to search)
-            var localFilter = false
-            when {
-                filters.isEmpty() -> Unit
-                filters.size == 1 && filters.single().first != field ->
-                    extra += filters.single()
-                else -> localFilter = true
+        // v4.26: alias forms ride along — دل searches
+        // "Dil" stations and dil searches دل stations.
+        // Plan limit uses the true plan count, so the
+        // merged cap and offset step stay bounded.
+        val forms = searchForms(search)
+        val limit = planLimit(fields.size * forms.size)
+        return forms.flatMap { form ->
+            fields.map { field ->
+                val extra = mutableListOf(field to form)
+                var localFilter = false
+                when {
+                    filters.isEmpty() -> Unit
+                    filters.size == 1 &&
+                        filters.single().first != field ->
+                        extra += filters.single()
+                    else -> localFilter = true
+                }
+                RadioRequestPlan(
+                    params = baseParams(query, extra, limit),
+                    localCategoryFilter = localFilter,
+                )
             }
-            RadioRequestPlan(
-                params = baseParams(query, extra, limit),
-                localCategoryFilter = localFilter,
-            )
         }
+    }
+
+    /** Original + Roman/Urdu alias forms of a search. */
+    fun searchForms(search: String): List<String> {
+        val trimmed = search.trim()
+        if (trimmed.isEmpty()) return listOf(trimmed)
+        val tokens = com.offerpk.musicdownloader.ui
+            .LibrarySearchText.normalize(trimmed)
+            .split(' ').filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return listOf(trimmed)
+        val aliases = com.offerpk.musicdownloader.data
+            .RomanUrduAliases
+        // Only alias-known searches gain extra forms;
+        // ordinary punctuation searches stay exact.
+        if (tokens.none { aliases.isAliasToken(it) }) {
+            return listOf(trimmed)
+        }
+        val forms = linkedSetOf(trimmed)
+        if (tokens.size == 1) {
+            forms += aliases.expandToken(tokens.single())
+                .sorted()
+        } else {
+            forms += tokens.joinToString(" ") {
+                aliases.canonicalToken(it)
+            }
+            forms += tokens.joinToString(" ") {
+                aliases.primaryRomanToken(
+                    aliases.canonicalToken(it),
+                )
+            }
+        }
+        return forms.filter { it.isNotBlank() }.take(3)
     }
 
     /** Every request URL for [query] on one [mirror] base. */
@@ -448,12 +507,18 @@ object RadioBrowser {
             words.any { it in languages }
         return when (category) {
             RadioCategory.ALL -> true
-            RadioCategory.NEWS -> tagged("news")
-            RadioCategory.SPORTS -> tagged("sports", "sport")
+            RadioCategory.NEWS -> tagged(
+                "news", "khabar", "خبر", "خبریں", "خبرین",
+            )
+            RadioCategory.SPORTS -> tagged(
+                "sports", "sport", "cricket", "khel",
+                "کھیل", "کرکٹ",
+            )
             RadioCategory.ISLAMIC -> tagged(
                 "islamic", "naat", "quran", "اسلامی", "قران",
                 "نعت", "qawwali", "hamd", "tilawat",
                 "nasheed", "قوالی", "حمد", "تلاوت", "نشید",
+                "bayan", "manqabat", "بیان", "منقبت",
             )
             RadioCategory.PUNJABI ->
                 tagged("punjabi", "پنجابی", "ਪੰਜਾਬੀ") ||

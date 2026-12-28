@@ -43,7 +43,7 @@ object ContentCategoryClassifier {
         "ya nabi", "owais raza qadri",
         "hafiz tahir qadri", "junaid jamshed", "fasihuddin soharwardi",
         "qari waheed zafar",
-        "نعت", "حمد", "منقبت", "درود", "تلاوت", "نعت شریف",
+        "نعت", "نعتوں", "حمد", "منقبت", "درود", "تلاوت", "نعت شریف",
     )
 
     /**
@@ -65,7 +65,7 @@ object ContentCategoryClassifier {
         "nusrat fateh ali", "nfak", "rahat fateh ali qawwali",
         "sabri brothers", "amjad sabri", "aziz mian", "fareed ayaz",
         "abu muhammad", "sher miandad",
-        "قوالی", "قوال",
+        "قوالی", "قوالیاں", "قوال",
     )
 
     /**
@@ -80,7 +80,7 @@ object ContentCategoryClassifier {
         "punjabi", "hindi", "bollywood", "ghazal", "anthem",
         "track", "album", "lyrics", "lofi", "lo-fi",
         "acoustic", "unplugged", "rap", "hip hop", "pop",
-        "rock", "party", "dance", "گیت", "گانا", "موسیقی",
+        "rock", "party", "dance", "گیت", "گانا", "گانے", "موسیقی",
     )
 
     /**
@@ -166,16 +166,18 @@ object ContentCategoryClassifier {
 
     private fun matches(haystack: String, keyword: String): Boolean {
         val needle = foldScript(keyword).lowercase()
-        return if (needle.all { it.code < 128 }) {
-            regexCache.getOrPut(needle) {
-                Regex(
-                    "(?<![a-z0-9])" + Regex.escape(needle) +
-                        "(?![a-z0-9])",
-                )
-            }.containsMatchIn(haystack)
-        } else {
-            haystack.contains(needle)
-        }
+        // v4.26: Urdu keywords need the same word boundary
+        // as Latin ones. Substring matching read حمد inside
+        // محمد / احمد and filed an ordinary song (or a
+        // podcast candidate) as Naat. Common inflections
+        // (نعتوں، قوالیاں، گانے) are explicit keywords.
+        return regexCache.getOrPut(needle) {
+            Regex(
+                "(?<![\\p{L}\\p{M}\\p{N}])" +
+                    Regex.escape(needle) +
+                    "(?![\\p{L}\\p{M}\\p{N}])",
+            )
+        }.containsMatchIn(haystack)
     }
 }
 

@@ -215,9 +215,17 @@ object DownloadQueue {
             // same link already in history.
             val known = history.map {
                 listOf(it.owner, it.url, it.category?.name, it.options)
-            }.toSet()
+            }.toMutableSet()
+            // v4.26: known grows as rows restore, so a
+            // persisted file with duplicate FAILED pairs
+            // restores one row per pair, not duplicates.
             restored.filter {
-                listOf(it.owner, it.url, it.category?.name, it.options) !in known
+                known.add(
+                    listOf(
+                        it.owner, it.url,
+                        it.category?.name, it.options,
+                    ),
+                )
             }
                 .forEach { job ->
                     history.add(
@@ -669,13 +677,16 @@ object DownloadQueue {
                 }
                 val terminalState: DownloadState = terminal!!
                 synchronized(lock) {
-                    if (terminalState is DownloadState.Done) {
-                        // v3.54: a success clears the same
-                        // job's older Failed entry (pair
-                        // identity), so a song that downloaded
-                        // on retry does not keep showing a
-                        // stale failure beside it. A different
-                        // category/options row stays.
+                    if (terminalState is DownloadState.Done ||
+                        terminalState is DownloadState.Error
+                    ) {
+                        // v3.54 success clears the same job's
+                        // older Failed entry; v4.26 a fresh
+                        // failure replaces it too, so auto-
+                        // retry cannot pile duplicate FAILED
+                        // rows for one pair against the cap.
+                        // A different category/options row
+                        // stays (pair identity).
                         history.removeAll {
                             it.status == JobStatus.FAILED &&
                                 it.owner == task.owner &&

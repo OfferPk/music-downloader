@@ -669,14 +669,9 @@ class CookieStore(context: Context) {
                     expired++
                     continue
                 }
-                if (expiry > 0L &&
-                    (soonest == 0L || expiry < soonest)
-                ) {
-                    soonest = expiry
-                }
                 // v4.10: a Gmail cookie must not claim
                 // YouTube coverage in the summary either.
-                CookiePlatform.entries
+                val platform = CookiePlatform.entries
                     .firstOrNull {
                         lineAllowedForPlatform(
                             domain, fields[5].trim(), it,
@@ -684,7 +679,19 @@ class CookieStore(context: Context) {
                             domain, fields[2].trim(), it,
                         )
                     }
-                    ?.let { live[it] = (live[it] ?: 0) + 1 }
+                if (platform != null) {
+                    live[platform] =
+                        (live[platform] ?: 0) + 1
+                    // v4.26: soonest expiry counts only a
+                    // cookie that would actually be sent;
+                    // an unrelated domain must not raise a
+                    // false re-import warning. Date only.
+                    if (expiry > 0L &&
+                        (soonest == 0L || expiry < soonest)
+                    ) {
+                        soonest = expiry
+                    }
+                }
             }
             // A file that is mostly malformed is not a
             // cookies file the user meant to import.

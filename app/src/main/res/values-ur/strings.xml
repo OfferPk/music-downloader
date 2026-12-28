@@ -35,6 +35,7 @@
     <string name="cookies_desc">اگر یوٹیوب، ٹک ٹاک یا فیس بک لاگ اِن مانگے تو اپنے براؤزر سے نکالی ہوئی cookies.txt یہاں شامل کریں۔ یہ اسی فون میں نجی رہے گی، کبھی بیک اپ یا شیئر نہیں ہوگی، اور آپ اسے کسی بھی وقت صاف کر سکتے ہیں۔ اس کے بغیر سب کچھ پہلے جیسا چلے گا۔</string>
     <string name="cookies_none">کوئی کوکیز شامل نہیں ہیں۔</string>
     <string name="cookies_status">فعال کوکیز — یوٹیوب: %1$d، ٹک ٹاک: %2$d، فیس بک: %3$d۔ ختم شدہ: %4$d۔</string>
+    <string name="cookies_expiry">سب سے پہلے ختم ہونے والی کوکی کی تاریخ: %1$s۔ اگر لاگ اِن رک جائے تو آپ اس تاریخ سے پہلے دوبارہ شامل کر لیں۔</string>
     <string name="cookies_import_button">cookies.txt شامل کریں</string>
     <string name="cookies_clear_button">کوکیز صاف کریں</string>
     <string name="cookies_imported">کوکیز شامل ہو گئیں۔ یہ صرف اپنے ہی پلیٹ فارم کے لیے استعمال ہوں گی۔</string>

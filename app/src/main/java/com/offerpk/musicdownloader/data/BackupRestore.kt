@@ -386,6 +386,17 @@ fun effectiveBackupSettings(
             "listeningGoals",
             current.listeningGoals, backup.listeningGoals,
         ) as? String,
+        // v4.26 union fields through effective too, so
+        // preview/undo match what apply really lands.
+        ambientVolumes = BackupPrivacyMerge.effective(
+            "ambientVolumes",
+            current.ambientVolumes, backup.ambientVolumes,
+        ) as? String,
+        default100HiddenIds = BackupPrivacyMerge.effective(
+            "default100HiddenIds",
+            current.default100HiddenIds,
+            backup.default100HiddenIds,
+        ) as? String,
     )
 }
 

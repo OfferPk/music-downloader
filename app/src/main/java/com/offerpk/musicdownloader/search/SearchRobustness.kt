@@ -75,6 +75,13 @@ object RecentSearches {
      * query + tab + category name; legacy plain lines
      * decode with no category and are never dropped.
      */
+    // v4.26: identity is query + category. The same
+    // words searched in Songs and Naat are two recents;
+    // one must never flip or evict the other.
+    private fun entryKey(entry: RecentSearchEntry): String =
+        LibrarySearchText.normalize(entry.query) + "|" +
+            (entry.category?.name ?: "")
+
     fun addEntry(
         existing: List<RecentSearchEntry>,
         query: String,
@@ -82,20 +89,23 @@ object RecentSearches {
     ): List<RecentSearchEntry> {
         val clean = normalize(query)
         if (clean.isEmpty()) return sanitizeEntries(existing)
-        val key = LibrarySearchText.normalize(clean)
-        return (listOf(RecentSearchEntry(clean, category)) +
+        val entry = RecentSearchEntry(clean, category)
+        return (listOf(entry) +
             sanitizeEntries(existing).filterNot {
-                LibrarySearchText.normalize(it.query) == key
+                entryKey(it) == entryKey(entry)
             }).take(MAX_RECENT)
     }
 
     fun removeEntry(
         existing: List<RecentSearchEntry>,
         query: String,
+        category: ContentCategory? = null,
     ): List<RecentSearchEntry> {
-        val key = LibrarySearchText.normalize(normalize(query))
+        val key = entryKey(
+            RecentSearchEntry(normalize(query), category),
+        )
         return sanitizeEntries(existing).filterNot {
-            LibrarySearchText.normalize(it.query) == key
+            entryKey(it) == key
         }
     }
 
@@ -106,8 +116,7 @@ object RecentSearches {
         return list.map {
             RecentSearchEntry(normalize(it.query), it.category)
         }.filter {
-            it.query.isNotEmpty() &&
-                seen.add(LibrarySearchText.normalize(it.query))
+            it.query.isNotEmpty() && seen.add(entryKey(it))
         }.take(MAX_RECENT)
     }
 

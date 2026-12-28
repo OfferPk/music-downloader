@@ -1,5 +1,6 @@
 package com.offerpk.musicdownloader.ui
 
+import com.offerpk.musicdownloader.data.RomanUrduAliases
 import com.offerpk.musicdownloader.data.Song
 import java.text.Normalizer
 
@@ -102,48 +103,13 @@ internal object LibrarySearchText {
      * (ZWNJ compounds and joined typing). An empty token
      * list matches everything, like a blank search box.
      */
-    // v4.06: common Roman-Urdu <-> Urdu-script words, so
-    // "dil" finds دل and دل finds "Dil". Matching only;
-    // stored titles never change.
-    private val ALIASES = mapOf(
-        "dil" to "دل", "mohabbat" to "محبت", "ishq" to "عشق",
-        "naat" to "نعت", "qawwali" to "قوالی", "gaana" to "گانا",
-        "gana" to "گانا", "sad" to "اداس", "udaas" to "اداس",
-        "punjabi" to "پنجابی", "sufi" to "صوفی", "allah" to "اللہ",
-        "muhammad" to "محمد", "madina" to "مدینہ",
-        "makkah" to "مکہ", "ramzan" to "رمضان",
-        "eid" to "عید", "dua" to "دعا", "hamd" to "حمد",
-        // v4.23 high-frequency words.
-        "pyaar" to "پیار", "pyar" to "پیار",
-        "zindagi" to "زندگی", "nabi" to "نبی",
-        "rasool" to "رسول", "sarkar" to "سرکار",
-        "mehfil" to "محفل", "kalaam" to "کلام",
-        "kalam" to "کلام", "manqabat" to "منقبت",
-        "yaad" to "یاد", "dard" to "درد",
-        // v4.24 common Roman-Urdu spellings.
-        "muhabbat" to "محبت", "qawali" to "قوالی",
-        "udas" to "اداس", "yad" to "یاد",
-    )
-    // v4.23: multi-map — گانا expands to gaana AND gana,
-    // اداس to sad AND udaas; associate() dropped variants.
-    private val ALIASES_REVERSE: Map<String, Set<String>> =
-        ALIASES.entries.groupBy({ it.value }, { it.key })
-            .mapValues { it.value.toSet() }
-
-    /**
-     * Alias closure (v4.24): token -> Urdu canonical ->
-     * every Roman variant, so "muhabbat" also finds a
-     * Roman "Mohabbat" title and "gaana"/"gana" agree.
-     */
-    fun expandToken(token: String): Set<String> {
-        val canonical = ALIASES[token] ?: token
-        return setOf(token, canonical) +
-            ALIASES_REVERSE[canonical].orEmpty() +
-            ALIASES_REVERSE[token].orEmpty()
-    }
+    // v4.26: one shared alias map (data/RomanUrduAliases)
+    // for search and AI keys, so the two can never drift.
+    fun expandToken(token: String): Set<String> =
+        RomanUrduAliases.expandToken(token)
 
     private fun isAliasToken(token: String): Boolean =
-        token in ALIASES || token in ALIASES_REVERSE
+        RomanUrduAliases.isAliasToken(token)
 
     /**
      * One query token against haystack words (v4.24).

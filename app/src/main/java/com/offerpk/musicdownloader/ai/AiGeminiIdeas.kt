@@ -3,6 +3,7 @@ package com.offerpk.musicdownloader.ai
 import android.content.Context
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
+import com.offerpk.musicdownloader.data.RomanUrduAliases
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.search.SearchResult
 import java.io.File
@@ -342,6 +343,12 @@ object AiGeminiIdeasPolicy {
             .replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ") // v4.20 marks kept: कि != का
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it !in NOISE_WORDS }
+            // v4.26: Roman-Urdu and Urdu-script spellings
+            // are one key (dil == دل, mohabbat == محبت),
+            // token-exact, so a deleted song cannot return
+            // by changing script. Stored old keys pass
+            // through here too and canonicalise the same.
+            .map { RomanUrduAliases.canonicalToken(it) }
             .joinToString(" ")
 
     // Tombstone-only extra noise (v4.10): a slowed/reverb/
@@ -672,7 +679,17 @@ object AiGeminiIdeasPolicy {
     /** One tombstone identity incl. duration (v4.09). */
     fun tombstoneIdentity(stone: AiTombstone): String =
         listOf(
-            stone.titleKey, stone.artistKey,
+            // v4.26: Roman/Urdu spellings of one deleted
+            // song are one tombstone row, not two.
+            if (stone.titleKey == "__noise__") {
+                stone.titleKey
+            } else {
+                canonicalStoredTitleKey(
+                    stone.titleKey, stone.artistKey,
+                ).ifBlank { stone.titleKey }
+            },
+            canonicalSourceKey(stone.artistKey)
+                .ifBlank { stone.artistKey },
             stone.category?.name ?: "",
             stone.durationSec.toString(),
         ).joinToString("|")

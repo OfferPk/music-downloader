@@ -403,6 +403,11 @@ fun LibraryScreen(
             filter != LibraryFilter.DEFAULT100,
         browseGroupOpen = browseGroupKey != null,
         browseVisible = filter == LibraryFilter.BROWSE,
+        searchQuery = searchQuery,
+        searchVisible =
+            filter != LibraryFilter.LIBRARIES &&
+                filter != LibraryFilter.SMART &&
+                filter != LibraryFilter.DEFAULT100,
     )
     BackHandler(enabled = backAction != LibraryBackAction.NONE) {
         when (backAction) {
@@ -412,6 +417,8 @@ fun LibraryScreen(
             }
             LibraryBackAction.CLOSE_BROWSE_GROUP ->
                 browseGroupKey = null
+            LibraryBackAction.CLEAR_SEARCH ->
+                searchQuery = ""
             LibraryBackAction.NONE -> Unit
         }
     }
@@ -959,6 +966,11 @@ fun LibraryScreen(
                 onClick = {
                     section = ContentCategory.SONGS
                     browseGroupKey = null
+                    // v4.26: selection must not stay alive
+                    // invisibly behind Default 100 and
+                    // surprise the user on return.
+                    selectionMode = false
+                    selectedIds = emptySet()
                     filter = LibraryFilter.DEFAULT100
                 },
                 label = {

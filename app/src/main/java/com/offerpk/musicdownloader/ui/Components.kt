@@ -156,7 +156,7 @@ fun SongRow(
             } else {
                 R.string.bulk_select_track
             },
-            song.title,
+            LibrarySearchText.bidiIsolate(song.title),
         )
     } else {
         ""
@@ -352,7 +352,9 @@ fun SongRow(
                 imageVector = if (song.isFavourite) Icons.Filled.Favorite
                 else Icons.Filled.FavoriteBorder,
                 // Action label, not just state (v4.10).
-                contentDescription = song.title + ". " +
+                contentDescription =
+                    LibrarySearchText.bidiIsolate(song.title) +
+                    ". " +
                     stringResource(
                         if (song.isFavourite) {
                             R.string.a11y_favourite_on_remove
@@ -374,7 +376,8 @@ fun SongRow(
                 Icon(
                     imageVector = Icons.Filled.Delete,
                     contentDescription = stringResource(
-                        R.string.content_delete_song, song.title,
+                        R.string.content_delete_song,
+                        LibrarySearchText.bidiIsolate(song.title),
                     ),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -388,7 +391,7 @@ fun SongRow(
                     imageVector = Icons.Filled.RemoveCircleOutline,
                     contentDescription = stringResource(
                         R.string.library_remove_from_library_song,
-                        song.title,
+                        LibrarySearchText.bidiIsolate(song.title),
                     ),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(26.dp),
@@ -402,7 +405,9 @@ fun SongRow(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = stringResource(
                             R.string.content_more_options_song,
-                            song.title,
+                            LibrarySearchText.bidiIsolate(
+                                song.title,
+                            ),
                         ),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

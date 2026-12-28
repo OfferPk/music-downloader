@@ -357,7 +357,12 @@ fun SearchScreen(
             ) {
                 items(
                     recentSearches,
-                    key = { it.query.lowercase() },
+                    // v4.26: same query in two sections
+                    // is two chips, never a duplicate key.
+                    key = {
+                        it.query.lowercase() + "|" +
+                            (it.category?.name ?: "")
+                    },
                 ) { entry ->
                     // v4.25: the section this search ran
                     // under was saved with it — never

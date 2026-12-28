@@ -90,9 +90,13 @@ class SearchViewModel(
         settings?.recentSearches = ""
     }
 
-    fun removeRecentSearch(query: String) {
-        _recentSearches.value =
-            RecentSearches.removeEntry(_recentSearches.value, query)
+    fun removeRecentSearch(
+        query: String,
+        category: ContentCategory? = null,
+    ) {
+        _recentSearches.value = RecentSearches.removeEntry(
+            _recentSearches.value, query, category,
+        )
         settings?.recentSearches =
             RecentSearches.encodeEntries(_recentSearches.value)
     }
