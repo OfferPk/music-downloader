@@ -76,9 +76,47 @@ import org.json.JSONObject
  */
 
 /** Lyrics as stored in a backup; at least one half is non-blank. */
+/**
+ * Typed backup failure (v4.33): the UI maps [code] to a
+ * localized string, so raw English exception text never
+ * reaches the user. The message stays for diagnostics
+ * only. Still an [IllegalArgumentException], so every
+ * existing catch keeps working unchanged.
+ */
+enum class BackupErrorCode {
+    /** File/entry too large to restore safely. */
+    TOO_LARGE,
+
+    /** Written by a newer backup format than this app. */
+    NEWER_VERSION,
+
+    /** Not a backup file this app understands. */
+    INVALID_FILE,
+
+    /** Integrity checksum failed. */
+    CORRUPT,
+
+    /** Export read-back verification failed. */
+    VERIFICATION_FAILED,
+
+    /** Anything else; UI shows a plain localized line. */
+    GENERIC,
+}
+
+open class BackupException(
+    val code: BackupErrorCode,
+    message: String,
+    cause: Throwable? = null,
+) : IllegalArgumentException(message, cause)
+
+/** The typed code for [e]; unknown failures are GENERIC. */
+fun backupErrorCodeOf(e: Throwable): BackupErrorCode =
+    (e as? BackupException)?.code ?: BackupErrorCode.GENERIC
+
 /** Integrity checksum failed; UI maps this to localized text. */
 class BackupCorruptException :
-    IllegalArgumentException(
+    BackupException(
+        BackupErrorCode.CORRUPT,
         "Backup file is corrupt (integrity check failed)",
     )
 
@@ -579,6 +617,18 @@ data class BackupSettings(
     val aiPodcastAutoNetworkEnabled: Boolean? = null,
     val aiIndexAutoNetworkEnabled: Boolean? = null,
     val aiAutoNetworkWifiOnly: Boolean? = null,
+    /**
+     * App language (v4.33): AppLanguage stored form
+     * ("phone"/"urdu"/"english"). Absent in older backups
+     * = leave the phone's language exactly as it is, so
+     * restoring an old backup never flips the language.
+     */
+    val appLanguage: String? = null,
+    /**
+     * Library sort (v4.33): LibrarySort name. Absent =
+     * leave the phone's sort alone, like every field here.
+     */
+    val librarySortName: String? = null,
 )
 
 /** A whole parsed backup document. */
@@ -1624,6 +1674,16 @@ object BackupExportVerifier {
                     parsedSettings?.podcastUrduOriginalVolume,
                 )
             ) return "podcastSettings"
+            // v4.33: language/sort that travel in the
+            // backup must round-trip like the switches.
+            if (lost(
+                    expectedSettings.appLanguage,
+                    parsedSettings?.appLanguage,
+                ) || lost(
+                    expectedSettings.librarySortName,
+                    parsedSettings?.librarySortName,
+                )
+            ) return "appSettings"
             if (lost(
                     expectedSettings.aiDailySongsEnabled,
                     parsedSettings?.aiDailySongsEnabled,
@@ -2094,6 +2154,10 @@ object BackupFormat {
         settings.listeningHistory?.let {
             obj.put("listeningHistory", it)
         }
+        settings.appLanguage?.let { obj.put("appLanguage", it) }
+        settings.librarySortName?.let {
+            obj.put("librarySortName", it)
+        }
         return obj
     }
 
@@ -2110,22 +2174,34 @@ object BackupFormat {
      */
     fun parse(json: String): BackupData {
         if (json.length > BackupImportPolicy.MAX_JSON_CHARS) {
-            throw IllegalArgumentException("Backup file is too large")
+            throw BackupException(
+                BackupErrorCode.TOO_LARGE,
+                "Backup file is too large",
+            )
         }
         val root = try {
             JSONObject(json)
         } catch (e: JSONException) {
-            throw IllegalArgumentException("Not a valid backup file", e)
+            throw BackupException(
+                BackupErrorCode.INVALID_FILE,
+                "Not a valid backup file",
+                e,
+            )
         }
         val version = BackupImportPolicy.strictLong(
             root.opt(KEY_VERSION), 0L,
         ).toInt()
         if (version <= 0) {
-            throw IllegalArgumentException("Not a valid backup file")
+            throw BackupException(
+                BackupErrorCode.INVALID_FILE,
+                "Not a valid backup file",
+            )
         }
         if (version > VERSION) {
-            throw IllegalArgumentException(
-                "Backup was made by a newer app version (format $version)",
+            throw BackupException(
+                BackupErrorCode.NEWER_VERSION,
+                "Backup was made by a newer app version " +
+                    "(format $version)",
             )
         }
         // Integrity (v3.95): present-but-wrong/malformed
@@ -2766,6 +2842,17 @@ object BackupFormat {
                         ListeningGoals.decodeConfigs(it),
                     )
                 },
+            // v4.33: unknown language/sort names drop to
+            // null, so a hand-edited or future backup can
+            // never reset the phone's language or sort.
+            appLanguage = string("appLanguage")?.takeIf { value ->
+                AppLanguage.entries.any { it.stored == value }
+            },
+            librarySortName = string("librarySortName")
+                ?.takeIf { value ->
+                    com.offerpk.musicdownloader.ui.LibrarySort
+                        .entries.any { it.name == value }
+                },
             listeningHistory =
                 (obj.opt("listeningHistory") as? String)
                     ?.takeIf { it.length <= 100_000 }?.let {
@@ -2984,7 +3071,8 @@ class BackupManager(
             expected.libraries.size >
             BackupImportPolicy.MAX_LIBRARIES
         ) {
-            throw IllegalStateException(
+            throw BackupException(
+                BackupErrorCode.TOO_LARGE,
                 "Backup is too large to restore safely",
             )
         }
@@ -2992,7 +3080,8 @@ class BackupManager(
         val mismatch = BackupExportVerifier
             .mismatchSection(expected, parsed)
         if (!parsed.integrityVerified || mismatch != null) {
-            throw IllegalStateException(
+            throw BackupException(
+                BackupErrorCode.VERIFICATION_FAILED,
                 "Backup verification failed: " +
                     (mismatch ?: "integrity"),
             )
@@ -3141,6 +3230,19 @@ class BackupManager(
             listeningGoals = ListeningGoals.encodeConfigs(
                 ListeningGoals.decodeConfigs(store.listeningGoals),
             ),
+            // v4.33: language always travels (its stored
+            // form, "phone" included); sort travels only
+            // once the user has actually chosen one, so an
+            // untouched phone never overwrites a chosen sort.
+            appLanguage = store.appLanguage.stored,
+            // Canonicalised like parse, so a legacy/odd
+            // stored name can never block the whole export
+            // at verification; it simply does not travel.
+            librarySortName = store.librarySortName
+                ?.takeIf { value ->
+                    com.offerpk.musicdownloader.ui.LibrarySort
+                        .entries.any { it.name == value }
+                },
         )
 
     /**
@@ -3503,7 +3605,8 @@ class BackupManager(
                     planned, startedAtMs,
                 )
             ) {
-                throw IllegalStateException(
+                throw BackupException(
+                    BackupErrorCode.GENERIC,
                     "restore snapshot could not be saved",
                 )
             }
@@ -4375,8 +4478,11 @@ class BackupManager(
                     val before = beforeByName[name]
                     if (before == applied) return@forEach
                     if (currentByName[name] == applied) {
-                        writeSetting(name, before)
-                        settingsRestored++
+                        if (writeSetting(name, before)) {
+                            settingsRestored++
+                        } else {
+                            kept++
+                        }
                     } else if (currentByName[name] != before) {
                         kept++
                     }
@@ -4450,8 +4556,13 @@ class BackupManager(
      * phone's current group, so writing one field never resets
      * its siblings. Unknown names are ignored.
      */
-    private fun writeSetting(name: String, value: Any?) {
-        val store = settings ?: return
+    /**
+     * Returns false only when nothing was written (an
+     * invalid/absent language or sort name), so undo never
+     * counts a put-back that did not happen.
+     */
+    private fun writeSetting(name: String, value: Any?): Boolean {
+        val store = settings ?: return false
         fun bool(): Boolean = value as Boolean
         fun int(): Int = (value as Number).toInt()
         fun long(): Long = (value as Number).toLong()
@@ -4718,8 +4829,35 @@ class BackupManager(
             "smartPlaylists" -> store.smartPlaylists = string()
             "listeningGoals" -> store.listeningGoals = string()
             "listeningHistory" -> store.listeningHistory = string()
+            // v4.33: only a known stored form may change the
+            // language; null/invalid leaves the phone's
+            // language exactly as it is.
+            "appLanguage" -> {
+                val parsed = (value as? String)?.let { stored ->
+                    AppLanguage.entries
+                        .firstOrNull { it.stored == stored }
+                } ?: return false
+                store.appLanguage = parsed
+            }
+            // Null is a real put-back here (undo to "never
+            // chosen"); an unknown name writes nothing.
+            "librarySortName" -> {
+                if (value == null) {
+                    store.librarySortName = null
+                } else {
+                    val sortName = value as? String
+                    if (sortName == null ||
+                        com.offerpk.musicdownloader.ui.LibrarySort
+                            .entries.none { it.name == sortName }
+                    ) {
+                        return false
+                    }
+                    store.librarySortName = sortName
+                }
+            }
             else -> Unit
         }
+        return true
     }
 
 }

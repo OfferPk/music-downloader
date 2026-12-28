@@ -89,11 +89,62 @@ object DownloadQueue {
         val gateOverrideAtMs: Long = 0L,
     )
 
+    /** Which kind of job the notification is showing. */
+    enum class ShownKind { ACTIVE, QUEUED, RETRY_WAITING }
+
+    /**
+     * Notification truth (v4.33): [queuedCount] and
+     * [retryWaitingCount] count the jobs BEHIND the
+     * shown one — the shown job never counts itself —
+     * and [shownKind] says whether anything is actually
+     * downloading or the queue is only waiting, so the
+     * notification never claims "Downloading" over a
+     * retry backoff. [state] is only meaningful when
+     * [shownKind] is ACTIVE; a waiting job's engine
+     * state belongs to some other (finished) job.
+     */
     data class Status(
         val label: String,
         val state: DownloadState,
         val queuedCount: Int,
+        val activeCount: Int = 0,
+        val retryWaitingCount: Int = 0,
+        val shownKind: ShownKind = ShownKind.ACTIVE,
     )
+
+    /** Separate active/queued/retry counts, shown excluded. */
+    data class StatusCounts(
+        val activeCount: Int,
+        val queuedCount: Int,
+        val retryWaitingCount: Int,
+        val shownKind: ShownKind,
+    )
+
+    /**
+     * Pure count rule (v4.33): the shown job is the
+     * first active, else first queued, else first
+     * retry-waiting; queued/retry counts exclude the
+     * shown job itself. Null when truly idle.
+     */
+    fun statusCounts(
+        active: Int,
+        pending: Int,
+        retryWaiting: Int,
+    ): StatusCounts? {
+        val a = active.coerceAtLeast(0)
+        val p = pending.coerceAtLeast(0)
+        val r = retryWaiting.coerceAtLeast(0)
+        return when {
+            a > 0 -> StatusCounts(a, p, r, ShownKind.ACTIVE)
+            p > 0 -> StatusCounts(
+                0, p - 1, r, ShownKind.QUEUED,
+            )
+            r > 0 -> StatusCounts(
+                0, 0, r - 1, ShownKind.RETRY_WAITING,
+            )
+            else -> null
+        }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val lock = Any()
@@ -929,18 +980,17 @@ object DownloadQueue {
     }
 
     private fun publishStatus() {
-        val act: Task?
-        val next: Task?
-        val queued: Int
-        val waiting: Int
+        // v4.33 race fix: the snapshot list, the counts
+        // and BOTH flow assignments happen inside the
+        // one lock. Before, counts were read in one lock,
+        // snapshots built in a second, and the flows
+        // assigned outside any lock — two engines
+        // publishing at once could interleave so an older
+        // list/status landed after a newer one (a finished
+        // job flashing back, or the foreground service
+        // reading null over live work).
         synchronized(lock) {
-            act = activeTasks.firstOrNull()
-            next = pending.firstOrNull() ?: retryWaiting.firstOrNull()
-            queued = pending.size
-            waiting = retryWaiting.size
-        }
-        _snapshots.value = synchronized(lock) {
-            activeTasks.map {
+            _snapshots.value = activeTasks.map {
                 Snapshot(
                     it.owner, it.label, it.url, JobStatus.ACTIVE,
                     it.state.value, it.category, it.options,
@@ -962,22 +1012,39 @@ object DownloadQueue {
                     it.gateOverride, it.gateOverrideAtMs,
                 )
             } + history.toList()
-        }
-        // Null only when truly idle (v2.96): a job in auto-retry
-        // backoff is still queue work, so the foreground service
-        // stays up through the wait instead of dropping and
-        // re-raising (or being killed) between attempts.
-        val shown = act ?: next
-        _status.value = if (
-            shown != null && DownloadQueueGuard.keepForeground(
-                active = if (act != null) 1 else 0,
-                queued = queued,
-                retryWaiting = waiting,
+            // Null only when truly idle (v2.96): a job in
+            // auto-retry backoff is still queue work, so
+            // the foreground service stays up through the
+            // wait instead of dropping and re-raising (or
+            // being killed) between attempts.
+            val shown = activeTasks.firstOrNull()
+                ?: pending.firstOrNull()
+                ?: retryWaiting.firstOrNull()
+            val counts = statusCounts(
+                active = activeTasks.size,
+                pending = pending.size,
+                retryWaiting = retryWaiting.size,
             )
-        ) {
-            Status(shown.label, shown.state.value, queued + waiting)
-        } else {
-            null
+            _status.value = if (
+                shown != null && counts != null &&
+                DownloadQueueGuard.keepForeground(
+                    active = activeTasks.size,
+                    queued = pending.size,
+                    retryWaiting = retryWaiting.size,
+                )
+            ) {
+                Status(
+                    label = shown.label,
+                    state = shown.state.value,
+                    queuedCount = counts.queuedCount,
+                    activeCount = counts.activeCount,
+                    retryWaitingCount =
+                        counts.retryWaitingCount,
+                    shownKind = counts.shownKind,
+                )
+            } else {
+                null
+            }
         }
         persistFailedHistory()
     }

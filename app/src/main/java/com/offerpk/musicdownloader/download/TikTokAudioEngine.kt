@@ -941,31 +941,39 @@ context.getString(R.string.err_not_tiktok_link),
         ) {
             return
         }
-        downloadEngine.takeHeldLinks(OWNER).forEach { held ->
-            // Drain never grants; carry live grant only.
+        // v4.33 one-by-one, never clear-then-submit
+        // (same fix as DownloadEngine): each link is
+        // submitted while its saved line still exists;
+        // only that line is removed when the job is
+        // live/owned. ALREADY_QUEUED never saves back,
+        // so cancelling the live copy cannot resurrect
+        // this ask on the next wake.
+        val mine = downloadEngine.heldJobs.value
+            .filter { it.owner == OWNER }
+        for (held in mine) {
             val carryGrant = DownloadQueueUx
                 .effectiveGateOverride(
                     held, System.currentTimeMillis(),
                 )
-            val outcome = download(
-                held.url, held.category,
-                ignoreBudgetGate = true,
-                ignoreScheduleGate = true,
-                ignoreWifiGate = true,
-                options = held.options,
-                explicitGateOverride = carryGrant,
-                gateOverrideAtMs = held.gateOverrideAtMs,
-            )
-            // Refused pair variant / not started: save back,
-            // visible on the queue screen, never dropped.
-            if (outcome == ShareDownloadOutcome.ALREADY_QUEUED ||
-                outcome == ShareDownloadOutcome.NOT_STARTED
-            ) {
-                downloadEngine.saveHeldLink(
-                    held.owner, held.url,
-                    held.category, held.options,
-                    carryGrant, held.gateOverrideAtMs,
+            val outcome = try {
+                download(
+                    held.url, held.category,
+                    ignoreBudgetGate = true,
+                    ignoreScheduleGate = true,
+                    ignoreWifiGate = true,
+                    options = held.options,
+                    explicitGateOverride = carryGrant,
+                    gateOverrideAtMs = held.gateOverrideAtMs,
                 )
+            } catch (e: Exception) {
+                return
+            }
+            if (DownloadQueueUx.heldDrainAction(outcome) ==
+                DownloadQueueUx.HeldDrainAction.REMOVE_HELD
+            ) {
+                runCatching {
+                    downloadEngine.removeHeldLink(held)
+                }
             }
         }
     }

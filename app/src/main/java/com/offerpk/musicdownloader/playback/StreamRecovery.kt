@@ -167,50 +167,94 @@ object StreamRecoveryPolicy {
         isStreamMediaId(mediaId) || isRadioMediaId(mediaId)
 
     /**
-     * Connectivity hold (v4.32): the network itself
-     * dropped (2001 failed / 2002 timeout ONLY — dead
-     * stream codes 2003/2004/2005 are never held, a new
-     * connection cannot revive a dead station) while a
-     * stream was meant to be playing. One bounded
-     * [CONNECTIVITY_HOLD_MS] wait, then the SAME media
-     * resumes once. Library songs never hold: they have
-     * no network to wait for. A paused stream never
-     * auto-plays from a hold.
+     * Connectivity hold (v4.32, backoff v4.33): the
+     * network itself dropped (2001 failed / 2002
+     * timeout ONLY — dead-stream codes 2003/2004/2005
+     * are never held, a new connection cannot revive a
+     * dead station) while a stream was meant to be
+     * playing. The old single 15s wait gambled on one
+     * moment: a two-second blip still sat silent for
+     * fifteen, and a twenty-second outage got exactly
+     * one try at the wrong time. Now the SAME media
+     * resumes on bounded backoff ticks
+     * ([CONNECTIVITY_HOLD_TICKS_MS]: 2s/4s/8s/16s,
+     * [CONNECTIVITY_HOLD_TOTAL_CAP_MS] in total), then
+     * the plain error path takes over. Library songs
+     * never hold: they have no network to wait for. A
+     * paused stream never auto-plays from a hold, and
+     * pause/track-change cancels the pending tick
+     * (wired in the service).
+     *
+     * [attemptIndex] is how many hold ticks this
+     * incident has already spent (0 = first error).
      */
     fun shouldHoldForConnectivity(
         errorCode: Int,
         mediaId: String?,
         playWhenReady: Boolean,
-        alreadyAttempted: Boolean,
+        attemptIndex: Int,
     ): Boolean =
         isNetworkError(errorCode) &&
             isAnyStreamMediaId(mediaId) &&
             playWhenReady &&
-            !alreadyAttempted
+            connectivityHoldDelayMs(attemptIndex) != null
 
-    /** Bounded single wait before the one resume try. */
-    const val CONNECTIVITY_HOLD_MS = 15_000L
+    /**
+     * Wait before resume try number [attemptIndex]
+     * (0-based), or null when the bounded budget is
+     * spent and the incident must surface as an error.
+     */
+    fun connectivityHoldDelayMs(attemptIndex: Int): Long? =
+        CONNECTIVITY_HOLD_TICKS_MS.getOrNull(attemptIndex)
+
+    /** Bounded backoff ticks between resume tries. */
+    val CONNECTIVITY_HOLD_TICKS_MS: List<Long> =
+        listOf(2_000L, 4_000L, 8_000L, 16_000L)
+
+    /** Total hold budget across every tick. */
+    const val CONNECTIVITY_HOLD_TOTAL_CAP_MS = 30_000L
 }
 
 /**
- * One hold attempt per incident (v4.32): the attempt is
- * spent when the hold starts and only a genuinely
- * READY stream (or a pause / track change, which the
- * service reports through [reset]) arms the next one,
- * so a dead network can never spin hold/resume loops.
+ * Hold budget per incident (v4.32, ticks v4.33): each
+ * tick is spent when its wait starts, and only a
+ * genuinely READY stream (or a pause / track change,
+ * which the service reports through [reset]) arms a
+ * fresh budget, so a dead network can never spin
+ * hold/resume loops past the bounded ticks. A tick
+ * for a different media starts that media's budget
+ * from zero — the service cancels on track change,
+ * so this only matters if a transition slips past.
  */
 class StreamConnectivityHoldTracker {
     private var attemptedMediaId: String? = null
+    private var attempts = 0
 
+    /** True while a hold incident is open for [mediaId]. */
     fun alreadyAttempted(mediaId: String?): Boolean =
-        mediaId != null && attemptedMediaId == mediaId
+        mediaId != null && attemptedMediaId == mediaId &&
+            attempts > 0
 
+    /** Ticks already spent on [mediaId]'s incident. */
+    fun attemptCount(mediaId: String?): Int =
+        if (mediaId != null && attemptedMediaId == mediaId) {
+            attempts
+        } else {
+            0
+        }
+
+    /** Spend one tick of [mediaId]'s budget. */
     fun markAttempted(mediaId: String?) {
-        attemptedMediaId = mediaId
+        if (attemptedMediaId != mediaId) {
+            attemptedMediaId = mediaId
+            attempts = 0
+        }
+        attempts++
     }
 
     fun reset() {
         attemptedMediaId = null
+        attempts = 0
     }
 }
 

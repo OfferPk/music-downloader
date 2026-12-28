@@ -178,41 +178,43 @@ class AsalGapsV432Test {
             assertTrue(
                 StreamRecoveryPolicy.shouldHoldForConnectivity(
                     2001, id, playWhenReady = true,
-                    alreadyAttempted = false,
+                    attemptIndex = 0,
                 ),
             )
             assertTrue(
                 StreamRecoveryPolicy.shouldHoldForConnectivity(
                     2002, id, playWhenReady = true,
-                    alreadyAttempted = false,
+                    attemptIndex = 0,
                 ),
             )
         }
         // Dead-stream codes never hold.
         assertFalse(
             StreamRecoveryPolicy.shouldHoldForConnectivity(
-                2003, "radio:x", true, false,
+                2003, "radio:x", true, 0,
             ),
         )
         assertFalse(
             StreamRecoveryPolicy.shouldHoldForConnectivity(
-                2004, "radio:x", true, false,
+                2004, "radio:x", true, 0,
             ),
         )
         // Library song and paused stream never hold.
         assertFalse(
             StreamRecoveryPolicy.shouldHoldForConnectivity(
-                2001, "123", true, false,
+                2001, "123", true, 0,
             ),
         )
         assertFalse(
             StreamRecoveryPolicy.shouldHoldForConnectivity(
-                2001, "podcast:x", false, false,
+                2001, "podcast:x", false, 0,
             ),
         )
+        // v4.33: bounded backoff ticks replace the
+        // single 15s hold (2s/4s/8s/16s, cap 30s).
         assertEquals(
-            15_000L,
-            StreamRecoveryPolicy.CONNECTIVITY_HOLD_MS,
+            listOf(2_000L, 4_000L, 8_000L, 16_000L),
+            StreamRecoveryPolicy.CONNECTIVITY_HOLD_TICKS_MS,
         )
         val tracker = StreamConnectivityHoldTracker()
         tracker.markAttempted("podcast:x")
@@ -220,7 +222,8 @@ class AsalGapsV432Test {
         assertFalse(
             StreamRecoveryPolicy.shouldHoldForConnectivity(
                 2001, "podcast:x", true,
-                tracker.alreadyAttempted("podcast:x"),
+                // v4.33: 4 ticks spent = budget exhausted.
+                4,
             ),
         )
         tracker.reset()

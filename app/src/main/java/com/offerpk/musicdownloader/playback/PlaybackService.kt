@@ -185,7 +185,7 @@ class PlaybackService : MediaLibraryService() {
      * before it stops paused with the plain radio message.
      */
     private var lastLiveEdgeRecoveryAtMs = 0L
-    // v4.32 connectivity hold: one bounded resume try.
+    // v4.32 connectivity hold; v4.33 bounded backoff ticks.
     private val connectivityHold =
         StreamConnectivityHoldTracker()
     private var connectivityHoldJob: Job? = null
@@ -3244,31 +3244,36 @@ class PlaybackService : MediaLibraryService() {
                 publishWidgetState()
                 return
             }
-            // Connectivity hold (v4.32): network codes
-            // 2001/2002 only, stream kinds only, play
-            // intent only — wait once, bounded, then
-            // resume the SAME media. Dead-stream codes
-            // (2003/2004) and library songs never hold,
+            // Connectivity hold (v4.32, backoff v4.33):
+            // network codes 2001/2002 only, stream kinds
+            // only, play intent only — wait one bounded
+            // backoff tick (2s/4s/8s/16s, ~30s total),
+            // then resume the SAME media; a repeat
+            // network error spends the next tick instead
+            // of dying after one fixed wait. Dead-stream
+            // codes (2003/2004) and library songs never
+            // hold, pause/track-change cancels the tick,
             // and the library error budget is not spent.
+            val holdAttempt = connectivityHold
+                .attemptCount(errorMediaId)
             if (StreamRecoveryPolicy
                     .shouldHoldForConnectivity(
                         errorCode = error.errorCode,
                         mediaId = errorMediaId,
                         playWhenReady = player.playWhenReady,
-                        alreadyAttempted = connectivityHold
-                            .alreadyAttempted(errorMediaId),
+                        attemptIndex = holdAttempt,
                     )
             ) {
                 connectivityHold.markAttempted(errorMediaId)
                 val holdMediaId = errorMediaId
                 val holdPositionMs = player.currentPosition
                     .coerceAtLeast(0L)
+                val holdDelayMs = StreamRecoveryPolicy
+                    .connectivityHoldDelayMs(holdAttempt)
+                    ?: 0L
                 connectivityHoldJob?.cancel()
                 connectivityHoldJob = serviceScope.launch {
-                    delay(
-                        StreamRecoveryPolicy
-                            .CONNECTIVITY_HOLD_MS,
-                    )
+                    delay(holdDelayMs)
                     // Resume only if nothing changed:
                     // same media, still meant to play.
                     if (player.currentMediaItem?.mediaId ==

@@ -283,13 +283,54 @@ fun LibraryScreen(
     }
     val aiDownloadsAnchor = remember { BringIntoViewRequester() }
     val default100Anchor = remember { BringIntoViewRequester() }
+    // Go-To-Artist (v4.33): land on the artist's group in
+    // the song's own section, search cleared. The heading
+    // is the group's most common spelling, resolved from
+    // that section's songs only — never another section's.
+    fun goToArtist(song: Song) {
+        val landing = AiNavRouting.artistLanding(song) ?: return
+        section = landing.section ?: section
+        searchQuery = ""
+        filter = LibraryFilter.BROWSE
+        browseDimension = LibraryBrowseDimension.ARTIST
+        browseGroupKey = landing.browseGroupKey
+        browseGroupLabel = LibraryBrowseLogic.groups(
+            songs.filter { it.category == song.category },
+            LibraryBrowseDimension.ARTIST,
+        ).firstOrNull { it.key == landing.browseGroupKey }
+            ?.label?.takeIf { it.isNotEmpty() }
+            ?: landing.browseGroupLabel
+    }
     LaunchedEffect(landingRequest) {
         val request = landingRequest ?: return@LaunchedEffect
         val landing = request.landing
         landing.section?.let { section = it }
         searchQuery = ""
         filter = LibraryFilter.valueOf(landing.filterName)
-        browseGroupKey = null
+        // v4.33 browse-group landing (Go-To-Artist): open
+        // exactly that dimension + group; anything else
+        // keeps the old behaviour (group list / list).
+        val landingDimension =
+            AiNavRouting.parseBrowseDimension(
+                landing.browseDimensionName,
+            )
+        if (landing.kind == LibraryLandingKind.BROWSE_GROUP &&
+            landingDimension != null &&
+            landing.browseGroupKey != null
+        ) {
+            browseDimension = landingDimension
+            browseGroupKey = landing.browseGroupKey
+            browseGroupLabel = landing.section?.let { landed ->
+                LibraryBrowseLogic.groups(
+                    songs.filter { it.category == landed.name },
+                    landingDimension,
+                ).firstOrNull {
+                    it.key == landing.browseGroupKey
+                }?.label?.takeIf { it.isNotEmpty() }
+            } ?: landing.browseGroupLabel
+        } else {
+            browseGroupKey = null
+        }
         // Let the landed segment compose, then scroll its
         // section into view exactly.
         delay(60)
@@ -302,6 +343,8 @@ fun LibraryScreen(
                 // Section/filter landing: the list itself is
                 // the destination, nothing to scroll to.
                 LibraryLandingKind.FILTER_ONLY -> Unit
+                // Browse group already opened above.
+                LibraryLandingKind.BROWSE_GROUP -> Unit
             }
         }
         onLandingRequestConsumed()
@@ -1234,8 +1277,6 @@ fun LibraryScreen(
                     }
                 }
 
-                // Sort labels are plain text for now — strings.xml is out of
-                // this change's scope; move them there on the next string pass.
                 LibrarySortChips(sort, ::chooseSort)
                 Row(
                     modifier = Modifier
@@ -1367,6 +1408,7 @@ fun LibraryScreen(
                                 libraryNumber = libraryNumbers[song.id],
                                 isAiDownload = AiTagPolicy
                                     .isAiDownload(song, aiTaggedKeys),
+                                onGoToArtist = { goToArtist(it) },
                             )
                            }
                            // Keep a short last row aligned to the grid.
@@ -1410,9 +1452,27 @@ fun LibraryScreen(
                     LibraryBrowseLogic.groups(base, browseDimension)
                 }
                 val visibleGroups = remember(browseGroups, debouncedQuery) {
-                    LibraryBrowseLogic.filterGroups(
+                    val exact = LibraryBrowseLogic.filterGroups(
                         browseGroups, debouncedQuery,
                     )
+                    // v4.33 fuzzy fallback for browse search
+                    // only: exact/alias found no group, so
+                    // q/k and s/z spellings get one chance.
+                    val tokens =
+                        LibrarySearchText.tokens(debouncedQuery)
+                    if (exact.isEmpty() && tokens.isNotEmpty()) {
+                        browseGroups.filter { group ->
+                            val label = if (group.isUnknown) {
+                                "unknown نامعلوم"
+                            } else {
+                                group.label
+                            }
+                            LibrarySearchText
+                                .matchesPhoneticText(label, tokens)
+                        }
+                    } else {
+                        exact
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -1692,6 +1752,9 @@ fun LibraryScreen(
                                         .isAiDownload(
                                             song, aiTaggedKeys,
                                         ),
+                                    onGoToArtist = {
+                                        goToArtist(it)
+                                    },
                                 )
                             }
                         }
@@ -1721,6 +1784,7 @@ fun LibraryScreen(
                     publicCopyRunning = publicCopyRunning,
                     onCustomArtwork = { songForArtwork = it },
                     onEditMetadata = { songForMetadata = it },
+                    onGoToArtist = { goToArtist(it) },
                     selectionMode = selectionMode,
                     selectedIds = selectedIds,
                     onToggleSelect = { song ->
@@ -2429,6 +2493,7 @@ private fun SmartCollectionsSection(
     publicCopyRunning: Set<Long> = emptySet(),
     onCustomArtwork: (Song) -> Unit = {},
     onEditMetadata: (Song) -> Unit = {},
+    onGoToArtist: (Song) -> Unit = {},
     selectionMode: Boolean = false,
     selectedIds: Set<Long> = emptySet(),
     onToggleSelect: (Song) -> Unit = {},
@@ -2646,6 +2711,7 @@ private fun SmartCollectionsSection(
                     isAiDownload = AiTagPolicy.isAiDownload(
                         song, aiTaggedKeys,
                     ),
+                    onGoToArtist = onGoToArtist,
                 )
             }
         }
@@ -2859,6 +2925,10 @@ private fun LibrarySortChips(
                 R.string.library_sort_recently_played,
             LibrarySort.DURATION to
                 R.string.library_sort_duration,
+            LibrarySort.OLDEST to
+                R.string.library_sort_oldest,
+            LibrarySort.LONGEST to
+                R.string.library_sort_longest,
         ).forEach { (choice, labelRes) ->
             FilterChip(
                 selected = sort == choice,

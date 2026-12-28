@@ -296,6 +296,10 @@ fun backupSettingsFields(
     "smartPlaylists" to settings.smartPlaylists,
     "listeningGoals" to settings.listeningGoals,
     "listeningHistory" to settings.listeningHistory,
+    // v4.33: counted in preview/undo like every field;
+    // absent (null) never counts and never applies.
+    "appLanguage" to settings.appLanguage,
+    "librarySortName" to settings.librarySortName,
 )
 
 /** How many fields [backup] carries that differ from [current]. */

@@ -8,6 +8,8 @@ enum class LibrarySort {
     NEWEST, TITLE, ARTIST,
     // v4.32 listening sorts.
     MOST_PLAYED, RECENTLY_PLAYED, DURATION,
+    // v4.33 additive sorts; unknown values sort last.
+    OLDEST, LONGEST,
     ;
 
     companion object {
@@ -95,10 +97,24 @@ internal object LibraryListLogic {
         sort: LibrarySort,
     ): List<Song> {
         val queryTokens = LibrarySearchText.tokens(query)
-        val matched = if (queryTokens.isEmpty()) {
+        val exact = if (queryTokens.isEmpty()) {
             base
         } else {
             base.filter { song -> LibrarySearchText.matches(song, queryTokens) }
+        }
+        // v4.33 fuzzy fallback, library/browse search only:
+        // exact/alias found nothing, so Roman-Urdu q/k and
+        // s/z spellings get one chance. An exact hit never
+        // widens, and no other surface (smart playlist,
+        // radio, queue, online) sees this fold.
+        val matched = if (exact.isEmpty() &&
+            queryTokens.isNotEmpty()
+        ) {
+            base.filter { song ->
+                LibrarySearchText.matchesPhonetic(song, queryTokens)
+            }
+        } else {
+            exact
         }
         return when (sort) {
             // v4.21: with a query, exact title first (stable
@@ -137,6 +153,23 @@ internal object LibraryListLogic {
                     if (it.durationSec > 0L) 0 else 1
                 }.thenBy { it.durationSec }
                     .thenBy { naturalSortKey(it.title) },
+            )
+            // v4.33: oldest download first; a row with no
+            // real date (<= 0) is unknown, never "oldest".
+            LibrarySort.OLDEST -> matched.sortedWith(
+                compareBy<Song> {
+                    if (it.dateAdded > 0L) 0 else 1
+                }.thenBy { it.dateAdded }
+                    .thenBy { it.id },
+            )
+            // v4.33: longest first; unknown duration last,
+            // never treated as the longest or shortest.
+            LibrarySort.LONGEST -> matched.sortedWith(
+                compareBy<Song> {
+                    if (it.durationSec > 0L) 0 else 1
+                }.thenByDescending { it.durationSec }
+                    .thenBy { naturalSortKey(it.title) }
+                    .thenByDescending { it.dateAdded },
             )
         }
     }

@@ -180,32 +180,83 @@ class DownloadService : Service() {
             "songs:idle"
         } else {
             val state = songs.state
-            val percent =
-                (state as? DownloadState.Downloading)?.percent?.toInt() ?: -1
-            val title =
-                (state as? DownloadState.Downloading)?.title ?: songs.label
-            "songs:${songs.label}|$title|$percent|${songs.queuedCount}|" +
+            // v4.33: a waiting job's engine state is not
+            // its own; only an active job keys on it.
+            val active =
+                songs.shownKind == DownloadQueue.ShownKind.ACTIVE
+            val percent = if (active) {
+                (state as? DownloadState.Downloading)
+                    ?.percent?.toInt() ?: -1
+            } else {
+                -1
+            }
+            val title = if (active) {
+                (state as? DownloadState.Downloading)?.title
+                    ?: songs.label
+            } else {
+                songs.label
+            }
+            "songs:${songs.label}|$title|$percent|" +
+                "${songs.queuedCount}|${songs.activeCount}|" +
+                "${songs.retryWaitingCount}|${songs.shownKind}|" +
                 state::class.simpleName
         }
         return songKey + "|" + PodcastForegroundPolicy.notificationKey(podcast)
     }
 
     private fun songLine(status: DownloadQueue.Status): String {
+        // v4.33 notification truth: only an ACTIVE job
+        // may say Downloading/percent. A job that is
+        // merely queued, or waiting out its retry
+        // backoff, says exactly that — the old line
+        // claimed "Downloading…" (and counted the shown
+        // job in its own queued count) while nothing
+        // was moving at all.
         val state = status.state
-        val title = when (state) {
-            is DownloadState.Downloading -> state.title
-            is DownloadState.FetchingInfo ->
+        val title = when {
+            status.shownKind != DownloadQueue.ShownKind.ACTIVE ->
+                status.label
+            state is DownloadState.Downloading -> state.title
+            state is DownloadState.FetchingInfo ->
                 getString(R.string.notif_preparing_download)
             else -> status.label
         }
-        val percent = (state as? DownloadState.Downloading)?.percent ?: -1f
+        val percent = if (
+            status.shownKind == DownloadQueue.ShownKind.ACTIVE
+        ) {
+            (state as? DownloadState.Downloading)?.percent ?: -1f
+        } else {
+            -1f
+        }
         return buildString {
             append(title)
             append(" — ")
-            if (percent >= 0) append("${percent.toInt()}%")
-            else append(getString(R.string.notif_downloading))
+            when (status.shownKind) {
+                DownloadQueue.ShownKind.ACTIVE ->
+                    if (percent >= 0) {
+                        append("${percent.toInt()}%")
+                    } else {
+                        append(
+                            getString(R.string.notif_downloading),
+                        )
+                    }
+                DownloadQueue.ShownKind.QUEUED -> append(
+                    getString(R.string.download_queued_status),
+                )
+                DownloadQueue.ShownKind.RETRY_WAITING -> append(
+                    getString(R.string.notif_waiting_to_retry),
+                )
+            }
             if (status.queuedCount > 0) {
                 append(getString(R.string.notif_queued_count, status.queuedCount))
+            }
+            if (status.retryWaitingCount > 0) {
+                append(
+                    getString(
+                        R.string.notif_retry_waiting_count,
+                        status.retryWaitingCount,
+                    ),
+                )
             }
         }
     }
@@ -246,6 +297,12 @@ class DownloadService : Service() {
             podcast != null -> podcast.title.ifBlank {
                 getString(R.string.notif_podcast_downloading)
             }
+            // v4.33: a waiting-only queue titles itself
+            // with the job label, never a stale engine
+            // title, and never "Downloading".
+            songs != null &&
+                songs.shownKind !=
+                DownloadQueue.ShownKind.ACTIVE -> songs.label
             songs != null -> when (val state = songs.state) {
                 is DownloadState.Downloading -> state.title
                 is DownloadState.FetchingInfo ->
@@ -263,14 +320,20 @@ class DownloadService : Service() {
         // One bar only when it can be truthful: a single queue with
         // a known percent. Both queues at once get an indeterminate
         // bar; each line above carries its own percent.
+        // v4.33: a waiting-only song queue (queued/retry
+        // backoff, nothing moving) gets NO bar at all —
+        // a spinning indeterminate bar claimed progress.
+        val songsWaitingOnly = songs != null &&
+            songs.shownKind != DownloadQueue.ShownKind.ACTIVE
         val percent = when {
             both -> -1
             podcast != null -> podcast.progressPercent
-            songs != null ->
+            songs != null && !songsWaitingOnly ->
                 (songs.state as? DownloadState.Downloading)
                     ?.percent?.toInt() ?: -1
             else -> -1
         }
+        val showProgress = !(songsWaitingOnly && podcast == null)
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -284,7 +347,11 @@ class DownloadService : Service() {
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setProgress(100, percent.coerceIn(0, 100), percent < 0)
+            .setProgress(
+                if (showProgress) 100 else 0,
+                percent.coerceIn(0, 100),
+                showProgress && percent < 0,
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)

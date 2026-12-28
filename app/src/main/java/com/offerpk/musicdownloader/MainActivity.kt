@@ -1617,6 +1617,16 @@ private fun MainScreen(
                     showNowPlaying = false
                     returnToHubIfNeeded()
                 },
+                onGoToArtist = { song ->
+                    // v4.33: artist group in the song's own
+                    // section; unknown category never lands.
+                    com.offerpk.musicdownloader.ui.AiNavRouting
+                        .artistLanding(song)
+                        ?.let { landing ->
+                            showNowPlaying = false
+                            openLibraryLanding(landing)
+                        }
+                },
             )
             val lyricsSong = currentSong
             if (showLyrics && lyricsSong != null) {
@@ -1747,6 +1757,18 @@ private fun MainScreen(
                 EqualizerScreen(
                     settings = app.settings,
                     speeds = categorySpeeds,
+                    // v4.33: speed chips open on the playing
+                    // song's section (preview/podcast have no
+                    // section, so they keep the default).
+                    initialSpeedCategory =
+                        if (preview == null && podcast == null) {
+                            com.offerpk.musicdownloader.data
+                                .ContentCategory.parseStrict(
+                                    currentSong?.category,
+                                )
+                        } else {
+                            null
+                        },
                     onSpeedChange = { category, value ->
                         categorySpeeds = categorySpeeds + (category to value)
                         app.settings.setSpeedForCategory(category, value)

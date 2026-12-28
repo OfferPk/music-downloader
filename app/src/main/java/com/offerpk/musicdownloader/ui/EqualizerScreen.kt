@@ -67,6 +67,15 @@ fun EqualizerScreen(
     onSpeedChange: (ContentCategory, Float) -> Unit,
     onApply: () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * Section playing when the screen opens (v4.33): the
+     * speed chips start on that section, so a Naat listener
+     * never edits Songs speed by mistake. Null (nothing /
+     * preview / podcast playing) keeps the Songs default.
+     * Only the opening value — a later track change never
+     * yanks the user's own chip choice away.
+     */
+    initialSpeedCategory: ContentCategory? = null,
 ) {
     var enabled by remember { mutableStateOf(settings.eqEnabled) }
     var preset by remember { mutableStateOf(settings.eqPreset) }
@@ -81,7 +90,11 @@ fun EqualizerScreen(
         )
     }
     var bass by remember { mutableStateOf(settings.bassBoost.toFloat()) }
-    var speedCategory by remember { mutableStateOf(ContentCategory.SONGS) }
+    var speedCategory by remember {
+        mutableStateOf(
+            initialSpeedCategory ?: ContentCategory.SONGS,
+        )
+    }
     var autoOutput by remember { mutableStateOf(settings.eqAutoOutput) }
     var routePresets by remember {
         mutableStateOf(

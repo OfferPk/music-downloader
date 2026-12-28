@@ -175,6 +175,13 @@ class CookieStore(context: Context) {
             out.setReadable(true, true)
             out.setWritable(true, true)
             liveLeases.add(out.name)
+            // v4.33: capture platform + store generation
+            // so release can merge yt-dlp's rotated lines
+            // back only into the same import they came
+            // from — never after a Clear/re-import.
+            leaseMeta[out.name] = LeaseMeta(
+                platform, storeGeneration,
+            )
             out
         }.getOrNull()
     }
@@ -251,7 +258,12 @@ class CookieStore(context: Context) {
             // v4.13: live leases from the old account are
             // invalidated too; a running process writing
             // its jar back is swept as foreign next use.
+            // v4.33: the store generation moves too, so a
+            // lease from the old account can never merge
+            // its rotated lines into the new import.
+            storeGeneration++
             liveLeases.clear()
+            leaseMeta.clear()
             foreignSwept = false
             dir.listFiles()?.forEach { candidate ->
                 if (candidate.name.startsWith("cookies-") &&
@@ -289,16 +301,74 @@ class CookieStore(context: Context) {
         }
     }
 
-    /** Delete one lease after its process finished. */
+    /**
+     * Release one lease after its process finished
+     * (v4.33): yt-dlp rewrites the jar it was handed, so
+     * the lease file may hold rotated session lines the
+     * main store does not. Those lines merge back —
+     * through the same shape/platform/google-name/
+     * expiry checks as an import, deduped by identity —
+     * only when this lease is still live and the store
+     * generation it was cut from is still current. A
+     * Clear or re-import in between means the rotated
+     * lines belong to a credential the user replaced,
+     * and they are dropped, never resurrected. The
+     * lease file is deleted either way, as before.
+     */
     fun releaseLease(file: File?) {
         if (file == null) return
         synchronized(lock) {
-            liveLeases.remove(file.name)
+            val wasLive = liveLeases.remove(file.name)
+            val meta = leaseMeta.remove(file.name)
             if (file.name.startsWith("cookies-") &&
                 file.name.endsWith(".lease")
             ) {
+                if (wasLive && meta != null &&
+                    meta.generation == storeGeneration &&
+                    platformFromLeaseFileName(file.name) ==
+                    meta.platform
+                ) {
+                    runCatching { mergeLeaseBack(file, meta) }
+                }
                 file.delete()
             }
+        }
+    }
+
+    /** Caller holds [lock]; lease file deleted by caller. */
+    private fun mergeLeaseBack(lease: File, meta: LeaseMeta) {
+        if (!lease.isFile || !file.isFile) return
+        val mainText = runCatching { file.readText() }
+            .getOrNull() ?: return
+        val leaseText = runCatching { lease.readText() }
+            .getOrNull() ?: return
+        val merged = mergeLeaseLines(
+            mainText = mainText,
+            leaseText = leaseText,
+            platform = meta.platform,
+            leaseGeneration = meta.generation,
+            currentGeneration = storeGeneration,
+            nowSec = System.currentTimeMillis() / 1000,
+        ) ?: return
+        // Write beside, then rename over, like import: a
+        // crash mid-merge never leaves a half-written
+        // store. The tmp name matches the sweep pattern,
+        // and the shared lock is held throughout.
+        dir.mkdirs()
+        val tmp = File.createTempFile("cookies-", ".tmp", dir)
+        try {
+            tmp.writeText(merged)
+            tmp.setReadable(true, true)
+            tmp.setWritable(true, true)
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+                return
+            }
+            file.setReadable(true, true)
+            file.setWritable(true, true)
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
         }
     }
 
@@ -322,10 +392,14 @@ class CookieStore(context: Context) {
         // v4.30: an import still reading its document
         // must not store after this clear.
         importGeneration++
+        // v4.33: a lease cut before this clear must not
+        // merge its rotated lines back afterwards.
+        storeGeneration++
         // v4.12: a running yt-dlp may write its jar back
         // after Clear; forgetting live leases lets the
         // next sweep delete that resurrection.
         liveLeases.clear()
+        leaseMeta.clear()
         foreignSwept = false
         var gone = !file.exists() || file.delete()
         dir.listFiles()?.forEach { candidate ->
@@ -345,11 +419,23 @@ class CookieStore(context: Context) {
             }
     }
 
+    /** What a live lease was cut from (v4.33). */
+    data class LeaseMeta(
+        val platform: CookiePlatform,
+        val generation: Long,
+    )
+
     companion object {
         private val sharedLock = Any()
         private val liveLeases = mutableSetOf<String>()
+        // v4.33 lease platform + generation, by file name.
+        private val leaseMeta = mutableMapOf<String, LeaseMeta>()
         // v4.30 clear-vs-import generation (see importFrom).
         private var importGeneration = 0L
+        // v4.33 store generation: moves on Clear and on
+        // every successful import store, so a lease cut
+        // from an older store can never merge back.
+        private var storeGeneration = 0L
         @Volatile
         private var foreignSwept = false
 
@@ -365,6 +451,100 @@ class CookieStore(context: Context) {
             platform.name.lowercase() + "-" +
             unique.filter { it.isLetterOrDigit() || it == '-' } +
             ".lease"
+
+        /** Platform named by a lease file name, if any. */
+        fun platformFromLeaseFileName(
+            name: String,
+        ): CookiePlatform? {
+            if (!name.startsWith("cookies-") ||
+                !name.endsWith(".lease")
+            ) {
+                return null
+            }
+            val token = name.removePrefix("cookies-")
+                .substringBefore('-')
+            return CookiePlatform.entries.firstOrNull {
+                it.name.lowercase() == token
+            }
+        }
+
+        /**
+         * Lease merge-back (v4.33), pure: the rotated
+         * lines yt-dlp wrote into its lease jar, folded
+         * into the main store. A lease line is accepted
+         * only through the exact import checks —
+         * [lineShapeAllowed], the lease's own platform
+         * (cross-platform lines never merge), the
+         * google.com name allowlist inside
+         * [lineAllowedForPlatform], and live expiry.
+         * Accepted lines win over the same dedupe
+         * identity in the store; new identities append;
+         * every other store line is kept untouched.
+         * Returns the merged store text, or null when
+         * nothing may be written: the store generation
+         * moved since the lease was cut (Clear/re-import
+         * — the old credential must not resurrect), no
+         * lease line passes, or the result would exceed
+         * the import size cap.
+         */
+        fun mergeLeaseLines(
+            mainText: String,
+            leaseText: String,
+            platform: CookiePlatform,
+            leaseGeneration: Long,
+            currentGeneration: Long,
+            nowSec: Long,
+        ): String? {
+            if (leaseGeneration != currentGeneration) {
+                return null
+            }
+            val leaseLines = normalizeImportText(leaseText)
+                .lineSequence().toList()
+            if (leaseLines.size > MAX_LINES) return null
+            val accepted = mutableListOf<String>()
+            for (rawLine in leaseLines) {
+                val line = rawLine.trim()
+                if (line.isEmpty() ||
+                    (line.startsWith("#") &&
+                        !line.startsWith("#HttpOnly_"))
+                ) {
+                    continue
+                }
+                val data = line.removePrefix("#HttpOnly_")
+                val fields = data.split("\t")
+                if (!lineShapeAllowed(fields)) continue
+                val expiry = fields[4].trim().toLongOrNull()
+                    ?: continue
+                if (expiry in 1..nowSec) continue
+                if (!lineAllowedForPlatform(
+                        fields[0].trim(),
+                        fields[5].trim(),
+                        platform,
+                    )
+                ) {
+                    continue
+                }
+                accepted += line
+            }
+            if (accepted.isEmpty()) return null
+            val mainLines = normalizeImportText(mainText)
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toList()
+            // Identical jar written back: nothing to do,
+            // and no pointless reorder of the store.
+            if (accepted.all { it in mainLines }) return null
+            val merged = dedupeCookieLines(
+                mainLines + accepted,
+            ).joinToString("\n") + "\n"
+            if (merged.toByteArray(Charsets.UTF_8).size >
+                MAX_BYTES
+            ) {
+                return null
+            }
+            return merged
+        }
 
         /**
          * Import data-minimization (v4.09): store only live
