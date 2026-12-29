@@ -89,6 +89,7 @@ import com.offerpk.musicdownloader.download.PodcastSubscription
 import com.offerpk.musicdownloader.download.PodcastSubscriptionPlanner
 import com.offerpk.musicdownloader.download.PodcastViewModel
 import com.offerpk.musicdownloader.download.SavedPodcast
+import com.offerpk.musicdownloader.download.SavedPodcastStore
 import com.offerpk.musicdownloader.playback.PlayerController
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.StreamRecoveryPolicy
@@ -715,7 +716,7 @@ fun PodcastScreen(
                             // Keep the saved speed in step, so a later
                             // resume comes back at this speed.
                             prefs.edit().putFloat(
-                                KEY_SPEED,
+                                SavedPodcastStore.KEY_SPEED,
                                 StreamRecoveryPolicy.sanitizeSpeed(
                                     selected, SavedPodcast.SPEEDS,
                                 ),
@@ -837,7 +838,7 @@ fun PodcastScreen(
                 PodcastEpisodeCard(
                     episode = episode,
                     onPlay = {
-                        prefs.getFloat(KEY_SPEED, 1f).let { saved ->
+                        prefs.getFloat(SavedPodcastStore.KEY_SPEED, 1f).let { saved ->
                             transport?.setPlaybackSpeed(
                                 StreamRecoveryPolicy.sanitizeSpeed(
                                     saved, SavedPodcast.SPEEDS,
@@ -2143,16 +2144,10 @@ private fun formatSpeed(speed: Float): String =
         "${speed}x"
     }
 
-// Resume point storage. SharedPreferences only, on-device: the
-// link, title, position, duration and speed of the last podcast.
-// (Downloaded episode audio lives in the podcast-only folder and
-// is tracked by PodcastViewModel, not here.)
-private const val PODCAST_PREFS = "podcast-resume"
-private const val KEY_URL = "url"
-private const val KEY_TITLE = "title"
-private const val KEY_POSITION_MS = "position_ms"
-private const val KEY_DURATION_MS = "duration_ms"
-private const val KEY_SPEED = "speed"
+// Resume point storage lives in SavedPodcastStore
+// (v4.41), shared with the playback service's periodic
+// save; these keep the screen's call sites unchanged.
+private const val PODCAST_PREFS = SavedPodcastStore.PREFS
 
 /** Do not bother saving a point this close to the start. */
 private const val SAVE_MIN_POSITION_MS = 5_000L
@@ -2160,35 +2155,11 @@ private const val SAVE_MIN_POSITION_MS = 5_000L
 /** While playing, refresh the saved point after this much movement. */
 private const val SAVE_EVERY_MS = 5_000L
 
-private fun readSavedPodcast(prefs: SharedPreferences): SavedPodcast? {
-    val url = prefs.getString(KEY_URL, null)?.takeIf { it.isNotBlank() }
-        ?: return null
-    return SavedPodcast(
-        url = url,
-        title = prefs.getString(KEY_TITLE, "") ?: "",
-        positionMs = prefs.getLong(KEY_POSITION_MS, 0L),
-        durationMs = prefs.getLong(KEY_DURATION_MS, 0L),
-        // A corrupt/old saved speed snaps to an offered chip value.
-        speed = StreamRecoveryPolicy.sanitizeSpeed(
-            prefs.getFloat(KEY_SPEED, 1f), SavedPodcast.SPEEDS,
-        ),
-    )
-}
+private fun readSavedPodcast(prefs: SharedPreferences): SavedPodcast? =
+    SavedPodcastStore.read(prefs)
 
-private fun writeSavedPodcast(prefs: SharedPreferences, saved: SavedPodcast) {
-    prefs.edit()
-        .putString(KEY_URL, saved.url)
-        .putString(KEY_TITLE, saved.title)
-        .putLong(KEY_POSITION_MS, saved.positionMs)
-        .putLong(KEY_DURATION_MS, saved.durationMs)
-        .putFloat(KEY_SPEED, saved.speed)
-        .apply()
-}
+private fun writeSavedPodcast(prefs: SharedPreferences, saved: SavedPodcast) =
+    SavedPodcastStore.write(prefs, saved)
 
-private fun clearSavedPodcast(prefs: SharedPreferences) {
-    // Speed survives start-over (v4.03); only resume point goes.
-    prefs.edit()
-        .remove(KEY_URL).remove(KEY_TITLE)
-        .remove(KEY_POSITION_MS).remove(KEY_DURATION_MS)
-        .apply()
-}
+private fun clearSavedPodcast(prefs: SharedPreferences) =
+    SavedPodcastStore.clear(prefs)

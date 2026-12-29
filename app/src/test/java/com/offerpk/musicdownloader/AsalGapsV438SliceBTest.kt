@@ -215,7 +215,7 @@ class AsalGapsV438SliceBTest {
             "src/main/java/com/offerpk/musicdownloader/" +
                 "playback/PlaybackService.kt",
         )
-        assertTrue(service.contains("maybeHealRadioFavourite"))
+        assertTrue(service.contains("maybeHealRadioStation"))
         assertTrue(service.contains("RadioHealPolicy"))
         assertTrue(service.contains("replaceMediaItem"))
         assertTrue(

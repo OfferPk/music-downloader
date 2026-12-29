@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.data
 
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -4544,6 +4546,123 @@ class BackupManager(
         var metadataRestored = 0
         var bookmarksRestored = 0
         var bookmarksForMissingSongs = 0
+        var librariesCreated = 0
+        var songsLinked = 0
+        var settingsRestored = 0
+        var podcastSubscriptionsRestored = 0
+        // Settings count as applied in the journal only
+        // once their phase actually started (v4.41): a
+        // failure before it must never journal an
+        // "applied" set the phone never received, or
+        // guarded undo could revert a value that merely
+        // coincides with the backup's.
+        var settingsPhaseStarted = false
+
+        // Assemble + persist the undo journal of what has
+        // landed SO FAR (v4.41). Used at phase checkpoints
+        // (a crash mid-import still leaves an undo record
+        // for the landed phases), on failure (landed
+        // changes are journalled, then the failure
+        // rethrows), and at the end. Only songs whose
+        // touched fields actually differ are recorded.
+        // The in-progress marker + snapshot clear only
+        // after the journal really lands (truth gate
+        // v3.86) and only when [clearMarker] — a
+        // checkpoint keeps both, the import is still
+        // running. [replaceEmpty] is the completed-import
+        // rule (v3.75: every import replaces the journal,
+        // even a no-change one); a failed import that
+        // landed nothing undoable keeps the previous
+        // restore's journal instead of erasing its undo.
+        // Nothing here deletes anything, and the journal
+        // carries no key, taste or tombstone — those
+        // never enter a backup or its undo record.
+        suspend fun persistJournal(
+            clearMarker: Boolean,
+            replaceEmpty: Boolean,
+        ): RestoreUndoJournal? {
+            val journalSongs = mutableListOf<SongUndoEntry>()
+            journalBefore.forEach { (songId, before) ->
+                val now = songRepository.getSongById(songId)
+                if (now != null) {
+                    val after = SongRestoreState.of(now)
+                    if (after != before) {
+                        journalSongs += SongUndoEntry(before, after)
+                    }
+                }
+            }
+            val journal = RestoreUndoJournal(
+                restoredAt = System.currentTimeMillis(),
+                songs = journalSongs,
+                lyrics = journalLyrics.toList(),
+                bookmarksAdded = journalBookmarks.toList(),
+                librariesCreated = journalLibraries.toList(),
+                linksAdded = journalLinks.toList(),
+                libraryArtwork = journalArtwork.toList(),
+                settingsBefore = settingsBefore,
+                // Journal what really landed (v3.99):
+                // effective privacy-merged values + radio
+                // union, so undo matching compares against
+                // the true applied set — and only once the
+                // settings phase started (v4.41).
+                settingsApplied = if (settingsPhaseStarted) {
+                    backup.settings?.let { raw ->
+                        settingsBefore?.let { before ->
+                            effectiveBackupSettings(before, raw)
+                        } ?: raw
+                    }
+                } else {
+                    null
+                },
+            ).takeIf { !it.isEmpty }
+            if (journal == null && !replaceEmpty) {
+                // Nothing undoable landed: keep any
+                // previous journal; the marker still
+                // clears when asked, this import is over.
+                if (clearMarker) {
+                    journalStore?.clearInProgress()
+                    journalStore?.completeRestoreSnapshot()
+                }
+                return null
+            }
+            val store = journalStore
+            if (store != null) {
+                if (store.writeJournal(journal)) {
+                    if (clearMarker) {
+                        store.clearInProgress()
+                        store.completeRestoreSnapshot()
+                    }
+                }
+            } else {
+                settings?.restoreUndoJournalRaw =
+                    if (journal != null) {
+                        RestoreUndoJournalCodec.encode(journal)
+                    } else {
+                        ""
+                    }
+            }
+            return journal
+        }
+
+        // Checkpoint (v4.41): journal the landed phases
+        // without ending the import. A checkpoint that
+        // cannot land never aborts the restore — the
+        // marker stays and the final/failure persist
+        // retries; cancellation still propagates.
+        suspend fun checkpointJournal() {
+            try {
+                persistJournal(
+                    clearMarker = false,
+                    replaceEmpty = false,
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Marker + snapshot keep telling the truth.
+            }
+        }
+
+        val journal = try {
         preResolved.forEach { (backupSong, resolved) ->
             // Re-read the row: an earlier backup row for the
             // same song may already have merged into it.
@@ -4877,14 +4996,14 @@ class BackupManager(
             }
         }
 
+        checkpointJournal()
+
         // Re-link libraries, matching existing ones by name. New links
         // are appended after existing tracks, in backup order, so a
         // restored playlist keeps its order without disturbing tracks
         // already in an on-phone playlist of the same name.
         val existingLibraries = libraryRepository.getLibrariesOnce()
             .associateBy { it.name.trim().lowercase() }
-        var librariesCreated = 0
-        var songsLinked = 0
         backup.libraries.forEach { backupLibrary ->
             val existingLibrary = existingLibraries[backupLibrary.name.lowercase()]
             val libraryId = existingLibrary?.id
@@ -4952,13 +5071,17 @@ class BackupManager(
             }
         }
 
-        val settingsRestored = backup.settings?.let { applySettings(it) } ?: 0
+        checkpointJournal()
+
+        settingsPhaseStarted = backup.settings != null
+        settingsRestored =
+            backup.settings?.let { applySettings(it) } ?: 0
         // Podcast subscriptions (v3.72), add-only through their
         // owner. Not in the undo journal: undoing a restore must
         // never unsubscribe the user from a show (zero deletion);
         // an added subscription is removed only by the user's
         // own Unsubscribe tap.
-        val podcastSubscriptionsRestored =
+        podcastSubscriptionsRestored =
             backup.podcastSubscriptions?.let { carried ->
                 podcastSubscriptionsRestorer?.invoke(carried) ?: 0
             } ?: 0
@@ -4966,61 +5089,32 @@ class BackupManager(
             resolveCarAutoPlaylistId()
         }
 
-        // Assemble + persist the undo journal (v3.08). Only songs
-        // whose touched fields actually differ are recorded.
-        val journalSongs = mutableListOf<SongUndoEntry>()
-        journalBefore.forEach { (songId, before) ->
-            val now = songRepository.getSongById(songId)
-            if (now != null) {
-                val after = SongRestoreState.of(now)
-                if (after != before) {
-                    journalSongs += SongUndoEntry(before, after)
+        // Final journal (v3.08/v4.41): every completed
+        // import replaces the journal, and the marker
+        // clears only after it really lands.
+        persistJournal(clearMarker = true, replaceEmpty = true)
+        } catch (e: Throwable) {
+            // Partial failure (v4.41): whatever phases
+            // landed are journalled for guarded undo,
+            // the marker survives until that journal
+            // lands, and the original failure rethrows
+            // untouched — never swallowed, never turned
+            // into a fake success, and nothing is rolled
+            // back or deleted here. NonCancellable so a
+            // cancelled import still records what it did.
+            try {
+                withContext(NonCancellable) {
+                    persistJournal(
+                        clearMarker = true,
+                        replaceEmpty = false,
+                    )
+                }
+            } catch (journalError: Throwable) {
+                if (journalError !== e) {
+                    e.addSuppressed(journalError)
                 }
             }
-        }
-        val journal = RestoreUndoJournal(
-            restoredAt = System.currentTimeMillis(),
-            songs = journalSongs,
-            lyrics = journalLyrics,
-            bookmarksAdded = journalBookmarks,
-            librariesCreated = journalLibraries,
-            linksAdded = journalLinks,
-            libraryArtwork = journalArtwork,
-            settingsBefore = settingsBefore,
-            // Journal what really landed (v3.99): effective
-            // privacy-merged values + radio union, so undo
-            // matching compares against the true applied set.
-            settingsApplied = backup.settings?.let { raw ->
-                settingsBefore?.let { before ->
-                    effectiveBackupSettings(before, raw)
-                } ?: raw
-            },
-        ).takeIf { !it.isEmpty }
-        // Every import replaces the journal (v3.75): an
-        // import that changed nothing undoable (for example
-        // only podcast subscriptions, which are never in
-        // the journal) clears the previous restore's journal
-        // instead of leaving it to undo the wrong restore.
-        // The journal lands in its atomic file (v3.85); only
-        // then is the in-progress marker cleared, so a crash
-        // in between still tells the truth in the UI.
-        val store = journalStore
-        if (store != null) {
-            // Truth gate (v3.86): marker + snapshot clear
-            // only after the undo journal really landed.
-            // On failure both survive, so the Backup section
-            // keeps telling the truth instead of claiming a
-            // clean finish with no undo record.
-            if (store.writeJournal(journal)) {
-                store.clearInProgress()
-                store.completeRestoreSnapshot()
-            }
-        } else {
-            settings?.restoreUndoJournalRaw = if (journal != null) {
-                RestoreUndoJournalCodec.encode(journal)
-            } else {
-                ""
-            }
+            throw e
         }
 
         return ImportResult(

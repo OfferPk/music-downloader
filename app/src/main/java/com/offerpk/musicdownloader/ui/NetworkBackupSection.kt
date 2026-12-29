@@ -97,6 +97,7 @@ import com.offerpk.musicdownloader.download.ScheduleDecision
 import com.offerpk.musicdownloader.download.ScheduleKind
 import com.offerpk.musicdownloader.download.ScheduleScope
 import com.offerpk.musicdownloader.download.ScheduleWaitReason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -686,6 +687,11 @@ fun NetworkBackupSection(
                         },
                         Toast.LENGTH_SHORT,
                     ).show()
+                } catch (e: CancellationException) {
+                    // Cancellation is not a backup
+                    // failure (v4.41): rethrow, never
+                    // show it as an error summary.
+                    throw e
                 } catch (e: Exception) {
                     // Marker stays (v3.89): banner offers a
                     // fresh export; the partial file is the
@@ -782,6 +788,11 @@ fun NetworkBackupSection(
                     summary = context.getString(
                         R.string.backup_too_large,
                     )
+                } catch (e: CancellationException) {
+                    // Cancellation is not a backup
+                    // failure (v4.41): rethrow, never
+                    // show it as an error summary.
+                    throw e
                 } catch (e: Exception) {
                     summary = backupErrorText(context, e)
                 }
@@ -2038,6 +2049,11 @@ fun NetworkBackupSection(
                                     summary =
                                         encryptedErrorText(e.error)
                                 }
+                            } catch (e: CancellationException) {
+                                // Cancellation is not a backup
+                                // failure (v4.41): rethrow, never
+                                // show it as an error summary.
+                                throw e
                             } catch (e: Exception) {
                                 pendingEncryptedText = null
                                 summary = backupErrorText(context, e)
@@ -2160,6 +2176,11 @@ fun NetworkBackupSection(
                                     } else {
                                         ""
                                     }
+                                } catch (e: CancellationException) {
+                                    // Cancellation is not a backup
+                                    // failure (v4.41): rethrow, never
+                                    // show it as an error summary.
+                                    throw e
                                 } catch (e: Exception) {
                                     summary = backupErrorText(context, e)
                                 }
@@ -2264,6 +2285,11 @@ fun NetworkBackupSection(
                                 summary = null
                                 summaryMissingPlan = null
                                 missingOutcome = outcomes
+                            } catch (e: CancellationException) {
+                                // Cancellation is not a backup
+                                // failure (v4.41): rethrow, never
+                                // show it as an error summary.
+                                throw e
                             } catch (e: Exception) {
                                 summaryMissingPlan = null
                                 summary = context.getString(
@@ -2649,6 +2675,11 @@ fun NetworkBackupSection(
                                     manager.importJson(restoreText)
                                 }
                                 showImportSummary(result)
+                            } catch (e: CancellationException) {
+                                // Cancellation is not a backup
+                                // failure (v4.41): rethrow, never
+                                // show it as an error summary.
+                                throw e
                             } catch (e: Exception) {
                                 summary = backupErrorText(context, e)
                             }
@@ -2716,6 +2747,11 @@ fun NetworkBackupSection(
                                 } else {
                                     undoAvailable = false
                                 }
+                            } catch (e: CancellationException) {
+                                // Cancellation is not a backup
+                                // failure (v4.41): rethrow, never
+                                // show it as an error summary.
+                                throw e
                             } catch (e: Exception) {
                                 summary = backupErrorText(context, e)
                             }

@@ -50,13 +50,26 @@ class DownloadViewModel(
         url: String,
         category: ContentCategory? = null,
         options: String? = null,
-    ) = engine.downloadAnyway(url, category, options)
+        // v4.41: no grant is minted here; only a
+        // grant the job already held may ride along.
+        gateOverride: Boolean = false,
+        gateOverrideAtMs: Long = 0L,
+        wifiOnly: Boolean = false,
+    ) = engine.downloadAnyway(
+        url, category, options,
+        gateOverride = gateOverride,
+        gateOverrideAtMs = gateOverrideAtMs,
+        wifiOnly = wifiOnly,
+    )
 
     fun downloadNowAnyway(
         url: String,
         category: ContentCategory? = null,
         options: String? = null,
-    ) = engine.downloadNowAnyway(url, category, options)
+        wifiOnly: Boolean = false,
+    ) = engine.downloadNowAnyway(
+        url, category, options, wifiOnly = wifiOnly,
+    )
 
     /** Saved held-overflow links, live for the queue screen. */
     val heldJobs: StateFlow<List<DownloadQueueUx.PendingJob>> =

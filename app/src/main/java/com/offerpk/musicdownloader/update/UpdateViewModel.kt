@@ -383,6 +383,11 @@ class UpdateViewModel(
     private var gateWakeCallback:
         ConnectivityManager.NetworkCallback? = null
     private var gateWakeRelease: LatestRelease? = null
+    // v4.41: every arm/disarm bumps the generation;
+    // a callback from a superseded arm (dismiss,
+    // release change, re-arm) can never wake.
+    private val gateWakeGeneration =
+        java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
      * Transfer parked because the updater foreground
@@ -397,7 +402,11 @@ class UpdateViewModel(
         null
 
     private fun unregisterGateWake() {
-        val callback = gateWakeCallback ?: return
+        gateWakeGeneration.incrementAndGet()
+        val callback = gateWakeCallback ?: run {
+            gateWakeRelease = null
+            return
+        }
         gateWakeCallback = null
         gateWakeRelease = null
         runCatching {
@@ -429,22 +438,26 @@ class UpdateViewModel(
         ) {
             return
         }
+        // v4.41: parked bytes land in the ledger
+        // now, so budget truth includes them.
+        flushUpdateUsage()
         registerGateWake(release)
     }
 
     private fun registerGateWake(release: LatestRelease) {
         unregisterGateWake()
         gateWakeRelease = release
+        val generation = gateWakeGeneration.get()
         val callback = object :
             ConnectivityManager.NetworkCallback() {
             override fun onAvailable(
                 network: android.net.Network,
-            ) = recheckGateWake()
+            ) = recheckGateWake(generation)
 
             override fun onCapabilitiesChanged(
                 network: android.net.Network,
                 caps: android.net.NetworkCapabilities,
-            ) = recheckGateWake()
+            ) = recheckGateWake(generation)
         }
         gateWakeCallback = callback
         runCatching {
@@ -456,11 +469,15 @@ class UpdateViewModel(
         }
     }
 
-    private fun recheckGateWake() {
+    private fun recheckGateWake(generation: Int) {
         val release = gateWakeRelease ?: return
         viewModelScope.launch {
             // Wake once, only while still parked on this
             // exact release and the gate is truly open.
+            // v4.41: a superseded arm never wakes.
+            if (generation != gateWakeGeneration.get()) {
+                return@launch
+            }
             if (gateWakeRelease != release) return@launch
             val parked = _state.value as?
                 UpdateState.Available ?: return@launch
@@ -627,6 +644,7 @@ class UpdateViewModel(
     }
 
     override fun onCleared() {
+        flushUpdateUsage()
         unregisterGateWake()
         if (InstallResultReceiver.listener === installListener) {
             InstallResultReceiver.listener = null
@@ -850,6 +868,30 @@ class UpdateViewModel(
                     UpdateState.Idle
                 }
             }
+            // v4.41: a gate wake armed for an older
+            // release must not survive a check that
+            // changed (or removed) the release; the
+            // same release re-arms fresh so its wake
+            // generation is current. A foreground
+            // park for a superseded release drops
+            // the same way. No wake was armed (the
+            // user said Later) = nothing re-arms.
+            val checkedRelease =
+                (result as? CheckResult.Newer)?.release
+            if (gateWakeRelease != null) {
+                if (checkedRelease != null &&
+                    checkedRelease == gateWakeRelease
+                ) {
+                    registerGateWake(checkedRelease)
+                } else {
+                    unregisterGateWake()
+                }
+            }
+            if (foregroundParkedRelease != null &&
+                foregroundParkedRelease != checkedRelease
+            ) {
+                foregroundParkedRelease = null
+            }
         }
     }
 
@@ -966,6 +1008,8 @@ class UpdateViewModel(
     ) {
         downloadStarting.set(false)
         _laneStatus.value = null
+        // v4.41: buffered usage flushes on park.
+        flushUpdateUsage()
         when (UpdaterLanePolicy.parkAction(manualTap)) {
             UpdaterLanePolicy.ParkAction.FAIL_WITH_RETRY -> {
                 foregroundParkedRelease = null
@@ -1022,6 +1066,7 @@ class UpdateViewModel(
      * dialog visibility differs by where the tap was.
      */
     private fun parkCancelledTransfer(dialogHidden: Boolean) {
+        flushUpdateUsage()
         unregisterGateWake()
         foregroundParkedRelease = null
         downloadGeneration.incrementAndGet()
@@ -1308,10 +1353,17 @@ class UpdateViewModel(
             ) {
                 return@launch
             }
-            runResumableDownload(
-                release, file, part, generation,
-                manualOverride,
-            )
+            try {
+                runResumableDownload(
+                    release, file, part, generation,
+                    manualOverride,
+                )
+            } finally {
+                // v4.41: finish, fail, gate park and
+                // cancel all flush buffered usage
+                // exactly once (accumulator drain).
+                flushUpdateUsage()
+            }
         }
     }
 
@@ -1378,18 +1430,52 @@ class UpdateViewModel(
                 .BudgetDecision.PAUSE
     }
 
+    /**
+     * Ledger write batching (v4.41): the updater
+     * reuses the songs' [com.offerpk.musicdownloader
+     * .download.UsageAccumulator] (256 KB / 2 s)
+     * instead of a prefs write per 64 KB chunk.
+     * The recordable decision is still made per
+     * chunk on this connection; terminal paths
+     * (park / finish / fail / cancel) flush whole.
+     */
+    private val updateUsageAccumulator =
+        com.offerpk.musicdownloader.download
+            .UsageAccumulator()
+    private val updateUsageLock = Any()
+
     /** Record transferred APK bytes in the usage ledger. */
     private fun recordUpdateUsage(bytes: Long) {
         if (bytes <= 0L) return
-        if (com.offerpk.musicdownloader.download
+        if (!com.offerpk.musicdownloader.download
                 .DownloadDataSaver.shouldRecordUsage(
                     metered = isMetered(getApplication()),
                     wifiUnlimited =
                         settings.wifiUnlimitedDataSaver,
                 )
         ) {
-            settings.recordDownloadUsage(bytes)
+            return
         }
+        val toWrite = synchronized(updateUsageLock) {
+            updateUsageAccumulator.add(
+                bytes, System.currentTimeMillis(),
+            )
+        }
+        if (toWrite > 0L) {
+            settings.recordDownloadUsage(toWrite)
+        }
+    }
+
+    /**
+     * Write whatever usage is buffered right now
+     * (v4.41 terminal flush). Empty writes
+     * nothing; a second flush never double-counts.
+     */
+    private fun flushUpdateUsage() {
+        val bytes = synchronized(updateUsageLock) {
+            updateUsageAccumulator.flush()
+        }
+        if (bytes > 0L) settings.recordDownloadUsage(bytes)
     }
 
     /** True on a metered (mobile data) connection. */
@@ -1783,6 +1869,12 @@ class UpdateViewModel(
                                             done,
                                         )
                                 var lastSynced = done
+                                // v4.41: gate recheck is
+                                // byte- AND time-bound.
+                                var lastGateCheckDone = done
+                                var lastGateCheckAtMs =
+                                    android.os.SystemClock
+                                        .elapsedRealtime()
                                 while (true) {
                                     currentCoroutineContext()
                                         .ensureActive()
@@ -1830,21 +1922,38 @@ class UpdateViewModel(
                                     }
                                     if (allowed < read) break
                                     // v4.32 mid-transfer
-                                    // gate recheck at the
-                                    // progress cadence: an
-                                    // auto transfer parks
-                                    // with .part kept when
-                                    // Wi-Fi drops / budget
-                                    // fills; manual never.
-                                    if (done - lastShown >=
-                                        256 * 1024L &&
-                                        autoGateBlocked(
-                                            manualOverride,
-                                        )
+                                    // gate recheck: an auto
+                                    // transfer parks with
+                                    // .part kept when Wi-Fi
+                                    // drops / budget fills;
+                                    // manual never. v4.41:
+                                    // recheck every 256 KB
+                                    // OR 5 s of moving
+                                    // bytes, so a slow drip
+                                    // cannot spend metered
+                                    // data unchecked.
+                                    val gateNowMs =
+                                        android.os.SystemClock
+                                            .elapsedRealtime()
+                                    if (UpdateDownloadPolicy
+                                            .gateRecheckDue(
+                                                done -
+                                                    lastGateCheckDone,
+                                                gateNowMs -
+                                                    lastGateCheckAtMs,
+                                            )
                                     ) {
-                                        out.flush()
-                                        out.fd.sync()
-                                        throw GatePaused()
+                                        lastGateCheckDone = done
+                                        lastGateCheckAtMs =
+                                            gateNowMs
+                                        if (autoGateBlocked(
+                                                manualOverride,
+                                            )
+                                        ) {
+                                            out.flush()
+                                            out.fd.sync()
+                                            throw GatePaused()
+                                        }
                                     }
                                     if (done - lastShown >=
                                         256 * 1024L
@@ -2790,6 +2899,12 @@ class UpdateViewModel(
             // after the user said not now (v4.38). The
             // kept .part stays for a manual Download.
             foregroundParkedRelease = null
+            // v4.41: "Later" also unregisters the
+            // gate wake — a network change must not
+            // auto-start a transfer the user just
+            // put off (the kept .part/pending stay
+            // for a manual Download / next launch).
+            unregisterGateWake()
             _state.value = UpdateState.Idle
         }
     }

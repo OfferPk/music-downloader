@@ -780,8 +780,18 @@ fun DownloadScreen(
                         Row {
                             androidx.compose.material3.TextButton(
                                 onClick = {
+                                    // v4.41: duplicate tap
+                                    // mints no gate grant;
+                                    // only the job's own
+                                    // live grant + Wi-Fi
+                                    // flag ride along.
                                     viewModel.downloadAnyway(
                                         s.url, s.category, s.options,
+                                        gateOverride =
+                                            s.gateOverride,
+                                        gateOverrideAtMs =
+                                            s.gateOverrideAtMs,
+                                        wifiOnly = s.wifiOnly,
                                     )
                                 },
                             ) { Text(stringResource(R.string.duplicate_anyway)) }
@@ -1407,7 +1417,12 @@ fun DownloadScreen(
                 },
                 confirmButton = {
                     androidx.compose.material3.TextButton(
-                        onClick = { viewModel.downloadNowAnyway(queued.url, queued.category) },
+                        onClick = {
+                            viewModel.downloadNowAnyway(
+                                queued.url, queued.category,
+                                wifiOnly = queued.wifiOnly,
+                            )
+                        },
                     ) { Text(stringResource(R.string.download_now_anyway)) }
                 },
                 dismissButton = {
@@ -1427,7 +1442,12 @@ fun DownloadScreen(
                 },
                 confirmButton = {
                     androidx.compose.material3.TextButton(
-                        onClick = { viewModel.downloadNowAnyway(queued.url, queued.category) },
+                        onClick = {
+                            viewModel.downloadNowAnyway(
+                                queued.url, queued.category,
+                                wifiOnly = queued.wifiOnly,
+                            )
+                        },
                     ) { Text(stringResource(R.string.download_now_anyway)) }
                 },
                 dismissButton = {
@@ -1464,6 +1484,7 @@ fun DownloadScreen(
                         onClick = {
                             viewModel.downloadNowAnyway(
                                 queued.url, queued.category,
+                                wifiOnly = queued.wifiOnly,
                             )
                         },
                     ) { Text(stringResource(R.string.download_now_anyway)) }

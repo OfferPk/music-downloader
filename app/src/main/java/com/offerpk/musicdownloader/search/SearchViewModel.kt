@@ -126,6 +126,9 @@ class SearchViewModel(
         category: ContentCategory?,
         name: String? = null,
     ) {
+        // One normalization (v4.41) for the saved
+        // query and its cache-seeding comparison.
+        val query = SearchQuery.normalize(query)
         // Saving from a results list seeds the offline cache with
         // those results and their timestamp.
         val current = SearchSavePolicy.resultsForSave(
@@ -184,12 +187,24 @@ class SearchViewModel(
      */
     private var previewJob: Job? = null
 
+    /**
+     * Run a search, or refuse re-entry (v4.41): while
+     * one search is loading, keyboard Search, a second
+     * button tap, a recent/saved chip — none may start
+     * another, cancel the running one, or record a
+     * second recent. Returns true when accepted. The
+     * query is normalized once here ([SearchQuery])
+     * and that exact string reaches the engine, the
+     * results label, the error and the recents.
+     */
     fun search(
         query: String,
         savedId: String? = null,
         category: ContentCategory? = null,
-    ) {
-        if (query.isBlank()) return
+    ): Boolean {
+        if (_state.value is SearchUiState.Loading) return false
+        val query = SearchQuery.normalize(query)
+        if (query.isEmpty()) return false
         // Remember the query even if this attempt then fails
         // (offline, engine still starting): it is still what the
         // user searched for, and one tap retries it. v4.25:
@@ -200,7 +215,7 @@ class SearchViewModel(
             _state.value = SearchUiState.Error(
                 downloadEngine.engineNotReadyMessage(),
             )
-            return
+            return true
         }
         searchJob?.cancel()
         _state.value = SearchUiState.Loading
@@ -252,6 +267,7 @@ class SearchViewModel(
                     _state.value = SearchUiState.Error(engine.friendlyError(error))
                 }
         }
+        return true
     }
 
     /**
@@ -450,8 +466,11 @@ object SearchSavePolicy {
     ): List<SearchResult> {
         val results = state as? SearchUiState.Results
             ?: return emptyList()
-        return if (results.query.trim()
-                .equals(query.trim(), ignoreCase = true)
+        return if (SearchQuery.normalize(results.query)
+                .equals(
+                    SearchQuery.normalize(query),
+                    ignoreCase = true,
+                )
         ) {
             results.results
         } else {

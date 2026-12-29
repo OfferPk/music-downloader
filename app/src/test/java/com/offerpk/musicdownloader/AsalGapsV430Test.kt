@@ -426,7 +426,7 @@ class AsalGapsV430Test {
             "src/main/java/com/offerpk/musicdownloader/" +
                 "playback/PlaybackService.kt",
         )
-        assertTrue(service.contains("shouldHealFavourite"))
+        assertTrue(service.contains("shouldHealStation"))
         assertTrue(service.contains("fetchByUuid"))
     }
 }

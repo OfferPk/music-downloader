@@ -28,7 +28,7 @@ internal object LibrarySearchSuggestions {
     /** Words of a title a suggestion chip carries. */
     private const val TITLE_WORDS = 3
 
-    private class Candidate(
+    internal class Candidate(
         var display: String,
         var playCount: Int,
         var lastPlayedAt: Long,
@@ -50,12 +50,19 @@ internal object LibrarySearchSuggestions {
      * only match a later word; listening rank decides
      * inside each tier.
      */
-    fun suggest(
-        base: List<Song>,
-        query: String,
-        limit: Int = 8,
-    ): List<String> {
-        if (limit <= 0 || base.isEmpty()) return emptyList()
+    /**
+     * Candidates folded once per base change (v4.41):
+     * the screen remembers this index and only the
+     * (debounced) query changes per keystroke, instead
+     * of re-normalizing every artist/title each time.
+     * Ranking and the one-section lock are unchanged.
+     */
+    class Index internal constructor(
+        internal val candidates: List<Pair<String, Candidate>>,
+    )
+
+    fun index(base: List<Song>): Index {
+        if (base.isEmpty()) return Index(emptyList())
         val section = base.first().category
         val scoped = base.filter { it.category == section }
 
@@ -71,12 +78,29 @@ internal object LibrarySearchSuggestions {
                 addCandidate(byKey, opening, song)
             }
         }
-        if (byKey.isEmpty()) return emptyList()
+        return Index(
+            byKey.entries.map { (key, candidate) ->
+                key to candidate
+            },
+        )
+    }
 
-        val queryTokens = LibrarySearchText.tokens(query)
-        val ranked = byKey.entries.map { (key, candidate) ->
-            key to candidate
+    fun suggest(
+        base: List<Song>,
+        query: String,
+        limit: Int = 8,
+    ): List<String> = suggest(index(base), query, limit)
+
+    fun suggest(
+        index: Index,
+        query: String,
+        limit: Int = 8,
+    ): List<String> {
+        if (limit <= 0 || index.candidates.isEmpty()) {
+            return emptyList()
         }
+        val queryTokens = LibrarySearchText.tokens(query)
+        val ranked = index.candidates
         val listening = compareByDescending<Pair<String, Candidate>> {
             it.second.playCount
         }.thenByDescending { it.second.lastPlayedAt }

@@ -21,8 +21,8 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.ln
 import kotlin.math.sqrt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -2384,9 +2384,46 @@ class AiSongsStore(private val context: Context) {
     }
 }
 
+/**
+ * Where one AI batch request stands (v4.41): queued
+ * behind a batch already running, or running itself.
+ * The Try More button used to say "Finding 5 more…"
+ * for both, which was a lie while it waited its turn
+ * behind the daily batch.
+ */
+enum class AiBatchPhase { QUEUED, RUNNING }
+
+/**
+ * One batch at a time, truthfully labelled (v4.41).
+ * A request that arrives while a batch runs reports
+ * [AiBatchPhase.QUEUED] and waits its turn — the
+ * running job is never preempted or cancelled for a
+ * newer tap. Cancelling while queued throws
+ * [CancellationException] and the block never runs.
+ */
+class AiBatchGate {
+    private val mutex = Mutex()
+
+    suspend fun <T> run(
+        onPhase: (AiBatchPhase) -> Unit = {},
+        block: suspend () -> T,
+    ): T {
+        if (!mutex.tryLock()) {
+            onPhase(AiBatchPhase.QUEUED)
+            mutex.lock()
+        }
+        try {
+            onPhase(AiBatchPhase.RUNNING)
+            return block()
+        } finally {
+            mutex.unlock()
+        }
+    }
+}
+
 object AiDailySongsManager {
 
-    private val mutex = Mutex()
+    private val gate = AiBatchGate()
 
     /**
      * One bounded run: retry yesterday's queued picks (max
@@ -2397,8 +2434,10 @@ object AiDailySongsManager {
     suspend fun runIfDue(
         app: MusicApp,
         force: Boolean = false,
+        onPhase: (AiBatchPhase) -> Unit = {},
     ): String = runBatch(
         app, extra = 0, forcedCategory = null, force = force,
+        onPhase = onPhase,
     )
 
     private fun currentVersionCode(app: MusicApp): Long =
@@ -2426,15 +2465,28 @@ object AiDailySongsManager {
     suspend fun runMore(
         app: MusicApp,
         category: ContentCategory,
-    ): String = runBatch(app, extra = DAILY_LIMIT, forcedCategory = category)
+        onPhase: (AiBatchPhase) -> Unit = {},
+    ): String = runBatch(
+        app, extra = DAILY_LIMIT, forcedCategory = category,
+        onPhase = onPhase,
+    )
 
     private suspend fun runBatch(
         app: MusicApp,
         extra: Int,
         forcedCategory: ContentCategory?,
         force: Boolean = false,
+        onPhase: (AiBatchPhase) -> Unit = {},
+    ): String = gate.run(onPhase) {
+        runBatchLocked(app, extra, forcedCategory, force)
+    }
+
+    private suspend fun runBatchLocked(
+        app: MusicApp,
+        extra: Int,
+        forcedCategory: ContentCategory?,
+        force: Boolean = false,
     ): String {
-        return mutex.withLock {
             val settings = app.settings
             val store = AiSongsStore(app)
             var state = store.load()
@@ -2550,26 +2602,26 @@ object AiDailySongsManager {
                     force = force,
                 )
             ) {
-                return@withLock "waiting_next_batch"
+                return "waiting_next_batch"
             }
             if (!settings.aiDailySongsEnabled) {
                 finish("off")
-                return@withLock "off"
+                return "off"
             }
             if (settings.aiDailyWifiOnly && app.downloadEngine.isMetered()) {
                 finish("waiting_wifi")
-                return@withLock "waiting_wifi"
+                return "waiting_wifi"
             }
             val free = runCatching {
                 StatFs(app.filesDir.absolutePath).availableBytes
             }.getOrDefault(-1L)
             if (free in 0 until AiSongsPolicy.MIN_FREE_BYTES) {
                 finish("low_storage")
-                return@withLock "low_storage"
+                return "low_storage"
             }
             if (!app.downloadEngine.engineReady.value) {
                 finish("engine_not_ready")
-                return@withLock "engine_not_ready"
+                return "engine_not_ready"
             }
             if (forcedCategory == null && !force &&
                 AiSongsPolicy.searchBackoffActive(
@@ -2580,7 +2632,7 @@ object AiDailySongsManager {
             ) {
                 // Resting after search failure; attempt time
                 // is NOT refreshed, so the window really ends.
-                return@withLock "search_backoff"
+                return "search_backoff"
             }
             val songs = app.repository.getAllSongsOnce()
             // v4.17: owned ids category-scoped; Naat copy
@@ -3194,7 +3246,7 @@ object AiDailySongsManager {
                 advanceAllocationEpoch =
                 complete && landed > 0,
             )
-            if (AiSongsPolicy.batchClockMayMark(
+            return if (AiSongsPolicy.batchClockMayMark(
                     saved, complete && landed > 0,
                 ) || saved
             ) {
@@ -3202,7 +3254,6 @@ object AiDailySongsManager {
             } else {
                 "save_failed"
             }
-        }
     }
 
     private const val DAILY_LIMIT = AiSongsPolicy.DAILY_LIMIT
@@ -3227,9 +3278,16 @@ class AiDailySongsWorker(
                 Result.success()
             }
         }
-        val status = runCatching {
+        // Cancellation is not a failed batch (v4.41):
+        // it rethrows so WorkManager sees the stop,
+        // instead of a fake success hiding it.
+        val status = try {
             AiDailySongsManager.runIfDue(app)
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
         return if (status == "engine_not_ready" &&
             runAttemptCount < MAX_WORKER_RETRIES
         ) {

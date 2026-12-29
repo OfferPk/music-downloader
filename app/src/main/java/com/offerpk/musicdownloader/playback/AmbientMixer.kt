@@ -14,6 +14,61 @@ import kotlin.random.Random
 enum class AmbientSound { RAIN, THUNDER, WIND, FIRE, WHITE_NOISE, BROWN_NOISE }
 
 /**
+ * Sleep-timer ambient fade trigger (v4.41): exactly
+ * one fade start when the remaining time enters the
+ * window — not one restart per 250 ms tick, each
+ * capturing already-faded volumes as its start — and
+ * a restore when the timer is extended, handed over,
+ * seeked back, or cancelled before the end, so the
+ * ambient layers come back at their pre-fade volumes
+ * instead of dying under a timer that no longer ends.
+ * Expiry itself (remaining reaching ~0, then null)
+ * never restores: the fade finishing is the point.
+ */
+object AmbientSleepFadePolicy {
+    const val FADE_WINDOW_MS = 3_500L
+
+    /** Cancel above this remaining restores; at/below
+     *  it the fade is already at the expiry edge and
+     *  is indistinguishable from the timer ending. */
+    const val CANCEL_RESTORE_ABOVE_MS = 500L
+
+    enum class Action { NONE, START_FADE, RESTORE }
+
+    data class Decision(
+        val action: Action,
+        val triggered: Boolean,
+    )
+
+    fun decide(
+        previousRemainingMs: Long?,
+        remainingMs: Long?,
+        triggered: Boolean,
+    ): Decision = when {
+        !triggered &&
+            remainingMs != null &&
+            remainingMs in 1..FADE_WINDOW_MS ->
+            Decision(Action.START_FADE, triggered = true)
+        triggered &&
+            remainingMs != null &&
+            remainingMs > FADE_WINDOW_MS ->
+            // Extend / handover / seek back out.
+            Decision(Action.RESTORE, triggered = false)
+        triggered && remainingMs == null ->
+            if ((previousRemainingMs ?: 0L) >
+                CANCEL_RESTORE_ABOVE_MS
+            ) {
+                // Cancelled before the end.
+                Decision(Action.RESTORE, triggered = false)
+            } else {
+                // The timer ended; fade stands.
+                Decision(Action.NONE, triggered = false)
+            }
+        else -> Decision(Action.NONE, triggered)
+    }
+}
+
+/**
  * Procedural ambient mixer: every sound is synthesised offline
  * on the phone — no audio assets, no network, nothing to
  * download. Each sound is a short generated loop (see
@@ -39,6 +94,16 @@ class AmbientMixer {
     private var fadeGeneration = 0
 
     /**
+     * Pre-fade volumes of a sleep fade (v4.41), kept
+     * so extend/cancel can restore them exactly.
+     * Non-null also means the fade already triggered:
+     * a second fadeOutAndStop is a no-op, never a
+     * restart from already-faded levels. A manual
+     * setVolume/stopAll clears it (user truth wins).
+     */
+    private var sleepFadeVolumes: Map<AmbientSound, Float>? = null
+
+    /**
      * Sets [sound]'s volume, clamped to 0..1. Zero stops and
      * releases its track; a positive value starts the loop if
      * it is not already playing. Cancels any fade in progress.
@@ -47,6 +112,7 @@ class AmbientMixer {
         val clamped = AmbientSynth.clampVolume(volume)
         synchronized(lock) {
             fadeGeneration++
+            sleepFadeVolumes = null
             applyVolumeLocked(sound, clamped)
         }
     }
@@ -65,7 +131,26 @@ class AmbientMixer {
     fun stopAll() {
         synchronized(lock) {
             fadeGeneration++
+            sleepFadeVolumes = null
             stopAllLocked()
+        }
+    }
+
+    /**
+     * Cancel a sleep fade and put every layer back
+     * at its pre-fade volume (v4.41) — the timer was
+     * extended or cancelled, so the ambient sound
+     * the user chose keeps playing. No fade captured
+     * = nothing is touched.
+     */
+    fun cancelSleepFadeAndRestore() {
+        synchronized(lock) {
+            val restore = sleepFadeVolumes ?: return
+            sleepFadeVolumes = null
+            fadeGeneration++
+            for (sound in AmbientSound.entries) {
+                applyVolumeLocked(sound, restore[sound] ?: 0f)
+            }
         }
     }
 
@@ -80,12 +165,17 @@ class AmbientMixer {
         val generation: Int
         val startVolumes: Map<AmbientSound, Float>
         synchronized(lock) {
+            // One trigger (v4.41): already fading for
+            // this sleep timer — never restart from
+            // the already-faded levels.
+            if (sleepFadeVolumes != null) return
             generation = ++fadeGeneration
             startVolumes = volumes.filterValues { it > 0f }
             if (durationMs <= 0L || startVolumes.isEmpty()) {
                 stopAllLocked()
                 return
             }
+            sleepFadeVolumes = startVolumes
         }
         val thread = Thread {
             val startedAt = System.currentTimeMillis()

@@ -504,6 +504,28 @@ object UpdateDownloadPolicy {
         else -> AutoTransferGate.CONTINUE
     }
 
+    /**
+     * Mid-transfer gate recheck cadence (v4.41):
+     * every [GATE_RECHECK_BYTES] of progress OR
+     * every [GATE_RECHECK_AFTER_MS] with bytes
+     * moving, whichever comes first. The byte-only
+     * cadence let a slow drip spend metered data
+     * for minutes after Wi-Fi dropped before the
+     * gate was ever re-asked. A backwards clock
+     * never forces a recheck by itself.
+     */
+    const val GATE_RECHECK_BYTES: Long = 256L * 1024L
+    const val GATE_RECHECK_AFTER_MS: Long = 5_000L
+
+    fun gateRecheckDue(
+        bytesSinceLastCheck: Long,
+        elapsedSinceLastCheckMs: Long,
+    ): Boolean =
+        bytesSinceLastCheck >= GATE_RECHECK_BYTES ||
+            (bytesSinceLastCheck > 0L &&
+                elapsedSinceLastCheckMs >=
+                GATE_RECHECK_AFTER_MS)
+
     /** Check generation gate (v4.02): only latest may publish. */
     fun checkMayPublish(generation: Int, latest: Int): Boolean =
         generation == latest

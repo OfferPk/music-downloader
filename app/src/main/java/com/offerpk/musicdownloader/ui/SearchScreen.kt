@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
@@ -70,6 +71,7 @@ import com.offerpk.musicdownloader.search.SavedSearch
 import com.offerpk.musicdownloader.search.SavedSearchKind
 import com.offerpk.musicdownloader.search.SavedSearchPlanner
 import com.offerpk.musicdownloader.search.SearchFilters
+import com.offerpk.musicdownloader.search.SearchQuery
 import com.offerpk.musicdownloader.search.SearchResult
 import com.offerpk.musicdownloader.search.SearchResultsPolicy
 import com.offerpk.musicdownloader.search.SearchUiState
@@ -146,17 +148,40 @@ fun SearchScreen(
     val downloadedCategoriesByVideoId = remember(downloadedSongs) {
         SearchResultsPolicy.downloadedCategories(downloadedSongs)
     }
+    // The one normalized query (v4.41) for button
+    // state, saving and running the search.
+    val normalizedQuery = remember(query) {
+        SearchQuery.normalize(query)
+    }
+    // Offline matches wait for a short typing pause
+    // (v4.41), like Library search; clearing applies
+    // at once so stale matches never linger.
+    var debouncedQuery by remember { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(250L)
+            debouncedQuery = query
+        }
+    }
     // Downloaded songs matching what is typed: shown while idle
     // and when the online search fails (offline), so a song the
-    // user already has is always one tap away.
+    // user already has is always one tap away. The index is
+    // folded once per library change (v4.41); only the
+    // debounced query re-runs the filter.
+    val offlineIndex = remember(downloadedSongs) {
+        LibrarySearchText.indexSongs(downloadedSongs)
+    }
     var offlineLimit by rememberSaveable(query) {
         mutableStateOf(20)
     }
     val offlinePage = remember(
-        downloadedSongs, query, offlineLimit, filters.category,
+        offlineIndex, debouncedQuery, offlineLimit,
+        filters.category,
     ) {
         SearchResultsPolicy.offlineDownloadedMatchesPage(
-            downloadedSongs, query, offlineLimit,
+            offlineIndex, debouncedQuery, offlineLimit,
             filters.category,
         )
     }
@@ -176,9 +201,18 @@ fun SearchScreen(
     }
 
     fun runSearch() {
-        if (query.isNotBlank()) {
-            viewModel.search(query, category = filters.category)
-        }
+        // Loading guard (v4.41): keyboard Search and
+        // every retry/re-run button share this gate
+        // with the (disabled-while-loading) search
+        // button; the ViewModel refuses re-entry too.
+        if (state is SearchUiState.Loading) return
+        if (normalizedQuery.isEmpty()) return
+        // Field shows exactly what will be searched,
+        // labelled and remembered.
+        query = normalizedQuery
+        viewModel.search(
+            normalizedQuery, category = filters.category,
+        )
     }
 
     // Saved-search dialogs (save / rename / delete). Delete asks
@@ -264,7 +298,8 @@ fun SearchScreen(
             )
             Button(
                 onClick = { runSearch() },
-                enabled = query.isNotBlank() && state !is SearchUiState.Loading,
+                enabled = normalizedQuery.isNotEmpty() &&
+                    state !is SearchUiState.Loading,
                 modifier = Modifier.size(56.dp),
             ) {
                 Icon(
@@ -276,7 +311,9 @@ fun SearchScreen(
 
 
         // Save this search (words + category) on this phone only.
-        if (query.isNotBlank() && state !is SearchUiState.Loading) {
+        if (normalizedQuery.isNotEmpty() &&
+            state !is SearchUiState.Loading
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -298,11 +335,11 @@ fun SearchScreen(
         }
         if (showSaveDialog) {
             SaveSearchDialog(
-                initialName = query,
+                initialName = normalizedQuery,
                 initialCategory = filters.category,
                 onDismiss = { showSaveDialog = false },
                 onSave = { name, category ->
-                    viewModel.saveSearch(query, category, name)
+                    viewModel.saveSearch(normalizedQuery, category, name)
                     showSaveDialog = false
                 },
             )
@@ -724,7 +761,8 @@ fun SearchScreen(
                         )
                         TextButton(
                             onClick = { runSearch() },
-                            enabled = query.isNotBlank(),
+                            enabled = normalizedQuery.isNotEmpty() &&
+                                state !is SearchUiState.Loading,
                         ) {
                             Text(
                                 stringResource(
@@ -883,7 +921,8 @@ fun SearchScreen(
                 // cached results, labelled with when they were
                 // fetched, or say plainly there is no cache.
                 val cachedSaved = SavedSearchPlanner.cachedFor(
-                    savedSearches, query, filters.category,
+                    savedSearches, normalizedQuery,
+                    filters.category,
                 )
                 val cachedResults = cachedSaved?.let {
                     SavedSearchPlanner.offlineResults(

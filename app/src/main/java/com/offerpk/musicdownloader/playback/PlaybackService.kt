@@ -46,6 +46,9 @@ import com.offerpk.musicdownloader.data.ListeningGoals
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.data.effectiveArtworkPath
 import com.offerpk.musicdownloader.download.PodcastDownloadManager
+import com.offerpk.musicdownloader.download.PodcastPeriodicSavePolicy
+import com.offerpk.musicdownloader.download.SavedPodcast
+import com.offerpk.musicdownloader.download.SavedPodcastStore
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetBridge
 import com.offerpk.musicdownloader.widget.NowPlayingWidgetPolicy
@@ -235,6 +238,27 @@ class PlaybackService : MediaLibraryService() {
      */
     private var healedRadioStation: RadioStation? = null
 
+    // Radio buffering watchdog (v4.41): one bounded wait
+    // per station+URL while buffering with play intent.
+    // Repeat BUFFERING events for the same key keep the
+    // original deadline; pause/ready/switch disarms.
+    // Decisions: RadioBufferingWatchdogPolicy.
+    private var radioWatchdogJob: Job? = null
+    private var radioWatchdogKey: String? = null
+
+    /**
+     * Dead/hung station that could not be revived
+     * (v4.41), waiting for the next extras publish:
+     * media id + the error code whose existing EN/UR
+     * message the UI shows. One-shot like the healed
+     * station above — cleared right after publishing,
+     * so a stale failure never rides a later bundle.
+     * This is how a watchdog stop (no PlaybackException
+     * exists) still reaches the user as a clean error
+     * instead of a silent paused face.
+     */
+    private var failedRadioStation: Pair<String, Int>? = null
+
     /**
      * N-times / infinite repeat counter, owned here in the service so
      * it keeps counting with the screen locked, the app backgrounded,
@@ -268,6 +292,17 @@ class PlaybackService : MediaLibraryService() {
      * and restores the listening volume exactly.
      */
     private var sleepTimerArmed = false
+
+    /**
+     * Sleep-fade volume ownership (v4.41): the UI sends
+     * only the fade factor; this service — where the duck
+     * state lives — captures the unducked base once and
+     * writes base x sleep x duck on every tick and on
+     * every duck/gain, exactly like the crossfade gains.
+     * Null base = the fade does not own the volume.
+     */
+    private var sleepFadeBaseVolume: Float? = null
+    private var sleepFadeFactor: Float = 1f
 
     /**
      * ICY now-playing title for the live radio station
@@ -926,7 +961,73 @@ class PlaybackService : MediaLibraryService() {
                 focusState, state.baseVolume,
             )
         }
+        // Sleep fade (v4.41): the ducked level / unducked
+        // base, never the momentary faded level.
+        sleepFadeBaseVolume?.let { base ->
+            return AudioFocusPolicy.sleepEffectiveVolume(
+                focusState, base,
+            )
+        }
         return volumeRampTarget ?: player.volume
+    }
+
+    /**
+     * One sleep-fade tick from the UI (v4.41): factor 1
+     * outside the window restores base x duck but keeps
+     * the base for re-entry (seek back / extend); below
+     * 1 the unducked base is captured on first entry —
+     * a duck already in force contributes its remembered
+     * pre-duck level, never the ducked player volume.
+     */
+    private fun applySleepFadeFactor(factor: Float) {
+        if (!::player.isInitialized) return
+        val sleep = if (factor.isNaN()) {
+            1f
+        } else {
+            factor.coerceIn(0f, 1f)
+        }
+        sleepFadeFactor = sleep
+        if (sleep >= 1f) {
+            sleepFadeBaseVolume?.let { base ->
+                player.volume =
+                    AudioFocusPolicy.volumeAfterSleepFade(
+                        focusState, base,
+                    )
+            }
+            return
+        }
+        val base = sleepFadeBaseVolume ?: run {
+            // A duck/restore glide ends at its exact
+            // target first, so the capture is the true
+            // listening (or ducked) level, not mid-glide.
+            finishVolumeRamp()
+            AudioFocusPolicy.sleepBaseVolume(
+                focusState, player.volume,
+            ).also { sleepFadeBaseVolume = it }
+        }
+        player.volume = AudioFocusPolicy.sleepFadeVolume(
+            base, sleep, focusState,
+        )
+    }
+
+    /**
+     * End sleep-fade volume ownership (v4.41): cancel,
+     * extend, expiry and disarm all hand back the
+     * unducked base, still ducked while a duck is in
+     * force. No captured base = the fade never owned
+     * the volume, so nothing is written (never a
+     * guessed full volume over a duck).
+     */
+    private fun resetSleepFadeVolume() {
+        sleepFadeFactor = 1f
+        val base = sleepFadeBaseVolume ?: return
+        sleepFadeBaseVolume = null
+        if (::player.isInitialized) {
+            player.volume =
+                AudioFocusPolicy.volumeAfterSleepFade(
+                    focusState, base,
+                )
+        }
     }
 
     /**
@@ -980,11 +1081,21 @@ class PlaybackService : MediaLibraryService() {
             applyCrossfadeVolumes(fade, crossfadePlayer)
             return
         }
-        if (sleepTimerArmed) {
+        val sleepBase = sleepFadeBaseVolume
+        if (sleepBase != null) {
+            // Mid-sleep-fade duck/gain (v4.41): [target]
+            // is the conceptual ducked/restored level,
+            // already in focusState — writing it raw
+            // would blast past the fade or strand the
+            // duck. Re-compose base x sleep x duck with
+            // the duck factor now in force instead.
             volumeRampJob?.cancel()
             volumeRampJob = null
             volumeRampTarget = null
-            player.volume = end
+            player.volume =
+                AudioFocusPolicy.sleepFadeVolume(
+                    sleepBase, sleepFadeFactor, focusState,
+                )
             return
         }
         val steps = VolumeRampPolicy.steps(player.volume, end)
@@ -1002,7 +1113,9 @@ class PlaybackService : MediaLibraryService() {
                 // A crossfade/sleep fade took the volume
                 // over mid-glide: stop writing; that engine
                 // captured the glide target as its base.
-                if (crossfadeState != null || sleepTimerArmed) {
+                if (crossfadeState != null ||
+                    sleepFadeBaseVolume != null
+                ) {
                     break
                 }
                 player.volume = step
@@ -2292,6 +2405,13 @@ class PlaybackService : MediaLibraryService() {
                     EXTRA_RADIO_HEALED_NAME, healed.name,
                 )
             }
+            // Failed station (v4.41): media-id bound,
+            // one-shot; the controller turns the code
+            // into the existing plain radio message.
+            failedRadioStation?.let { (mediaId, errorCode) ->
+                putString(EXTRA_RADIO_FAILED_MEDIA_ID, mediaId)
+                putInt(EXTRA_RADIO_FAILED_ERROR_CODE, errorCode)
+            }
             // Headset resume offer (v4.35): the interrupted
             // track and how long the tap window has left,
             // so an in-app chip can show the same offer the
@@ -2334,43 +2454,58 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Radio favourite heal (v4.38), service-side: a
-     * favourited station whose saved stream URL died
+     * Radio station heal (v4.38 favourite, v4.41 any
+     * station): a station whose saved stream URL died
      * (definitive dead-stream codes only, see
-     * [RadioBrowser.shouldHealFavourite]) is refreshed
-     * by uuid once per dead URL and replayed — in the
-     * background, screen off, or in the car, not only
-     * while the radio screen happens to be open (the
-     * old UI heal raced the screen lifecycle and a
-     * background favourite simply stayed dead).
+     * [RadioBrowser.shouldHealStation]) — or that hung
+     * in BUFFERING until the watchdog expired — is
+     * refreshed by uuid exactly once per dead URL and
+     * replayed, in the background, screen off, or in
+     * the car, not only while the radio screen happens
+     * to be open. Favourite or not makes no difference
+     * to the one try; a favourite additionally merges
+     * the fresh URL back into stored favourites.
      *
-     * Returns true when this error is owned by the
+     * Returns true when this failure is owned by the
      * heal (fetch started, or the same heal already in
      * flight) so the caller skips the skip/stop path;
      * false leaves the existing error handling exact.
-     * Browse/recent stations never heal — favourite
-     * only, matched fresh from stored favourites.
+     * [failureErrorCode] is the code whose existing
+     * plain message shows if the heal cannot revive
+     * the station.
      */
-    private fun maybeHealRadioFavourite(
-        errorCode: Int,
+    private fun maybeHealRadioStation(
+        errorCode: Int?,
         errorMediaId: String?,
+        watchdogExpired: Boolean = false,
+        failureErrorCode: Int = errorCode
+            ?: androidx.media3.common.PlaybackException
+                .ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
     ): Boolean {
         if (!StreamRecoveryPolicy.isRadioMediaId(errorMediaId)) {
             return false
         }
-        val errorUri = player.currentMediaItem
-            ?.localConfiguration?.uri?.toString()
+        val item = player.currentMediaItem
+        val errorUri = item?.localConfiguration?.uri?.toString()
         val favourites = RadioBrowser.decodeStations(
             app.settings.radioFavouritesRaw,
         )
-        val favourite = RadioHealPolicy.favouriteForError(
-            favourites, errorMediaId, errorUri,
+        val target = RadioHealPolicy.stationForError(
+            favourites = favourites,
+            mediaId = errorMediaId,
+            currentUri = errorUri,
+            shownName = item?.mediaMetadata?.title?.toString(),
+            shownCountry = item?.mediaMetadata?.artist
+                ?.toString(),
+            shownArtworkUri = item?.mediaMetadata?.artworkUri
+                ?.toString(),
         ) ?: return false
-        if (!RadioBrowser.shouldHealFavourite(
+        val favourite = target.station
+        if (!RadioBrowser.shouldHealStation(
                 favourite,
-                isFavourite = true,
                 attemptedKeys = radioHealAttemptedKeys,
                 errorCode = errorCode,
+                watchdogExpired = watchdogExpired,
             )
         ) {
             return false
@@ -2401,7 +2536,9 @@ class PlaybackService : MediaLibraryService() {
                 // later play press. Stop paused with the
                 // plain radio face, exactly like the
                 // error path's STOP.
-                stopAfterFailedRadioHeal(errorMediaId)
+                stopAfterFailedRadioHeal(
+                    errorMediaId, failureErrorCode,
+                )
                 return@launch
             }
             // Directory answered: this dead URL has had
@@ -2477,7 +2614,9 @@ class PlaybackService : MediaLibraryService() {
                     if (player.currentMediaItem?.mediaId ==
                         errorMediaId
                     ) {
-                        stopAfterFailedRadioHeal(errorMediaId)
+                        stopAfterFailedRadioHeal(
+                            errorMediaId, failureErrorCode,
+                        )
                     }
                 }
             }
@@ -2489,20 +2628,119 @@ class PlaybackService : MediaLibraryService() {
     /**
      * A heal that could not revive the station lands
      * exactly where the plain error path's STOP lands:
-     * paused, neutral AI outcome, truthful radio face.
-     * Only while the dead station is still current —
-     * a station the user already replaced is theirs.
+     * paused, neutral AI outcome, truthful radio face,
+     * and the clean existing error message for
+     * [failureErrorCode] published one-shot to
+     * controllers (v4.41 — a watchdog stop has no
+     * PlaybackException of its own to show). Only while
+     * the dead station is still current — a station the
+     * user already replaced is theirs. Never auto-plays:
+     * paused is where it lands, play stays the user's.
      */
     private fun stopAfterFailedRadioHeal(
         errorMediaId: String?,
+        failureErrorCode: Int,
     ) {
-        if (player.currentMediaItem?.mediaId != errorMediaId) {
+        if (errorMediaId == null ||
+            player.currentMediaItem?.mediaId != errorMediaId
+        ) {
             return
         }
         aiPlayedSegments.clear()
+        clearRadioNowPlaying()
+        cancelRadioWatchdog()
         player.pause()
+        failedRadioStation = errorMediaId to failureErrorCode
+        publishSessionExtras()
+        failedRadioStation = null
         refreshCustomLayout()
         publishWidgetState()
+    }
+
+    /**
+     * Reconcile the buffering watchdog with the player
+     * as it stands now (v4.41). Called on playback-state,
+     * play-intent and item changes: buffering radio with
+     * play intent arms one bounded wait per station+URL
+     * (repeat events for the same key keep the original
+     * deadline), anything else — ready, paused, switched,
+     * stopped — disarms. A paused station is never
+     * watchdogged, so it can never be auto-played by one.
+     */
+    private fun refreshRadioWatchdog() {
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem
+        val key = RadioBufferingWatchdogPolicy.armedKey(
+            mediaId = item?.mediaId,
+            uri = item?.localConfiguration?.uri?.toString(),
+            playbackState = player.playbackState,
+            playWhenReady = player.playWhenReady,
+        )
+        if (key == null) {
+            cancelRadioWatchdog()
+            return
+        }
+        if (key == radioWatchdogKey &&
+            radioWatchdogJob?.isActive == true
+        ) {
+            // Same wait: the deadline does not move.
+            return
+        }
+        cancelRadioWatchdog()
+        radioWatchdogKey = key
+        radioWatchdogJob = serviceScope.launch {
+            delay(RadioBufferingWatchdogPolicy.TIMEOUT_MS)
+            onRadioWatchdogExpired(key)
+        }
+    }
+
+    private fun cancelRadioWatchdog() {
+        radioWatchdogJob?.cancel()
+        radioWatchdogJob = null
+        radioWatchdogKey = null
+    }
+
+    /**
+     * The bounded buffering wait ran out (v4.41): the
+     * stream is hung, not merely slow. Revalidate the
+     * exact item/URI/state/intent, then give the
+     * station its exactly-one uuid heal try (favourite
+     * or not). If no heal may run — uuid-less station,
+     * or this dead URL already had its try — stop
+     * paused with the plain timed-out message instead
+     * of buffering forever. Loop guard: the heal key
+     * is remembered once the directory answers, and
+     * this stop pauses, so nothing here can spin.
+     */
+    private fun onRadioWatchdogExpired(armedKey: String) {
+        if (radioWatchdogKey != armedKey) return
+        radioWatchdogJob = null
+        radioWatchdogKey = null
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem
+        if (!RadioBufferingWatchdogPolicy.shouldFire(
+                armedKey = armedKey,
+                mediaId = item?.mediaId,
+                uri = item?.localConfiguration?.uri?.toString(),
+                playbackState = player.playbackState,
+                playWhenReady = player.playWhenReady,
+            )
+        ) {
+            return
+        }
+        val mediaId = item?.mediaId ?: return
+        val timeoutCode = androidx.media3.common
+            .PlaybackException
+            .ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        if (!maybeHealRadioStation(
+                errorCode = null,
+                errorMediaId = mediaId,
+                watchdogExpired = true,
+                failureErrorCode = timeoutCode,
+            )
+        ) {
+            stopAfterFailedRadioHeal(mediaId, timeoutCode)
+        }
     }
 
     private fun applyRepeatAction(action: RepeatModeAction) {
@@ -3069,6 +3307,105 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    /**
+     * Periodic podcast position save while playing
+     * (v4.41), on the session saver's existing tick.
+     * Known episode: its resume point through the
+     * owner (throttled there). Ad-hoc podcast: the
+     * single saved-podcast slot, same storage the
+     * podcast screen writes. Both save when both
+     * apply, exactly like the open screen does.
+     * Paused saves nothing (the pause save is exact),
+     * position zero never overwrites a stored point,
+     * and inside the end margin counts as finished:
+     * the episode is marked through its owner and the
+     * saved slot clears. Decisions:
+     * [PodcastPeriodicSavePolicy].
+     */
+    private fun savePodcastPositionPeriodic() {
+        if (!::player.isInitialized || !player.isPlaying) {
+            return
+        }
+        val item = player.currentMediaItem ?: return
+        val mediaId = item.mediaId
+        if (!mediaId.startsWith(PODCAST_PREFIX)) return
+        val episodeId = mediaId.removePrefix(PODCAST_PREFIX)
+        if (episodeId.isBlank()) return
+        val positionMs = player.currentPosition
+            .coerceAtLeast(0L)
+        val durationMs = player.duration
+            .takeIf { it > 0L } ?: 0L
+        val known = PodcastDownloadManager
+            .isKnownEpisode(episodeId)
+        when (
+            PodcastPeriodicSavePolicy.decide(
+                isPlaying = player.isPlaying,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                knownEpisode = known,
+            )
+        ) {
+            PodcastPeriodicSavePolicy.Action.NONE -> Unit
+            PodcastPeriodicSavePolicy.Action.SAVE_EPISODE ->
+                PodcastDownloadManager.updateEpisodePosition(
+                    episodeId, positionMs, durationMs,
+                )
+            PodcastPeriodicSavePolicy.Action
+                .SAVE_SAVED_PODCAST ->
+                writeSavedPodcastSlot(
+                    episodeId, item, positionMs, durationMs,
+                )
+            PodcastPeriodicSavePolicy.Action.SAVE_BOTH -> {
+                PodcastDownloadManager.updateEpisodePosition(
+                    episodeId, positionMs, durationMs,
+                )
+                writeSavedPodcastSlot(
+                    episodeId, item, positionMs, durationMs,
+                )
+            }
+            PodcastPeriodicSavePolicy.Action.FINISHED -> {
+                if (known) {
+                    PodcastDownloadManager
+                        .updateEpisodePosition(
+                            episodeId, positionMs, durationMs,
+                        )
+                }
+                SavedPodcastStore.clear(
+                    SavedPodcastStore.prefs(this),
+                )
+            }
+        }
+    }
+
+    /** The ad-hoc saved-podcast slot, from the live item. */
+    private fun writeSavedPodcastSlot(
+        episodeId: String,
+        item: MediaItem,
+        positionMs: Long,
+        durationMs: Long,
+    ) {
+        SavedPodcastStore.write(
+            SavedPodcastStore.prefs(this),
+            SavedPodcast(
+                url = "https://www.youtube.com/watch?v=" +
+                    episodeId,
+                // Metadata title is bidi-wrapped for
+                // display; the slot keeps the plain title
+                // the screen would have written.
+                title = item.mediaMetadata.title?.toString()
+                    ?.removePrefix("\u2068")
+                    ?.removeSuffix("\u2069")
+                    .orEmpty(),
+                positionMs = positionMs,
+                durationMs = durationMs,
+                speed = StreamRecoveryPolicy.sanitizeSpeed(
+                    player.playbackParameters.speed,
+                    SavedPodcast.SPEEDS,
+                ),
+            ),
+        )
+    }
+
     // ---- playback session snapshot (v2.57) ----
 
     /** The user's repeat mode, ignoring the counter's repeat-one. */
@@ -3206,6 +3543,10 @@ class PlaybackService : MediaLibraryService() {
                 delay(SESSION_SAVE_INTERVAL_MS)
                 if (::player.isInitialized && player.isPlaying) {
                     savePlaybackSession()
+                    // Podcast point too (v4.41): playing
+                    // only, so a paused podcast is never
+                    // re-written on a timer.
+                    savePodcastPositionPeriodic()
                 }
             }
         }
@@ -3279,6 +3620,9 @@ class PlaybackService : MediaLibraryService() {
                     ),
                 )
             }
+            // Pause disarms the buffering watchdog, play
+            // while buffering arms it (v4.41).
+            refreshRadioWatchdog()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -3492,6 +3836,9 @@ class PlaybackService : MediaLibraryService() {
             ) {
                 clearRadioNowPlaying()
             }
+            // A new item gets its own watchdog wait; the
+            // old station's deadline never carries over.
+            refreshRadioWatchdog()
             // Track change cancels a connectivity hold
             // (v4.32); the same media re-preparing keeps it.
             if (!connectivityHold.alreadyAttempted(
@@ -3654,6 +4001,9 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            // Buffering watchdog (v4.41): arm/disarm on
+            // every state edge; READY/IDLE/ENDED disarm.
+            refreshRadioWatchdog()
             if (playbackState == Player.STATE_READY) {
                 consecutiveErrors = 0
                 // Stream truly back: next incident may
@@ -3703,6 +4053,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            // A real error supersedes the buffering
+            // watchdog (v4.41); recovery paths below
+            // re-arm through the state edges they cause.
+            cancelRadioWatchdog()
             // A failed station keeps no ICY title (v4.34),
             // even when a recovery below resumes the stream;
             // the resumed stream earns a fresh title.
@@ -3788,14 +4142,14 @@ class PlaybackService : MediaLibraryService() {
                 publishWidgetState()
                 return
             }
-            // Radio favourite heal (v4.38): a dead
-            // favourite stream (2003/2004/2005 only —
+            // Radio station heal (v4.38, any station
+            // v4.41): a dead stream (2003/2004/2005 only —
             // network loss already held above, live-edge
             // already recovered above) refreshes by uuid
             // here in the service, background included.
             // One attempt per dead URL; the library error
             // budget below is not spent on it.
-            if (maybeHealRadioFavourite(
+            if (maybeHealRadioStation(
                     error.errorCode, errorMediaId,
                 )
             ) {
@@ -4453,6 +4807,10 @@ class PlaybackService : MediaLibraryService() {
                     // must not silently kill this track's
                     // crossfade after the timer is removed.
                     crossfadeBlockedForId = null
+                    // Disarm also ends fade volume
+                    // ownership (v4.41), whichever order
+                    // the UI sends cancel/reset in.
+                    resetSleepFadeVolume()
                 }
                 if (sleepTimerArmed) {
                     cancelCrossfade(blockRetry = true)
@@ -4460,6 +4818,22 @@ class PlaybackService : MediaLibraryService() {
                     // target now, so the sleep fade captures
                     // the true listening level (v3.72).
                     finishVolumeRamp()
+                }
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_SUCCESS),
+                )
+            }
+            if (customCommand.customAction ==
+                COMMAND_SLEEP_FADE
+            ) {
+                // Sleep-fade tick / reset (v4.41): the
+                // service composes base x sleep x duck.
+                if (args.getBoolean(ARG_SLEEP_FADE_RESET, false)) {
+                    resetSleepFadeVolume()
+                } else {
+                    applySleepFadeFactor(
+                        args.getFloat(ARG_SLEEP_FADE_FACTOR, 1f),
+                    )
                 }
                 return Futures.immediateFuture(
                     SessionResult(SessionResult.RESULT_SUCCESS),
@@ -4804,6 +5178,12 @@ class PlaybackService : MediaLibraryService() {
             "com.offerpk.musicdownloader.SLEEP_TIMER_ARMED"
         const val ARG_SLEEP_TIMER_ARMED = "sleep_timer_armed"
 
+        /** Sleep-fade factor / reset from the UI (v4.41). */
+        const val COMMAND_SLEEP_FADE =
+            "com.offerpk.musicdownloader.SLEEP_FADE"
+        const val ARG_SLEEP_FADE_FACTOR = "sleep_fade_factor"
+        const val ARG_SLEEP_FADE_RESET = "sleep_fade_reset"
+
         /**
          * Headroom reserved for EQ/bass boost after the loudness
          * gain stage, so boosting a quiet track plus boosting a
@@ -4866,6 +5246,12 @@ class PlaybackService : MediaLibraryService() {
             "radio_healed_stream_url"
         const val EXTRA_RADIO_HEALED_NAME =
             "radio_healed_name"
+
+        /** Session-extras keys for a dead/hung station (v4.41). */
+        const val EXTRA_RADIO_FAILED_MEDIA_ID =
+            "radio_failed_media_id"
+        const val EXTRA_RADIO_FAILED_ERROR_CODE =
+            "radio_failed_error_code"
 
         /**
          * Headset resume offer (v4.35): the notification

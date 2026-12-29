@@ -473,6 +473,7 @@ fun FacebookScreen(
                     onClick = {
                         viewModel.downloadNowAnyway(
                             queued.url, queued.category,
+                            wifiOnly = queued.wifiOnly,
                         )
                     },
                 ) { Text(stringResource(R.string.download_now_anyway)) }
@@ -497,6 +498,7 @@ fun FacebookScreen(
                     onClick = {
                         viewModel.downloadNowAnyway(
                             queued.url, queued.category,
+                            wifiOnly = queued.wifiOnly,
                         )
                     },
                 ) { Text(stringResource(R.string.download_now_anyway)) }
@@ -535,6 +537,7 @@ fun FacebookScreen(
                     onClick = {
                         viewModel.downloadNowAnyway(
                             queued.url, queued.category,
+                            wifiOnly = queued.wifiOnly,
                         )
                     },
                 ) { Text(stringResource(R.string.download_now_anyway)) }

@@ -252,16 +252,54 @@ internal object LibrarySearchText {
         "\u2066" + text + "\u2069"
 
     /**
+     * One song's normalized search form, built once per
+     * library change (v4.41) instead of re-folding every
+     * title/artist/album on every keystroke. Matching,
+     * ranking and category rules read exactly the same
+     * folded words the per-call path computed — only
+     * when they are computed changes.
+     */
+    class IndexedSong internal constructor(
+        val song: Song,
+        val words: List<String>,
+        val normalizedTitle: String,
+        val normalizedArtist: String,
+    ) {
+        val titleWords: List<String> =
+            normalizedTitle.split(' ')
+                .filter { it.isNotEmpty() }
+    }
+
+    fun indexSong(song: Song): IndexedSong =
+        IndexedSong(
+            song = song,
+            // The exact joined-field fold the per-call
+            // matcher always used, computed once.
+            words = songWords(song),
+            normalizedTitle = normalize(song.title),
+            normalizedArtist = normalize(song.uploader),
+        )
+
+    fun indexSongs(songs: List<Song>): List<IndexedSong> =
+        songs.map { indexSong(it) }
+
+    /**
      * Relevance rank (v4.21) for a matched song: exact title,
      * title prefix, title word prefix, exact artist, then any
      * substring. Stable within a rank, category scope is the
      * caller's already-scoped list.
      */
-    fun relevance(song: Song, queryTokens: List<String>): Int {
+    fun relevance(song: Song, queryTokens: List<String>): Int =
+        relevance(indexSong(song), queryTokens)
+
+    fun relevance(
+        indexed: IndexedSong,
+        queryTokens: List<String>,
+    ): Int {
         if (queryTokens.isEmpty()) return 0
         val query = queryTokens.joinToString(" ")
-        val title = normalize(song.title)
-        val artist = normalize(song.uploader)
+        val title = indexed.normalizedTitle
+        val artist = indexed.normalizedArtist
         // v4.22: alias forms rank too — "dil" must rank the
         // exact دل title above a "Dilbar" prefix, and a
         // multi-token query word-prefixes per token.
@@ -356,9 +394,14 @@ internal object LibrarySearchText {
     fun matchesPhonetic(
         song: Song,
         queryTokens: List<String>,
+    ): Boolean = matchesPhonetic(indexSong(song), queryTokens)
+
+    fun matchesPhonetic(
+        indexed: IndexedSong,
+        queryTokens: List<String>,
     ): Boolean {
         if (queryTokens.isEmpty()) return false
-        val words = songWords(song)
+        val words = indexed.words
         return queryTokens.all { tok ->
             matchesToken(tok, words) ||
                 phoneticMatchesToken(tok, words)
@@ -390,9 +433,15 @@ internal object LibrarySearchText {
             ).joinToString(" "),
         ).split(' ').filter { it.isNotEmpty() }
 
-    fun matches(song: Song, queryTokens: List<String>): Boolean {
+    fun matches(song: Song, queryTokens: List<String>): Boolean =
+        matches(indexSong(song), queryTokens)
+
+    fun matches(
+        indexed: IndexedSong,
+        queryTokens: List<String>,
+    ): Boolean {
         if (queryTokens.isEmpty()) return true
-        val words = songWords(song)
+        val words = indexed.words
         if (queryTokens.all { tok ->
                 matchesToken(tok, words)
             }

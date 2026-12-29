@@ -155,6 +155,74 @@ object AudioFocusPolicy {
     ): Float = state.duckedVolume
         ?: volumeAfterCrossfade(state, baseVolume)
 
+    /**
+     * The listening (unducked) volume a sleep fade starting
+     * now must capture as its base (v4.41): exactly the
+     * crossfade rule. If a duck began before the fade, the
+     * player sits at the ducked level; capturing that and
+     * then composing base x sleep x duck would duck twice,
+     * and cancel/extend could never restore past it. The
+     * remembered pre-duck level is the true base.
+     */
+    fun sleepBaseVolume(
+        state: State,
+        playerVolume: Float,
+    ): Float = crossfadeBaseVolume(state, playerVolume)
+
+    /**
+     * The one composed sleep-fade volume (v4.41):
+     * base x sleep factor x duck factor. Every sleep tick
+     * and every duck/gain during the fade writes this, so
+     * neither engine can overwrite the other back to full
+     * volume under a prompt or strand the music ducked
+     * after the prompt ends. NaN inputs read as silence /
+     * no fade rather than poisoning the player volume.
+     */
+    fun sleepFadeVolume(
+        baseVolume: Float,
+        sleepFactor: Float,
+        state: State,
+    ): Float {
+        val base = if (baseVolume.isNaN()) {
+            0f
+        } else {
+            baseVolume.coerceIn(0f, 1f)
+        }
+        val sleep = if (sleepFactor.isNaN()) {
+            1f
+        } else {
+            sleepFactor.coerceIn(0f, 1f)
+        }
+        return (base * sleep * duckFactor(state))
+            .coerceIn(0f, 1f)
+    }
+
+    /**
+     * The conceptual level focus decisions reason about
+     * while the sleep fade owns the real player volume
+     * (v4.41): the ducked level while ducked, else the
+     * unducked base — never the momentary faded level,
+     * which a duck would otherwise remember as the
+     * listening volume and a gain could never match.
+     */
+    fun sleepEffectiveVolume(
+        state: State,
+        baseVolume: Float,
+    ): Float = state.duckedVolume
+        ?: sleepFadeVolume(baseVolume, 1f, state)
+
+    /**
+     * Volume handed back when the sleep fade ends,
+     * extends out of its window, or is cancelled
+     * (v4.41): the unducked base, still ducked while a
+     * duck is in force, so the later focus gain restores
+     * the base through [restoreVolumeFor].
+     */
+    fun volumeAfterSleepFade(
+        state: State,
+        baseVolume: Float,
+    ): Float = sleepFadeVolume(baseVolume, 1f, state)
+
     fun onChange(
         state: State,
         change: Change,

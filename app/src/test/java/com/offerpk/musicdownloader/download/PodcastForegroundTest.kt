@@ -86,7 +86,9 @@ class PodcastForegroundTest {
         )
         assertEquals("Episode a", status?.title)
         assertEquals(0, status?.queuedCount)
-        assertEquals(1, status?.waitingWifiCount)
+        // v4.41: the shown next episode is in
+        // neither count (no double count).
+        assertEquals(0, status?.waitingWifiCount)
     }
 
     @Test
@@ -106,7 +108,9 @@ class PodcastForegroundTest {
         )
         assertEquals("a", status?.activeId)
         assertEquals(42, status?.progressPercent)
-        assertEquals(2, status?.queuedCount)
+        // v4.41: waiting counted once, not also
+        // as queued (notification adds both).
+        assertEquals(1, status?.queuedCount)
         assertEquals(1, status?.waitingWifiCount)
     }
 

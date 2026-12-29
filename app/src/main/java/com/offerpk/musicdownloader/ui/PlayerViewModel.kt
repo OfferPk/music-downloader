@@ -465,14 +465,13 @@ class PlayerViewModel(
         _sleepFinishTrack.asStateFlow()
     private var sleepTimerJob: Job? = null
 
-    /**
-     * Volume captured when a sleep fade begins, so cancelling,
-     * extending, or finishing the timer restores exactly the level
-     * the user was listening at — the next play is never left quiet
-     * (or blasted back to full from a quieter level). Null while no
-     * fade has started.
-     */
-    private var sleepBaseVolume: Float? = null
+    // Sleep-fade base volume lives in PlaybackService
+    // (v4.41), where the duck state lives: this
+    // ViewModel sends only the fade factor and the
+    // service captures the unducked base and writes
+    // base x sleep x duck, so cancelling, extending or
+    // finishing restores exactly the listening level
+    // even when a prompt ducked the music mid-fade.
 
     /**
      * Last sleep-armed state told to the service (v2.70), so the
@@ -1762,9 +1761,11 @@ class PlayerViewModel(
                 ) {
                     applySleepFade(remaining, fadeWindowMs)
                 } else {
-                    sleepBaseVolume?.let {
-                        controller.setVolume(it)
-                    }
+                    // No duration fade: factor 1 hands
+                    // the base back (still ducked if a
+                    // prompt is ducking) and keeps it
+                    // captured for the watcher (v4.41).
+                    controller.applySleepFadeFactor(1f)
                 }
             }
             // Clear persistence before pausing/handing
@@ -1789,7 +1790,7 @@ class PlayerViewModel(
                     startEndOfTrackWatcher()
                 }
                 SleepCombinedPolicy.ExpiryAction.PAUSE -> {
-                    controller.setVolume(0f)
+                    controller.applySleepFadeFactor(0f)
                     controller.pause()
                     resetSleepFade()
                     notifySleepArmed(false)
@@ -1894,29 +1895,28 @@ class PlayerViewModel(
     }
 
     /**
-     * Scale the player volume for [remainingMs] left of a fade.
-     * The base volume is captured the first time the fade actually
-     * starts lowering it; outside the window the base volume is
-     * put back (seek back / extend) but kept for the next entry.
+     * Send the fade factor for [remainingMs] left
+     * (v4.41). The service captures the unducked base
+     * the first time the factor drops below 1 and
+     * writes base x sleep x duck; factor 1 outside
+     * the window puts the base back (seek back /
+     * extend), still ducked while a prompt ducks,
+     * and keeps it for the next entry.
      */
     private fun applySleepFade(remainingMs: Long, fadeWindowMs: Long) {
-        if (remainingMs >= fadeWindowMs) {
-            sleepBaseVolume?.let { controller.setVolume(it) }
-            return
-        }
-        val base = sleepBaseVolume
-            ?: controller.currentVolume().also { sleepBaseVolume = it }
-        controller.setVolume(SleepFade.volumeFor(base, remainingMs, fadeWindowMs))
+        controller.applySleepFadeFactor(
+            SleepFade.volumeFactor(remainingMs, fadeWindowMs),
+        )
     }
 
     /**
-     * End any fade and restore the listening volume. Falls back to
-     * full volume when no fade captured a base (the level playback
-     * normally runs at), matching the old cancel behaviour.
+     * End any fade: the service restores the unducked
+     * base (still ducked while a duck is in force).
+     * No captured base writes nothing — never a
+     * guessed full volume over a duck (v4.41).
      */
     private fun resetSleepFade() {
-        controller.setVolume(sleepBaseVolume ?: 1f)
-        sleepBaseVolume = null
+        controller.resetSleepFadeVolume()
     }
 
     fun cancelSleepTimer() = setSleepTimer(null)
