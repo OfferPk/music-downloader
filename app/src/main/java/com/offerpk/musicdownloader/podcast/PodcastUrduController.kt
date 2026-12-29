@@ -112,6 +112,9 @@ class PodcastUrduController(
     private var lastPositionMs: Long = -1L
     private var lastVoiceCheckMs: Long = 0L
     private var lastTickRealMs: Long = 0L
+    // v4.38: speed at the previous tick, so a mid-sentence
+    // speed change re-rates the speaking sentence once.
+    private var lastSpeed: Float = 1f
     private var ducked: Boolean = false
 
     // Translated sentences remembered for this app session only,
@@ -445,6 +448,8 @@ class PodcastUrduController(
         val seeked = PodcastUrduPolicy.isSeekJump(
             lastPositionMs, positionMs, now - lastTickRealMs, speed,
         )
+        val previousSpeed = lastSpeed
+        lastSpeed = speed
         lastPositionMs = positionMs
         lastTickRealMs = now
         val index = PodcastUrduPolicy.currentSentenceIndexAt(
@@ -505,6 +510,29 @@ class PodcastUrduController(
             if (seeked) restoreVolume()
             return
         }
+        // v4.38: speed changed while this sentence is
+        // speaking — restart it at the new rate (TTS rate
+        // does not reach a live utterance). A done
+        // sentence never repeats for this; shouldSpeak
+        // below stays the only start path otherwise.
+        if (!seeked && PodcastUrduPolicy.shouldReRate(
+                lastSpeed = previousSpeed,
+                speed = speed,
+                index = index,
+                speakingIndex = speaker.speakingIndex,
+                doneIndex = speaker.doneIndex,
+                isPlaying = true,
+            )
+        ) {
+            val rate = PodcastUrduPolicy.speechRate(
+                sentences[index], text, speed,
+            )
+            if (speaker.speak(index, text, rate)) {
+                ducked = true
+                setOriginalVolume(volumeChoice.volume)
+            }
+            return
+        }
         if (PodcastUrduPolicy.shouldSpeak(
                 sentences, index, positionMs,
                 isPlaying = true,
@@ -531,6 +559,7 @@ class PodcastUrduController(
         sentences = emptyList()
         urduTexts = emptyList()
         lastPositionMs = -1L
+        lastSpeed = 1f
         _state.value = PodcastUrduState.Idle
     }
 

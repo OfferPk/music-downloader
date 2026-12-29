@@ -414,6 +414,10 @@ fun backupSettingsFields(
     "autoDjCrossfadeSeconds" to settings.autoDjCrossfadeSeconds,
     "podcastLanguage" to settings.podcastLanguage,
     "podcastUrduOriginalVolume" to settings.podcastUrduOriginalVolume,
+    // v4.38: counted in preview/undo like every field;
+    // absent (null) never counts and never applies.
+    "podcastBacklogPrefetchEnabled" to
+        settings.podcastBacklogPrefetchEnabled,
     "aiDailySongsEnabled" to settings.aiDailySongsEnabled,
     "aiDailyWifiOnly" to settings.aiDailyWifiOnly,
     "aiPodcastAutoNetworkEnabled" to

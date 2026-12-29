@@ -12,6 +12,8 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.offerpk.musicdownloader.MainActivity
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.update.UpdateViewModel
+import com.offerpk.musicdownloader.update.UpdaterLaneStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +39,18 @@ import kotlinx.coroutines.launch
  * foreground, one coalesced summary notification reports the
  * session's done/failed counts (never after a cancel-everything
  * drain — see [DownloadSummaryPolicy]).
+ *
+ * Third lane (v4.38): the in-app updater transfer rides
+ * this same service through [UpdateViewModel.laneStatus]
+ * instead of living only in viewModelScope, where a
+ * process kill stopped it. No separate service, no
+ * WakeLock: the lane adds a notification line and a
+ * generation-safe Cancel (stopping parks the kept .part
+ * bytes, deletes nothing), and the service stops only
+ * when songs, podcasts AND the updater are all idle.
+ * The lane is only ever started from the foreground;
+ * a background refusal parks the transfer in the
+ * ViewModel, so this service never has to guess.
  *
  * Notification channel: the existing "downloads" (Download
  * Progress) channel is deliberately reused for podcast episodes
@@ -113,6 +127,16 @@ class DownloadService : Service() {
                 refreshForeground()
                 return START_NOT_STICKY
             }
+            ACTION_CANCEL_UPDATE -> {
+                // Generation-safe (v4.38): only the exact
+                // transfer this notification was posted
+                // for can be cancelled by it.
+                UpdateViewModel.requestLaneCancel(
+                    intent.getIntExtra(EXTRA_UPDATE_GENERATION, -1),
+                )
+                refreshForeground()
+                return START_NOT_STICKY
+            }
             ACTION_CANCEL_PODCAST -> {
                 // Current episode only (v4.37): queued
                 // episodes survive and the next one
@@ -132,6 +156,7 @@ class DownloadService : Service() {
         showNotification(
             DownloadQueue.status.value,
             PodcastDownloadManager.status.value,
+            UpdateViewModel.laneStatus.value,
             force = true,
         )
         if (!observing) {
@@ -140,19 +165,26 @@ class DownloadService : Service() {
                 combine(
                     DownloadQueue.status,
                     PodcastDownloadManager.status,
-                ) { songs, podcast -> songs to podcast }
-                    .collect { (songs, podcast) ->
+                    UpdateViewModel.laneStatus,
+                ) { songs, podcast, updater ->
+                    Triple(songs, podcast, updater)
+                }
+                    .collect { (songs, podcast, updater) ->
                         if (songs != null) {
                             songsWereActive = true
                         } else if (songsWereActive) {
                             songsWereActive = false
                             postSessionSummaryIfDue()
                         }
-                        if (songs == null && podcast == null) {
+                        if (songs == null && podcast == null &&
+                            updater == null
+                        ) {
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf()
                         } else {
-                            showNotification(songs, podcast)
+                            showNotification(
+                                songs, podcast, updater,
+                            )
                         }
                     }
             }
@@ -185,23 +217,30 @@ class DownloadService : Service() {
     private fun refreshForeground() {
         val songs = DownloadQueue.status.value
         val podcast = PodcastDownloadManager.status.value
-        if (songs == null && podcast == null) {
+        val updater = UpdateViewModel.laneStatus.value
+        if (songs == null && podcast == null &&
+            updater == null
+        ) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         } else {
-            showNotification(songs, podcast, force = true)
+            showNotification(
+                songs, podcast, updater, force = true,
+            )
         }
     }
 
     private fun showNotification(
         songs: DownloadQueue.Status?,
         podcast: PodcastForegroundStatus?,
+        updater: UpdaterLaneStatus?,
         force: Boolean = false,
     ) {
-        val notification = buildNotification(songs, podcast)
+        val notification =
+            buildNotification(songs, podcast, updater)
         // Progress callbacks fire often; only re-post when something
         // the user can see actually changed.
-        val key = notificationKey(songs, podcast)
+        val key = notificationKey(songs, podcast, updater)
         if (!force && key == lastNotificationKey) return
         lastNotificationKey = key
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -218,6 +257,7 @@ class DownloadService : Service() {
     private fun notificationKey(
         songs: DownloadQueue.Status?,
         podcast: PodcastForegroundStatus?,
+        updater: UpdaterLaneStatus?,
     ): String {
         val songKey = if (songs == null) {
             "songs:idle"
@@ -244,7 +284,17 @@ class DownloadService : Service() {
                 "${songs.retryWaitingCount}|${songs.shownKind}|" +
                 state::class.simpleName
         }
-        return songKey + "|" + PodcastForegroundPolicy.notificationKey(podcast)
+        val updaterKey = if (updater == null) {
+            "updater:idle"
+        } else {
+            "updater:${updater.generation}|" +
+                "${updater.versionName}|" +
+                "${updater.percent ?: -1}|" +
+                "${updater.pausedMessage.orEmpty()}"
+        }
+        return songKey + "|" +
+            PodcastForegroundPolicy.notificationKey(podcast) +
+            "|" + updaterKey
     }
 
     private fun songLine(status: DownloadQueue.Status): String {
@@ -330,13 +380,64 @@ class DownloadService : Service() {
             }
         }
 
+    /**
+     * Updater lane line (v4.38): version, then the
+     * truthful percent — or the gate/retry pause
+     * wording, or plain Downloading while the total
+     * is still unknown. Never an invented percent.
+     */
+    private fun updaterLine(status: UpdaterLaneStatus): String =
+        buildString {
+            append(
+                if (status.versionName.isBlank()) {
+                    getString(
+                        R.string.update_downloading_title,
+                    )
+                } else {
+                    getString(
+                        R.string
+                            .update_downloading_title_version,
+                        status.versionName,
+                    )
+                },
+            )
+            append(" — ")
+            val paused = status.pausedMessage
+            when {
+                !paused.isNullOrBlank() -> append(paused)
+                status.percent != null ->
+                    append("${status.percent}%")
+                else -> append(
+                    getString(R.string.notif_downloading),
+                )
+            }
+        }
+
     private fun buildNotification(
         songs: DownloadQueue.Status?,
         podcast: PodcastForegroundStatus?,
+        updater: UpdaterLaneStatus?,
     ): Notification {
-        val both = songs != null && podcast != null
+        // More than one lane busy: one shared title,
+        // each line carries its own truth (v4.38).
+        val lanes = listOf(songs, podcast, updater)
+            .count { it != null }
+        val both = lanes > 1
         val title = when {
             both -> getString(R.string.notif_downloads_in_progress)
+            updater != null && songs == null &&
+                podcast == null ->
+                if (updater.versionName.isBlank()) {
+                    getString(
+                        R.string.update_downloading_title,
+                    )
+                } else {
+                    getString(
+                        R.string
+                            .update_downloading_title_version,
+                        updater.versionName,
+                    )
+                }
             podcast != null -> podcast.title.ifBlank {
                 getString(R.string.notif_podcast_downloading)
             }
@@ -357,6 +458,7 @@ class DownloadService : Service() {
         val lines = listOfNotNull(
             songs?.let { songLine(it) },
             podcast?.let { podcastLine(it) },
+            updater?.let { updaterLine(it) },
         )
         val text = lines.joinToString("\n")
             .ifBlank { getString(R.string.notif_downloading) }
@@ -370,13 +472,16 @@ class DownloadService : Service() {
             songs.shownKind != DownloadQueue.ShownKind.ACTIVE
         val percent = when {
             both -> -1
+            updater != null && songs == null &&
+                podcast == null -> updater.percent ?: -1
             podcast != null -> podcast.progressPercent
             songs != null && !songsWaitingOnly ->
                 (songs.state as? DownloadState.Downloading)
                     ?.percent?.toInt() ?: -1
             else -> -1
         }
-        val showProgress = !(songsWaitingOnly && podcast == null)
+        val showProgress = !(songsWaitingOnly &&
+            podcast == null && updater == null)
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -422,6 +527,28 @@ class DownloadService : Service() {
                     2,
                     Intent(this, DownloadService::class.java)
                         .setAction(ACTION_CANCEL_PODCAST),
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+        }
+        if (updater != null) {
+            // Generation rides the intent (v4.38) and
+            // FLAG_UPDATE_CURRENT refreshes it, so the
+            // tap can only ever cancel the transfer
+            // this notification describes.
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.notif_cancel_update),
+                PendingIntent.getService(
+                    this,
+                    4,
+                    Intent(this, DownloadService::class.java)
+                        .setAction(ACTION_CANCEL_UPDATE)
+                        .putExtra(
+                            EXTRA_UPDATE_GENERATION,
+                            updater.generation,
+                        ),
                     PendingIntent.FLAG_UPDATE_CURRENT or
                         PendingIntent.FLAG_IMMUTABLE,
                 ),
@@ -498,5 +625,9 @@ class DownloadService : Service() {
             "com.offerpk.musicdownloader.action.CANCEL_DOWNLOADS"
         private const val ACTION_CANCEL_PODCAST =
             "com.offerpk.musicdownloader.action.CANCEL_PODCAST_DOWNLOADS"
+        private const val ACTION_CANCEL_UPDATE =
+            "com.offerpk.musicdownloader.action.CANCEL_UPDATE_DOWNLOAD"
+        private const val EXTRA_UPDATE_GENERATION =
+            "update_generation"
     }
 }

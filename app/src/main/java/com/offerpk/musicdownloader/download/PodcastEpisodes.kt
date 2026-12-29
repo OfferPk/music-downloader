@@ -546,6 +546,59 @@ object PodcastEpisodePlanner {
         }
     }
 
+    /**
+     * True while an episode is waiting its turn in the
+     * download queue (v4.38): queued, or held by the
+     * Wi-Fi / budget / schedule gates. A downloading,
+     * downloaded, failed or never-queued episode is
+     * not waiting and cannot be moved.
+     */
+    fun isQueuedForDownload(
+        status: PodcastDownloadStatus,
+    ): Boolean = status in setOf(
+        PodcastDownloadStatus.QUEUED,
+        PodcastDownloadStatus.WAITING_WIFI,
+        PodcastDownloadStatus.WAITING_BUDGET,
+        PodcastDownloadStatus.WAITING_SCHEDULE,
+    )
+
+    /**
+     * Move a waiting episode to the front of the
+     * download queue (v4.38): it becomes the first
+     * waiting episode, so [nextToDownload] reaches it
+     * before the others — subject to exactly the same
+     * gates as before. Status, Wi-Fi-only rule,
+     * schedule override, auto-queued and cap-held
+     * flags are all preserved byte for byte: moving
+     * never bypasses a gate, never starts anything by
+     * itself, and never touches the downloading
+     * episode or any downloaded/failed row's place
+     * relative to the others. Already first waiting,
+     * not waiting, or unknown id returns the list
+     * unchanged (same instance, so callers can tell).
+     */
+    fun moveQueuedToFront(
+        episodes: List<PodcastEpisode>,
+        id: String,
+    ): List<PodcastEpisode> {
+        val index = episodes.indexOfFirst { it.id == id }
+        if (index < 0) return episodes
+        val episode = episodes[index]
+        if (!isQueuedForDownload(episode.status)) {
+            return episodes
+        }
+        val firstWaiting = episodes.indexOfFirst {
+            isQueuedForDownload(it.status)
+        }
+        if (firstWaiting < 0 || firstWaiting >= index) {
+            return episodes
+        }
+        val reordered = episodes.toMutableList()
+        reordered.removeAt(index)
+        reordered.add(firstWaiting, episode)
+        return reordered
+    }
+
     /** Remove from the download queue without deleting anything. */
     fun dequeue(
         episodes: List<PodcastEpisode>,
@@ -1092,4 +1145,67 @@ object PodcastStallPolicy {
     ): Boolean = timeoutMs > 0L &&
         lastProgressAtMs > 0L &&
         nowMs - lastProgressAtMs >= timeoutMs
+}
+
+/**
+ * Episode list filter (v4.38): display-only. Storage,
+ * played cleanup and delete confirmation always use the
+ * whole episode list, never the filtered view, so a chip
+ * can never hide bytes or shrink a delete. Podcast-only;
+ * no library category is reachable from here.
+ */
+enum class PodcastEpisodeFilter { ALL, UNPLAYED, DOWNLOADED }
+
+object PodcastEpisodeFilterPlanner {
+
+    data class Counts(
+        val all: Int,
+        val unplayed: Int,
+        val downloaded: Int,
+    ) {
+        fun forFilter(filter: PodcastEpisodeFilter): Int =
+            when (filter) {
+                PodcastEpisodeFilter.ALL -> all
+                PodcastEpisodeFilter.UNPLAYED -> unplayed
+                PodcastEpisodeFilter.DOWNLOADED -> downloaded
+            }
+    }
+
+    fun counts(episodes: List<PodcastEpisode>): Counts = Counts(
+        all = episodes.size,
+        unplayed = episodes.count { !it.played },
+        downloaded = episodes.count {
+            it.status == PodcastDownloadStatus.DOWNLOADED
+        },
+    )
+
+    /** Filtered view in the list's own order; never re-sorted. */
+    fun filter(
+        episodes: List<PodcastEpisode>,
+        filter: PodcastEpisodeFilter,
+    ): List<PodcastEpisode> = when (filter) {
+        PodcastEpisodeFilter.ALL -> episodes
+        PodcastEpisodeFilter.UNPLAYED ->
+            episodes.filter { !it.played }
+        PodcastEpisodeFilter.DOWNLOADED -> episodes.filter {
+            it.status == PodcastDownloadStatus.DOWNLOADED
+        }
+    }
+}
+
+/**
+ * Battery-saver prefetch queue-gate (v4.38): while battery
+ * saver is on and the phone is not charging, no NEW
+ * backlog-prefetch episode is queued. Manual downloads and
+ * subscription auto-download are untouched, and nothing
+ * already queued or downloading is cancelled or deleted —
+ * the gate only stops the prefetch promise from spending
+ * a saver-mode battery. Charging (or saver off) opens it.
+ */
+object PodcastPrefetchBatteryPolicy {
+
+    fun mayQueuePrefetch(
+        batterySaverOn: Boolean,
+        charging: Boolean,
+    ): Boolean = !batterySaverOn || charging
 }

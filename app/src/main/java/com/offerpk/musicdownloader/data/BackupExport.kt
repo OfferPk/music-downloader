@@ -769,6 +769,13 @@ data class BackupSettings(
      * Absent = leave this phone's speed alone.
      */
     val podcastSpeed: Float? = null,
+    /**
+     * Podcast backlog-prefetch opt-in (v4.38): the switch
+     * only. Absent in older backups = leave this phone's
+     * choice exactly as it is; the Gemini key, taste
+     * profile and tombstones still never travel.
+     */
+    val podcastBacklogPrefetchEnabled: Boolean? = null,
 )
 
 /** A whole parsed backup document. */
@@ -2379,6 +2386,9 @@ object BackupExportVerifier {
                 ) || lost(
                     expectedSettings.podcastUrduOriginalVolume,
                     parsedSettings?.podcastUrduOriginalVolume,
+                ) || lost(
+                    expectedSettings.podcastBacklogPrefetchEnabled,
+                    parsedSettings?.podcastBacklogPrefetchEnabled,
                 )
             ) return "podcastSettings"
             // v4.33: language/sort that travel in the
@@ -2871,6 +2881,10 @@ object BackupFormat {
         settings.podcastLanguage?.let { obj.put("podcastLanguage", it) }
         settings.podcastUrduOriginalVolume?.let {
             obj.put("podcastUrduOriginalVolume", it)
+        }
+        // v4.38: absent stays absent, never a default.
+        settings.podcastBacklogPrefetchEnabled?.let {
+            obj.put("podcastBacklogPrefetchEnabled", it)
         }
         settings.autoBackupFrequency?.let {
             obj.put("autoBackupFrequency", it)
@@ -3556,6 +3570,10 @@ object BackupFormat {
             podcastUrduOriginalVolume =
                 (obj.opt("podcastUrduOriginalVolume") as? String)
                     ?.takeIf { it == "muted" || it == "low" },
+            // v4.38: strict Boolean only; anything else
+            // (absent, hand-edited) leaves the phone alone.
+            podcastBacklogPrefetchEnabled =
+                bool("podcastBacklogPrefetchEnabled"),
             autoBackupFrequency = string("autoBackupFrequency")
                 ?.takeIf {
                     it == "OFF" || it == "DAILY" || it == "WEEKLY"
@@ -4003,6 +4021,8 @@ class BackupManager(
             podcastLanguage = store.podcastLanguage.stored,
             podcastUrduOriginalVolume =
                 store.podcastUrduOriginalVolume.stored,
+            podcastBacklogPrefetchEnabled =
+                store.podcastBacklogPrefetchEnabled,
             autoBackupFrequency = store.autoBackupFrequency,
             autoBackupKeep = store.autoBackupKeep,
             // Re-encoded through the owning policies, exactly as
@@ -5778,6 +5798,8 @@ class BackupManager(
                 store.podcastUrduOriginalVolume =
                     com.offerpk.musicdownloader.podcast
                         .PodcastOriginalVolume.fromStored(string())
+            "podcastBacklogPrefetchEnabled" ->
+                store.podcastBacklogPrefetchEnabled = bool()
             "autoBackupFrequency" ->
                 store.autoBackupFrequency = string()
             "autoBackupKeep" -> store.autoBackupKeep = int()

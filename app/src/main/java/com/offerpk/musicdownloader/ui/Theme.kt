@@ -180,7 +180,10 @@ private val AppTypography = Typography(
 /**
  * Urdu script typography (v3.81): letter-spacing breaks
  * Arabic-script joining and Nastaliq needs taller lines.
- * English look is unchanged.
+ * English look is unchanged. Locked by the v4.38
+ * typography unit test: every style keeps its size,
+ * letter-spacing goes to zero and a set line height
+ * grows by exactly x1.35 (unset stays unset).
  */
 internal fun urduTypography(base: Typography): Typography {
     fun fix(style: TextStyle): TextStyle = style.copy(

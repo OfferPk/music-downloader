@@ -49,6 +49,8 @@ internal sealed interface SleepTimerRestoreDecision {
     data class Rearm(
         val remainingMs: Long,
         val totalMs: Long,
+        /** Combined finish-track flag (v4.38). */
+        val finishTrack: Boolean = false,
     ) : SleepTimerRestoreDecision
 
     /** Expired or corrupt: clear silently, never pause. */
@@ -101,9 +103,17 @@ internal fun SleepTimerPolicy.restoreDecision(
     deadlineMs: Long,
     totalMs: Long,
     nowMs: Long,
+    finishTrack: Boolean = false,
 ): SleepTimerRestoreDecision {
     if (deadlineMs <= 0L && totalMs <= 0L) {
-        return SleepTimerRestoreDecision.None
+        // An orphaned finish-track flag with no timer
+        // (v4.38) clears too, never lingers to combine
+        // with some later unrelated timer.
+        return if (finishTrack) {
+            SleepTimerRestoreDecision.Clear
+        } else {
+            SleepTimerRestoreDecision.None
+        }
     }
     val capMs = 1440L * 60_000L
     if (deadlineMs <= 0L || totalMs <= 0L || totalMs > capMs) {
@@ -121,6 +131,7 @@ internal fun SleepTimerPolicy.restoreDecision(
     return SleepTimerRestoreDecision.Rearm(
         remainingMs = remainingMs.coerceAtMost(totalMs),
         totalMs = totalMs,
+        finishTrack = finishTrack,
     )
 }
 
@@ -137,6 +148,87 @@ internal fun SleepTimerPolicy.formatMmSs(
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return "%02d:%02d".format(minutes, seconds)
+}
+
+/**
+ * Combined sleep decisions (v4.38): a duration timer
+ * and finish-current-track together. Duration alone
+ * and end-of-track alone behave exactly as before;
+ * combined, expiry hands over to the end-of-track
+ * watcher ONLY for a library track — radio, podcast
+ * and preview have no track end to finish, so they
+ * pause at expiry exactly like a plain duration.
+ */
+internal object SleepCombinedPolicy {
+
+    enum class ExpiryAction {
+        /** Pause now (plain duration, or a stream). */
+        PAUSE,
+
+        /** Let this library track finish, then pause. */
+        HAND_TO_END_OF_TRACK,
+    }
+
+    fun expiryAction(
+        finishTrack: Boolean,
+        hasLibraryTrack: Boolean,
+    ): ExpiryAction =
+        if (finishTrack && hasLibraryTrack) {
+            ExpiryAction.HAND_TO_END_OF_TRACK
+        } else {
+            ExpiryAction.PAUSE
+        }
+
+    /**
+     * Extending needs a running duration. The
+     * end-of-track watcher alone has no remainder to
+     * extend; combined (duration running, finish flag
+     * armed, watcher not yet handed over) extends the
+     * duration and keeps the flag.
+     */
+    fun extendAllowed(
+        hasDuration: Boolean,
+        endOfTrackWatcherActive: Boolean,
+    ): Boolean = hasDuration && !endOfTrackWatcherActive
+
+    enum class ToggleAction {
+        /** Duration running: flip the combined flag. */
+        SET_COMBINED_FLAG,
+
+        /** Nothing running, turning on: end-of-track alone. */
+        ARM_END_OF_TRACK_ALONE,
+
+        /** Watcher alone running, turning off: cancel. */
+        CANCEL_END_OF_TRACK_ALONE,
+
+        /** Nothing to change. */
+        NONE,
+    }
+
+    fun toggleAction(
+        hasDuration: Boolean,
+        endOfTrackWatcherActive: Boolean,
+        enabled: Boolean,
+    ): ToggleAction = when {
+        hasDuration -> ToggleAction.SET_COMBINED_FLAG
+        endOfTrackWatcherActive && !enabled ->
+            ToggleAction.CANCEL_END_OF_TRACK_ALONE
+        !endOfTrackWatcherActive && enabled ->
+            ToggleAction.ARM_END_OF_TRACK_ALONE
+        else -> ToggleAction.NONE
+    }
+
+    /**
+     * Fade during the duration phase only when expiry
+     * will really pause. Combined over a library track
+     * keeps full volume until the track's own end
+     * fade; over a stream the expiry fade still runs.
+     */
+    fun fadeDuringDuration(
+        finishTrack: Boolean,
+        hasLibraryTrack: Boolean,
+    ): Boolean = expiryAction(finishTrack, hasLibraryTrack) ==
+        ExpiryAction.PAUSE
 }
 
 /**
@@ -359,6 +451,18 @@ class PlayerViewModel(
     /** Sleep at the end of the current track instead of a duration. */
     private val _sleepEndOfTrack = MutableStateFlow(false)
     val sleepEndOfTrack: StateFlow<Boolean> = _sleepEndOfTrack.asStateFlow()
+
+    /**
+     * Combined sleep (v4.38): a duration timer is
+     * running AND, when it expires, the current
+     * library track finishes before pausing. False
+     * for a plain duration and for end-of-track alone
+     * (that is [sleepEndOfTrack]); persisted with the
+     * deadline so a restart re-arms the combination.
+     */
+    private val _sleepFinishTrack = MutableStateFlow(false)
+    val sleepFinishTrack: StateFlow<Boolean> =
+        _sleepFinishTrack.asStateFlow()
     private var sleepTimerJob: Job? = null
 
     /**
@@ -1453,8 +1557,18 @@ class PlayerViewModel(
      * clears silently and never pauses new playback. It only
      * pauses and scales volume: the queue, category isolation,
      * and the service-side repeat counter are untouched.
+     *
+     * Combined (v4.38): with [finishTrack] the expiry does
+     * not pause a library track mid-song — it hands over
+     * to the end-of-track watcher, which fades and pauses
+     * at that track's end. Radio/podcast/preview have no
+     * track end, so they still pause at expiry. The flag
+     * persists with the deadline (never in backup).
      */
-    fun setSleepTimer(minutes: Int?) {
+    fun setSleepTimer(
+        minutes: Int?,
+        finishTrack: Boolean = false,
+    ) {
         val totalMs = minutes
             ?.coerceAtMost(1440)
             ?.let { SleepTimerPolicy.totalMsForMinutes(it) }
@@ -1463,13 +1577,69 @@ class PlayerViewModel(
             sleepTimerJob?.cancel()
             sleepTimerJob = null
             _sleepEndOfTrack.value = false
+            _sleepFinishTrack.value = false
             resetSleepFade()
             _sleepTimerMinutes.value = null
             _sleepRemainingMs.value = null
             settings.clearSleepTimer()
             return
         }
-        startSleepTimer(totalMs, persistTotalMs = totalMs)
+        startSleepTimer(
+            totalMs,
+            persistTotalMs = totalMs,
+            finishTrack = finishTrack,
+        )
+    }
+
+    /**
+     * Turn finish-current-track on/off (v4.38) without
+     * disturbing a running duration: combined flag on
+     * a live timer, end-of-track alone when nothing
+     * runs, cancel when the watcher alone runs. The
+     * countdown, deadline and fade base never restart
+     * for a flag flip — only the persisted flag and
+     * the expiry behaviour change. Returns true when
+     * something changed.
+     */
+    fun setSleepFinishTrack(enabled: Boolean): Boolean {
+        return when (
+            SleepCombinedPolicy.toggleAction(
+                hasDuration = _sleepTimerMinutes.value != null,
+                endOfTrackWatcherActive =
+                    _sleepEndOfTrack.value,
+                enabled = enabled,
+            )
+        ) {
+            SleepCombinedPolicy.ToggleAction
+                .SET_COMBINED_FLAG -> {
+                if (_sleepFinishTrack.value == enabled) {
+                    false
+                } else {
+                    _sleepFinishTrack.value = enabled
+                    // Persist the flag with the SAME
+                    // deadline/total: a restart re-arms
+                    // the exact combination.
+                    settings.saveSleepTimer(
+                        deadlineMs =
+                            settings.sleepTimerDeadlineMs,
+                        totalMs = settings.sleepTimerTotalMs,
+                        finishTrack = enabled,
+                    )
+                    true
+                }
+            }
+            SleepCombinedPolicy.ToggleAction
+                .ARM_END_OF_TRACK_ALONE -> {
+                setSleepEndOfTrack()
+                true
+            }
+            SleepCombinedPolicy.ToggleAction
+                .CANCEL_END_OF_TRACK_ALONE -> {
+                setSleepTimer(null)
+                true
+            }
+            SleepCombinedPolicy.ToggleAction.NONE -> false
+        }
     }
 
     /**
@@ -1478,13 +1648,18 @@ class PlayerViewModel(
      * total remaining. Extending mid-fade puts the listening
      * volume back through [resetSleepFade] first, so the
      * fade restarts from the real base at the new end.
-     * End-of-track sleep is not extended (it has no fixed
-     * remainder to add to) and is never persisted. Returns
-     * false when nothing was extended.
+     * End-of-track sleep alone is not extended (it has no
+     * fixed remainder to add to) and is never persisted;
+     * a combined timer extends its duration and keeps
+     * the finish-track flag (v4.38). Returns false when
+     * nothing was extended.
      */
     fun extendSleepTimer(addMinutes: Int = 10): Boolean {
-        if (_sleepEndOfTrack.value ||
-            _sleepTimerMinutes.value == null
+        if (!SleepCombinedPolicy.extendAllowed(
+                hasDuration = _sleepTimerMinutes.value != null,
+                endOfTrackWatcherActive =
+                    _sleepEndOfTrack.value,
+            )
         ) {
             return false
         }
@@ -1500,6 +1675,7 @@ class PlayerViewModel(
         startSleepTimer(
             extendedMs,
             persistTotalMs = extendedMs,
+            finishTrack = _sleepFinishTrack.value,
             resetFade = false,
         )
         return true
@@ -1508,7 +1684,8 @@ class PlayerViewModel(
     /**
      * Re-arm a persisted duration timer on start (v4.34).
      * Only a still-future deadline re-arms; expired/corrupt
-     * state clears silently with no pause, ever.
+     * state clears silently with no pause, ever. The
+     * combined finish-track flag re-arms with it (v4.38).
      */
     private fun restorePersistedSleepTimer() {
         when (
@@ -1516,11 +1693,13 @@ class PlayerViewModel(
                 deadlineMs = settings.sleepTimerDeadlineMs,
                 totalMs = settings.sleepTimerTotalMs,
                 nowMs = System.currentTimeMillis(),
+                finishTrack = settings.sleepTimerFinishTrack,
             )
         ) {
             is SleepTimerRestoreDecision.Rearm -> startSleepTimer(
                 decision.remainingMs,
                 persistTotalMs = decision.totalMs,
+                finishTrack = decision.finishTrack,
             )
             SleepTimerRestoreDecision.Clear ->
                 settings.clearSleepTimer()
@@ -1530,13 +1709,14 @@ class PlayerViewModel(
 
     /**
      * Arm a duration timer for [remainingMs] from now and
-     * persist deadline + [persistTotalMs]. Shared by set,
-     * extend, and restart re-arm so fade, countdown, and
-     * persistence can never drift apart.
+     * persist deadline + [persistTotalMs] + [finishTrack].
+     * Shared by set, extend, and restart re-arm so fade,
+     * countdown, and persistence can never drift apart.
      */
     private fun startSleepTimer(
         remainingMs: Long,
         persistTotalMs: Long,
+        finishTrack: Boolean = false,
         resetFade: Boolean = true,
     ) {
         // Tell the service first: arming cancels any crossfade
@@ -1546,6 +1726,7 @@ class PlayerViewModel(
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _sleepEndOfTrack.value = false
+        _sleepFinishTrack.value = finishTrack
         if (resetFade) resetSleepFade()
         _sleepTimerMinutes.value =
             SleepTimerPolicy.minutesForRemaining(remainingMs)
@@ -1555,6 +1736,7 @@ class PlayerViewModel(
                 System.currentTimeMillis(), remainingMs,
             ),
             totalMs = persistTotalMs,
+            finishTrack = finishTrack,
         )
         val fadeWindowMs = SleepFade.fadeWindowMs(remainingMs)
         sleepTimerJob = viewModelScope.launch {
@@ -1567,17 +1749,53 @@ class PlayerViewModel(
                 delay(remaining.coerceAtMost(250L))
                 remaining = deadlineMs - System.nanoTime() / 1_000_000L
                 _sleepRemainingMs.value = remaining.coerceAtLeast(0L)
-                applySleepFade(remaining, fadeWindowMs)
+                // Combined over a library track (v4.38):
+                // expiry will not pause, so no duration
+                // fade — the track-end watcher fades at
+                // the real end. Over a stream expiry
+                // pauses, so the fade runs as before.
+                if (SleepCombinedPolicy.fadeDuringDuration(
+                        finishTrack = finishTrack,
+                        hasLibraryTrack =
+                            controller.currentSong.value != null,
+                    )
+                ) {
+                    applySleepFade(remaining, fadeWindowMs)
+                } else {
+                    sleepBaseVolume?.let {
+                        controller.setVolume(it)
+                    }
+                }
             }
-            // Clear persistence before pausing: a process
-            // death right here must not re-arm a spent timer.
+            // Clear persistence before pausing/handing
+            // over: a process death right here must not
+            // re-arm a spent timer.
             settings.clearSleepTimer()
-            controller.setVolume(0f)
-            controller.pause()
-            resetSleepFade()
-            notifySleepArmed(false)
             _sleepTimerMinutes.value = null
-            _sleepRemainingMs.value = null
+            _sleepFinishTrack.value = false
+            when (
+                SleepCombinedPolicy.expiryAction(
+                    finishTrack = finishTrack,
+                    hasLibraryTrack =
+                        controller.currentSong.value != null,
+                )
+            ) {
+                SleepCombinedPolicy.ExpiryAction
+                    .HAND_TO_END_OF_TRACK -> {
+                    // Library track finishes first: the
+                    // watcher owns fade + pause from
+                    // here, sleep stays armed throughout.
+                    resetSleepFade()
+                    startEndOfTrackWatcher()
+                }
+                SleepCombinedPolicy.ExpiryAction.PAUSE -> {
+                    controller.setVolume(0f)
+                    controller.pause()
+                    resetSleepFade()
+                    notifySleepArmed(false)
+                    _sleepRemainingMs.value = null
+                }
+            }
         }
     }
 
@@ -1600,10 +1818,22 @@ class PlayerViewModel(
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _sleepTimerMinutes.value = null
-        _sleepEndOfTrack.value = true
+        _sleepFinishTrack.value = false
         _sleepRemainingMs.value = null
         settings.clearSleepTimer()
         resetSleepFade()
+        startEndOfTrackWatcher()
+    }
+
+    /**
+     * The end-of-track watcher itself (v4.38 split):
+     * armed alone by [setSleepEndOfTrack], or handed
+     * over to at combined-timer expiry for the library
+     * track playing then. Sleep stays armed for the
+     * whole watch; the watcher disarms on finish.
+     */
+    private fun startEndOfTrackWatcher() {
+        _sleepEndOfTrack.value = true
         val policy = SleepEndOfTrackPolicy(
             startSongId = controller.currentSong.value?.id,
             startRepeatWrapCount = controller.repeatWrapCount.value,

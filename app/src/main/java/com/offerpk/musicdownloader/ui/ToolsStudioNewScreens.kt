@@ -554,61 +554,49 @@ private fun LiveRadioSection(
         .collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying
         .collectAsStateWithLifecycle()
+    // Buffering truth (v4.38): remember which station
+    // already reached READY, so a later BUFFERING is a
+    // rebuffer ("Buffering"), not a first "Connecting".
+    // Keyed by uuid+URL: a healed URL starts fresh.
+    var readyStationKey by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    val radioKey = radio?.let {
+        it.uuid + "|" + it.streamUrl
+    }
+    LaunchedEffect(playbackState, radioKey) {
+        if (playbackState ==
+            RadioPlaybackPolicy.STATE_READY &&
+            radioKey != null
+        ) {
+            readyStationKey = radioKey
+        }
+    }
     val radioState = RadioPlaybackPolicy.state(
         hasStation = radio != null,
         playbackState = playbackState,
         isPlaying = isPlaying,
         hasError = playerError != null,
+        everReady = radioKey != null &&
+            readyStationKey == radioKey,
     )
-    // v4.30 favourite heal: a favourited station whose
-    // saved stream URL died is refreshed by uuid once
-    // per dead URL and replayed; a still-dead heal
-    // cannot loop (attempt key remembered).
-    var healAttempted by rememberSaveable {
-        mutableStateOf("")
-    }
-    val healScope = rememberCoroutineScope()
-    LaunchedEffect(playerError, radio?.uuid, radio?.streamUrl) {
-        val station = radio ?: return@LaunchedEffect
-        if (playerError == null) return@LaunchedEffect
-        val attempted = healAttempted
-            .split("\n").filter { it.isNotBlank() }.toSet()
-        if (!RadioBrowser.shouldHealFavourite(
-                station,
-                isFavourite = RadioListLogic.isFavourite(
-                    favourites, station,
-                ),
-                attemptedKeys = attempted,
-                errorCode = playerError?.errorCode,
-            )
-        ) {
-            return@LaunchedEffect
-        }
-        val key = RadioBrowser.healAttemptKey(station)
-            ?: return@LaunchedEffect
-        healScope.launch {
-            val healed = withContext(Dispatchers.IO) {
-                runCatching {
-                    RadioBrowser.fetchByUuid(station.uuid)
-                }.getOrNull()
-            }
-            // v4.31: the attempt burns only when the
-            // directory actually answered; a failed
-            // fetch (offline) keeps the heal for later.
-            if (healed == null) return@launch
-            healAttempted = (attempted + key).toList()
-                .takeLast(20).joinToString("\n")
-            if (healed.streamUrl != station.streamUrl) {
-                val refreshed = RadioListLogic.dedupe(
-                    RadioBrowser.refreshFavourites(
-                        favourites, listOf(healed),
-                    ),
-                )
-                favourites = refreshed
-                settings.radioFavouritesRaw =
-                    RadioBrowser.encodeStations(refreshed)
-                playerViewModel.playRadio(healed)
-            }
+    // Favourite heal lives in PlaybackService (v4.38),
+    // so it also runs in the background; this screen
+    // no longer races it. The service merges the healed
+    // URL into stored favourites — re-read them when
+    // playback recovers so this screen never shows (or
+    // re-saves) the dead URL over the healed one. A
+    // toggle/browse save on this screen writes storage
+    // and state together, so adopting storage only ever
+    // picks up the service's heal.
+    LaunchedEffect(playbackState, playerError) {
+        val stored = RadioListLogic.dedupe(
+            RadioBrowser.decodeStations(
+                settings.radioFavouritesRaw,
+            ),
+        )
+        if (stored != favourites) {
+            favourites = stored
         }
     }
 
@@ -997,6 +985,8 @@ private fun LiveRadioSection(
                         when (radioState) {
                             RadioPlaybackUiState.LOADING ->
                                 R.string.radio_connecting
+                            RadioPlaybackUiState.BUFFERING ->
+                                R.string.radio_buffering
                             RadioPlaybackUiState.PLAYING ->
                                 R.string.radio_playing_badge
                             RadioPlaybackUiState.PAUSED ->
@@ -1411,6 +1401,8 @@ private fun StationRow(
         when (playbackState) {
             RadioPlaybackUiState.LOADING ->
                 stringResource(R.string.radio_connecting)
+            RadioPlaybackUiState.BUFFERING ->
+                stringResource(R.string.radio_buffering)
             RadioPlaybackUiState.PAUSED ->
                 stringResource(R.string.radio_paused)
             RadioPlaybackUiState.FAILED ->
@@ -1468,8 +1460,9 @@ private fun StationRow(
                 if (stateLabel != null) {
                     Text(
                         text = when (playbackState) {
-                            RadioPlaybackUiState.LOADING ->
-                                "… " + stateLabel
+                            RadioPlaybackUiState.LOADING,
+                            RadioPlaybackUiState.BUFFERING,
+                            -> "… " + stateLabel
                             RadioPlaybackUiState.PAUSED ->
                                 "❚❚ " + stateLabel
                             RadioPlaybackUiState.FAILED ->

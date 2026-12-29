@@ -40,6 +40,35 @@ object QueueCardLabel {
         val category: ContentCategory?,
     )
 
+    /**
+     * Category pill on a held / queue / podcast card
+     * (v4.38): the pill names the card's own section so
+     * Songs, Naat and Qawwali work is recognisable at a
+     * glance and never mixed. Podcast is its own pill,
+     * deliberately NOT a [ContentCategory] — an episode
+     * is never a song section. Auto (no section chosen
+     * yet) is a neutral pill; an unknown owner gets no
+     * pill at all rather than a guessed section.
+     */
+    enum class Pill { SONGS, NAAT, QAWWALI, AUTO, PODCAST }
+
+    /** Pill for a song-engine card; null = unknown. */
+    fun pill(
+        owner: String,
+        category: ContentCategory?,
+    ): Pill? {
+        if (owner !in knownOwners) return null
+        return when (category) {
+            ContentCategory.SONGS -> Pill.SONGS
+            ContentCategory.NAAT -> Pill.NAAT
+            ContentCategory.QAWWALI -> Pill.QAWWALI
+            null -> Pill.AUTO
+        }
+    }
+
+    /** Pill for a podcast card: always its own. */
+    fun podcastPill(): Pill = Pill.PODCAST
+
     private val knownOwners = setOf("youtube", "facebook", "tiktok")
 
     fun label(

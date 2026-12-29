@@ -1,6 +1,9 @@
 package com.offerpk.musicdownloader.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,6 +33,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -176,6 +183,40 @@ fun DownloadsQueueScreen(
         }
     }
     val podcastCounts = PodcastQueueJobs.counts(podcastJobs)
+    // Category filter (v4.38), display-only: chips hide
+    // cards, never jobs. Every bulk button below (cancel
+    // all queued / held, retry all, clear) and its count
+    // stays on the TOTAL list whatever chip is picked.
+    var categoryFilter by remember {
+        mutableStateOf(DownloadQueueUx.CategoryFilter.ALL)
+    }
+    val filterCounts = DownloadQueueUx.filterCounts(
+        categories = snapshots.map { it.category } +
+            waitingJobs.map { it.category } +
+            heldJobs.map { it.category },
+        podcastCount = podcastJobs.size,
+    )
+    val visibleWaiting = waitingJobs.filter {
+        DownloadQueueUx.matchesFilter(categoryFilter, it.category)
+    }
+    // Held numbering is the saved-list place, so the
+    // original index rides along through the filter.
+    val visibleHeld = heldJobs.withIndex().filter {
+        DownloadQueueUx.matchesFilter(
+            categoryFilter, it.value.category,
+        )
+    }
+    val visiblePodcast = podcastJobs.filter {
+        DownloadQueueUx.matchesPodcastFilter(categoryFilter)
+    }
+    fun visibleSnapshots(
+        list: List<DownloadQueue.Snapshot>,
+    ): List<DownloadQueue.Snapshot> = list.filter {
+        DownloadQueueUx.matchesFilter(categoryFilter, it.category)
+    }
+    val visibleCardCount = visibleWaiting.size +
+        visibleHeld.size + visiblePodcast.size +
+        visibleSnapshots(snapshots).size
     val failedGroups = DownloadQueueUx.failedGroups(jobs)
     val failedByCategory = DownloadQueueUx.failedByCategory(jobs)
     val clipboard = LocalClipboardManager.current
@@ -371,21 +412,28 @@ fun DownloadsQueueScreen(
                             Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            stringResource(
-                                when {
-                                    feedback.startsWith(
-                                        "cancelled:",
-                                    ) -> R.string
-                                        .downloads_feedback_cancelled_queued
-                                    feedback.startsWith(
-                                        "heldcancelled:",
-                                    ) -> R.string
-                                        .downloads_feedback_held_cancelled
-                                    else -> R.string
-                                        .downloads_feedback_retrying
-                                },
-                                count,
-                            ),
+                            if (feedback.startsWith("movedfront:")) {
+                                stringResource(
+                                    R.string
+                                        .downloads_feedback_moved_front,
+                                )
+                            } else {
+                                stringResource(
+                                    when {
+                                        feedback.startsWith(
+                                            "cancelled:",
+                                        ) -> R.string
+                                            .downloads_feedback_cancelled_queued
+                                        feedback.startsWith(
+                                            "heldcancelled:",
+                                        ) -> R.string
+                                            .downloads_feedback_held_cancelled
+                                        else -> R.string
+                                            .downloads_feedback_retrying
+                                    },
+                                    count,
+                                )
+                            },
                             color = MaterialTheme.colorScheme
                                 .inverseOnSurface,
                             modifier = Modifier.weight(1f),
@@ -593,6 +641,128 @@ fun DownloadsQueueScreen(
                 }
             }
         }
+        // Category filter chips (v4.38): shown only when
+        // more than one bucket really has cards, so a
+        // single-section queue stays uncluttered. Counts
+        // are cards each chip would show; bulk counts in
+        // the summary above stay total (display-only).
+        val nonEmptyBuckets = filterCounts.count {
+            (filter, count) ->
+            filter != DownloadQueueUx.CategoryFilter.ALL &&
+                count > 0
+        }
+        if (nonEmptyBuckets > 1) {
+            item(key = "queue-category-filter") {
+                val allLabel = stringResource(
+                    R.string.downloads_filter_all,
+                )
+                val podcastLabel = stringResource(
+                    R.string.tab_podcast,
+                )
+                val themeConfig = LocalThemeStudioConfig.current
+                val themeDark = LocalThemeDark.current
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement =
+                        Arrangement.spacedBy(8.dp),
+                ) {
+                    DownloadQueueUx.CategoryFilter.entries
+                        .forEach { filter ->
+                            val count = filterCounts[filter] ?: 0
+                            if (filter !=
+                                DownloadQueueUx
+                                    .CategoryFilter.ALL &&
+                                count == 0
+                            ) {
+                                return@forEach
+                            }
+                            val label = when (filter) {
+                                DownloadQueueUx
+                                    .CategoryFilter.ALL -> allLabel
+                                DownloadQueueUx
+                                    .CategoryFilter.SONGS ->
+                                    categoryLabels[
+                                        ContentCategory.SONGS
+                                    ] ?: allLabel
+                                DownloadQueueUx
+                                    .CategoryFilter.NAAT ->
+                                    categoryLabels[
+                                        ContentCategory.NAAT
+                                    ] ?: allLabel
+                                DownloadQueueUx
+                                    .CategoryFilter.QAWWALI ->
+                                    categoryLabels[
+                                        ContentCategory.QAWWALI
+                                    ] ?: allLabel
+                                DownloadQueueUx
+                                    .CategoryFilter.AUTO ->
+                                    categoryLabels[null]
+                                        ?: allLabel
+                                DownloadQueueUx
+                                    .CategoryFilter.PODCAST ->
+                                    podcastLabel
+                            }
+                            val sectionCategory = when (filter) {
+                                DownloadQueueUx
+                                    .CategoryFilter.SONGS ->
+                                    ContentCategory.SONGS
+                                DownloadQueueUx
+                                    .CategoryFilter.NAAT ->
+                                    ContentCategory.NAAT
+                                DownloadQueueUx
+                                    .CategoryFilter.QAWWALI ->
+                                    ContentCategory.QAWWALI
+                                else -> null
+                            }
+                            val chipColors = sectionCategory
+                                ?.let { cat ->
+                                    val (container, onContainer, _) =
+                                        ThemeStudio.sectionColors(
+                                            themeConfig,
+                                            cat,
+                                            systemDark = themeDark,
+                                        )
+                                    FilterChipDefaults
+                                        .filterChipColors(
+                                            selectedContainerColor =
+                                                Color(container),
+                                            selectedLabelColor =
+                                                Color(onContainer),
+                                        )
+                                } ?: FilterChipDefaults
+                                .filterChipColors()
+                            FilterChip(
+                                selected =
+                                    categoryFilter == filter,
+                                onClick = {
+                                    categoryFilter = filter
+                                },
+                                label = {
+                                    Text("$label ($count)")
+                                },
+                                colors = chipColors,
+                            )
+                        }
+                }
+            }
+            if (categoryFilter !=
+                DownloadQueueUx.CategoryFilter.ALL &&
+                visibleCardCount == 0
+            ) {
+                item(key = "queue-category-filter-empty") {
+                    Text(
+                        stringResource(
+                            R.string.downloads_filter_empty,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            }
+        }
         podcastStorageBanner?.let { banner ->
             item(key = "podcast-storage-banner") {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -713,7 +883,7 @@ fun DownloadsQueueScreen(
         }
         // Gate-held jobs from EVERY engine (v3.43): a held
         // Facebook/TikTok job used to be invisible here.
-        waitingJobs.forEach { waiting ->
+        visibleWaiting.forEach { waiting ->
             item(key = "waiting-${waiting.owner}-${waiting.gate}-" +
                 "${waiting.url}-${waiting.category}-${waiting.options}") {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -733,6 +903,9 @@ fun DownloadsQueueScreen(
                                 },
                             ),
                             style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics {
+                                heading()
+                            },
                         )
                         Text(
                             waiting.url,
@@ -775,18 +948,46 @@ fun DownloadsQueueScreen(
                             verticalArrangement =
                                 Arrangement.spacedBy(8.dp),
                         ) {
-                            Button(onClick = {
-                                onDownloadWaitingNow(waiting)
-                            }) {
+                            val waitingName =
+                                LibrarySearchText.bidiIsolate(
+                                    waiting.url,
+                                )
+                            val waitingDownloadName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_download_now,
+                                    waitingName,
+                                )
+                            val waitingCancelName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_cancel,
+                                    waitingName,
+                                )
+                            Button(
+                                onClick = {
+                                    onDownloadWaitingNow(waiting)
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        waitingDownloadName
+                                },
+                            ) {
                                 Text(
                                     stringResource(
                                         R.string.download_now_anyway,
                                     ),
                                 )
                             }
-                            OutlinedButton(onClick = {
-                                onCancelWaiting(waiting)
-                            }) {
+                            OutlinedButton(
+                                onClick = {
+                                    onCancelWaiting(waiting)
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        waitingCancelName
+                                },
+                            ) {
                                 Text(
                                     stringResource(
                                         R.string.downloads_wifi_cancel,
@@ -802,7 +1003,7 @@ fun DownloadsQueueScreen(
         // running job, previously invisible here. Each card
         // carries its own category + snapshot label, and its
         // buttons act on exactly that pair.
-        heldJobs.forEach { held ->
+        visibleHeld.forEach { (heldIndex, held) ->
             item(
                 key = "held-${held.owner}-${held.url}-" +
                     "${held.category}-${held.options}",
@@ -817,15 +1018,37 @@ fun DownloadsQueueScreen(
                                 R.string.downloads_held_saved_title,
                             ),
                             style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics {
+                                heading()
+                            },
                         )
+                        // Held number (v4.38): this link's
+                        // place in the whole saved list —
+                        // the filter never renumbers it.
                         Text(
-                            held.url,
+                            stringResource(
+                                R.string.downloads_held_number,
+                                heldIndex + 1,
+                                heldJobs.size,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme
                                 .onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
+                        // Selectable URL (v4.38): long-press
+                        // selects; Copy below gives the
+                        // whole link even when it ellipsises.
+                        SelectionContainer {
+                            Text(
+                                held.url,
+                                style = MaterialTheme
+                                    .typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         QueueCardLabelText(
                             owner = held.owner,
                             options = held.options,
@@ -907,7 +1130,32 @@ fun DownloadsQueueScreen(
                             verticalArrangement =
                                 Arrangement.spacedBy(8.dp),
                         ) {
-                            Button(onClick = { onStartHeld(held) }) {
+                            val heldName =
+                                LibrarySearchText.bidiIsolate(
+                                    held.url,
+                                )
+                            val heldStartName = stringResource(
+                                R.string
+                                    .downloads_a11y_start_saved,
+                                heldName,
+                            )
+                            val heldCopyName = stringResource(
+                                R.string
+                                    .downloads_a11y_copy_link,
+                                heldName,
+                            )
+                            val heldCancelName = stringResource(
+                                R.string
+                                    .downloads_a11y_cancel_saved,
+                                heldName,
+                            )
+                            Button(
+                                onClick = { onStartHeld(held) },
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        heldStartName
+                                },
+                            ) {
                                 Text(
                                     stringResource(
                                         R.string.download_now_anyway,
@@ -915,7 +1163,28 @@ fun DownloadsQueueScreen(
                                 )
                             }
                             OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(
+                                        AnnotatedString(held.url),
+                                    )
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        heldCopyName
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.repair_copy_link,
+                                    ),
+                                )
+                            }
+                            OutlinedButton(
                                 onClick = { onCancelHeld(held) },
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        heldCancelName
+                                },
                             ) {
                                 Text(
                                     stringResource(
@@ -936,7 +1205,7 @@ fun DownloadsQueueScreen(
         // Download Now Anyway exists only for schedule-held
         // episodes, exactly like the podcast tab, so Wi-Fi and
         // budget rules are never bypassed from here.
-        if (podcastJobs.isNotEmpty()) {
+        if (visiblePodcast.isNotEmpty()) {
             item {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -966,7 +1235,7 @@ fun DownloadsQueueScreen(
                 }
             }
         }
-        podcastJobs.forEach { job ->
+        visiblePodcast.forEach { job ->
             item(key = "podcast-${job.id}-${job.kind}") {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -979,19 +1248,30 @@ fun DownloadsQueueScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = stringResource(
-                                R.string.downloads_podcast_label,
-                            ) + " · " + job.show.ifBlank {
-                                stringResource(
-                                    R.string.pc_episode_unknown_show,
-                                )
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        // Podcast pill (v4.38): its own pill,
+                        // never a Songs/Naat/Qawwali section.
+                        Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            CategoryPill(
+                                QueueCardLabel.podcastPill(),
+                            )
+                            Text(
+                                text = job.show.ifBlank {
+                                    stringResource(
+                                        R.string
+                                            .pc_episode_unknown_show,
+                                    )
+                                },
+                                style = MaterialTheme
+                                    .typography.labelMedium,
+                                color = MaterialTheme
+                                    .colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
                             text = when (job.kind) {
                                 PodcastQueueJobs.Kind.DOWNLOADING ->
@@ -1122,10 +1402,58 @@ fun DownloadsQueueScreen(
                             verticalArrangement =
                                 Arrangement.spacedBy(8.dp),
                         ) {
+                            val episodeName =
+                                LibrarySearchText.bidiIsolate(
+                                    job.title,
+                                )
+                            val podcastDownloadName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_download_now,
+                                    episodeName,
+                                )
+                            val podcastRetryName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_retry,
+                                    episodeName,
+                                )
+                            val podcastMoveName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_move_front,
+                                    episodeName,
+                                )
+                            val podcastCapName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_podcast_cap_cancel,
+                                    episodeName,
+                                )
+                            val podcastCancelName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_podcast_cancel,
+                                    episodeName,
+                                )
+                            val podcastDismissName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_podcast_dismiss,
+                                    episodeName,
+                                )
                             if (job.canDownloadNowAnyway) {
-                                Button(onClick = {
-                                    onPodcastDownloadNowAnyway(job.id)
-                                }) {
+                                Button(
+                                    onClick = {
+                                        onPodcastDownloadNowAnyway(
+                                            job.id,
+                                        )
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            podcastDownloadName
+                                    },
+                                ) {
                                     Text(
                                         stringResource(
                                             R.string.download_now_anyway,
@@ -1134,9 +1462,15 @@ fun DownloadsQueueScreen(
                                 }
                             }
                             if (job.canRetry) {
-                                Button(onClick = {
-                                    onPodcastRetry(job.id)
-                                }) {
+                                Button(
+                                    onClick = {
+                                        onPodcastRetry(job.id)
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            podcastRetryName
+                                    },
+                                ) {
                                     Text(
                                         stringResource(
                                             R.string.downloads_retry,
@@ -1144,12 +1478,61 @@ fun DownloadsQueueScreen(
                                     )
                                 }
                             }
+                            // Move to front (v4.38): a queued
+                            // episode that is not already the
+                            // first queued one. Gates and
+                            // status are the manager's rules,
+                            // unchanged by this tap.
+                            val queuedIndex = podcastJobs
+                                .filter {
+                                    it.kind ==
+                                        PodcastQueueJobs.Kind.QUEUED
+                                }
+                                .indexOfFirst { it.id == job.id }
+                            if (DownloadQueueUx
+                                    .showPodcastMoveToFront(
+                                        isQueued = job.kind ==
+                                            PodcastQueueJobs
+                                                .Kind.QUEUED,
+                                        queuedIndex = queuedIndex,
+                                    )
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        com.offerpk
+                                            .musicdownloader.download
+                                            .PodcastDownloadManager
+                                            .moveQueuedEpisodeToFront(job.id)
+                                        queueFeedback =
+                                            "movedfront:0"
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            podcastMoveName
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string
+                                                .downloads_move_to_front,
+                                        ),
+                                    )
+                                }
+                            }
                             if (job.cancelClearsMarkerOnly) {
                                 // Cap-held: clears only the
                                 // auto marker, episode stays.
-                                OutlinedButton(onClick = {
-                                    onPodcastCancelCapHeld(job.id)
-                                }) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onPodcastCancelCapHeld(
+                                            job.id,
+                                        )
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            podcastCapName
+                                    },
+                                ) {
                                     Text(
                                         stringResource(
                                             R.string
@@ -1158,9 +1541,15 @@ fun DownloadsQueueScreen(
                                     )
                                 }
                             } else if (job.canCancel) {
-                                OutlinedButton(onClick = {
-                                    onPodcastCancel(job.id)
-                                }) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onPodcastCancel(job.id)
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            podcastCancelName
+                                    },
+                                ) {
                                     Text(
                                         stringResource(
                                             R.string.pc_cancel_download,
@@ -1169,9 +1558,17 @@ fun DownloadsQueueScreen(
                                 }
                             }
                             if (job.canDismissFailed) {
-                                OutlinedButton(onClick = {
-                                    onPodcastDismissFailed(job.id)
-                                }) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onPodcastDismissFailed(
+                                            job.id,
+                                        )
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            podcastDismissName
+                                    },
+                                ) {
                                     Text(
                                         stringResource(
                                             R.string
@@ -1193,7 +1590,11 @@ fun DownloadsQueueScreen(
             if (sectionJobs.isEmpty()) return
             if (showTitle) {
                 item {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
                 }
             }
             // v2.66: queue cards form a responsive grid (1 column
@@ -1291,17 +1692,45 @@ fun DownloadsQueueScreen(
                                     Arrangement.spacedBy(8.dp),
                             ) {
                                 diagnosis.variants.forEach { variant ->
-                                    Button(onClick = {
-                                        retryVariant(job, variant.url)
-                                    }) {
+                                    val variantName =
+                                        repairVariantLabel(
+                                            variant.kind,
+                                        ) + ": " +
+                                        LibrarySearchText
+                                            .bidiIsolate(job.label)
+                                    Button(
+                                        onClick = {
+                                            retryVariant(
+                                                job, variant.url,
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .semantics {
+                                                contentDescription =
+                                                    variantName
+                                            },
+                                    ) {
                                         Text(repairVariantLabel(variant.kind))
                                     }
                                 }
-                                OutlinedButton(onClick = {
-                                    clipboard.setText(
-                                        AnnotatedString(job.url),
+                                val repairCopyName =
+                                    stringResource(
+                                        R.string
+                                            .downloads_a11y_copy_link,
+                                        LibrarySearchText
+                                            .bidiIsolate(job.label),
                                     )
-                                }) {
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(
+                                            AnnotatedString(job.url),
+                                        )
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            repairCopyName
+                                    },
+                                ) {
                                     Text(
                                         stringResource(
                                             R.string.repair_copy_link,
@@ -1314,7 +1743,11 @@ fun DownloadsQueueScreen(
                         if (job.status == DownloadQueue.JobStatus.ACTIVE &&
                             downloading != null
                         ) {
-                            if (downloading.percent >= 0) {
+                            if (DownloadQueueUx.activeProgress(
+                                    downloading.percent,
+                                ) == DownloadQueueUx
+                                    .ActiveProgress.DETERMINATE
+                            ) {
                                 // v4.01: one semantics node,
                                 // quantized to 25% steps on
                                 // focus only; live progress
@@ -1322,7 +1755,10 @@ fun DownloadsQueueScreen(
                                 val quantized =
                                     (downloading.percent.toInt() / 25) * 25
                                 LinearProgressIndicator(
-                                    progress = { downloading.percent / 100f },
+                                    progress = {
+                                        (downloading.percent / 100f)
+                                            .coerceIn(0f, 1f)
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .semantics {
@@ -1333,6 +1769,16 @@ fun DownloadsQueueScreen(
                                 Text(
                                     "${downloading.percent.toInt()}%",
                                     modifier = Modifier
+                                        .clearAndSetSemantics { },
+                                )
+                            } else {
+                                // Unknown percent (v4.38): an
+                                // indeterminate bar, never a
+                                // frozen 0% that looks stuck
+                                // and never a made-up number.
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
                                         .clearAndSetSemantics { },
                                 )
                             }
@@ -1444,19 +1890,65 @@ fun DownloadsQueueScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            val jobName =
+                                LibrarySearchText.bidiIsolate(
+                                    job.label,
+                                )
+                            val moveFrontName = stringResource(
+                                R.string
+                                    .downloads_a11y_move_front,
+                                jobName,
+                            )
+                            val cancelName = stringResource(
+                                R.string.downloads_a11y_cancel,
+                                jobName,
+                            )
+                            val retryName = stringResource(
+                                R.string.downloads_a11y_retry,
+                                jobName,
+                            )
                             // Move to front (v4.36): pair-exact,
                             // in-line jobs only — a retry-backoff
                             // card has no place to move from.
-                            if (job.status ==
-                                DownloadQueue.JobStatus.QUEUED &&
-                                !job.retryWaiting
+                            // v4.38: the card already first in
+                            // line hides the button (no no-op
+                            // tap), and a real move confirms.
+                            val jobPosition = positionByPair[
+                                listOf(
+                                    job.owner, job.url,
+                                    job.category?.name,
+                                    job.options,
+                                ),
+                            ]
+                            if (DownloadQueueUx.showMoveToFront(
+                                    DownloadQueueUx.Job(
+                                        owner = job.owner,
+                                        url = job.url,
+                                        status = job.status,
+                                        category = job.category,
+                                        options = job.options,
+                                        retryWaiting =
+                                            job.retryWaiting,
+                                    ),
+                                    jobPosition,
+                                )
                             ) {
-                                OutlinedButton(onClick = {
-                                    DownloadQueue.moveQueuedToFront(
-                                        job.owner, job.url,
-                                        job.category, job.options,
-                                    )
-                                }) {
+                                OutlinedButton(
+                                    onClick = {
+                                        DownloadQueue
+                                            .moveQueuedToFront(
+                                                job.owner, job.url,
+                                                job.category,
+                                                job.options,
+                                            )
+                                        queueFeedback =
+                                            "movedfront:0"
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            moveFrontName
+                                    },
+                                ) {
                                     Text(
                                         stringResource(
                                             R.string
@@ -1471,21 +1963,35 @@ fun DownloadsQueueScreen(
                                 // Label truth (v4.36): this tap
                                 // cancels; nothing here pauses,
                                 // so the button says only Cancel.
-                                OutlinedButton(onClick = {
-                                    if (job.status == DownloadQueue.JobStatus.QUEUED) {
-                                        DownloadQueue.removeQueued(
-                                            job.owner, job.url,
-                                            job.category, job.options,
-                                        )
-                                    } else {
-                                        onCancelOwner(job.owner)
-                                    }
-                                }) { Text(stringResource(R.string.library_cancel)) }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (job.status == DownloadQueue.JobStatus.QUEUED) {
+                                            DownloadQueue.removeQueued(
+                                                job.owner, job.url,
+                                                job.category, job.options,
+                                            )
+                                        } else {
+                                            onCancelOwner(job.owner)
+                                        }
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            cancelName
+                                    },
+                                ) { Text(stringResource(R.string.library_cancel)) }
                             }
                             if (job.status ==
                                 DownloadQueue.JobStatus.CANCELLED
                             ) {
-                                Button(onClick = { retrySnapshots(listOf(job)) }) {
+                                Button(
+                                    onClick = {
+                                        retrySnapshots(listOf(job))
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            retryName
+                                    },
+                                ) {
                                     Text(stringResource(R.string.downloads_retry))
                                 }
                             }
@@ -1606,14 +2112,15 @@ fun DownloadsQueueScreen(
                 }
             }
         }
-        section(activeTitle, active)
-        section(queuedTitle, queued)
+        section(activeTitle, visibleSnapshots(active))
+        section(queuedTitle, visibleSnapshots(queued))
         if (failed.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         failedTitle,
                         style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
                     )
                     // Grouped retry: one row per source, plus
                     // retry-all and clear-failed for the whole list.
@@ -1719,8 +2226,11 @@ fun DownloadsQueueScreen(
                 }
             }
         }
-        section(failedTitle, failed, showTitle = false)
-        section(finishedTitle, finished)
+        section(
+            failedTitle, visibleSnapshots(failed),
+            showTitle = false,
+        )
+        section(finishedTitle, visibleSnapshots(finished))
         if (finished.any { it.status == DownloadQueue.JobStatus.DONE }) {
             item {
                 TextButton(onClick = { DownloadQueue.clearCompleted() }) {
@@ -1968,12 +2478,74 @@ private fun QueueCardLabelText(
             }
         },
     )
-    val categoryText = label.category
-        ?.let { categoryLabel(it) }
-        ?: stringResource(R.string.batch_category_auto)
+    // Category pill (v4.38) beside the saved quality:
+    // section colour from Theme Studio, Auto neutral,
+    // unknown owner already returned above (no pill).
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        QueueCardLabel.pill(owner, label.category)?.let { pill ->
+            CategoryPill(pill)
+        }
+        Text(
+            text = qualityText,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+/**
+ * One category pill (v4.38): Songs / Naat / Qawwali wear
+ * their Theme Studio section colours (labelSmall, never
+ * hardcoded), Auto is neutral surfaceVariant, Podcast is
+ * primaryContainer — its own pill, never a song section.
+ * The text label always rides along, so colour is never
+ * the only signal.
+ */
+@Composable
+private fun CategoryPill(pill: QueueCardLabel.Pill) {
+    val themeConfig = LocalThemeStudioConfig.current
+    val themeDark = LocalThemeDark.current
+    val sectionCategory = when (pill) {
+        QueueCardLabel.Pill.SONGS -> ContentCategory.SONGS
+        QueueCardLabel.Pill.NAAT -> ContentCategory.NAAT
+        QueueCardLabel.Pill.QAWWALI -> ContentCategory.QAWWALI
+        QueueCardLabel.Pill.AUTO,
+        QueueCardLabel.Pill.PODCAST -> null
+    }
+    val (container, onContainer) = sectionCategory?.let { cat ->
+        val (c, on, _) = ThemeStudio.sectionColors(
+            themeConfig, cat, systemDark = themeDark,
+        )
+        Color(c) to Color(on)
+    } ?: when (pill) {
+        QueueCardLabel.Pill.PODCAST ->
+            MaterialTheme.colorScheme.primaryContainer to
+                MaterialTheme.colorScheme.onPrimaryContainer
+        else ->
+            MaterialTheme.colorScheme.surfaceVariant to
+                MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = when (pill) {
+        QueueCardLabel.Pill.SONGS ->
+            stringResource(R.string.category_songs)
+        QueueCardLabel.Pill.NAAT ->
+            stringResource(R.string.category_naat)
+        QueueCardLabel.Pill.QAWWALI ->
+            stringResource(R.string.category_qawwali)
+        QueueCardLabel.Pill.AUTO ->
+            stringResource(R.string.batch_category_auto)
+        QueueCardLabel.Pill.PODCAST ->
+            stringResource(R.string.tab_podcast)
+    }
     Text(
-        text = "$qualityText · $categoryText",
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = onContainer,
+        maxLines = 1,
+        modifier = Modifier
+            .background(container, MaterialTheme.shapes.small)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }

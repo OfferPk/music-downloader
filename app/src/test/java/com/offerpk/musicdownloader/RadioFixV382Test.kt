@@ -43,9 +43,16 @@ class RadioFixV382Test {
             RadioPlaybackUiState.NONE,
             RadioPlaybackPolicy.state(false, 2, false, false),
         )
+        // v4.38 buffering truth: BUFFERING without
+        // play intent is a paused station, not an
+        // endless "Connecting…".
+        assertEquals(
+            RadioPlaybackUiState.PAUSED,
+            RadioPlaybackPolicy.state(true, 2, false, false),
+        )
         assertEquals(
             RadioPlaybackUiState.LOADING,
-            RadioPlaybackPolicy.state(true, 2, false, false),
+            RadioPlaybackPolicy.state(true, 2, true, false),
         )
         assertEquals(
             RadioPlaybackUiState.PLAYING,

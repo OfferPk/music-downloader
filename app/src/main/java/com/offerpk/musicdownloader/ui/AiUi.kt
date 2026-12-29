@@ -533,11 +533,27 @@ fun GeminiSettingsSection(settings: SettingsStore) {
             }
             // v4.31: honest paused label while the 429
             // backoff window runs (about N minutes).
+            // v4.38: the label ticks on an open screen —
+            // recomputed every 20s until the window ends,
+            // then the line disappears by itself instead
+            // of going stale. No network call is made.
+            val backoffUntilMs = GeminiPodcastClient
+                .rateLimitedUntilMs()
+            var backoffNowMs by remember(backoffUntilMs) {
+                mutableStateOf(System.currentTimeMillis())
+            }
+            LaunchedEffect(backoffUntilMs) {
+                while (backoffUntilMs >
+                    System.currentTimeMillis()
+                ) {
+                    kotlinx.coroutines.delay(20_000L)
+                    backoffNowMs = System.currentTimeMillis()
+                }
+                backoffNowMs = System.currentTimeMillis()
+            }
             val backoffMinutes = GeminiGeneratePolicy
                 .backoffMinutesLeft(
-                    GeminiPodcastClient
-                        .rateLimitedUntilMs(),
-                    System.currentTimeMillis(),
+                    backoffUntilMs, backoffNowMs,
                 )
             if (backoffMinutes > 0L) {
                 Text(
