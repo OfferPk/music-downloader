@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,6 +94,14 @@ fun PreviewScreen(
     onPrevious: (() -> Unit)? = null,
     /** Skip to the next search result. Null hides the button. */
     onNext: (() -> Unit)? = null,
+    /**
+     * Buffering truth (v4.48 Core 8): STATE_BUFFERING
+     * shows the spinner in the play button, a TalkBack
+     * buffering state and a live announcement — the
+     * same pattern as Now Playing / Podcast. The action
+     * name (Pause / Resume / Play) never changes.
+     */
+    isBuffering: Boolean = false,
     /** Plain stream error to show, or null. Never a raw log. */
     errorMessage: String? = null,
     /** True while an expired stream link is being re-resolved. */
@@ -349,21 +358,61 @@ fun PreviewScreen(
                         )
                     }
                 }
+                // Buffering + Resume truth (v4.48 Core
+                // 8/9): spinner in the same big button,
+                // TalkBack state says buffering, and the
+                // action name stays Pause while playing
+                // (tap pauses), Resume over a track
+                // paused part-way, Play only before it
+                // has really started.
+                val bufferingLabel = stringResource(
+                    R.string.playback_buffering,
+                )
+                val playPauseLabel = stringResource(
+                    when (
+                        PlaybackLabelPolicy.playPauseLabel(
+                            isPlaying, positionMs,
+                        )
+                    ) {
+                        PlayPauseLabelKind.PAUSE ->
+                            R.string.content_pause
+                        PlayPauseLabelKind.RESUME ->
+                            R.string.content_resume
+                        PlayPauseLabelKind.PLAY ->
+                            R.string.content_play
+                    },
+                )
                 FilledIconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.size(76.dp),
+                    modifier = Modifier
+                        .size(76.dp)
+                        .semantics {
+                            contentDescription =
+                                playPauseLabel
+                            if (isBuffering) {
+                                stateDescription =
+                                    bufferingLabel
+                            }
+                        },
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = stringResource(
-                            if (isPlaying) R.string.content_pause else R.string.content_play,
-                        ),
-                        modifier = Modifier.size(52.dp),
-                    )
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(40.dp),
+                            color = MaterialTheme
+                                .colorScheme.onPrimary,
+                            strokeWidth = 4.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(52.dp),
+                        )
+                    }
                 }
                 if (onNext != null) {
                     FilledIconButton(
@@ -383,6 +432,21 @@ fun PreviewScreen(
                 }
             }
             }
+
+            // Buffering announcement (v4.48 Core 8):
+            // always composed so TalkBack speaks the
+            // change; empty (collapsed) when the stream
+            // is not buffering, so nothing jumps.
+            LiveStatusText(
+                text = if (isBuffering) {
+                    stringResource(
+                        R.string.playback_buffering,
+                    )
+                } else {
+                    ""
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
 

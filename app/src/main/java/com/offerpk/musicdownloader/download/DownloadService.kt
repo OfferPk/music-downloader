@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -150,6 +151,21 @@ object NotificationCancelPolicy {
 }
 
 class DownloadService : Service() {
+
+    // App language (v4.48 Core 7): a service gets its own
+    // base context, so the Application wrap never reached
+    // here — the download notification, its channels and
+    // its Cancel actions spoke the phone language while
+    // the app spoke the language the user chose. Wrap
+    // exactly like MainActivity; Phone returns the base
+    // untouched. Language wrap only — no download logic
+    // changes.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(
+            com.offerpk.musicdownloader.data
+                .AppLanguageContext.wrap(newBase),
+        )
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var observing = false

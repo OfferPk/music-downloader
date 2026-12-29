@@ -10,6 +10,10 @@ import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -46,6 +50,12 @@ import org.json.JSONObject
  *   key, interest or listening history. It is outside
  *   Android cloud backup, device transfer and the
  *   app's own JSON backup by construction.
+ *
+ * Partial answers (v4.48 Core 1): only fingerprints
+ * Gemini actually answered are marked answered; rows
+ * it omitted stay eligible for a bounded automatic
+ * retry (never an endless re-ask), and a manual
+ * failure never eats the automatic retry cap.
  *
  * Truth boundary: no key, a network failure, a 429, or
  * a malformed Gemini answer keeps the local category
@@ -85,6 +95,9 @@ enum class PodcastCategoryClassifyFailure {
     INVALID_RESPONSE,
     WAITING_WIFI,
     AUTO_OFF,
+
+    /** Answer cut off (finishReason MAX_TOKENS, v4.48). */
+    TRUNCATED,
     UNKNOWN,
 }
 
@@ -152,18 +165,32 @@ data class PodcastClassifyAttempt(
     val attemptedAtMs: Long,
     val autoFailures: Int = 0,
     val answered: Boolean = false,
+
+    /**
+     * Automatic batches that were answered without
+     * this fingerprint in the answer (v4.48 Core 1).
+     * Omitted rows retry automatically, bounded by
+     * [PodcastCategoryAiPolicy.MAX_OMITTED_AUTO_ATTEMPTS]
+     * total automatic asks — a row Gemini keeps
+     * skipping can never loop the user's key quota.
+     */
+    val omittedAttempts: Int = 0,
 ) {
     /**
      * Automatic classify will not ask about this
-     * fingerprint again: either a batch containing it
-     * was answered, or the automatic-retry cap is
-     * reached. A manual retry is always allowed and
+     * fingerprint again: either Gemini answered it,
+     * the automatic-failure cap is reached, or it was
+     * omitted from answered batches up to the omitted
+     * cap. A manual retry is always allowed and
      * ignores this entirely.
      */
     val autoExhausted: Boolean
         get() = answered ||
             autoFailures >=
-            PodcastCategoryAiPolicy.MAX_AUTO_ATTEMPTS
+            PodcastCategoryAiPolicy.MAX_AUTO_ATTEMPTS ||
+            omittedAttempts >=
+            PodcastCategoryAiPolicy
+                .MAX_OMITTED_AUTO_ATTEMPTS
 }
 
 /**
@@ -202,6 +229,16 @@ object PodcastCategoryAiPolicy {
      * Core 4). The manual retry tap is never capped.
      */
     const val MAX_AUTO_ATTEMPTS = 3
+
+    /**
+     * Automatic asks about one fingerprint that may
+     * end omitted from an answered batch (v4.48
+     * Core 1): the first ask plus bounded retries,
+     * the same total bound as [MAX_AUTO_ATTEMPTS].
+     * Only automatic omissions count; a manual tap
+     * that Gemini omits from eats none of this cap.
+     */
+    const val MAX_OMITTED_AUTO_ATTEMPTS = 3
 
     /** Ledger bound: oldest attempts prune past this. */
     const val MAX_LEDGER_ENTRIES = 500
@@ -706,7 +743,10 @@ object PodcastCategoryAiPolicy {
         -> PodcastCategoryClassifyFailure.RATE_LIMITED
         GeminiGenerateOutcome.MODEL_NOT_FOUND ->
             PodcastCategoryClassifyFailure.MODEL_NOT_FOUND
+        GeminiGenerateOutcome.TRUNCATED ->
+            PodcastCategoryClassifyFailure.TRUNCATED
         GeminiGenerateOutcome.EMPTY,
+        GeminiGenerateOutcome.BLOCKED,
         GeminiGenerateOutcome.OK,
         null,
         -> PodcastCategoryClassifyFailure.INVALID_RESPONSE
@@ -800,59 +840,142 @@ object PodcastCategoryAiPolicy {
     }
 
     /**
-     * Record an answered batch in the ledger: every
-     * sent fingerprint was asked and the batch was
-     * answered, so auto classify never re-asks those
-     * fingerprints (rows Gemini omitted keep their
-     * local category; a manual tap can still ask).
-     * Failure counts reset — the key/network path
-     * demonstrably works. Bounded + pruned.
+     * Record an answered batch in the ledger (v4.48
+     * Core 1 partial-answer sach): only the
+     * fingerprints Gemini actually answered in
+     * [answeredFingerprints] are marked answered —
+     * rows it omitted are NOT answered and stay
+     * eligible. An automatic omission counts toward
+     * the bounded omitted-retry cap
+     * ([MAX_OMITTED_AUTO_ATTEMPTS]); a manual tap's
+     * omission eats none of that cap, so the bounded
+     * automatic retry still gets its full chance. An
+     * already-answered fingerprint stays answered
+     * even if a later manual re-ask omits it. The
+     * failure cooldown clears only when something
+     * was really answered (the key/network path
+     * demonstrably works).
      */
     fun ledgerAfterAnswered(
         ledger: PodcastClassifyLedger,
-        fingerprints: Collection<String>,
+        answeredFingerprints: Collection<String>,
+        omittedFingerprints: Collection<String>,
         nowMs: Long,
+        manual: Boolean,
     ): PodcastClassifyLedger {
-        if (fingerprints.isEmpty()) return ledger
+        if (answeredFingerprints.isEmpty() &&
+            omittedFingerprints.isEmpty()
+        ) {
+            return ledger
+        }
         val attempts = ledger.attempts.toMutableMap()
-        for (fingerprint in fingerprints) {
+        for (fingerprint in answeredFingerprints) {
             attempts[fingerprint] = PodcastClassifyAttempt(
                 fingerprint = fingerprint,
                 attemptedAtMs = nowMs,
                 autoFailures = 0,
                 answered = true,
+                omittedAttempts = 0,
             )
+        }
+        for (fingerprint in omittedFingerprints) {
+            if (fingerprint in answeredFingerprints) {
+                continue
+            }
+            val old = attempts[fingerprint]
+            if (old?.answered == true) {
+                // Answered before; a manual re-ask that
+                // omitted it un-answers nothing.
+                attempts[fingerprint] = old.copy(
+                    attemptedAtMs = nowMs,
+                )
+            } else if (!manual) {
+                attempts[fingerprint] =
+                    PodcastClassifyAttempt(
+                        fingerprint = fingerprint,
+                        attemptedAtMs = nowMs,
+                        autoFailures =
+                        old?.autoFailures ?: 0,
+                        answered = false,
+                        omittedAttempts =
+                        ((old?.omittedAttempts ?: 0) + 1)
+                            .coerceAtMost(
+                                MAX_OMITTED_AUTO_ATTEMPTS,
+                            ),
+                    )
+            }
+            // Manual omission: ledger untouched, the
+            // bounded automatic retry keeps its cap.
         }
         return PodcastClassifyLedger(
             attempts = pruneAttempts(attempts),
-            lastFailureAtMs = 0L,
+            lastFailureAtMs =
+            if (answeredFingerprints.isNotEmpty()) {
+                0L
+            } else {
+                ledger.lastFailureAtMs
+            },
         )
     }
 
     /**
-     * Record a failed batch in the ledger: each sent
-     * fingerprint gains one automatic failure (the
-     * retry cap is [MAX_AUTO_ATTEMPTS]) and the
+     * Legacy form (v4.47 signature, kept for
+     * compatibility): every fingerprint in the batch
+     * counts as answered. New callers pass the real
+     * answered/omitted split above.
+     */
+    fun ledgerAfterAnswered(
+        ledger: PodcastClassifyLedger,
+        fingerprints: Collection<String>,
+        nowMs: Long,
+    ): PodcastClassifyLedger = ledgerAfterAnswered(
+        ledger = ledger,
+        answeredFingerprints = fingerprints,
+        omittedFingerprints = emptyList(),
+        nowMs = nowMs,
+        manual = false,
+    )
+
+    /**
+     * Record a failed batch in the ledger. An
+     * automatic failure gains one automatic failure
+     * (the retry cap is [MAX_AUTO_ATTEMPTS]) and the
      * failure time persists, so the cooldown holds
-     * across a cold start. An already-answered
-     * fingerprint stays answered — a later manual
-     * failure must not un-answer it for auto.
+     * across a cold start. A MANUAL failure (v4.48
+     * Core 1) never eats the automatic cap: counts
+     * stay exactly as they were, no new attempt row
+     * is minted, and an already-answered fingerprint
+     * stays answered. The failure time still records
+     * either way — the cooldown protects the user's
+     * key quota from an automatic retry storm right
+     * behind a manual tap that just failed, and the
+     * cooldown-end recheck (Core 2) retries after it.
      */
     fun ledgerAfterFailed(
         ledger: PodcastClassifyLedger,
         fingerprints: Collection<String>,
         nowMs: Long,
+        manual: Boolean = false,
     ): PodcastClassifyLedger {
         if (fingerprints.isEmpty()) return ledger
         val attempts = ledger.attempts.toMutableMap()
         for (fingerprint in fingerprints) {
             val old = attempts[fingerprint]
+            if (manual) {
+                if (old != null) {
+                    attempts[fingerprint] = old.copy(
+                        attemptedAtMs = nowMs,
+                    )
+                }
+                continue
+            }
             attempts[fingerprint] = PodcastClassifyAttempt(
                 fingerprint = fingerprint,
                 attemptedAtMs = nowMs,
                 autoFailures = ((old?.autoFailures ?: 0) + 1)
                     .coerceAtMost(MAX_AUTO_ATTEMPTS),
                 answered = old?.answered == true,
+                omittedAttempts = old?.omittedAttempts ?: 0,
             )
         }
         return PodcastClassifyLedger(
@@ -860,6 +983,33 @@ object PodcastCategoryAiPolicy {
             lastFailureAtMs = nowMs,
         )
     }
+
+    /**
+     * How long until an automatic recheck is worth
+     * making (v4.48 Core 2): the later of the failure
+     * cooldown end and the shared 429 backoff end,
+     * plus a small buffer so the recheck lands after
+     * the gate opens, never on its edge. Null when
+     * neither gate is holding — a recheck may run
+     * now. Pure, so the ViewModel only schedules it.
+     */
+    fun nextAutoRecheckDelayMs(
+        ledger: PodcastClassifyLedger,
+        backoffUntilMs: Long,
+        nowMs: Long,
+    ): Long? {
+        val cooldownEndMs = if (ledger.lastFailureAtMs > 0L) {
+            ledger.lastFailureAtMs + FAILURE_COOLDOWN_MS
+        } else {
+            0L
+        }
+        val gateEndMs = maxOf(cooldownEndMs, backoffUntilMs)
+        if (gateEndMs <= nowMs) return null
+        return gateEndMs - nowMs + RECHECK_BUFFER_MS
+    }
+
+    /** Recheck lands this long after a gate opens. */
+    const val RECHECK_BUFFER_MS = 1_000L
 
     /**
      * Forget one fingerprint (the user returned the
@@ -916,6 +1066,7 @@ object PodcastCategoryAiPolicy {
                     attempt.attemptedAtMs.toString(),
                     attempt.autoFailures.toString(),
                     if (attempt.answered) "1" else "0",
+                    attempt.omittedAttempts.toString(),
                 ).joinToString("\t")
             }
         return lines.joinToString("\n")
@@ -938,7 +1089,9 @@ object PodcastCategoryAiPolicy {
                     ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
                 continue
             }
-            if (parts.size != 4) continue
+            // 4 columns = v4.47 file (no omitted count
+            // yet, reads as 0); 5 = v4.48.
+            if (parts.size !in 4..5) continue
             val fingerprint = parts[0]
             if (!FINGERPRINT_SHAPE.matches(fingerprint)) {
                 continue
@@ -952,6 +1105,13 @@ object PodcastCategoryAiPolicy {
                 "0" -> false
                 else -> continue
             }
+            val omittedAttempts = if (parts.size == 5) {
+                parts[4].toIntOrNull()?.coerceIn(
+                    0, MAX_OMITTED_AUTO_ATTEMPTS,
+                ) ?: continue
+            } else {
+                0
+            }
             val old = attempts[fingerprint]
             if (old == null ||
                 attemptedAtMs >= old.attemptedAtMs
@@ -961,6 +1121,7 @@ object PodcastCategoryAiPolicy {
                     attemptedAtMs = attemptedAtMs,
                     autoFailures = autoFailures,
                     answered = answered,
+                    omittedAttempts = omittedAttempts,
                 )
             }
         }
@@ -1118,5 +1279,35 @@ class PodcastCategoryAiService(
         } finally {
             gate.unlock()
         }
+    }
+}
+
+
+/**
+ * Automatic-recheck doorbell (v4.48 Core 2). The
+ * moments that can unblock automatic classify and
+ * the daily podcast pick — a Gemini key saved, the
+ * podcast auto-network switch turned on, the
+ * Wi-Fi-only gate loosened — happen on the settings
+ * screen, while the classify engine lives in
+ * PodcastViewModel and the daily pick in its card.
+ * Settings rings this bell; both listeners re-run
+ * their existing gate checks exactly as they are
+ * (no gate is bypassed, loosened or skipped — a
+ * ring only means "look again"). A counter, not an
+ * event queue: a listener created after the ring
+ * runs its own first check anyway, so nothing is
+ * lost and nothing replays stale.
+ */
+object PodcastAutoRecheckBus {
+
+    private val _requests = MutableStateFlow(0L)
+
+    /** Ring count; listeners react to changes. */
+    val requests: StateFlow<Long> = _requests.asStateFlow()
+
+    /** Key saved / switch on / gate loosened: look again. */
+    fun request() {
+        _requests.update { it + 1L }
     }
 }

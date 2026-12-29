@@ -1,6 +1,8 @@
 package com.offerpk.musicdownloader.download
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +13,7 @@ import com.offerpk.musicdownloader.ai.AiAutoNetworkKind
 import com.offerpk.musicdownloader.ai.AiNetworkPolicy
 import com.offerpk.musicdownloader.ai.GeminiKeyStore
 import com.offerpk.musicdownloader.ai.GeminiPodcastClient
+import com.offerpk.musicdownloader.ai.PodcastAutoRecheckBus
 import com.offerpk.musicdownloader.ai.PodcastCategoryAiPolicy
 import com.offerpk.musicdownloader.ai.PodcastCategoryAiService
 import com.offerpk.musicdownloader.ai.PodcastCategoryAutoDecision
@@ -26,6 +29,7 @@ import com.offerpk.musicdownloader.playback.StreamRecoveryTracker
 import com.offerpk.musicdownloader.search.SearchEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -384,12 +388,143 @@ class PodcastViewModel(
     private var lastAutoEligibleSignature: Int? = null
     private var lastAutoCheckAtMs: Long = 0L
 
+    /** Pending cooldown/backoff/omitted recheck (Core 2). */
+    private var recheckJob: Job? = null
+
+    /** Network callbacks can burst; recheck at most 1/3s. */
+    private var lastNetworkRecheckAtMs: Long = 0L
+
+    /**
+     * Omitted-retry burst guard (v4.48 Core 1): rows
+     * Gemini omitted from the last answered batch are
+     * not re-asked before this time, however often
+     * episodes emit meanwhile. A genuinely new
+     * eligible row is not held by it.
+     */
+    private var omittedFingerprints: Set<String> =
+        emptySet()
+    private var omittedRetryNotBeforeMs: Long = 0L
+
+    private var networkCallback:
+        ConnectivityManager.NetworkCallback? = null
+
     init {
         viewModelScope.launch {
             episodes.collect { current ->
                 maybeAutoClassifyWithGemini(current)
             }
         }
+        // v4.48 Core 2 recheck triggers. Each only
+        // means "look again": every gate (key, auto
+        // switch, Wi-Fi-only, backoff, cooldown, caps)
+        // decides exactly as before.
+        viewModelScope.launch {
+            var first = true
+            PodcastAutoRecheckBus.requests.collect {
+                // Key saved / auto switch on / Wi-Fi
+                // gate loosened on the settings screen.
+                if (first) {
+                    first = false
+                } else {
+                    recheckAutoClassify()
+                }
+            }
+        }
+        registerNetworkRecheck()
+    }
+
+    /**
+     * Wi-Fi wapas (v4.48 Core 2): a network becoming
+     * available or its capabilities changing (captive
+     * sign-in completing, metered flipping) re-runs
+     * the gate check, so a WAITING_WIFI classify does
+     * not sit until the next episodes emission. The
+     * callback only rings the bell; AiNetworkPolicy
+     * still decides validated-unmetered truth.
+     */
+    private fun registerNetworkRecheck() {
+        val manager = context.getSystemService(
+            ConnectivityManager::class.java,
+        ) ?: return
+        val callback =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    onNetworkMaybeBack()
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    capabilities:
+                    android.net.NetworkCapabilities,
+                ) {
+                    onNetworkMaybeBack()
+                }
+            }
+        runCatching {
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun onNetworkMaybeBack() {
+        val now = System.currentTimeMillis()
+        if (now - lastNetworkRecheckAtMs <
+            NETWORK_RECHECK_MIN_MS
+        ) {
+            return
+        }
+        lastNetworkRecheckAtMs = now
+        // Callback thread: hop to the ViewModel scope
+        // before touching classify state.
+        viewModelScope.launch { recheckAutoClassify() }
+    }
+
+    override fun onCleared() {
+        networkCallback?.let { callback ->
+            runCatching {
+                context.getSystemService(
+                    ConnectivityManager::class.java,
+                )?.unregisterNetworkCallback(callback)
+            }
+        }
+        networkCallback = null
+        super.onCleared()
+    }
+
+    /**
+     * Look again now (v4.48 Core 2): bypasses only
+     * the unchanged-set emission guard, never a gate.
+     */
+    fun recheckAutoClassify() {
+        lastAutoEligibleSignature = null
+        maybeAutoClassifyWithGemini(episodes.value)
+    }
+
+    /** One pending recheck; a newer schedule replaces it. */
+    private fun scheduleRecheck(delayMs: Long) {
+        recheckJob?.cancel()
+        recheckJob = viewModelScope.launch {
+            delay(delayMs.coerceAtLeast(0L))
+            recheckAutoClassify()
+        }
+    }
+
+    /**
+     * Schedule the recheck for when the failure
+     * cooldown / 429 backoff ends (v4.48 Core 2), if
+     * either gate is holding. Eligible rows only —
+     * nothing to retry schedules nothing.
+     */
+    private fun scheduleGateRecheck() {
+        if (eligibleEpisodes().isEmpty()) return
+        val delayMs = PodcastCategoryAiPolicy
+            .nextAutoRecheckDelayMs(
+                ledger = classifyLedger,
+                backoffUntilMs =
+                GeminiPodcastClient.rateLimitedUntilMs(),
+                nowMs = System.currentTimeMillis(),
+            ) ?: return
+        scheduleRecheck(delayMs)
     }
 
     /** Eligible episodes right now (NONE/LOCAL only). */
@@ -531,13 +666,31 @@ class PodcastViewModel(
                                     batchItems,
                                     result.results,
                                 )
+                        // v4.48 Core 1 partial sach: only
+                        // rows Gemini actually answered
+                        // are marked answered; omitted
+                        // rows stay eligible for the
+                        // bounded automatic retry, and a
+                        // manual run's omissions eat none
+                        // of that cap.
+                        val answeredFingerprints =
+                            result.results.keys
+                                .mapNotNull { index ->
+                                    batchItems
+                                        .getOrNull(index)
+                                        ?.fingerprint
+                                }
                         classifyLedger =
                             PodcastCategoryAiPolicy
                                 .ledgerAfterAnswered(
                                     classifyLedger,
-                                    fingerprints,
+                                    answeredFingerprints,
+                                    fingerprints -
+                                        answeredFingerprints
+                                            .toSet(),
                                     System
                                         .currentTimeMillis(),
+                                    manual = manual,
                                 )
                         persistClassifyLedger()
                         done += batch.size
@@ -555,6 +708,10 @@ class PodcastViewModel(
                                     fingerprints,
                                     System
                                         .currentTimeMillis(),
+                                    // Manual failure never
+                                    // eats the auto cap
+                                    // (v4.48 Core 1).
+                                    manual = manual,
                                 )
                         persistClassifyLedger()
                         _podcastCategoryClassifyStatus
@@ -566,15 +723,43 @@ class PodcastViewModel(
                                     eligibleEpisodes()
                                         .size,
                                 )
+                        // Cooldown/backoff end recheck
+                        // (v4.48 Core 2): no episodes
+                        // emission is needed for the
+                        // automatic retry to get its
+                        // bounded chance.
+                        scheduleGateRecheck()
                         return
                     }
                 }
             }
+            val remainingEligible = eligibleEpisodes()
             _podcastCategoryClassifyStatus.value =
                 PodcastCategoryClassifyStatus.Done(
                     count = appliedTotal,
-                    remaining = eligibleEpisodes().size,
+                    remaining = remainingEligible.size,
                 )
+            // Omitted rows (v4.48 Core 1) get their
+            // bounded automatic retry after the recheck
+            // window — never an immediate re-ask burst,
+            // never silently forgotten. Exhausted rows
+            // schedule nothing.
+            val retryable = remainingEligible.filter {
+                episode ->
+                classifyLedger.attempts[
+                    PodcastCategoryAiPolicy
+                        .fingerprintOf(episode),
+                ]?.autoExhausted != true
+            }
+            if (retryable.isNotEmpty()) {
+                omittedFingerprints = retryable.map {
+                    PodcastCategoryAiPolicy.fingerprintOf(it)
+                }.toSet()
+                omittedRetryNotBeforeMs =
+                    System.currentTimeMillis() +
+                        AUTO_RECHECK_MS
+                scheduleRecheck(AUTO_RECHECK_MS)
+            }
         } catch (e: CancellationException) {
             if (_podcastCategoryClassifyStatus.value is
                 PodcastCategoryClassifyStatus.Running
@@ -609,6 +794,18 @@ class PodcastViewModel(
             PodcastCategoryAiPolicy.fingerprintOf(it)
         }
         val now = System.currentTimeMillis()
+        if (now < omittedRetryNotBeforeMs &&
+            eligibleFingerprints.all {
+                it in omittedFingerprints
+            }
+        ) {
+            // Only omitted rows waiting out their
+            // bounded-retry window: the scheduled
+            // recheck owns the retry, emissions do not
+            // burst it.
+            scheduleRecheck(omittedRetryNotBeforeMs - now)
+            return
+        }
         val signature = eligibleFingerprints.sorted()
             .hashCode() * 31 +
             classifyLedger.attempts.size
@@ -654,9 +851,17 @@ class PodcastViewModel(
                         },
                         remaining = eligible.size,
                     )
+            PodcastCategoryAutoDecision.BACKOFF,
+            PodcastCategoryAutoDecision.COOLDOWN,
+            -> {
+                // Status stands; the recheck is timed
+                // for the gate's end (v4.48 Core 2) so
+                // the retry needs no new emission.
+                scheduleGateRecheck()
+            }
             else -> {
-                // Backoff/cooldown/already-attempted: the
-                // status from the attempt itself stands.
+                // Already-attempted: the status from
+                // the attempt itself stands.
             }
         }
     }
@@ -737,7 +942,13 @@ class PodcastViewModel(
                                 PodcastCategoryClassifyUiFailure
                                     .MODEL_NOT_FOUND
                             PodcastCategoryClassifyFailure
-                                .INVALID_RESPONSE ->
+                                .INVALID_RESPONSE,
+                            // Truncated (v4.48 Core 1)
+                            // keeps its own engine truth
+                            // and the existing bad-answer
+                            // salees line; no new string.
+                            PodcastCategoryClassifyFailure
+                                .TRUNCATED ->
                                 PodcastCategoryClassifyUiFailure
                                     .BAD_ANSWER
                             PodcastCategoryClassifyFailure
@@ -1121,5 +1332,8 @@ context.getString(R.string.err_not_youtube_podcast_link),
 
         /** Unchanged eligible set: auto re-check at most 1/min. */
         private const val AUTO_RECHECK_MS = 60_000L
+
+        /** Network-callback recheck burst guard. */
+        private const val NETWORK_RECHECK_MIN_MS = 3_000L
     }
 }

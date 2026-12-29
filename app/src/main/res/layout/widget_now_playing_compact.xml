@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Compact home-screen Now Playing widget (v4.43), used at
-     250-300dp widths where the full layout crushed the title
-     to a sliver (artwork 56dp + controls 148dp + padding).
+<!-- Compact home-screen Now Playing widget (v4.43, widened
+     v4.48 Enh3), used at 250-355dp widths where the full
+     layout crushed the title to a 65-119dp sliver (236dp of
+     padding + artwork + margin + controls before the title).
      Artwork is dropped, text keeps the freed width, and the
      three 48dp controls stay full touch targets. Same view
      ids as widget_now_playing so one render path serves both. -->

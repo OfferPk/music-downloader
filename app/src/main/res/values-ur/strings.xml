@@ -2632,4 +2632,9 @@
     <string name="v447c_card_collapsed_a11y">%1$s، بند ہے۔ کھولنے کے لیے دبائیں۔</string>
     <string name="v447c_classify_summary_idle">کھولنے اور جیمنی سے قسم معلوم کرنے کے لیے دبائیں۔</string>
     <string name="v447c_interest_summary_none">ابھی سننے کی گنتی نہیں ہوئی۔ کھولنے کے لیے دبائیں۔</string>
+    <string name="v448c_widget_resume">وہیں سے چلائیں</string>
+    <string name="v448c_widget_no_next">اگلا ٹریک نہیں ہے</string>
+    <string name="v448c_car_shuffle_on">شفل آن ہے</string>
+    <string name="v448c_car_shuffle_off">شفل بند ہے</string>
+    <string name="v448c_car_shuffle_exact_order">کار کی فہرست پھر بھی اسی ترتیب سے چلے گی جو آپ کو نظر آ رہی ہے۔</string>
 </resources>

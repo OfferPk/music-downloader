@@ -387,7 +387,11 @@ class AsalGapsV443SliceCTest {
         assertFalse(NowPlayingWidgetPolicy.previousIsRestart(true))
         assertTrue(NowPlayingWidgetPolicy.isCompactWidth(250))
         assertTrue(NowPlayingWidgetPolicy.isCompactWidth(300))
-        assertFalse(NowPlayingWidgetPolicy.isCompactWidth(301))
+        // v4.48 Enh3 widened compact through the former
+        // 301-355dp title-sliver band.
+        assertTrue(NowPlayingWidgetPolicy.isCompactWidth(301))
+        assertTrue(NowPlayingWidgetPolicy.isCompactWidth(355))
+        assertFalse(NowPlayingWidgetPolicy.isCompactWidth(356))
         assertFalse(NowPlayingWidgetPolicy.isCompactWidth(0))
         assertFalse(NowPlayingWidgetPolicy.summaryHasArtist(""))
         assertFalse(NowPlayingWidgetPolicy.summaryHasArtist("  "))

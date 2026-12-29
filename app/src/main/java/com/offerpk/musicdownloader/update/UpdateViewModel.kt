@@ -188,6 +188,68 @@ object UpdateTruthPolicy {
 }
 
 /**
+ * Updater transfer speed cap (v4.48 Enh 5): the APK
+ * transfer used to ignore the data-saver speed cap
+ * entirely — songs obeyed the global limit while a
+ * ~48 MB update ran unthrottled beside them, manual
+ * taps included, so the cap's promise was false
+ * exactly on the biggest transfer. The transfer now
+ * paces itself to the same effective per-download
+ * cap the songs get (global share counting this
+ * transfer, per-download cap, Wi-Fi-unlimited rule),
+ * recomputed as gates recheck. Pure pacing math:
+ * [delayMs] is how long to wait after writing
+ * [doneBytes] so the average rate since the baseline
+ * never exceeds the cap; a cap change re-baselines
+ * instead of bursting or stalling to catch up. The
+ * slowest cap (16 KB/s) still clears the slow-drip
+ * floor (128 KB per 60 s window), so throttling
+ * never aborts its own transfer.
+ */
+class UpdateTransferThrottle(
+    capKbPerSec: Int,
+    startMs: Long,
+    startBytes: Long,
+) {
+    var capKbPerSec: Int = capKbPerSec.coerceAtLeast(0)
+        private set
+    private var baselineMs: Long = startMs
+    private var baselineBytes: Long = startBytes
+
+    /** Adopt a recomputed cap from this point on. */
+    fun rebase(capKbPerSec: Int, nowMs: Long, doneBytes: Long) {
+        this.capKbPerSec = capKbPerSec.coerceAtLeast(0)
+        baselineMs = nowMs
+        baselineBytes = doneBytes
+    }
+
+    /**
+     * Wait needed at [nowMs] after [doneBytes] total
+     * written, 0 when unlimited, already slow enough,
+     * or the clock moved backwards (never punish a
+     * wrong clock with a stall).
+     */
+    fun delayMs(nowMs: Long, doneBytes: Long): Long {
+        val capBytesPerSec = capKbPerSec.toLong() * 1024L
+        if (capBytesPerSec <= 0L) return 0L
+        val movedBytes = doneBytes - baselineBytes
+        if (movedBytes <= 0L) return 0L
+        val elapsedMs = nowMs - baselineMs
+        if (elapsedMs < 0L) return 0L
+        // Saturating: extreme byte counts must not
+        // wrap into a negative (no-wait) answer.
+        val expectedMs = if (
+            movedBytes > Long.MAX_VALUE / 1000L
+        ) {
+            Long.MAX_VALUE
+        } else {
+            movedBytes * 1000L / capBytesPerSec
+        }
+        return (expectedMs - elapsedMs).coerceAtLeast(0L)
+    }
+}
+
+/**
  * What the updater foreground lane shows (v4.38):
  * one transfer's identity + progress, published by
  * [UpdateViewModel] and read by DownloadService,
@@ -860,6 +922,11 @@ class UpdateViewModel(
         if (manual) _state.value = UpdateState.Checking
         val generation = checkGeneration.incrementAndGet()
         checkJob?.cancel()
+        // v4.48 Core 6: superseding closes the old
+        // check's sockets too, not only its job — the
+        // blocking reads unblock instead of stacking
+        // a second pair of requests on the first.
+        UpdateChecker.cancelActiveCheck()
         checkJob = viewModelScope.launch(Dispatchers.IO) {
             val result = UpdateChecker.checkForUpdate(getApplication())
             if (!UpdateDownloadPolicy.checkMayPublish(
@@ -1511,6 +1578,30 @@ class UpdateViewModel(
     }
 
     /**
+     * Effective speed cap for the APK transfer
+     * (v4.48 Enh 5): the same data-saver math the
+     * songs get — global share counting this transfer
+     * as one active download beside the queue's,
+     * per-download cap, unmetered Wi-Fi-unlimited
+     * exempt. Manual and auto transfers alike: the
+     * cap is a data promise, not a gate a tap waives.
+     */
+    private fun updateSpeedCapKbPerSec(): Int =
+        com.offerpk.musicdownloader.download
+            .DownloadDataSaver.effectivePerDownloadKbPerSec(
+                globalKbPerSec = settings
+                    .downloadGlobalSpeedLimitKbPerSec,
+                perDownloadKbPerSec = settings
+                    .downloadPerDownloadSpeedLimitKbPerSec,
+                activeDownloads = com.offerpk
+                    .musicdownloader.download
+                    .DownloadQueue.activeCount() + 1,
+                metered = isMetered(getApplication()),
+                wifiUnlimited =
+                    settings.wifiUnlimitedDataSaver,
+            )
+
+    /**
      * Ledger write batching (v4.41): the updater
      * reuses the songs' [com.offerpk.musicdownloader
      * .download.UsageAccumulator] (256 KB / 2 s)
@@ -1948,6 +2039,16 @@ class UpdateViewModel(
                                                 .elapsedRealtime(),
                                             done,
                                         )
+                                // v4.48 Enh 5: pace to the
+                                // data-saver speed cap,
+                                // manual transfers too.
+                                val throttle =
+                                    UpdateTransferThrottle(
+                                        updateSpeedCapKbPerSec(),
+                                        android.os.SystemClock
+                                            .elapsedRealtime(),
+                                        done,
+                                    )
                                 var lastSynced = done
                                 // v4.41: gate recheck is
                                 // byte- AND time-bound.
@@ -2026,6 +2127,25 @@ class UpdateViewModel(
                                         lastGateCheckDone = done
                                         lastGateCheckAtMs =
                                             gateNowMs
+                                        // v4.48 Enh 5: the cap
+                                        // follows the live
+                                        // connection/queue —
+                                        // a changed cap
+                                        // re-baselines pacing
+                                        // from here, an
+                                        // unchanged one keeps
+                                        // its average honest.
+                                        val liveCap =
+                                            updateSpeedCapKbPerSec()
+                                        if (liveCap !=
+                                            throttle.capKbPerSec
+                                        ) {
+                                            throttle.rebase(
+                                                liveCap,
+                                                gateNowMs,
+                                                done,
+                                            )
+                                        }
                                         if (autoGateBlocked(
                                                 manualOverride,
                                             )
@@ -2055,6 +2175,25 @@ class UpdateViewModel(
                                                     .versionName,
                                             ),
                                         )
+                                    }
+                                    // v4.48 Enh 5 pacing:
+                                    // wait out the cap
+                                    // after publishing
+                                    // progress, so the
+                                    // screen never lags
+                                    // the bytes. delay is
+                                    // cancellable — cancel
+                                    // lands at once, .part
+                                    // and ledger kept by
+                                    // the cancel path.
+                                    val paceMs = throttle
+                                        .delayMs(
+                                            android.os.SystemClock
+                                                .elapsedRealtime(),
+                                            done,
+                                        )
+                                    if (paceMs > 0L) {
+                                        delay(paceMs)
                                     }
                                 }
                                 out.flush()
@@ -3158,6 +3297,11 @@ class UpdateViewModel(
                     checkGeneration.incrementAndGet()
                     checkJob?.cancel()
                     checkJob = null
+                    // v4.48 Core 6: dismiss closes the
+                    // check's connections at once; the
+                    // sockets do not linger to the
+                    // deadline behind an Idle screen.
+                    UpdateChecker.cancelActiveCheck()
                 }
                 // "Later" also drops a foreground park: the
                 // parked transfer must not resume itself

@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.offerpk.musicdownloader.ai.AiVault
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.math.pow
 
 /**
@@ -114,6 +117,14 @@ data class PodcastInterestAccrual(
     val deltaMs: Long,
     val atMs: Long,
     val durationMs: Long = 0L,
+
+    /**
+     * Flush the buffered accrual to disk with this
+     * step (v4.48 Enh1): set on the pause observation,
+     * so pausing never leaves listened time sitting
+     * in memory. Ordinary playing ticks buffer.
+     */
+    val flushNow: Boolean = false,
 )
 
 /** A played-then-quickly-left episode. */
@@ -746,6 +757,10 @@ class PodcastInterestAccrualSession {
             deltaMs = delta,
             atMs = nowMs.coerceAtLeast(0L),
             durationMs = duration,
+            // Pause observation (v4.48 Enh1): the step
+            // just played flushes at once instead of
+            // waiting out the buffer window.
+            flushNow = !isPlaying,
         )
     }
 
@@ -826,6 +841,17 @@ class PodcastInterestAccrualSession {
  * record — corrupt bytes quarantine aside and are
  * never overwritten as if empty; only the user's
  * explicit [reset] may rebuild it.
+ *
+ * Flush throttle (v4.48 Enh1): playing ticks accrue
+ * in memory and reach disk at most once a minute
+ * ([FLUSH_INTERVAL_MS]), plus at once on pause
+ * ([PodcastInterestAccrual.flushNow]), on episode
+ * switch, on a quick-skip finish and before
+ * seed/reset. A scheduled flush bounds the crash
+ * window: a process death loses at most the last
+ * minute of accrual, never the ledger, and the
+ * buffered total is applied in full (chunked under
+ * the per-step clamp), so throttling drops nothing.
  */
 class PodcastInterestLedgerStore internal constructor(
     private val file: File,
@@ -906,6 +932,10 @@ class PodcastInterestLedgerStore internal constructor(
         nowMs: Long,
         clearLegacy: () -> Boolean = { true },
     ): SeedResult = synchronized(LOCK) {
+        // Buffered accrual lands before the seed's
+        // max() so seeded + pending can never
+        // double-count the same listening (Enh1).
+        flushPendingLocked()
         val loaded = loaded()
         if (loaded.outcome == LoadOutcome.UNREADABLE) {
             return SeedResult(
@@ -986,20 +1016,192 @@ class PodcastInterestLedgerStore internal constructor(
         return prefs.edit().remove(LEGACY_KEY).commit()
     }
 
-    /** Persist one counted playing step. */
+    /**
+     * Accept one counted playing step (v4.48 Enh1
+     * flush throttle). Steps buffer in memory —
+     * merged per episode, nothing dropped — and
+     * reach disk when any of these is true: the
+     * pause step ([PodcastInterestAccrual.flushNow]),
+     * an episode switch (a different episode's step
+     * arrives), [FLUSH_INTERVAL_MS] since the last
+     * flush, or the scheduled flush a minute after
+     * buffering began (the bounded crash window: a
+     * process death loses at most that minute of
+     * accrual). True = accepted (buffered or
+     * flushed); false only when a flush was due and
+     * the disk write failed — the buffer is kept
+     * and retried at the next flush, never dropped.
+     */
     fun recordAccrual(
         accrual: PodcastInterestAccrual,
         knownEpisodeIds: Set<String>? = null,
-    ): Boolean = mutate(knownEpisodeIds, accrual.atMs) {
-        PodcastInterestLedgerPolicy.recordDelta(it, accrual)
+    ): Boolean = synchronized(LOCK) {
+        if (accrual.deltaMs <= 0L) return true
+        val path = pendingPath()
+        val pending = pendingByPath.getOrPut(path) {
+            mutableMapOf()
+        }
+        val switchFlush = pending.keys.any {
+            it != accrual.episodeId
+        }
+        val prior = pending[accrual.episodeId]
+        pending[accrual.episodeId] = PendingAccrual(
+            episodeId = accrual.episodeId,
+            category = accrual.category,
+            totalDeltaMs = (prior?.totalDeltaMs ?: 0L) +
+                accrual.deltaMs,
+            lastAtMs = maxOf(
+                prior?.lastAtMs ?: 0L,
+                accrual.atMs.coerceAtLeast(0L),
+            ),
+            durationMs = if (accrual.durationMs > 0L) {
+                accrual.durationMs
+            } else {
+                prior?.durationMs ?: 0L
+            },
+            knownEpisodeIds = knownEpisodeIds
+                ?: prior?.knownEpisodeIds,
+        )
+        val lastFlushAtMs = lastFlushAtByPath[path] ?: 0L
+        val due = accrual.flushNow || switchFlush ||
+            lastFlushAtMs == 0L ||
+            accrual.atMs - lastFlushAtMs >=
+            FLUSH_INTERVAL_MS
+        if (due) {
+            flushPendingLocked()
+        } else {
+            scheduleFlushLocked(path)
+            true
+        }
+    }
+
+    /**
+     * Flush buffered accrual to disk now (pause /
+     * stop / switch doors and readers that need the
+     * disk truth). True when nothing is buffered or
+     * the write landed; a failed write keeps the
+     * buffer for the next attempt.
+     */
+    fun flushPending(): Boolean = synchronized(LOCK) {
+        flushPendingLocked()
+    }
+
+    /** Buffered ms not yet on disk (diagnostics/tests). */
+    fun pendingAccruedMs(): Long = synchronized(LOCK) {
+        pendingByPath[pendingPath()]?.values
+            ?.sumOf { it.totalDeltaMs } ?: 0L
+    }
+
+    /** Caller holds LOCK. */
+    private fun flushPendingLocked(): Boolean {
+        val path = pendingPath()
+        val pending = pendingByPath[path]
+        if (pending.isNullOrEmpty()) return true
+        val loaded = loaded()
+        if (loaded.outcome == LoadOutcome.UNREADABLE) {
+            // Fail closed, buffer kept: never overwrite
+            // a record we cannot read.
+            return false
+        }
+        var state = loaded.state
+        var latestAtMs = 0L
+        val knownIds = mutableSetOf<String>()
+        var anyKnown = false
+        for (entry in pending.values) {
+            latestAtMs = maxOf(latestAtMs, entry.lastAtMs)
+            entry.knownEpisodeIds?.let {
+                anyKnown = true
+                knownIds += it
+            }
+            // Apply the buffered total in full, chunked
+            // under the per-step clamp so throttling
+            // can never shrink listened time.
+            var remaining = entry.totalDeltaMs
+            while (remaining > 0L) {
+                val chunk = minOf(
+                    remaining,
+                    PodcastInterestLedgerPolicy.MAX_STEP_MS,
+                )
+                state = PodcastInterestLedgerPolicy
+                    .recordDelta(
+                        state,
+                        PodcastInterestAccrual(
+                            episodeId = entry.episodeId,
+                            category = entry.category,
+                            deltaMs = chunk,
+                            atMs = entry.lastAtMs,
+                            durationMs = entry.durationMs,
+                        ),
+                    )
+                remaining -= chunk
+            }
+        }
+        val writeOk = saveLocked(
+            state,
+            if (anyKnown) knownIds else null,
+            latestAtMs,
+        )
+        if (!writeOk) return false
+        pendingByPath.remove(path)
+        scheduledFlushByPath.remove(path)?.cancel(false)
+        lastFlushAtByPath[path] = maxOf(
+            lastFlushAtByPath[path] ?: 0L, latestAtMs,
+        )
+        return true
+    }
+
+    /** Caller holds LOCK; one timer per ledger file. */
+    private fun scheduleFlushLocked(path: String) {
+        if (scheduledFlushByPath[path]?.isDone == false) {
+            return
+        }
+        val store = PodcastInterestLedgerStore(file)
+        scheduledFlushByPath[path] = flushScheduler
+            .schedule(
+                {
+                    runCatching { store.flushPending() }
+                },
+                FLUSH_INTERVAL_MS,
+                TimeUnit.MILLISECONDS,
+            )
+    }
+
+    private fun pendingPath(): String =
+        runCatching { file.canonicalPath }
+            .getOrDefault(file.absolutePath)
+
+    /**
+     * Really-played effective ms per episode, only
+     * when a ledger really exists (v4.48 Core 3):
+     * null = no ledger yet, so profile callers keep
+     * the legacy weight; a present ledger with no
+     * row for an episode means zero accrued — seek
+     * and mark-played weigh nothing.
+     */
+    fun accruedEffectiveMsIfPresent():
+        Map<String, Long>? {
+        val loaded = loaded()
+        return if (loaded.outcome == LoadOutcome.PRESENT) {
+            loaded.state.entries.mapValues {
+                it.value.effectiveMs
+            }
+        } else {
+            null
+        }
     }
 
     /** Persist one quick-skip penalty. */
     fun recordQuickSkip(
         skip: PodcastInterestQuickSkip,
         knownEpisodeIds: Set<String>? = null,
-    ): Boolean = mutate(knownEpisodeIds, skip.atMs) {
-        PodcastInterestLedgerPolicy.recordQuickSkip(it, skip)
+    ): Boolean = synchronized(LOCK) {
+        // Switch/stop door (Enh1): buffered listening
+        // lands before the skip penalty, in order.
+        flushPendingLocked()
+        mutateLocked(knownEpisodeIds, skip.atMs) {
+            PodcastInterestLedgerPolicy
+                .recordQuickSkip(it, skip)
+        }
     }
 
     /**
@@ -1009,6 +1211,15 @@ class PodcastInterestLedgerStore internal constructor(
      * unreadable record — quarantined bytes stay.
      */
     fun reset(nowMs: Long): Boolean = synchronized(LOCK) {
+        // Buffered pre-reset listening flushes first
+        // so the baseline covers it; if that flush
+        // cannot land (unreadable record), the buffer
+        // is cleared by this explicit reset instead of
+        // resurrecting pre-reset interest afterwards.
+        flushPendingLocked()
+        pendingByPath.remove(pendingPath())
+        scheduledFlushByPath.remove(pendingPath())
+            ?.cancel(false)
         val loaded = loaded()
         val reset = PodcastInterestLedgerPolicy.reset(
             loaded.state, nowMs,
@@ -1033,19 +1244,20 @@ class PodcastInterestLedgerStore internal constructor(
         saveLocked(state, knownEpisodeIds, nowMs)
     }
 
-    private fun mutate(
+    /** Caller holds LOCK. */
+    private fun mutateLocked(
         knownEpisodeIds: Set<String>?,
         nowMs: Long,
         transform: (PodcastInterestLedgerState) ->
         PodcastInterestLedgerState,
-    ): Boolean = synchronized(LOCK) {
+    ): Boolean {
         val loaded = loaded()
         if (loaded.outcome == LoadOutcome.UNREADABLE) {
             // Fail closed: never overwrite a record we
             // cannot read with an empty-derived one.
             return false
         }
-        saveLocked(
+        return saveLocked(
             transform(loaded.state),
             knownEpisodeIds,
             nowMs,
@@ -1068,8 +1280,44 @@ class PodcastInterestLedgerStore internal constructor(
         }.ok
     }
 
+    /** One episode's buffered, not-yet-flushed steps. */
+    private data class PendingAccrual(
+        val episodeId: String,
+        val category: PodcastCategory,
+        val totalDeltaMs: Long,
+        val lastAtMs: Long,
+        val durationMs: Long,
+        val knownEpisodeIds: Set<String>?,
+    )
+
     companion object {
         const val FILE_NAME = "podcast-interest-ledger.v1"
+
+        /**
+         * Accrual flush throttle (v4.48 Enh1): disk at
+         * most once a minute while playing, and the
+         * crash window is bounded to that minute.
+         */
+        const val FLUSH_INTERVAL_MS = 60_000L
+
+        // Buffer shared across store instances (the
+        // playback service and the ViewModel each hold
+        // their own store for the same file), keyed by
+        // canonical path. Memory only: taste in the
+        // buffer never enters backup or a prompt.
+        private val pendingByPath =
+            mutableMapOf<String, MutableMap<String, PendingAccrual>>()
+        private val lastFlushAtByPath =
+            mutableMapOf<String, Long>()
+        private val scheduledFlushByPath =
+            mutableMapOf<String, ScheduledFuture<*>>()
+
+        /** One daemon timer for the bounded window. */
+        private val flushScheduler =
+            Executors.newSingleThreadScheduledExecutor { task ->
+                Thread(task, "podcast-interest-flush")
+                    .apply { isDaemon = true }
+            }
 
         /** v4.46 baseline home, migrated then cleared. */
         const val LEGACY_PREFS = "podcast-category-interest"

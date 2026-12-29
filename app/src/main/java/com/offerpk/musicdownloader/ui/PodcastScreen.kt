@@ -2094,11 +2094,24 @@ private fun PodcastNowPlayingCard(
                 val bufferingLabel = stringResource(
                     R.string.playback_buffering,
                 )
+                // Resume truth (v4.48 Core 9): a podcast
+                // paused part-way names Resume, because
+                // the tap continues there; Play only
+                // before it has really started. Same
+                // policy as Preview; buffering stays the
+                // state, never the action name.
                 val playPauseLabel = stringResource(
-                    if (isPlaying) {
-                        R.string.content_pause
-                    } else {
-                        R.string.content_play
+                    when (
+                        PlaybackLabelPolicy.playPauseLabel(
+                            isPlaying, positionMs,
+                        )
+                    ) {
+                        PlayPauseLabelKind.PAUSE ->
+                            R.string.content_pause
+                        PlayPauseLabelKind.RESUME ->
+                            R.string.content_resume
+                        PlayPauseLabelKind.PLAY ->
+                            R.string.content_play
                     },
                 )
                 FilledIconButton(

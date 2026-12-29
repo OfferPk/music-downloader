@@ -89,6 +89,81 @@ object UpdateChecker {
         remainingMs(deadlineMs, nowMs) <= 0L
 
     /**
+     * One check's live connections (v4.48 Core 6).
+     * Cancelling a check used to cancel only the
+     * coroutine job: the blocking reads ran on, the
+     * sockets stayed open to the deadline, and a
+     * superseding check stacked a second pair of
+     * requests on top. A session registers every
+     * connection it opens; [cancel] disconnects them
+     * all at once, which unblocks the reads, and a
+     * connection opened after cancel is refused
+     * registration so its caller disconnects it
+     * instead of leaking a fresh socket.
+     */
+    class CheckSession {
+        @Volatile
+        var cancelled: Boolean = false
+            private set
+
+        private val connections =
+            java.util.Collections.synchronizedSet(
+                mutableSetOf<HttpURLConnection>(),
+            )
+
+        /** Track [connection]; false = already cancelled. */
+        fun register(
+            connection: HttpURLConnection,
+        ): Boolean {
+            if (cancelled) return false
+            connections.add(connection)
+            // Cancel raced the add: disconnect here
+            // rather than trusting cancel's snapshot.
+            if (cancelled) {
+                connections.remove(connection)
+                runCatching { connection.disconnect() }
+                return false
+            }
+            return true
+        }
+
+        fun unregister(connection: HttpURLConnection) {
+            connections.remove(connection)
+        }
+
+        /** Disconnect every live connection now. */
+        fun cancel() {
+            cancelled = true
+            val live = synchronized(connections) {
+                connections.toList()
+            }
+            live.forEach { connection ->
+                runCatching { connection.disconnect() }
+            }
+        }
+    }
+
+    /** Checks in flight, for [cancelActiveCheck]. */
+    private val activeSessions =
+        java.util.Collections.synchronizedSet(
+            mutableSetOf<CheckSession>(),
+        )
+
+    /**
+     * Cancel every check in flight (v4.48 Core 6):
+     * dismissing Checking or superseding it with a
+     * newer check closes the sockets, not only the
+     * right to publish. A check started after this
+     * call is a new session and is unaffected.
+     */
+    fun cancelActiveCheck() {
+        val live = synchronized(activeSessions) {
+            activeSessions.toList()
+        }
+        live.forEach { it.cancel() }
+    }
+
+    /**
      * Returns [CheckResult.Newer] when a newer version exists, [CheckResult.UpToDate]
      * when this is already the newest, and [CheckResult.Unreachable] on any
      * failure (no internet, bad response). Never throws.
@@ -114,17 +189,101 @@ object UpdateChecker {
             Build.SUPPORTED_ABIS?.toList() ?: emptyList()
         val deadlineMs = System.currentTimeMillis() +
             CHECK_DEADLINE_MS
-        val fromVersionJson =
-            fetchFromVersionJson(supportedAbis, deadlineMs)
-        val fromReleaseApi =
-            fetchFromReleaseApi(supportedAbis, deadlineMs)
-        return decide(
-            installedVersionCode = installed,
-            fromVersionJson = fromVersionJson.release,
-            fromReleaseApi = fromReleaseApi.release,
-            versionJsonOffline = fromVersionJson.offline,
-            releaseApiOffline = fromReleaseApi.offline,
+        // v4.48 Core 6: both sources in parallel under
+        // the one deadline. Sequentially, a slow-drip
+        // version.json ate the whole budget and the
+        // releases API started with nothing left — the
+        // second source died for the first one's drip,
+        // and decide() then called it unreachable.
+        // Each fetch keeps its own per-hop timeouts
+        // inside the shared deadline; a source still
+        // running at the deadline is disconnected via
+        // the session and reported offline, while the
+        // other source's answer stands.
+        val session = CheckSession()
+        activeSessions.add(session)
+        try {
+            val versionJsonOutcome =
+                java.util.concurrent.atomic
+                    .AtomicReference<FetchOutcome>()
+            val releaseApiOutcome =
+                java.util.concurrent.atomic
+                    .AtomicReference<FetchOutcome>()
+            val versionJsonThread = Thread({
+                versionJsonOutcome.set(
+                    fetchFromVersionJson(
+                        supportedAbis, deadlineMs, session,
+                    ),
+                )
+            }, "update-check-version-json").apply {
+                isDaemon = true
+                start()
+            }
+            val releaseApiThread = Thread({
+                releaseApiOutcome.set(
+                    fetchFromReleaseApi(
+                        supportedAbis, deadlineMs, session,
+                    ),
+                )
+            }, "update-check-release-api").apply {
+                isDaemon = true
+                start()
+            }
+            joinUntil(versionJsonThread, deadlineMs)
+            joinUntil(releaseApiThread, deadlineMs)
+            if (versionJsonThread.isAlive ||
+                releaseApiThread.isAlive
+            ) {
+                // Past the deadline: close the sockets
+                // so the reads unblock, then give the
+                // threads a short grace to land their
+                // outcome before reporting offline.
+                session.cancel()
+                joinGrace(versionJsonThread)
+                joinGrace(releaseApiThread)
+            }
+            val fromVersionJson = versionJsonOutcome.get()
+                ?: FetchOutcome(null, offline = true)
+            val fromReleaseApi = releaseApiOutcome.get()
+                ?: FetchOutcome(null, offline = true)
+            return decide(
+                installedVersionCode = installed,
+                fromVersionJson = fromVersionJson.release,
+                fromReleaseApi = fromReleaseApi.release,
+                versionJsonOffline = fromVersionJson.offline,
+                releaseApiOffline = fromReleaseApi.offline,
+            )
+        } finally {
+            activeSessions.remove(session)
+        }
+    }
+
+    /** Grace for a disconnected fetch thread to land. */
+    private const val CANCEL_GRACE_MS = 2_000L
+
+    /** Join [thread] for the cancel grace; never throws. */
+    private fun joinGrace(thread: Thread) {
+        try {
+            thread.join(CANCEL_GRACE_MS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    /** Join [thread] until [deadlineMs]; never throws. */
+    private fun joinUntil(thread: Thread, deadlineMs: Long) {
+        val remaining = remainingMs(
+            deadlineMs, System.currentTimeMillis(),
         )
+        if (remaining <= 0L || !thread.isAlive) return
+        try {
+            thread.join(remaining)
+        } catch (_: InterruptedException) {
+            // The caller was interrupted (job cancel):
+            // restore the flag and let the deadline /
+            // session-cancel path close the sockets.
+            Thread.currentThread().interrupt()
+        }
     }
 
     /**
@@ -186,8 +345,9 @@ object UpdateChecker {
     private fun fetchFromVersionJson(
         supportedAbis: List<String>,
         deadlineMs: Long,
+        session: CheckSession,
     ): FetchOutcome {
-        val body = httpGet(VERSION_JSON_URL, deadlineMs)
+        val body = httpGet(VERSION_JSON_URL, deadlineMs, session)
         val release = body.text?.let {
             parseVersionJson(it, supportedAbis)
         }
@@ -197,8 +357,9 @@ object UpdateChecker {
     private fun fetchFromReleaseApi(
         supportedAbis: List<String>,
         deadlineMs: Long,
+        session: CheckSession,
     ): FetchOutcome {
-        val body = httpGet(RELEASE_API_URL, deadlineMs)
+        val body = httpGet(RELEASE_API_URL, deadlineMs, session)
         val release = body.text?.let {
             parseReleaseApi(it, supportedAbis)
         }
@@ -413,9 +574,15 @@ object UpdateChecker {
     private fun httpGet(
         url: String,
         deadlineMs: Long,
+        session: CheckSession,
     ): HttpOutcome {
         var current = url
         for (attempt in 0..MAX_REDIRECTS) {
+            // v4.48 Core 6: a cancelled check starts no
+            // new hop and opens no new socket.
+            if (session.cancelled) {
+                return HttpOutcome(null, offline = true)
+            }
             if (!UpdateLogic.isAllowedMetadataUrl(current)) {
                 return HttpOutcome(null, offline = false)
             }
@@ -444,6 +611,15 @@ object UpdateChecker {
                             "User-Agent", "MusicDownloader-UpdateCheck",
                         )
                     }
+                // v4.48 Core 6: registered before the
+                // blocking connect/read, so cancel can
+                // disconnect this exact socket; refused
+                // registration (cancel raced us) closes
+                // it here instead of leaking it.
+                if (!session.register(connection)) {
+                    connection.disconnect()
+                    return HttpOutcome(null, offline = true)
+                }
                 val status = connection.responseCode
                 if (status in REDIRECT_CODES) {
                     val location = connection.getHeaderField("Location")
@@ -459,7 +635,8 @@ object UpdateChecker {
                     val buffer = ByteArray(8192)
                     val out = java.io.ByteArrayOutputStream()
                     while (true) {
-                        if (deadlineExceeded(
+                        if (session.cancelled ||
+                            deadlineExceeded(
                                 deadlineMs,
                                 System.currentTimeMillis(),
                             )
@@ -485,6 +662,7 @@ object UpdateChecker {
             } catch (_: Exception) {
                 return HttpOutcome(null, offline = false)
             } finally {
+                connection?.let { session.unregister(it) }
                 connection?.disconnect()
             }
         }

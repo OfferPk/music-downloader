@@ -62,6 +62,12 @@ enum class WidgetCategory {
 /** Which truth the widget summary speaks (v4.45). */
 enum class WidgetSummaryKind { PLAYING, PAUSED, BUFFERING }
 
+/** Play-face name truth (v4.48 Core 9). */
+enum class WidgetPlayLabel { PLAY, RESUME }
+
+/** Next-button name truth (v4.48 Core 9). */
+enum class WidgetNextLabel { NEXT, NO_NEXT }
+
 /**
  * One renderable widget face. Null state = the empty face.
  * [isPlaying] is play INTENT (PlayIntentPolicy.showsPause):
@@ -240,14 +246,48 @@ object NowPlayingWidgetPolicy {
         !hasPrevious
 
     /**
-     * Compact layout threshold (v4.43): at or below this
-     * widget width the full layout (56dp artwork + 148dp
-     * controls) crushes the title, so the compact layout
-     * drops artwork and keeps text + 48dp controls. An
-     * unknown width (0, options not reported) keeps the
-     * full layout.
+     * Play-face name truth (v4.48 Core 9): the play face
+     * only ever shows over a live, paused session (the
+     * empty face is disabled and starts nothing), and
+     * tapping it continues that session where it
+     * stopped — so it is Resume, exactly as Now Playing
+     * names it. Only the empty face keeps plain Play.
      */
-    const val COMPACT_MAX_WIDTH_DP = 300
+    fun playLabel(
+        state: NowPlayingWidgetState?,
+    ): WidgetPlayLabel =
+        if (state != null && !state.isPlaying) {
+            WidgetPlayLabel.RESUME
+        } else {
+            WidgetPlayLabel.PLAY
+        }
+
+    /**
+     * Next-button name truth (v4.48 Core 9): a disabled
+     * Next must say there is no next track, never wear
+     * the plain "Next track" name of a button that
+     * cannot do it — same truth as Now Playing's
+     * stateDescription and Car Mode's disabled Next.
+     */
+    fun nextLabel(hasNext: Boolean): WidgetNextLabel =
+        if (hasNext) {
+            WidgetNextLabel.NEXT
+        } else {
+            WidgetNextLabel.NO_NEXT
+        }
+
+    /**
+     * Compact layout threshold (v4.43, widened v4.48
+     * Enh3): the full layout spends 236dp before the
+     * title (20dp padding + 56dp artwork + 12dp margin +
+     * 148dp controls), so at 301-355dp the title was a
+     * 65-119dp sliver — a few letters and an ellipsis.
+     * Compact (158dp of chrome) now covers up to 355dp;
+     * at 356dp the full title earns 120dp and artwork
+     * returns. An unknown width (0, options not
+     * reported) keeps the full layout, as before.
+     */
+    const val COMPACT_MAX_WIDTH_DP = 355
 
     fun isCompactWidth(minWidthDp: Int): Boolean =
         minWidthDp in 1..COMPACT_MAX_WIDTH_DP

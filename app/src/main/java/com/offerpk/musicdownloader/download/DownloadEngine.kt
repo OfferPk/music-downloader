@@ -3850,7 +3850,7 @@ context.getString(R.string.err_link_unreadable),
             }
         }
         _state.value = DownloadState.FetchingInfo(playlistUrl)
-        val entries = try {
+        val fetched = try {
             fetchPlaylistEntries(playlistUrl)
         } catch (e: DownloadFailure) {
             if (gen == generation) _state.value = e.toErrorState()
@@ -3866,15 +3866,32 @@ context.getString(R.string.err_link_unreadable),
             }
             return
         }
+        val entries = fetched.kept
         if (entries.isEmpty()) {
             _state.value = DownloadState.Error(
                 context.getString(R.string.err_playlist_empty),
             )
             return
         }
+        // v4.48 Core 5: cap-refused entries are named
+        // in the queue notice at once (the same notice
+        // a full held store raises), so the count is
+        // told even when a gate-held remainder owns
+        // the state and the summary below never shows,
+        // or the playlist is cancelled mid-way. The
+        // summary names it again on the normal path.
+        HeldStoreNotices.recordHeldRefused(
+            fetched.refusedBeyondCap,
+        )
         // The count, before the first song starts.
+        // v4.48 Core 5: the playlist's real distinct
+        // total, not the capped kept count — the
+        // summary names the refused remainder.
         _state.value = DownloadState.Downloading(
-            title = context.getString(R.string.playlist_count_title, entries.size),
+            title = context.getString(
+                R.string.playlist_count_title,
+                fetched.totalDistinct,
+            ),
             percent = -1f,
             downloadedBytes = 0L,
             status = "",
@@ -4069,9 +4086,19 @@ context.getString(R.string.err_link_unreadable),
                 )
             }
         }
+        // v4.48 Core 5: total is the playlist's real
+        // distinct count; refused = held-store refusals
+        // plus entries past the playlist cap, named in
+        // the summary itself, not only the queue notice.
+        // Slice C may give the cap remainder its own
+        // string (playlist_summary_cap_refused EN/UR);
+        // until then the existing refused wording
+        // carries the exact combined count.
+        val refusedTotal = heldRefused +
+            fetched.refusedBeyondCap
         val summary = context.getString(
             R.string.playlist_summary,
-            entries.size,
+            fetched.totalDistinct,
             downloaded,
         ) + (if (skipped > 0) {
             context.getString(R.string.playlist_summary_skipped, skipped)
@@ -4081,12 +4108,10 @@ context.getString(R.string.err_link_unreadable),
             context.getString(R.string.playlist_summary_failed, failed)
         } else {
             ""
-        }) + (if (heldRefused > 0) {
-            // Cap refusal named in the summary itself
-            // (v4.37), not only in the queue notice.
+        }) + (if (refusedTotal > 0) {
             context.getString(
                 R.string.playlist_summary_held_refused,
-                heldRefused,
+                refusedTotal,
             )
         } else {
             ""
@@ -4208,12 +4233,17 @@ context.getString(R.string.err_link_unreadable),
     suspend fun previewPlaylist(url: String): List<PlaylistEntry> {
         val playlistId = extractYouTubePlaylistId(url)
             ?: return emptyList()
+        // Kept entries only: the batch sheet selects
+        // from these; the download summary names any
+        // refused remainder (v4.48 Core 5).
         return fetchPlaylistEntries(
             "https://www.youtube.com/playlist?list=$playlistId",
-        )
+        ).kept
     }
 
-    private suspend fun fetchPlaylistEntries(playlistUrl: String): List<PlaylistEntry> {
+    private suspend fun fetchPlaylistEntries(
+        playlistUrl: String,
+    ): DownloadQueueUx.PlaylistCapResult<PlaylistEntry> {
         var lastFailure: DownloadFailure? = null
         for (client in YoutubeClients.ORDERED) {
             try {
@@ -4243,7 +4273,8 @@ context.getString(R.string.err_link_unreadable),
     private suspend fun fetchPlaylistEntriesWithClient(
         playlistUrl: String,
         client: String?,
-    ): List<PlaylistEntry> = suspendCancellableCoroutine { cont ->
+    ): DownloadQueueUx.PlaylistCapResult<PlaylistEntry> =
+        suspendCancellableCoroutine { cont ->
         val request = applyCookies(
             YoutubeDLRequest(playlistUrl), playlistUrl,
         )
@@ -4265,7 +4296,7 @@ context.getString(R.string.err_link_unreadable),
                 releaseCookies(request)
                 if (cont.isActive) {
                     val entries = parsePlaylistEntries(response.out)
-                    if (entries.isEmpty() && response.exitCode != 0) {
+                    if (entries.kept.isEmpty() && response.exitCode != 0) {
                         val raw = response.err ?: ""
                         cont.resumeWithException(
                             DownloadFailure(friendlyErrorMessage(raw, playlistUrl), raw),
@@ -4293,8 +4324,20 @@ context.getString(R.string.err_link_unreadable),
         }
     }
 
-    private fun parsePlaylistEntries(out: String): List<PlaylistEntry> {
-        val entries = mutableListOf<PlaylistEntry>()
+    private fun parsePlaylistEntries(
+        out: String,
+    ): DownloadQueueUx.PlaylistCapResult<PlaylistEntry> {
+        // v4.48 Core 5: distinct entries past the cap
+        // are counted refused, never silently cut.
+        // Only kept titles are stored; past the cap
+        // just the id is remembered for the exact
+        // distinct count, so a huge playlist cannot
+        // grow title memory without bound. A repeated
+        // song is one distinct entry (one download
+        // satisfies it), never a refusal.
+        val kept = mutableListOf<PlaylistEntry>()
+        val seenIds = HashSet<String>()
+        var totalDistinct = 0
         for (line in out.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty() || !trimmed.startsWith("{")) continue
@@ -4308,15 +4351,28 @@ context.getString(R.string.err_link_unreadable),
                     ?: continue
                 // Gone from the playlist — nothing to download.
                 if (title == "[Private video]" || title == "[Deleted video]") continue
-                entries.add(PlaylistEntry(id, title, json.optLong("duration", 0L)))
+                if (!seenIds.add(id)) continue
+                totalDistinct++
+                if (kept.size <
+                    DownloadQueueUx.MAX_PLAYLIST_ENTRIES
+                ) {
+                    kept.add(
+                        PlaylistEntry(
+                            id, title,
+                            json.optLong("duration", 0L),
+                        ),
+                    )
+                }
             } catch (_: JSONException) {
                 // One bad line must not kill the whole playlist.
                 continue
             }
         }
-        // v4.23: no silent 200 truncation — the count
-        // shown is the count processed (bounded scan).
-        return entries.distinctBy { it.videoId }.take(2000)
+        return DownloadQueueUx.PlaylistCapResult(
+            kept = kept,
+            totalDistinct = totalDistinct,
+            refusedBeyondCap = totalDistinct - kept.size,
+        )
     }
 
     /**
@@ -5287,6 +5343,39 @@ context.getString(R.string.err_file_missing_song),
                 0
             }
 
+    /**
+     * Live gate truth for an extractor update nobody
+     * tapped for directly (v4.48 Core 4): Wi-Fi-only,
+     * budget pause and the effective speed cap, read
+     * fresh. A song's Download Now Anyway grant is
+     * never consulted here — the grant is for that
+     * song, and the update must not spend metered
+     * data (unmeasured in the usage ledger) under it.
+     */
+    private fun extractorUpdateGateNow(
+        jobWifiOnly: Boolean = false,
+    ): YtdlpUpdatePolicy.ExtractorUpdateGate {
+        val metered = isMeteredConnection()
+        return YtdlpUpdatePolicy.extractorUpdateGate(
+            wifiOnlyEnabled = settings.wifiOnlyDownloads ||
+                jobWifiOnly,
+            metered = metered,
+            budgetPaused = budgetStatus().decision ==
+                BudgetDecision.PAUSE,
+            speedCapKbPerSec = DownloadDataSaver
+                .effectivePerDownloadKbPerSec(
+                    globalKbPerSec = settings
+                        .downloadGlobalSpeedLimitKbPerSec,
+                    perDownloadKbPerSec = settings
+                        .downloadPerDownloadSpeedLimitKbPerSec,
+                    activeDownloads = 1,
+                    metered = metered,
+                    wifiUnlimited =
+                        settings.wifiUnlimitedDataSaver,
+                ),
+        )
+    }
+
     private fun maybeUpdateYtdlp() {
         val due = YtdlpUpdatePolicy.autoUpdateDue(
             nowMs = System.currentTimeMillis(),
@@ -5298,8 +5387,14 @@ context.getString(R.string.err_file_missing_song),
         )
         // v4.04: Wi-Fi Only + metered leaves both clocks
         // untouched, so the update is still due on Wi-Fi.
-        // Manual and block-triggered updates are unchanged.
-        if (due) runYtdlpUpdate()
+        // v4.48 Core 4: budget pause and a live speed
+        // cap defer it the same way — no stamp is
+        // consumed, the next gate-open launch retries.
+        if (due && extractorUpdateGateNow() ==
+            YtdlpUpdatePolicy.ExtractorUpdateGate.ALLOW
+        ) {
+            runYtdlpUpdate()
+        }
     }
 
     /**
@@ -5307,6 +5402,9 @@ context.getString(R.string.err_file_missing_song),
      * clocks, still never runs two updates at once. The
      * outcome is shown on the Download screen instead of
      * failing silently like the automatic check used to.
+     * v4.48 Core 4: the tap itself is the user's consent
+     * to this update's data, so the Wi-Fi/budget/speed
+     * gates that bind automatic updates do not bind it.
      */
     fun updateYtdlpNow() {
         runYtdlpUpdate()
@@ -5387,7 +5485,9 @@ context.getString(R.string.err_file_missing_song),
             return
         }
         scope.launch {
-            when (updateYtdlpForBlock()) {
+            // Explicit update-and-retry tap: the user
+            // asked for this update itself (v4.48).
+            when (updateYtdlpForBlock(gateExempt = true)) {
                 YtdlpUpdateOutcome.STILL_RUNNING ->
                     // Only over our own updating state;
                     // a newer waiting job is untouched.
@@ -5480,6 +5580,21 @@ context.getString(R.string.err_file_missing_song),
         ) {
             return
         }
+        // v4.48 Core 4: a gate-closed update is
+        // deferred, not run under the song's grant —
+        // the download proceeds on the old extractor
+        // and no update stamp is consumed, so the
+        // next gate-open download retries it. An
+        // update already running is still waited out
+        // below: racing a half-replaced binary is
+        // worse than the bytes already being spent.
+        if (!running &&
+            ExtractorUsers.orphanUpdateCount() == 0 &&
+            extractorUpdateGateNow() !=
+            YtdlpUpdatePolicy.ExtractorUpdateGate.ALLOW
+        ) {
+            return
+        }
         if (gen == generation) {
             _state.value = DownloadState.Downloading(
                 title = context.getString(
@@ -5514,9 +5629,19 @@ context.getString(R.string.err_file_missing_song),
      * app-open auto-update) is waited out instead of
      * raced; its outcome is the answer, with no second
      * attempt stacked on a clean failure.
+     *
+     * v4.48 Core 4: starting a NEW update here obeys
+     * the Wi-Fi/budget/speed gates ([extractorUpdateGateNow])
+     * unless [gateExempt] — only the preview's explicit
+     * update-and-retry tap sets that, because there the
+     * user asked for the update itself. A gate-closed
+     * start is BLOCKED: callers fall through on the old
+     * extractor exactly as for another active download,
+     * and no stamp is consumed.
      */
     private suspend fun updateYtdlpForBlock(
         capMs: Long = UPDATE_FOR_BLOCK_CAP_MS,
+        gateExempt: Boolean = false,
     ): YtdlpUpdateOutcome {
         val existing = synchronized(this) {
             if (ytdlpUpdateRunning) {
@@ -5540,6 +5665,15 @@ context.getString(R.string.err_file_missing_song),
         }
         if (ExtractorUsers.orphanUpdateCount() > 0) {
             return YtdlpUpdateOutcome.STILL_RUNNING
+        }
+        // v4.48 Core 4 gate (see above): checked only
+        // for a new start — an update already running
+        // was waited out, never raced or re-gated.
+        if (!gateExempt &&
+            extractorUpdateGateNow() !=
+            YtdlpUpdatePolicy.ExtractorUpdateGate.ALLOW
+        ) {
+            return YtdlpUpdateOutcome.BLOCKED
         }
         // Another download is using the extractor: do not
         // replace it underneath that task.

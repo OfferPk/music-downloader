@@ -2632,4 +2632,9 @@
     <string name="v447c_card_collapsed_a11y">%1$s, closed. Tap to open.</string>
     <string name="v447c_classify_summary_idle">Tap to open and sort categories with Gemini.</string>
     <string name="v447c_interest_summary_none">No listening counted yet. Tap to open.</string>
+    <string name="v448c_widget_resume">Resume</string>
+    <string name="v448c_widget_no_next">No next track</string>
+    <string name="v448c_car_shuffle_on">Shuffle is on</string>
+    <string name="v448c_car_shuffle_off">Shuffle is off</string>
+    <string name="v448c_car_shuffle_exact_order">The car list still plays in the order shown.</string>
 </resources>
