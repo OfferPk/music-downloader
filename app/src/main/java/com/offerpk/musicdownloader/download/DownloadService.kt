@@ -402,7 +402,7 @@ class DownloadService : Service() {
         val updaterKey = if (updater == null) {
             "updater:idle"
         } else {
-            "updater:${updater.generation}|" +
+            "updater:${updater?.generation}|" +
                 "${updater.versionName}|" +
                 "${updater.percent ?: -1}|" +
                 "${updater.pausedMessage.orEmpty()}"
@@ -696,7 +696,7 @@ class DownloadService : Service() {
                         .setAction(ACTION_CANCEL_UPDATE)
                         .putExtra(
                             EXTRA_UPDATE_GENERATION,
-                            updater.generation,
+                            updater?.generation,
                         ),
                     PendingIntent.FLAG_UPDATE_CURRENT or
                         PendingIntent.FLAG_IMMUTABLE,
