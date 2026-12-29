@@ -104,6 +104,15 @@ data class AiSongEntry(
         /** Legacy FAILED row, cause never saved (v4.37). */
         const val FAILED_UNKNOWN = "unknown"
 
+        /**
+         * The user cancelled this queued AI job in
+         * the download queue (v4.45, Core 7): the
+         * entry fails terminally so AI never queues
+         * it again — with NO tombstone and NO taste
+         * penalty, unlike an AI Remove.
+         */
+        const val FAILED_CANCELLED = "cancelled"
+
         /** Stored code -> honest code (v4.37). */
         fun sanitizeFailedReason(
             raw: String?,
@@ -115,6 +124,7 @@ data class AiSongEntry(
                 FAILED_EXHAUSTED,
                 FAILED_QUEUE_REJECTED,
                 FAILED_UNKNOWN,
+                FAILED_CANCELLED,
                 -> code
                 else -> FAILED_UNKNOWN
             }
@@ -1603,6 +1613,62 @@ object AiSongsPolicy {
     }
 
     /**
+     * User terminal cancel of an AI queue job
+     * (v4.45, Core 7): which origin, if any, a
+     * cancelled job may fail. Only a job the AI
+     * itself queued ([AiJobOrigin] present) with
+     * no manual ask counts — a manual copy of the
+     * same song is the user's own job and its
+     * cancel never fails the AI entry.
+     */
+    fun userCancelOrigin(
+        aiOrigin: AiJobOrigin?,
+        manualAsk: Boolean,
+    ): AiJobOrigin? =
+        aiOrigin?.takeIf { !manualAsk }
+
+    /**
+     * Fail exactly the QUEUED entries the user
+     * cancelled in the queue (v4.45, Core 7):
+     * status FAILED, cause cancelled, attempts
+     * exhausted — so [retryable] never queues the
+     * pick again and it does not come back. No
+     * tombstone is written and no taste penalty
+     * is recorded: cancelling a download is not
+     * removing a song (AI Remove and the AI-off
+     * bulk cancel keep their own paths and never
+     * call this). DOWNLOADED / REMOVED / already
+     * FAILED entries and every other category's
+     * copy stay byte-identical.
+     */
+    fun markUserCancelled(
+        entries: List<AiSongEntry>,
+        origins: Set<AiJobOrigin>,
+    ): List<AiSongEntry> {
+        if (origins.isEmpty()) return entries
+        return entries.map { entry ->
+            val hit = entry.status ==
+                AiSongStatus.QUEUED &&
+                origins.any {
+                    it.videoId == entry.videoId &&
+                        it.category == entry.category
+                }
+            if (!hit) {
+                entry
+            } else {
+                entry.copy(
+                    status = AiSongStatus.FAILED,
+                    attempts = maxOf(
+                        entry.attempts, MAX_ATTEMPTS,
+                    ),
+                    failedReason =
+                    AiSongEntry.FAILED_CANCELLED,
+                )
+            }
+        }
+    }
+
+    /**
      * Bounded fill (v3.70 Boundary): a batch that wants
      * [count] songs may try at most this many ranked
      * candidates, so failed starts backfill from the
@@ -2242,6 +2308,34 @@ class AiSongsStore(private val context: Context) {
                     },
                 ),
             )
+        }
+    }
+
+    /**
+     * User cancelled these AI jobs in the download
+     * queue (v4.45, Core 7): fail their QUEUED
+     * entries terminally (attempts exhausted,
+     * cause cancelled) so AI never re-queues them.
+     * Deliberately NO tombstone and NO taste
+     * penalty — that verdict belongs to AI Remove
+     * alone. Fail-closed on an unreadable record;
+     * returns entries really changed.
+     */
+    fun markUserCancelled(
+        origins: Set<AiJobOrigin>,
+    ): Int = AiVault.locked {
+        if (origins.isEmpty()) return@locked 0
+        val state = loadChecked() ?: return@locked 0
+        val next = AiSongsPolicy.markUserCancelled(
+            state.entries, origins,
+        )
+        if (next == state.entries) return@locked 0
+        val changed = next.zip(state.entries)
+            .count { (after, before) -> after != before }
+        if (save(state.copy(entries = next)).ok) {
+            changed
+        } else {
+            0
         }
     }
 

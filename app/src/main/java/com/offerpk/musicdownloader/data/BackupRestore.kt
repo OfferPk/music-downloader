@@ -622,6 +622,16 @@ fun effectiveBackupSettings(
             current.aiAutoNetworkWifiOnly,
             backup.aiAutoNetworkWifiOnly,
         ),
+        // v4.45 (Core 6): prefetch opt-in through the
+        // same restrictive merge, so preview, the
+        // undo journal and apply all carry one
+        // effective value — backup ON never turns
+        // this phone's opt-in on.
+        podcastBacklogPrefetchEnabled = bool(
+            "podcastBacklogPrefetchEnabled",
+            current.podcastBacklogPrefetchEnabled,
+            backup.podcastBacklogPrefetchEnabled,
+        ),
         listeningHistory = BackupPrivacyMerge.effective(
             "listeningHistory",
             current.listeningHistory, backup.listeningHistory,

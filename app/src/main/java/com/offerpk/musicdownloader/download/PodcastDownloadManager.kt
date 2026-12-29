@@ -519,7 +519,9 @@ object PodcastDownloadManager {
                 scheduleOverride = manualOverride,
                 autoQueued = autoQueued,)
         }
-        if (scheduleBlocked) {
+        // v4.45: budget-held episodes arm the boundary
+        // wake too, not only schedule-held ones.
+        if (scheduleBlocked || budgetPaused) {
             appContext?.let {
                 runCatching { DownloadScheduleWork.sync(it) }
             }
@@ -560,6 +562,17 @@ object PodcastDownloadManager {
     fun hasScheduleWaitingEpisode(): Boolean =
         _episodes.value.any {
             it.status == PodcastDownloadStatus.WAITING_SCHEDULE
+        }
+
+    /**
+     * True while an episode waits on the data budget
+     * (v4.45): the budget-boundary wake arms for it
+     * exactly like a BUDGET-stamp song job, scheduler
+     * on or off. Episodes stay in the podcast queue.
+     */
+    fun hasBudgetWaitingEpisode(): Boolean =
+        _episodes.value.any {
+            it.status == PodcastDownloadStatus.WAITING_BUDGET
         }
 
     /** Re-check Wi-Fi gating and start the next queued episode. */

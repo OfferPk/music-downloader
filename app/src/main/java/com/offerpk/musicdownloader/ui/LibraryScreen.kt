@@ -340,6 +340,7 @@ fun LibraryScreen(
     }
     val aiDownloadsAnchor = remember { BringIntoViewRequester() }
     val default100Anchor = remember { BringIntoViewRequester() }
+    val goalsAnchor = remember { BringIntoViewRequester() }
     // Go-To-Artist (v4.33): land on the artist's group in
     // the song's own section, search cleared. The heading
     // is the group's most common spelling, resolved from
@@ -401,6 +402,8 @@ fun LibraryScreen(
                     aiDownloadsAnchor.bringIntoView()
                 LibraryLandingKind.DEFAULT100 ->
                     default100Anchor.bringIntoView()
+                LibraryLandingKind.LISTENING_GOALS ->
+                    goalsAnchor.bringIntoView()
                 // Section/filter landing: the list itself is
                 // the destination, nothing to scroll to.
                 LibraryLandingKind.FILTER_ONLY -> Unit
@@ -828,18 +831,21 @@ fun LibraryScreen(
             ),
         )
 
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        // Selected section chip visible (v4.45): shared row,
+        // same RTL offset maths, manual scroll untouched.
+        SelectedChipScrollRow(
+            selectedIndex = com.offerpk.musicdownloader.data
+                .ContentCategory.entries.indexOf(section)
+                .coerceAtLeast(0),
+            topPadding = 12.dp,
+            bottomPadding = 12.dp,
+        ) { chipModifier ->
             // Each section chip carries its Theme Studio accent
             // (Songs / Naat / Qawwali), so the open section is
             // recognisable by colour as well as by its label.
             val themeConfig = LocalThemeStudioConfig.current
             val themeDark = LocalThemeDark.current
-            com.offerpk.musicdownloader.data.ContentCategory.entries.forEach { cat ->
+            com.offerpk.musicdownloader.data.ContentCategory.entries.forEachIndexed { index, cat ->
                 val (container, onContainer, _) =
                     ThemeStudio.sectionColors(
                         themeConfig,
@@ -867,6 +873,7 @@ fun LibraryScreen(
                         selectedLabelColor =
                             Color(onContainer),
                     ),
+                    modifier = chipModifier(index),
                 )
             }
         }
@@ -2066,6 +2073,7 @@ fun LibraryScreen(
                 // section chosen above only — Songs, Naat and
                 // Qawwali never mix, in the counts or the queue.
                 SmartCollectionsSection(
+                    goalsAnchor = goalsAnchor,
                     aiTaggedKeys = aiTaggedKeys,
                     songs = songs,
                     section = section,
@@ -2987,8 +2995,10 @@ internal fun playAllLabelRes(shuffleEnabled: Boolean): Int =
         R.string.library_play_all
     }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SmartCollectionsSection(
+    goalsAnchor: BringIntoViewRequester? = null,
     aiTaggedKeys: Set<Pair<String, String>> = emptySet(),
     songs: List<Song>,
     section: ContentCategory,
@@ -3134,8 +3144,17 @@ private fun SmartCollectionsSection(
         item(key = "listening-goals", contentType = "goals") {
             // Weekly goal + streak for THIS section only (v2.87);
             // minutes are real played seconds, never mixed across
-            // Songs / Naat / Qawwali.
-            ListeningGoalsCard(section = section)
+            // Songs / Naat / Qawwali. The anchor lets the goal
+            // reminder notification land exactly here (v4.45).
+            Box(
+                modifier = if (goalsAnchor != null) {
+                    Modifier.bringIntoViewRequester(goalsAnchor)
+                } else {
+                    Modifier
+                },
+            ) {
+                ListeningGoalsCard(section = section)
+            }
         }
         smartPlaylistItems(
             aiTaggedKeys = aiTaggedKeys,
@@ -3511,118 +3530,6 @@ private fun SmartCollectionCard(
     }
 }
 
-
-/**
- * Scroll offset that brings the selected chip fully into
- * view (v4.34), in logical content coordinates (0 = the
- * row's start in either layout direction, so Urdu RTL
- * behaves the same). A chip already fully visible with
- * [edgePaddingPx] to spare keeps the current offset — the
- * row never yanks itself around under the user's finger.
- * A chip wider than the viewport aligns its start.
- */
-internal fun selectedChipScrollOffset(
-    chipStartPx: Int,
-    chipEndPx: Int,
-    viewportWidthPx: Int,
-    currentScrollPx: Int,
-    maxScrollPx: Int,
-    edgePaddingPx: Int,
-): Int {
-    val max = maxScrollPx.coerceAtLeast(0)
-    val current = currentScrollPx.coerceIn(0, max)
-    if (viewportWidthPx <= 0 || chipEndPx <= chipStartPx) {
-        return current
-    }
-    val edge = edgePaddingPx.coerceIn(0, viewportWidthPx / 4)
-    val visibleStart = current + edge
-    val visibleEnd = current + viewportWidthPx - edge
-    val target = when {
-        chipEndPx - chipStartPx > viewportWidthPx - 2 * edge ->
-            chipStartPx - edge
-        chipStartPx < visibleStart -> chipStartPx - edge
-        chipEndPx > visibleEnd ->
-            chipEndPx - viewportWidthPx + edge
-        else -> current
-    }
-    return target.coerceIn(0, max)
-}
-
-/**
- * One horizontally scrolling chip row whose selected chip
- * scrolls itself into view (v4.34) — at 360dp the later
- * sort / filter / browse-dimension chips used to sit
- * off-screen with no sign the selection was out there.
- * [content] receives a modifier factory; each chip passes
- * its own index so its width can be measured. The row
- * scrolls only when the selection changes (or first
- * appears), never while the user scrolls it by hand.
- */
-@Composable
-private fun SelectedChipScrollRow(
-    selectedIndex: Int,
-    topPadding: Dp,
-    bottomPadding: Dp,
-    content: @Composable ((Int) -> Modifier) -> Unit,
-) {
-    val scrollState = rememberScrollState()
-    var viewportWidthPx by remember { mutableIntStateOf(0) }
-    val chipWidths = remember { mutableStateMapOf<Int, Int>() }
-    val density = LocalDensity.current
-    val startPaddingPx = with(density) { 16.dp.roundToPx() }
-    val spacingPx = with(density) { 8.dp.roundToPx() }
-    val selectedStartPx: Int? =
-        if ((0..selectedIndex).all { chipWidths.containsKey(it) }) {
-            startPaddingPx + (0 until selectedIndex).sumOf {
-                (chipWidths[it] ?: 0) + spacingPx
-            }
-        } else {
-            null
-        }
-    val selectedEndPx = selectedStartPx?.plus(
-        chipWidths[selectedIndex] ?: 0,
-    )
-    var handledIndex by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(
-        selectedIndex, selectedStartPx, selectedEndPx,
-        viewportWidthPx,
-    ) {
-        val start = selectedStartPx
-        val end = selectedEndPx
-        if (start != null && end != null &&
-            viewportWidthPx > 0 &&
-            handledIndex != selectedIndex &&
-            scrollState.maxValue != Int.MAX_VALUE
-        ) {
-            val target = selectedChipScrollOffset(
-                chipStartPx = start,
-                chipEndPx = end,
-                viewportWidthPx = viewportWidthPx,
-                currentScrollPx = scrollState.value,
-                maxScrollPx = scrollState.maxValue,
-                edgePaddingPx = startPaddingPx,
-            )
-            if (target != scrollState.value) {
-                scrollState.animateScrollTo(target)
-            }
-            handledIndex = selectedIndex
-        }
-    }
-    Row(
-        modifier = Modifier
-            .onSizeChanged { viewportWidthPx = it.width }
-            .horizontalScroll(scrollState)
-            .padding(
-                start = 16.dp, end = 16.dp,
-                top = topPadding, bottom = bottomPadding,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        content { index ->
-            Modifier.onSizeChanged { chipWidths[index] = it.width }
-        }
-    }
-}
 
 /**
  * One tab's search debounce (v4.35): typing waits a

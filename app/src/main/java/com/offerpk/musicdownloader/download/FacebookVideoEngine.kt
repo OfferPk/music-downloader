@@ -523,6 +523,7 @@ class FacebookVideoEngine(
         val parked = DownloadState.QueuedForWifi(
             task.url, task.category, task.options,
             task.wifiOnly, task.aiOrigin, task.manualAsk,
+            task.retryCount,
         )
         if (!_state.compareAndSet(observed, parked)) {
             downloadEngine.saveHeldLink(
@@ -532,6 +533,7 @@ class FacebookVideoEngine(
                 wifiOnly = task.wifiOnly,
                 aiOrigin = task.aiOrigin,
                 manualAsk = task.manualAsk,
+                retryCount = task.retryCount,
             )
         }
         watchForBudgetRelease()
@@ -559,6 +561,12 @@ class FacebookVideoEngine(
         // jobs exactly (waiting/held/queue/spill).
         aiOrigin: AiJobOrigin? = null,
         manualAsk: Boolean = false,
+        // v4.45: spent auto retries carried on restore /
+        // drain / waiting release; fresh taps pass 0.
+        retryCount: Int = 0,
+        // v4.45: restored backoff fire time; future =
+        // queue retry-waiting, gates re-check at start.
+        retryAtMs: Long = 0L,
     ): ShareDownloadOutcome {
         val grantAtMs = if (explicitGateOverride) {
             gateOverrideAtMs.takeIf { it > 0L }
@@ -566,6 +574,13 @@ class FacebookVideoEngine(
         } else {
             0L
         }
+        // v4.45: a backoff still running skips the
+        // submit-time gate holds and duplicate check;
+        // the queue holds it retry-waiting and every
+        // gate re-checks at start time. Never a bypass:
+        // nothing starts before the timer + gates pass.
+        val backoffRestore =
+            retryAtMs > System.currentTimeMillis()
         // Snapshot THIS job's choice at submit time (v3.38).
         // A restored/retried job passes its saved snapshot; a
         // fresh submission snapshots the remembered tab choice.
@@ -637,12 +652,19 @@ class FacebookVideoEngine(
                     OWNER, url, category, encodedOptions,
                 )
             }
+            if (retryCount > 0) {
+                DownloadQueue.markRetryCount(
+                    OWNER, url, category, encodedOptions,
+                    retryCount,
+                )
+            }
             return ShareDownloadOutcome.ALREADY_QUEUED
         }
         // Download scheduler (v2.74): same window/quiet/Wi-Fi/
         // charging rules as the YouTube engine, category kept.
         // Download Now Anyway is the manual override.
-        if (!ignoreScheduleGate && !explicitGateOverride) {
+        if (!backoffRestore && !ignoreScheduleGate &&
+            !explicitGateOverride) {
             val schedule =
                 downloadEngine.scheduleStatus(ScheduleKind.SONG)
             if (schedule.decision == ScheduleDecision.WAIT) {
@@ -656,7 +678,7 @@ class FacebookVideoEngine(
                         schedule.reason
                             ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                         encodedOptions, wifiOnly,
-                        aiOrigin, manualAsk,
+                        aiOrigin, manualAsk, retryCount,
                     ),
                     busy = { DownloadQueue.isBusy(OWNER) },
                     url = url,
@@ -668,7 +690,7 @@ class FacebookVideoEngine(
                 if (!held) {
                     // Never drop the link (v2.95): another job
                     // holds the waiting slot or is running.
-                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                    heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.SCHEDULE, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
                 }
                 watchForBudgetRelease()
                 runCatching {
@@ -691,7 +713,7 @@ class FacebookVideoEngine(
                     wifiOnly,
                 metered = downloadEngine.isMetered(),
                 ignoreGate = ignoreWifiGate ||
-                    explicitGateOverride,
+                    explicitGateOverride || backoffRestore,
             )
         ) {
             // v4.42 atomic waiting-slot claim: check +
@@ -701,7 +723,7 @@ class FacebookVideoEngine(
                 _state,
                 DownloadState.QueuedForWifi(
                     url, category, encodedOptions, wifiOnly,
-                    aiOrigin, manualAsk,
+                    aiOrigin, manualAsk, retryCount,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -711,7 +733,7 @@ class FacebookVideoEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.WIFI, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
             }
             watchForBudgetRelease()
             return if (held) {
@@ -724,7 +746,8 @@ class FacebookVideoEngine(
         // the job like the YouTube Wi-Fi gate — not queued, no data
         // spent — until unmetered Wi-Fi releases it or the user
         // taps Download Now Anyway. WARN starts with a warning.
-        if (!ignoreBudgetGate && !explicitGateOverride &&
+        if (!backoffRestore && !ignoreBudgetGate &&
+            !explicitGateOverride &&
             downloadEngine.budgetDecisionOrWarn() ==
             BudgetDecision.PAUSE
         ) {
@@ -735,7 +758,7 @@ class FacebookVideoEngine(
                 _state,
                 DownloadState.QueuedForBudget(
                     url, category, encodedOptions, wifiOnly,
-                    aiOrigin, manualAsk,
+                    aiOrigin, manualAsk, retryCount,
                 ),
                 busy = { DownloadQueue.isBusy(OWNER) },
                 url = url,
@@ -745,7 +768,7 @@ class FacebookVideoEngine(
             var heldOutcome =
                 ShareDownloadOutcome.HELD_SAVED
             if (!held) {
-                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk).outcome
+                heldOutcome = downloadEngine.saveHeldLink(OWNER, url, category, encodedOptions, heldGate = DownloadQueueUx.HeldGate.BUDGET, wifiOnly = wifiOnly, aiOrigin = aiOrigin, manualAsk = manualAsk, retryCount = retryCount).outcome
             }
             watchForBudgetRelease()
             return if (held) {
@@ -872,6 +895,11 @@ class FacebookVideoEngine(
                 wifiOnly = effWifiOnly,
                 aiOrigin = effAiOrigin,
                 manualAsk = effManualAsk,
+                retryCount = maxOf(
+                    retryCount,
+                    samePair?.retryCount ?: 0,
+                ),
+                retryAtMs = retryAtMs,
             ),
             )
             added to placeholderPublished
@@ -1000,6 +1028,7 @@ class FacebookVideoEngine(
         val waitingWifiOnly: Boolean
         val waitingOrigin: AiJobOrigin?
         val waitingManualAsk: Boolean
+        val waitingRetryCount: Int
         when (val s = captured) {
             is DownloadState.QueuedForWifi -> {
                 waitingUrl = s.url
@@ -1008,6 +1037,7 @@ class FacebookVideoEngine(
                 waitingWifiOnly = s.wifiOnly
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
+                waitingRetryCount = s.retryCount
             }
             is DownloadState.QueuedForBudget -> {
                 waitingUrl = s.url
@@ -1016,6 +1046,7 @@ class FacebookVideoEngine(
                 waitingWifiOnly = s.wifiOnly
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
+                waitingRetryCount = s.retryCount
             }
             is DownloadState.QueuedForSchedule -> {
                 waitingUrl = s.url
@@ -1024,6 +1055,7 @@ class FacebookVideoEngine(
                 waitingWifiOnly = s.wifiOnly
                 waitingOrigin = s.aiOrigin
                 waitingManualAsk = s.manualAsk
+                waitingRetryCount = s.retryCount
             }
             else -> {
                 drainHeldLinks()
@@ -1042,7 +1074,7 @@ class FacebookVideoEngine(
                     schedule.reason
                         ?: ScheduleWaitReason.OUTSIDE_WINDOW,
                     waitingOptions, waitingWifiOnly,
-                    waitingOrigin, waitingManualAsk,
+                    waitingOrigin, waitingManualAsk, waitingRetryCount,
                 ),
             )
             runCatching { DownloadScheduleWork.sync(context) }
@@ -1066,7 +1098,7 @@ class FacebookVideoEngine(
                     DownloadState.QueuedForBudget(
                         waitingUrl, waitingCategory,
                         waitingOptions, waitingWifiOnly,
-                        waitingOrigin, waitingManualAsk,
+                        waitingOrigin, waitingManualAsk, waitingRetryCount,
                     ),
                 )
             }
@@ -1088,6 +1120,7 @@ class FacebookVideoEngine(
                 wifiOnly = waitingWifiOnly,
                 aiOrigin = waitingOrigin,
                 manualAsk = waitingManualAsk,
+                retryCount = waitingRetryCount,
             )
         }
         // Release overflow links saved behind this job (v2.95).
@@ -1095,24 +1128,25 @@ class FacebookVideoEngine(
     }
 
     /**
-     * Submit saved overflow links (v2.95) once the scheduler
-     * and budget gates allow it; while either still waits, the
-     * links stay saved for the next wake.
+     * Submit saved overflow links (v2.95), per job
+     * (v4.45): a closed gate keeps every link saved
+     * except a live explicit grant, which submits
+     * with its grant carried for the next wake.
      */
     private fun drainHeldLinks() {
         // Engine not ready: links stay saved (v3.44).
         if (!downloadEngine.engineReady.value) return
-        if (downloadEngine.scheduleStatus(ScheduleKind.SONG)
-                .decision == ScheduleDecision.WAIT
-        ) {
-            return
-        }
-        if (downloadEngine.wifiOnlyBlocked()) return
-        if (downloadEngine.budgetStatus().decision ==
-            BudgetDecision.PAUSE
-        ) {
-            return
-        }
+        // v4.45 Core 4: per-job drain, no blanket
+        // early-return (see DownloadEngine): a live
+        // grant submits behind a closed gate, every
+        // other link keeps its saved line.
+        val gatesOpen =
+            downloadEngine.scheduleStatus(ScheduleKind.SONG)
+                .decision != ScheduleDecision.WAIT &&
+                !downloadEngine.wifiOnlyBlocked() &&
+                downloadEngine.budgetStatus().decision !=
+                    BudgetDecision.PAUSE
+        val metered = downloadEngine.isMetered()
         // v4.33 one-by-one, never clear-then-submit
         // (same fix as DownloadEngine): each link is
         // submitted while its saved line still exists;
@@ -1127,23 +1161,32 @@ class FacebookVideoEngine(
                 .effectiveGateOverride(
                     held, System.currentTimeMillis(),
                 )
-            if (held.wifiOnly && !carryGrant &&
-                downloadEngine.isMetered()
+            if (GateWakePolicy.heldDrainDecision(
+                    gatesOpen = gatesOpen,
+                    carryGrant = carryGrant,
+                    wifiOnly = held.wifiOnly,
+                    metered = metered,
+                    retryAtMs = held.retryAtMs,
+                    nowMs = System.currentTimeMillis(),
+                ) == GateWakePolicy.HeldDrainDecision
+                    .SKIP_KEEP
             ) {
                 continue
             }
+            val ignoreGates = gatesOpen
             val outcome = try {
                 download(
                     held.url, held.category,
-                    ignoreBudgetGate = true,
-                    ignoreScheduleGate = true,
-                    ignoreWifiGate = true,
+                    ignoreBudgetGate = ignoreGates,
+                    ignoreScheduleGate = ignoreGates,
+                    ignoreWifiGate = ignoreGates,
                     options = held.options,
                     explicitGateOverride = carryGrant,
                     gateOverrideAtMs = held.gateOverrideAtMs,
                     wifiOnly = held.wifiOnly,
                     aiOrigin = held.aiOrigin,
                     manualAsk = held.manualAsk,
+                    retryCount = held.retryCount,
                 )
             } catch (e: Exception) {
                 return

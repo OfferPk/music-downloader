@@ -71,21 +71,63 @@ class DownloadScheduleWorker(
     }
 }
 
-/** Keeps the one wake-up in step with settings + held jobs. */
+/**
+ * Keeps the gate wake-ups in step with settings + held
+ * jobs (v2.74 scheduler; v4.45 Wi-Fi + budget wakes).
+ *
+ * Three independent one-time wakes share the worker:
+ * - scheduler window (only while the scheduler is on),
+ * - UNMETERED Wi-Fi wake for a WIFI-stamp held/waiting
+ *   song/Facebook/TikTok job or a gate-parked updater
+ *   transfer, scheduler on or off — process death used
+ *   to strand both until the app was opened by hand,
+ * - budget-boundary wake (next releasing midnight /
+ *   month-start + 5s) for a BUDGET-stamp held/waiting
+ *   or podcast job, scheduler on or off.
+ * A live Download Now Anyway grant exempts its job from
+ * every wake. The wake only pokes: each engine re-checks
+ * every gate, so captive Wi-Fi or a still-full budget
+ * simply stays held and re-arms bounded (GateWakePolicy),
+ * never loops and never spends metered data.
+ */
 object DownloadScheduleWork {
 
     private const val UNIQUE_WORK = "download-scheduler-wake"
+    private const val WIFI_WORK = "download-wifi-wake"
+    private const val BUDGET_WORK = "download-budget-wake"
 
     /**
-     * (Re)schedule the wake-up. Called on app start, when the
-     * scheduler settings change, and whenever a job is held.
-     * Nothing is scheduled while the scheduler is off or no job
-     * is waiting, so an unused feature costs no wake-ups.
+     * (Re)schedule every wake-up. Called on app start,
+     * when gate settings change, whenever a job is held
+     * or released, and by the worker itself after a wake
+     * (re-arm). A wake with nothing waiting is cancelled,
+     * so an unused gate costs no wake-ups.
      */
     fun sync(context: Context) {
         val settings = SettingsStore(context)
-        val config = settings.downloadScheduleConfig()
         val workManager = WorkManager.getInstance(context)
+        val nowMs = System.currentTimeMillis()
+        val savedJobs = DownloadQueueUx.decodePending(
+            settings.pendingDownloads,
+        ) + DownloadQueueUx.decodePending(
+            settings.heldDownloads,
+        )
+        syncScheduleWake(context, settings, workManager)
+        syncWifiWake(
+            context, settings, workManager, savedJobs, nowMs,
+        )
+        syncBudgetWake(
+            context, settings, workManager, savedJobs, nowMs,
+        )
+    }
+
+    /** Scheduler-window wake (v2.74), unchanged rules. */
+    private fun syncScheduleWake(
+        context: Context,
+        settings: SettingsStore,
+        workManager: WorkManager,
+    ) {
+        val config = settings.downloadScheduleConfig()
         if (!config.enabled || !hasHeldJobs(settings, config)) {
             workManager.cancelUniqueWork(UNIQUE_WORK)
             return
@@ -114,7 +156,6 @@ object DownloadScheduleWork {
         // time rules already allow a start, only the Wi-Fi /
         // charging constraints below are holding the job, and
         // WorkManager itself waits for them.
-        val delaySeconds = wakeDelay
         val constraints = Constraints.Builder()
             .apply {
                 if (config.requireWifi) {
@@ -126,11 +167,137 @@ object DownloadScheduleWork {
             }
             .build()
         val request = OneTimeWorkRequestBuilder<DownloadScheduleWorker>()
-            .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+            .setInitialDelay(wakeDelay, TimeUnit.SECONDS)
             .setConstraints(constraints)
             .build()
         workManager.enqueueUniqueWork(
             UNIQUE_WORK,
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
+    /**
+     * Wi-Fi wake (v4.45 Core 1): UNMETERED one-time work
+     * while a WIFI-stamp job waits or the updater is
+     * gate-parked — also when the Wi-Fi gate blocks a
+     * held job saved under another stamp. No arm after
+     * an updater Later dismiss: the park flag is cleared
+     * there, so [GateWakePolicy.updaterWakeNeeded] is
+     * false. Captive Wi-Fi re-arms bounded, no loop.
+     */
+    private fun syncWifiWake(
+        context: Context,
+        settings: SettingsStore,
+        workManager: WorkManager,
+        savedJobs: List<DownloadQueueUx.PendingJob>,
+        nowMs: Long,
+    ) {
+        val wifiBlockedNow = settings.wifiOnlyDownloads &&
+            isMetered(context)
+        val needed = GateWakePolicy.needsWifiWake(
+            savedJobs, nowMs,
+        ) || (wifiBlockedNow &&
+            GateWakePolicy.anyUngrantedHeldJob(
+                savedJobs, nowMs,
+            )) || GateWakePolicy.updaterWakeNeeded(
+            gateParked = settings.updateGateParked,
+            hasPendingRecord =
+                settings.updateDownloadId != -1L &&
+                    settings.updateDownloadId != 0L,
+        )
+        if (!needed) {
+            workManager.cancelUniqueWork(WIFI_WORK)
+            return
+        }
+        val caps = activeCaps(context)
+        val unmeteredPresent = caps != null &&
+            caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET,
+            ) && caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            )
+        val validated = caps?.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+        ) == true
+        val delaySeconds = GateWakePolicy.wifiWakeDelaySeconds(
+            unmeteredPresent = unmeteredPresent,
+            validated = validated,
+        )
+        val request = OneTimeWorkRequestBuilder<DownloadScheduleWorker>()
+            .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(
+                        NetworkType.UNMETERED,
+                    )
+                    .build(),
+            )
+            .build()
+        workManager.enqueueUniqueWork(
+            WIFI_WORK,
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
+    /**
+     * Budget-boundary wake (v4.45 Core 2): fires 5s
+     * after the boundary that actually releases the
+     * pause (daily midnight, or month-start when the
+     * monthly budget is full). Still PAUSE at the wake
+     * re-arms for the next correct boundary from the
+     * then-current full flags — never a daily loop
+     * against a monthly pause.
+     */
+    private fun syncBudgetWake(
+        context: Context,
+        settings: SettingsStore,
+        workManager: WorkManager,
+        savedJobs: List<DownloadQueueUx.PendingJob>,
+        nowMs: Long,
+    ) {
+        val usage = settings.dataUsageLedger()
+        val status = DownloadDataSaver.evaluateBudget(
+            metered = isMetered(context),
+            wifiUnlimited = settings.wifiUnlimitedDataSaver,
+            dailyUsedBytes = usage.dayBytes,
+            monthlyUsedBytes = usage.monthBytes,
+            dailyBudgetMb = settings.mobileDailyBudgetMb,
+            monthlyBudgetMb = settings.mobileMonthlyBudgetMb,
+            action = DownloadDataSaver.parseBudgetAction(
+                settings.budgetAction,
+            ),
+        )
+        val (dailyFull, monthlyFull) =
+            GateWakePolicy.fullBudgets(status)
+        val needed = (dailyFull || monthlyFull) &&
+            (GateWakePolicy.needsBudgetWake(
+                savedJobs, nowMs,
+            ) || PodcastDownloadManager
+                .hasBudgetWaitingEpisode() ||
+                GateWakePolicy.anyUngrantedHeldJob(
+                    savedJobs, nowMs,
+                ))
+        val delayMs = if (needed) {
+            GateWakePolicy.budgetBoundaryDelayMs(
+                nowMs = nowMs,
+                timeZone = java.util.TimeZone.getDefault(),
+                dailyFull = dailyFull,
+                monthlyFull = monthlyFull,
+            )
+        } else {
+            null
+        }
+        if (delayMs == null) {
+            workManager.cancelUniqueWork(BUDGET_WORK)
+            return
+        }
+        val request = OneTimeWorkRequestBuilder<DownloadScheduleWorker>()
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+            .build()
+        workManager.enqueueUniqueWork(
+            BUDGET_WORK,
             ExistingWorkPolicy.REPLACE,
             request,
         )
@@ -163,22 +330,53 @@ object DownloadScheduleWork {
         )
     }
 
-    private fun hasUnmeteredInternet(context: Context): Boolean =
-        try {
-            val manager = context.getSystemService(
-                ConnectivityManager::class.java,
-            )
-            val caps = manager?.activeNetwork?.let {
-                manager.getNetworkCapabilities(it)
-            }
-            caps != null && caps.hasCapability(
-                NetworkCapabilities.NET_CAPABILITY_INTERNET,
-            ) && caps.hasCapability(
-                NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
-            ) && caps.hasCapability(
-                NetworkCapabilities.NET_CAPABILITY_VALIDATED,
-            )
-        } catch (_: Exception) { false }
+    private fun activeCaps(
+        context: Context,
+    ): NetworkCapabilities? = try {
+        val manager = context.getSystemService(
+            ConnectivityManager::class.java,
+        )
+        manager?.activeNetwork?.let {
+            manager.getNetworkCapabilities(it)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun hasUnmeteredInternet(context: Context): Boolean {
+        val caps = activeCaps(context)
+        return caps != null && caps.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_INTERNET,
+        ) && caps.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+        ) && caps.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+        )
+    }
+
+    /**
+     * Metered truth, fail-closed exactly like the
+     * engines: unknown, offline or captive-portal state
+     * counts as metered, so no wake decision ever
+     * treats it as free Wi-Fi.
+     */
+    private fun isMetered(context: Context): Boolean = try {
+        val manager = context.getSystemService(
+            ConnectivityManager::class.java,
+        )
+        val caps = activeCaps(context)
+        val validated = caps?.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_INTERNET,
+        ) == true && caps.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+        )
+        WifiOnlyGate.meteredOrUnknown(
+            validated,
+            manager?.isActiveNetworkMetered ?: true,
+        )
+    } catch (_: Exception) {
+        true
+    }
 
     private fun isCharging(context: Context): Boolean = try {
         val intent = context.registerReceiver(

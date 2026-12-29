@@ -296,6 +296,8 @@ internal fun aiFailedReasonRes(code: String): Int = when (code) {
         R.string.ai_failed_reason_exhausted
     AiSongEntry.FAILED_QUEUE_REJECTED ->
         R.string.ai_failed_reason_queue_rejected
+    AiSongEntry.FAILED_CANCELLED ->
+        R.string.v445b_ai_failed_reason_cancelled
     else -> R.string.ai_failed_reason_unknown
 }
 

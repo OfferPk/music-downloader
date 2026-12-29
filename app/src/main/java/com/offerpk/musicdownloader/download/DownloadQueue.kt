@@ -105,12 +105,21 @@ object DownloadQueue {
         /**
          * v4.37: when this job's auto-retry backoff
          * timer fires (epoch ms), 0 when not waiting.
-         * Display truth for the queue card countdown;
-         * never persisted — after process death the
-         * job restores as plain queued, no invented
-         * countdown.
+         * Display truth for the queue card countdown.
+         * v4.45: persisted in the pending mirror with
+         * [retryCount], so process death during the
+         * backoff re-arms the same timer instead of
+         * starting at once or losing the retry.
          */
         var retryAtMs: Long = 0L,
+        /**
+         * v4.45: auto retries already spent in this
+         * failure run. Rides task, snapshot and the
+         * pending mirror so the cap stays 3 in total
+         * across process death; a fresh manual enqueue
+         * carries 0 and earns a fresh budget.
+         */
+        var retryCount: Int = 0,
         /**
          * v4.43 cancel identity: assigned once at
          * enqueue; the same pair re-queued later is a
@@ -199,6 +208,8 @@ object DownloadQueue {
         val retryWaiting: Boolean = false,
         /** v4.37: auto-retry fire time, 0 = unknown. */
         val retryAtMs: Long = 0L,
+        /** v4.45: auto retries spent, for the mirror. */
+        val retryCount: Int = 0,
         /** v4.40: per-job Wi-Fi-only, mirror + retry. */
         val wifiOnly: Boolean = false,
         /** v4.43: AI origin + manual ask, mirror + retry. */
@@ -400,10 +411,18 @@ object DownloadQueue {
      * holding it: another engine's queued job starts
      * while this one waits out Retry-After.
      */
-    private fun scheduleRetry(task: Task, delayMs: Long) {
+    private fun scheduleRetry(
+        task: Task,
+        delayMs: Long,
+        count: Int,
+    ) {
         val token = synchronized(lock) {
             task.retryAtMs =
                 System.currentTimeMillis() + delayMs
+            // v4.45: spent count on the task itself,
+            // so the mirror line written from its
+            // snapshot carries both backoff truths.
+            task.retryCount = count
             retryWaiting.add(task)
             val next = ++nextRetryToken
             retryTokens[pairKey(task)] = next
@@ -518,6 +537,62 @@ object DownloadQueue {
         publishStatus()
     }
 
+    /**
+     * Restore a saved backoff job as failed history
+     * only (v4.45 Core 3): auto-retry is off now (or
+     * the saved backoff truth is corrupt), so the job
+     * must not start by itself — but the link is never
+     * lost; it stays manually retryable, exactly like
+     * a failure restored from failed history. A pair
+     * already live or already in history is not
+     * duplicated. Returns true when a row was added.
+     */
+    fun restoreRetryAsFailed(
+        job: DownloadQueueUx.PendingJob,
+        message: String,
+    ): Boolean {
+        val added = synchronized(lock) {
+            val pair = listOf(
+                job.owner, job.url,
+                job.category?.name, job.options,
+            )
+            val known = (activeTasks + pending +
+                retryWaiting).any { pairKey(it) == pair } ||
+                history.any {
+                    listOf(
+                        it.owner, it.url,
+                        it.category?.name, it.options,
+                    ) == pair
+                }
+            if (known) {
+                false
+            } else {
+                history.add(
+                    0,
+                    Snapshot(
+                        job.owner, job.owner, job.url,
+                        JobStatus.FAILED,
+                        DownloadState.Error(message),
+                        job.category, job.options,
+                        job.gateOverride,
+                        job.gateOverrideAtMs,
+                        wifiOnly = job.wifiOnly,
+                        aiOrigin = job.aiOrigin,
+                        manualAsk = job.manualAsk,
+                        finishedAtMs =
+                            System.currentTimeMillis(),
+                    ),
+                )
+                recordFailedDroppedLocked(
+                    trimHistoryLocked(),
+                )
+                true
+            }
+        }
+        if (added) publishStatus()
+        return added
+    }
+
     private val _snapshots = MutableStateFlow<List<Snapshot>>(emptyList())
     /** Active + queued + finished jobs, for the Downloads screen. */
     val snapshots: StateFlow<List<Snapshot>> = _snapshots.asStateFlow()
@@ -616,6 +691,7 @@ object DownloadQueue {
             activeTasks.firstOrNull { it.owner == owner }
         } ?: return false
         runCatching { task.cancelActive() }
+        markAiUserCancelledTasks(listOf(task))
         publishStatus()
         return true
     }
@@ -645,6 +721,7 @@ object DownloadQueue {
             }
         } ?: return false
         runCatching { task.cancelActive() }
+        markAiUserCancelledTasks(listOf(task))
         publishStatus()
         return true
     }
@@ -668,6 +745,7 @@ object DownloadQueue {
         toCancel.forEach {
             runCatching { it.cancelActive() }
         }
+        markAiUserCancelledTasks(toCancel)
         if (toCancel.isNotEmpty()) publishStatus()
         return toCancel.size
     }
@@ -855,6 +933,11 @@ object DownloadQueue {
         // Cancelled queued job spends its AI-tag mark
         // (v4.43) — no terminal history row exists here.
         removed?.let { spendAiTagMarks(listOf(it)) }
+        // v4.45: a user-cancelled AI job fails its
+        // entry terminally; it must not come back.
+        removed?.let {
+            markAiUserCancelledTasks(listOf(it))
+        }
         publishStatus()
         return removed != null
     }
@@ -922,17 +1005,40 @@ object DownloadQueue {
             // auto-retry budget. Auto-retry itself requeues via
             // pending.addLast directly, never through here, so
             // its count keeps climbing within one failure run.
-            retryCounts.remove(pairKey(task))
+            // v4.45: a restored backoff job carries its
+            // spent count on the task; seed it instead of
+            // clearing, so the cap stays 3 in total.
+            if (task.retryCount > 0) {
+                retryCounts[pairKey(task)] = task.retryCount
+            } else {
+                retryCounts.remove(pairKey(task))
+            }
             // v4.11: the old cancel mark must not poison
             // this fresh manual job's auto-retry either.
             retryCancelled.remove(pairKey(task))
             // v4.43: fresh generation per enqueue.
             task.generation = ++nextTaskGeneration
-            pending.addLast(task)
-            val wanted = maxConcurrent.coerceIn(1, 3)
-            while (workers < wanted) {
-                workers++
-                runner = scope.launch { runLoop() }
+            // v4.45: a restored backoff job re-enters
+            // as visible retry-waiting (cancellable,
+            // countdown truthful, mirror re-written),
+            // never as an immediate start. The timer
+            // fire re-checks auto-retry (toggle off =
+            // failed history only) and the start-time
+            // gate recheck runs when its turn comes.
+            val retryWaitMs = task.retryAtMs -
+                System.currentTimeMillis()
+            if (retryWaitMs > 0L) {
+                scheduleRetry(
+                    task, retryWaitMs, task.retryCount,
+                )
+            } else {
+                task.retryAtMs = 0L
+                pending.addLast(task)
+                val wanted = maxConcurrent.coerceIn(1, 3)
+                while (workers < wanted) {
+                    workers++
+                    runner = scope.launch { runLoop() }
+                }
             }
         }
         publishStatus()
@@ -1053,6 +1159,32 @@ object DownloadQueue {
     }.also { if (it) publishStatus() }
 
     /**
+     * Carry spent auto retries into an already live
+     * pair (v4.45): a restored backoff submit that
+     * finds its pair queued must not reset the cap.
+     * Only ever raises the count, never lowers it.
+     */
+    fun markRetryCount(
+        owner: String,
+        url: String,
+        category: ContentCategory? = null,
+        options: String? = null,
+        count: Int,
+    ): Boolean = synchronized(lock) {
+        val task = (activeTasks + pending + retryWaiting)
+            .firstOrNull {
+                it.owner == owner && it.url == url &&
+                    it.category == category &&
+                    it.options == options
+            } ?: return@synchronized false
+        if (count > task.retryCount) {
+            task.retryCount = count
+            retryCounts[pairKey(task)] = count
+        }
+        true
+    }.also { if (it) publishStatus() }
+
+    /**
      * Cancel exactly the QUEUED job one AI entry
      * queued (v4.43): pending + auto-retry backoff
      * tasks whose persisted AI origin matches and
@@ -1167,6 +1299,52 @@ object DownloadQueue {
         }
     }
 
+    /**
+     * User terminal cancel of AI queue jobs
+     * (v4.45, Core 7): fail exactly those AI
+     * entries (aiOrigin present, no manual ask)
+     * so AI never re-queues a pick the user
+     * cancelled — queued, held, waiting and
+     * active alike. No tombstone, no taste
+     * penalty. The AI-off bulk cancel and AI
+     * Remove paths never call this; they keep
+     * their own verdicts. Off the caller's
+     * thread, like the mark spend above.
+     */
+    internal fun markAiUserCancelled(
+        origins: Collection<AiJobOrigin>,
+        // Held/waiting cancels can arrive after a
+        // restart before any enqueue set appContext;
+        // the engine passes its own context then.
+        context: Context? = null,
+    ) {
+        val clean = origins.toSet()
+        if (clean.isEmpty()) return
+        val ctx = context?.applicationContext
+            ?: appContext ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                com.offerpk.musicdownloader.ai
+                    .AiSongsStore(ctx)
+                    .markUserCancelled(clean)
+            }
+        }
+    }
+
+    /** Eligible origins of user-cancelled tasks. */
+    internal fun markAiUserCancelledTasks(
+        tasks: Collection<Task>,
+    ) {
+        markAiUserCancelled(
+            tasks.mapNotNull { task ->
+                com.offerpk.musicdownloader.ai
+                    .AiSongsPolicy.userCancelOrigin(
+                        task.aiOrigin, task.manualAsk,
+                    )
+            },
+        )
+    }
+
     /** Any running job carrying its own Wi-Fi rule. */
     fun hasActiveWifiOnlyJob(): Boolean =
         synchronized(lock) {
@@ -1217,6 +1395,9 @@ object DownloadQueue {
         }
         spendAiTagMarks(removed)
         toCancel?.let { runCatching { it.cancelActive() } }
+        markAiUserCancelledTasks(
+            removed + listOfNotNull(toCancel),
+        )
         publishStatus()
         return removed.isNotEmpty() || toCancel != null
     }
@@ -1255,6 +1436,7 @@ object DownloadQueue {
         toCancel.forEach {
             runCatching { it.cancelActive() }
         }
+        markAiUserCancelledTasks(removed + toCancel)
         publishStatus()
     }
 
@@ -1282,6 +1464,7 @@ object DownloadQueue {
             runCatching { it.onRemovedFromQueue() }
         }
         spendAiTagMarks(removed)
+        markAiUserCancelledTasks(removed)
         publishStatus()
         return removed.size
     }
@@ -1799,7 +1982,7 @@ object DownloadQueue {
                         // Visible + persisted during backoff,
                         // cancellable, and beside the worker
                         // (v4.13): this worker is free now.
-                        scheduleRetry(task, retryDelayMs)
+                        scheduleRetry(task, retryDelayMs, count)
                         retryScheduled = true
                     }
                 }
@@ -1912,6 +2095,7 @@ object DownloadQueue {
                     aiOrigin = it.aiOrigin,
                     manualAsk = it.manualAsk,
                     generation = it.generation,
+                    retryCount = it.retryCount,
                 )
             } + pending.map {
                 // v4.11: engine state is shared — a queued
@@ -1925,6 +2109,7 @@ object DownloadQueue {
                     aiOrigin = it.aiOrigin,
                     manualAsk = it.manualAsk,
                     generation = it.generation,
+                    retryCount = it.retryCount,
                 )
             } + retryWaiting.map {
                 Snapshot(
@@ -1933,6 +2118,7 @@ object DownloadQueue {
                     it.gateOverride, it.gateOverrideAtMs,
                     retryWaiting = true,
                     retryAtMs = it.retryAtMs,
+                    retryCount = it.retryCount,
                     wifiOnly = it.wifiOnly,
                     aiOrigin = it.aiOrigin,
                     manualAsk = it.manualAsk,

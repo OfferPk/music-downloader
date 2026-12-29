@@ -2563,4 +2563,18 @@
     <string name="playlist_export_default_name">پلے لسٹ</string>
     <string name="playlist_export_songs_word">گانے</string>
     <string name="playlist_export_unknown_title">نامعلوم عنوان</string>
+    <string name="v445b_ai_failed_reason_cancelled">آپ نے یہ ڈاؤن لوڈ منسوخ کر دیا</string>
+    <string name="v445c_widget_pause_buffering">بفر ہو رہا ہے — روکنے کے لیے دبائیں</string>
+    <string name="v445c_widget_category_unknown">نامعلوم حصہ</string>
+    <string name="v445c_widget_summary_playing_a11y">اب چل رہا ہے: %1$s، %2$s، %3$s۔ چلتا ہوا ٹریک کھولنے کے لیے دبائیں۔</string>
+    <string name="v445c_widget_summary_paused_a11y">رکا ہوا ہے: %1$s، %2$s، %3$s۔ ٹریک کھولنے کے لیے دبائیں۔</string>
+    <string name="v445c_widget_summary_buffering_a11y">بفر ہو رہا ہے: %1$s، %2$s، %3$s۔ ٹریک کھولنے کے لیے دبائیں۔</string>
+    <string name="v445c_widget_summary_playing_no_artist_a11y">اب چل رہا ہے: %1$s، %2$s۔ چلتا ہوا ٹریک کھولنے کے لیے دبائیں۔</string>
+    <string name="v445c_widget_summary_paused_no_artist_a11y">رکا ہوا ہے: %1$s، %2$s۔ ٹریک کھولنے کے لیے دبائیں۔</string>
+    <string name="v445c_widget_summary_buffering_no_artist_a11y">بفر ہو رہا ہے: %1$s، %2$s۔ ٹریک کھولنے کے لیے دبائیں۔</string>
+    <string name="v445c_seek_unknown_duration_state">ابھی %1$s ہو گئے ہیں۔ کل وقت ابھی معلوم نہیں، اس لیے آگے پیچھے کرنا ابھی ممکن نہیں۔</string>
+    <string name="v445c_car_autodj_checking_reason">آٹو ڈی جے ابھی تیار نہیں: آپ کے %1$s ٹریک ابھی جانچے جا رہے ہیں۔</string>
+    <string name="v445c_car_autodj_empty_reason">آٹو ڈی جے شروع نہیں ہو سکتا: %1$s میں ابھی کوئی چلنے والا ٹریک نہیں ہے۔</string>
+    <string name="v445c_voice_autodj_started">%1$s کے لیے آٹو ڈی جے شروع ہو گیا ہے۔</string>
+    <string name="v445c_voice_autodj_no_section">آٹو ڈی جے کے لیے حصہ بتائیں۔ براہ کرم گانے، نعت یا قوالی آٹو ڈی جے کہیں، یا پہلے کوئی ٹریک چلائیں۔</string>
 </resources>

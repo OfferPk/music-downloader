@@ -177,12 +177,12 @@ class AsalGapsV441SliceATest {
         val vm = source("update/UpdateViewModel.kt")
         val dismiss = vm.substringAfter("fun dismiss() {")
             .substringBefore("private fun updatesDir(")
-        assertTrue(dismiss.contains("unregisterGateWake()"))
+        assertTrue(dismiss.contains("unregisterGateWake(clearPark = true)"))
         // Downloading/Installing hide-only branches
         // come before the unregistering else branch.
         assertTrue(
             dismiss.indexOf("UpdateState.Downloading") <
-                dismiss.indexOf("unregisterGateWake()"),
+                dismiss.indexOf("unregisterGateWake(clearPark = true)"),
         )
     }
 

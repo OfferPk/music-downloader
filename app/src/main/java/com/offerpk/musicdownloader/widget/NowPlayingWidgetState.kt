@@ -59,13 +59,25 @@ enum class WidgetCategory {
     UNKNOWN,
 }
 
-/** One renderable widget face. Null state = the empty face. */
+/** Which truth the widget summary speaks (v4.45). */
+enum class WidgetSummaryKind { PLAYING, PAUSED, BUFFERING }
+
+/**
+ * One renderable widget face. Null state = the empty face.
+ * [isPlaying] is play INTENT (PlayIntentPolicy.showsPause):
+ * buffering with playWhenReady is true here, so the face is
+ * Pause and a tap pauses — never a Play face over a track
+ * that is already on its way. [isBuffering] only refines
+ * that intent for the label/summary; it is normalised off
+ * whenever intent is paused.
+ */
 data class NowPlayingWidgetState(
     val mediaId: String,
     val title: String,
     val artist: String,
     val category: WidgetCategory,
     val isPlaying: Boolean,
+    val isBuffering: Boolean = false,
     val hasNext: Boolean,
     val hasPrevious: Boolean,
     /** Local artwork (file/content uri string) or null. */
@@ -94,6 +106,7 @@ object NowPlayingWidgetPolicy {
         artist: String?,
         categoryExtra: String?,
         isPlaying: Boolean,
+        isBuffering: Boolean = false,
         hasNext: Boolean,
         hasPrevious: Boolean,
         artworkUri: String?,
@@ -108,6 +121,9 @@ object NowPlayingWidgetPolicy {
             artist = cleanText(artist),
             category = categoryFor(id, categoryExtra),
             isPlaying = isPlaying,
+            // Buffering only speaks while play intent is on;
+            // a paused buffering track reads Paused, face Play.
+            isBuffering = isBuffering && isPlaying,
             hasNext = hasNext,
             hasPrevious = hasPrevious,
             artworkUri = localArtworkOrNull(artworkUri),
@@ -152,6 +168,21 @@ object NowPlayingWidgetPolicy {
                 if (state.hasNext) WidgetCommand.NEXT else WidgetCommand.NONE
             WidgetAction.PREVIOUS -> WidgetCommand.PREVIOUS_OR_RESTART
         }
+    }
+
+    /**
+     * Summary truth (v4.45): playing, paused and buffering
+     * are three different sentences. Buffering (play intent
+     * on, sound not there yet) never reads "Now playing",
+     * and a paused track never does either.
+     */
+    fun summaryKind(
+        state: NowPlayingWidgetState,
+    ): WidgetSummaryKind = when {
+        state.isBuffering && state.isPlaying ->
+            WidgetSummaryKind.BUFFERING
+        state.isPlaying -> WidgetSummaryKind.PLAYING
+        else -> WidgetSummaryKind.PAUSED
     }
 
     /**

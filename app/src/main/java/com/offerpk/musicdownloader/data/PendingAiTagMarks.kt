@@ -101,6 +101,44 @@ object PendingAiTagMarksPolicy {
     }
 
     /**
+     * Pre-submit marks (v4.45, Enhancement 2):
+     * one mark per exact pair, all at ONE
+     * timestamp, added BEFORE the downloads are
+     * submitted. A fast failure's terminal spend
+     * can then never miss the mark (the old
+     * submit-then-mark order created the mark
+     * after the terminal moment, so it survived
+     * and a later manual download inherited the
+     * AI tag).
+     */
+    fun preSubmitMarks(
+        pairs: Collection<Pair<String, String>>,
+        atMs: Long,
+    ): List<PendingAiTagMark> =
+        pairs.distinct().map { (videoId, category) ->
+            PendingAiTagMark(videoId, category, atMs)
+        }
+
+    /**
+     * Pairs to spend synchronously after submit
+     * (v4.45): every pre-submitted AI pair the
+     * engine did NOT accept — its mark ends at
+     * once, in the same call, so no stale mark
+     * can tag a later manual download. An
+     * accepted pair keeps its mark until the
+     * download lands and tags; a pair accepted
+     * under one outcome is never spent by a
+     * duplicate non-accepted outcome, and the
+     * other category's pair is a different pair
+     * and stays untouched.
+     */
+    fun pairsToSpendAfterSubmit(
+        submittedAiPairs: Collection<Pair<String, String>>,
+        acceptedPairs: Collection<Pair<String, String>>,
+    ): Set<Pair<String, String>> =
+        submittedAiPairs.toSet() - acceptedPairs.toSet()
+
+    /**
      * Merge [added] into [existing]: one mark per exact
      * pair (a re-offer refreshes its timestamp), newest
      * first kept when the bound bites. Blank or foreign

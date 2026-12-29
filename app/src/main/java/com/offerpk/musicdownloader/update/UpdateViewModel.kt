@@ -22,6 +22,7 @@ import androidx.lifecycle.viewModelScope
 import com.offerpk.musicdownloader.LocalizedMessage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.data.SettingsStore
+import com.offerpk.musicdownloader.download.DownloadScheduleWork
 import com.offerpk.musicdownloader.download.DownloadService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -401,7 +402,22 @@ class UpdateViewModel(
     private var foregroundParkedRelease: LatestRelease? =
         null
 
-    private fun unregisterGateWake() {
+    private fun unregisterGateWake(
+        clearPark: Boolean = false,
+    ) {
+        // v4.45: the persisted gate-park flag survives
+        // process/activity death (onCleared) so the
+        // UNMETERED wake stays armed; only a user
+        // choice (Later, manual download, superseded
+        // release) clears it, and then no wake re-arms.
+        if (clearPark) {
+            settings.updateGateParked = false
+            runCatching {
+                DownloadScheduleWork.sync(
+                    getApplication<Application>(),
+                )
+            }
+        }
         gateWakeGeneration.incrementAndGet()
         val callback = gateWakeCallback ?: run {
             gateWakeRelease = null
@@ -446,6 +462,16 @@ class UpdateViewModel(
 
     private fun registerGateWake(release: LatestRelease) {
         unregisterGateWake()
+        // v4.45: persist the park + arm the UNMETERED
+        // WorkManager wake, so Wi-Fi arriving after
+        // process death resumes this exact transfer
+        // (every gate re-checked on the wake).
+        settings.updateGateParked = true
+        runCatching {
+            DownloadScheduleWork.sync(
+                getApplication<Application>(),
+            )
+        }
         gateWakeRelease = release
         val generation = gateWakeGeneration.get()
         val callback = object :
@@ -497,6 +523,35 @@ class UpdateViewModel(
             unregisterGateWake()
             _downloadDialogHidden.value = true
             startDownload(release, manualOverride = false)
+        }
+    }
+
+    /**
+     * WorkManager gate wake (v4.45): Wi-Fi arrived
+     * after process death (or while parked). A live
+     * park re-checks every gate exactly like the
+     * network callback; a fresh process already ran
+     * resumePendingDownload in init, which either
+     * resumed or re-parked with the callback armed.
+     * Nothing here bypasses a gate or overrides a
+     * Later dismiss (the park flag is cleared there
+     * and MusicApp does not poke this at all then).
+     */
+    fun onGateWake() {
+        // A live/finished transfer is never restarted
+        // by a wake that raced its start.
+        when (_state.value) {
+            is UpdateState.Downloading,
+            is UpdateState.Installing,
+            is UpdateState.ReadyToInstall,
+            is UpdateState.NeedsPermission -> return
+            else -> Unit
+        }
+        val release = gateWakeRelease
+        if (release != null) {
+            recheckGateWake(gateWakeGeneration.get())
+        } else if (settings.updateGateParked) {
+            resumePendingDownload()
         }
     }
 
@@ -645,7 +700,13 @@ class UpdateViewModel(
 
     override fun onCleared() {
         flushUpdateUsage()
+        // Park flag stays: the wake remains armed.
         unregisterGateWake()
+        synchronized(sharedLock) {
+            if (sharedInstance === this) {
+                sharedInstance = null
+            }
+        }
         if (InstallResultReceiver.listener === installListener) {
             InstallResultReceiver.listener = null
         }
@@ -887,7 +948,7 @@ class UpdateViewModel(
                 ) {
                     registerGateWake(checkedRelease)
                 } else {
-                    unregisterGateWake()
+                    unregisterGateWake(clearPark = true)
                 }
             }
             if (foregroundParkedRelease != null &&
@@ -974,7 +1035,7 @@ class UpdateViewModel(
             totalBytes = release.apkSizeBytes,
             versionName = release.versionName,
         )
-        unregisterGateWake()
+        unregisterGateWake(clearPark = true)
         // v4.40: override only when a gate was
         // blocked or a data warning showed at tap
         // time; a clean-Wi-Fi tap parks on a later
@@ -1105,6 +1166,19 @@ class UpdateViewModel(
         manualOverride: Boolean,
         manualTap: Boolean = false,
     ) {
+        // v4.45: the transfer is leaving the gate park
+        // (starting, or parking for foreground) — the
+        // Wi-Fi wake disarms so it cannot refire into
+        // a live/background-parked transfer. A gate
+        // closing mid-transfer re-parks and re-arms.
+        if (settings.updateGateParked) {
+            settings.updateGateParked = false
+            runCatching {
+                DownloadScheduleWork.sync(
+                    getApplication<Application>(),
+                )
+            }
+        }
         // Superseding a transfer must also drop its socket:
         // cancellation alone is cooperative and the old job
         // could keep writing the .part under the new one.
@@ -3095,7 +3169,7 @@ class UpdateViewModel(
                 // auto-start a transfer the user just
                 // put off (the kept .part/pending stay
                 // for a manual Download / next launch).
-                unregisterGateWake()
+                unregisterGateWake(clearPark = true)
                 _state.value = UpdateState.Idle
             }
         }
@@ -3155,6 +3229,13 @@ class UpdateViewModel(
 
     private fun clearPendingDownload() {
         settings.clearUpdateDownload()
+        // v4.45: park flag cleared with the record;
+        // disarm its Wi-Fi wake at once.
+        runCatching {
+            DownloadScheduleWork.sync(
+                getApplication<Application>(),
+            )
+        }
     }
 
     /** The server body is not the published asset (v3.36). */
@@ -3346,6 +3427,29 @@ class UpdateViewModel(
         /** Notification cancel tap (generation-bound). */
         fun requestLaneCancel(generation: Int) {
             laneCancelHandler?.invoke(generation)
+        }
+
+        /**
+         * One updater per process (v4.45): the
+         * WorkManager gate wake may create it before
+         * any activity exists, and the activity then
+         * adopts the SAME instance through the
+         * factory — never two transfers writing one
+         * .part. Cleared in onCleared, so a later
+         * activity builds a fresh one as before.
+         */
+        private val sharedLock = Any()
+
+        @Volatile
+        private var sharedInstance: UpdateViewModel? = null
+
+        fun shared(
+            application: Application,
+            settings: SettingsStore,
+        ): UpdateViewModel = synchronized(sharedLock) {
+            sharedInstance ?: UpdateViewModel(
+                application, settings,
+            ).also { sharedInstance = it }
         }
     }
 }

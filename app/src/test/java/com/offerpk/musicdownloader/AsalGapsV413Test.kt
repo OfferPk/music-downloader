@@ -214,7 +214,7 @@ class AsalGapsV413Test {
         val queue = source(
             "src/main/java/com/offerpk/musicdownloader/download/DownloadQueue.kt",
         )
-        assertTrue(queue.contains("scheduleRetry(task, retryDelayMs)"))
+        assertTrue(queue.contains("scheduleRetry(task, retryDelayMs, count)"))
         assertTrue(queue.contains("retryTokens"))
         assertFalse(queue.contains("delay(retryDelayMs)"))
         val cookies = source(

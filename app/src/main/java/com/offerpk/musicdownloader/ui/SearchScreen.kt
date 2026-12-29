@@ -514,32 +514,47 @@ fun SearchScreen(
 
         // Result filters: All / Downloaded / Songs / Naat / Qawwali.
         // Tapping a selected chip turns it off; Clear filters (and
-        // All) resets everything in one tap.
+        // All) resets everything in one tap. Selected chip
+        // visible (v4.45): shared row, category selection wins
+        // the scroll, then Downloaded, then All; manual scroll
+        // is never fought.
         if (state is SearchUiState.Results) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                item {
-                    FilterChip(
-                        selected = !filters.isActive,
-                        onClick = { clearFilters() },
-                        label = { Text(stringResource(R.string.search_filter_all)) },
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = filterDownloadedOnly,
-                        onClick = { filterDownloadedOnly = !filterDownloadedOnly },
-                        label = {
-                            Text(stringResource(R.string.search_filter_downloaded))
-                        },
-                    )
-                }
-                items(ContentCategory.entries.toList(), key = { it.name }) { category ->
+            val selectedFilterIndex = when {
+                filters.category != null -> 2 +
+                    ContentCategory.entries
+                        .indexOf(filters.category)
+                filterDownloadedOnly -> 1
+                else -> 0
+            }
+            SelectedChipScrollRow(
+                selectedIndex = selectedFilterIndex,
+                topPadding = 4.dp,
+                bottomPadding = 4.dp,
+            ) { chipModifier ->
+                FilterChip(
+                    selected = !filters.isActive,
+                    onClick = { clearFilters() },
+                    label = {
+                        Text(stringResource(R.string.search_filter_all))
+                    },
+                    modifier = chipModifier(0),
+                )
+                FilterChip(
+                    selected = filterDownloadedOnly,
+                    onClick = {
+                        filterDownloadedOnly = !filterDownloadedOnly
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                R.string.search_filter_downloaded,
+                            ),
+                        )
+                    },
+                    modifier = chipModifier(1),
+                )
+                ContentCategory.entries.forEachIndexed {
+                        index, category ->
                     FilterChip(
                         selected = filters.category == category,
                         onClick = {
@@ -550,35 +565,42 @@ fun SearchScreen(
                                     category.name
                                 }
                         },
-                        label = { Text(stringResource(category.labelRes)) },
+                        label = {
+                            Text(stringResource(category.labelRes))
+                        },
+                        modifier = chipModifier(2 + index),
                     )
                 }
                 if (filters.isActive) {
-                    item {
-                        TextButton(onClick = { clearFilters() }) {
-                            Text(stringResource(R.string.search_filter_clear))
-                        }
+                    TextButton(
+                        onClick = { clearFilters() },
+                        modifier = chipModifier(
+                            2 + ContentCategory.entries.size,
+                        ),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.search_filter_clear,
+                            ),
+                        )
                     }
                 }
             }
         }
 
         // Sort chips (v4.32): original / views / newest /
-        // shortest, unknown values always last.
+        // shortest, unknown values always last. Selected
+        // chip visible via the shared row (v4.45).
         if (state is SearchUiState.Results) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items(
-                    com.offerpk.musicdownloader.search
-                        .SearchResultStats.SearchSort.entries
-                        .toList(),
-                    key = { it.name },
-                ) { choice ->
+            val sortChoices = com.offerpk.musicdownloader.search
+                .SearchResultStats.SearchSort.entries.toList()
+            SelectedChipScrollRow(
+                selectedIndex = sortChoices.indexOf(searchSort)
+                    .coerceAtLeast(0),
+                topPadding = 4.dp,
+                bottomPadding = 4.dp,
+            ) { chipModifier ->
+                sortChoices.forEachIndexed { index, choice ->
                     FilterChip(
                         selected = searchSort == choice,
                         onClick = {
@@ -620,6 +642,7 @@ fun SearchScreen(
                                 ),
                             )
                         },
+                        modifier = chipModifier(index),
                     )
                 }
             }

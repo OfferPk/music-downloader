@@ -12,6 +12,9 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.offerpk.musicdownloader.MainActivity
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EXTRA_OPEN_DESTINATION
+import com.offerpk.musicdownloader.data.NotificationDestination
+import com.offerpk.musicdownloader.data.NotificationDestinationPolicy
 import com.offerpk.musicdownloader.update.UpdateViewModel
 import com.offerpk.musicdownloader.update.UpdaterLaneStatus
 import kotlinx.coroutines.CoroutineScope
@@ -353,10 +356,19 @@ class DownloadService : Service() {
      * string keys in this slice.
      */
     private fun postPausedNotification() {
+        // Update lane paused (v4.45): land on update
+        // settings, its own request code.
         val openApp = PendingIntent.getActivity(
             this,
-            5,
-            Intent(this, MainActivity::class.java),
+            NotificationDestination.UPDATE_SETTINGS.requestCode,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(
+                    EXTRA_OPEN_DESTINATION,
+                    NotificationDestination.UPDATE_SETTINGS.name,
+                )
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE,
         )
@@ -698,10 +710,27 @@ class DownloadService : Service() {
                 lanes == 1
             )
 
+        // Per-lane destination (v4.45): lone updater ->
+        // update settings, lone podcast -> Podcast tab,
+        // song queue (alone or mixed) -> downloads queue.
+        // Distinct request code per destination, because
+        // PendingIntent identity ignores extras.
+        val destination = NotificationDestinationPolicy
+            .forDownloadLanes(
+                songsPresent = songs != null,
+                podcastPresent = podcast != null,
+                updaterPresent = updater != null,
+            )
         val openApp = PendingIntent.getActivity(
             this,
-            0,
-            Intent(this, MainActivity::class.java),
+            destination?.requestCode ?: 0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                destination?.let {
+                    putExtra(EXTRA_OPEN_DESTINATION, it.name)
+                }
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -845,8 +874,15 @@ class DownloadService : Service() {
         }
         val openApp = PendingIntent.getActivity(
             this,
-            3,
-            Intent(this, MainActivity::class.java),
+            NotificationDestination.DOWNLOADS_QUEUE.requestCode,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(
+                    EXTRA_OPEN_DESTINATION,
+                    NotificationDestination.DOWNLOADS_QUEUE.name,
+                )
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE,
         )

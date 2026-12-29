@@ -187,7 +187,10 @@ object PodcastQueueJobs {
                 } else {
                     -1
                 },
-                autoWifiOnly = episode.autoWifiOnly,
+                // v4.45: the card's Wi-Fi-only truth is
+                // show rule OR forced promise.
+                autoWifiOnly = episode.autoWifiOnly ||
+                    episode.forcedWifiOnly,
                 position = position,
                 scheduleReason = if (
                     kind == Kind.WAITING_SCHEDULE

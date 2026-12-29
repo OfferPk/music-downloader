@@ -85,7 +85,9 @@ class DownloadViewModel(
         engine.startHeldLink(job)
 
     fun removeHeldLink(job: DownloadQueueUx.PendingJob) =
-        engine.removeHeldLink(job)
+        // Queue-screen Cancel tap (v4.45): the
+        // user's own terminal cancel.
+        engine.removeHeldLink(job, userCancel = true)
 
     /** Bulk-cancel saved held links only (v4.37). */
     fun cancelAllHeldLinks(): Int =

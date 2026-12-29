@@ -398,7 +398,7 @@ class AsalGapsV443SliceCTest {
         val provider = source("widget/NowPlayingWidgetProvider.kt")
         assertTrue(provider.contains("ic_widget_restart"))
         assertTrue(provider.contains("widget_restart_track"))
-        assertTrue(provider.contains("widget_summary_no_artist_a11y"))
+        assertTrue(provider.contains("v445c_widget_summary_playing_no_artist_a11y"))
         assertTrue(provider.contains("widget_now_playing_compact"))
         assertTrue(provider.contains("onAppWidgetOptionsChanged"))
         assertTrue(provider.contains("state.hasPrevious"))

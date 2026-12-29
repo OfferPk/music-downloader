@@ -72,6 +72,22 @@ data class PodcastEpisode(
      * or auto-download off clears it. Never a delete.
      */
     val capHeld: Boolean = false,
+    /**
+     * Forced Wi-Fi-only promise (v4.45, Core 5): set
+     * when an enqueue forces Wi-Fi-only (backlog
+     * prefetch always does), separate from the
+     * per-show [autoWifiOnly] rule. Turning the
+     * show's Wi-Fi rule off clears only the show
+     * rule — this forced promise still gates the
+     * episode on metered data. Only the user's own
+     * explicit manual Download tap clears both.
+     * Legacy rows (saved before this field) decode
+     * with false and keep their old behaviour
+     * exactly: their [autoWifiOnly] alone gates
+     * them, and the show toggle releases them as
+     * before.
+     */
+    val forcedWifiOnly: Boolean = false,
 )
 
 /**
@@ -203,10 +219,27 @@ object PodcastEpisodePlanner {
                 // Already queued (v3.76): a later Wi-Fi-only
                 // rule still upgrades the flag in place; the
                 // status and partial file stay untouched.
+                // v4.45: forcing sets BOTH flags; the
+                // user's own explicit manual tap (not
+                // auto, not a schedule override) clears
+                // BOTH — Chief's will wins. An auto
+                // re-queue or a Download Now Anyway
+                // override preserves both exactly.
                 PodcastDownloadStatus.QUEUED,
                 -> episode.copy(
                     capHeld = false,
-                    autoWifiOnly = episode.autoWifiOnly || forceWifiOnly,
+                    autoWifiOnly = when {
+                        forceWifiOnly -> true
+                        !autoQueued && !keepAutoWifiOnly ->
+                            false
+                        else -> episode.autoWifiOnly
+                    },
+                    forcedWifiOnly = when {
+                        forceWifiOnly -> true
+                        !autoQueued && !keepAutoWifiOnly ->
+                            false
+                        else -> episode.forcedWifiOnly
+                    },
                     scheduleOverride = episode.scheduleOverride ||
                         scheduleOverride,
                     // v4.34: a manual tap (autoQueued =
@@ -223,7 +256,17 @@ object PodcastEpisodePlanner {
                             PodcastDownloadStatus.WAITING_SCHEDULE
                         (wifiOnly || forceWifiOnly ||
                             (keepAutoWifiOnly &&
-                                episode.autoWifiOnly)) && metered ->
+                                (episode.autoWifiOnly ||
+                                    episode.forcedWifiOnly)) ||
+                            // v4.45: an auto re-queue keeps
+                            // the forced promise, so it
+                            // still waits on metered data
+                            // even when the show rule is
+                            // off. A manual tap clears it
+                            // below and never waits for it.
+                            (autoQueued &&
+                                episode.forcedWifiOnly)) &&
+                            metered ->
                             PodcastDownloadStatus.WAITING_WIFI
                         budgetPaused ->
                             PodcastDownloadStatus.WAITING_BUDGET
@@ -238,6 +281,15 @@ object PodcastEpisodePlanner {
                     // still clears it — that choice is explicit.
                     autoWifiOnly = forceWifiOnly ||
                         (keepAutoWifiOnly && episode.autoWifiOnly),
+                    // v4.45: forcing sets the forced
+                    // promise too; a schedule override
+                    // or an auto re-queue preserves it;
+                    // only the user's explicit manual
+                    // tap clears it (with the show
+                    // rule above).
+                    forcedWifiOnly = forceWifiOnly ||
+                        ((keepAutoWifiOnly || autoQueued) &&
+                            episode.forcedWifiOnly),
                     scheduleOverride = scheduleOverride,
                     autoQueued = autoQueued,
                     capHeld = false,
@@ -281,7 +333,10 @@ object PodcastEpisodePlanner {
                     it.id == onlyId) &&
                 // A subscription Wi-Fi-only episode never starts
                 // on metered data; later episodes still may.
-                !(it.autoWifiOnly && metered) &&
+                // v4.45: the forced promise gates exactly
+                // like the show rule (auto || forced).
+                !((it.autoWifiOnly || it.forcedWifiOnly) &&
+                    metered) &&
                 // v4.34 storage halt: only auto-queued
                 // episodes stop; a manual episode behind
                 // them still starts.
@@ -412,7 +467,15 @@ object PodcastEpisodePlanner {
         episodes, sourceSubscriptionUrl,
     )
 
-    /** Wi-Fi rule off (v3.81): clear flag, waiting becomes queued. */
+    /**
+     * Wi-Fi rule off (v3.81): clear flag, waiting becomes
+     * queued. v4.45: only the show rule clears — a
+     * forced (prefetch) promise survives the toggle,
+     * and its WAITING_WIFI row stays waiting until
+     * unmetered Wi-Fi or the user's own manual tap.
+     * Legacy rows carry no forced flag, so they
+     * release exactly as before.
+     */
     fun clearAutoWifiOnly(
         episodes: List<PodcastEpisode>,
         sourceSubscriptionUrl: String,
@@ -425,7 +488,8 @@ object PodcastEpisodePlanner {
                 episode.copy(
                     autoWifiOnly = false,
                     status = if (episode.status ==
-                        PodcastDownloadStatus.WAITING_WIFI
+                        PodcastDownloadStatus.WAITING_WIFI &&
+                        !episode.forcedWifiOnly
                     ) {
                         PodcastDownloadStatus.QUEUED
                     } else {
@@ -484,7 +548,8 @@ object PodcastEpisodePlanner {
         metered: Boolean,
     ): Boolean = episode != null && metered &&
         episode.status == PodcastDownloadStatus.DOWNLOADING &&
-        (globalWifiOnly || episode.autoWifiOnly)
+        (globalWifiOnly || episode.autoWifiOnly ||
+            episode.forcedWifiOnly)
 
     /** Park a paused episode as WAITING_WIFI, partial kept. */
     fun pauseForWifi(
@@ -849,7 +914,8 @@ object PodcastWifiParkPolicy {
             episodeNow?.id == armedEpisodeId &&
             WifiOnlyGate.parkConfirmed(
                 wifiOnlyEnabled = globalWifiOnlyNow ||
-                    (episodeNow?.autoWifiOnly == true),
+                    (episodeNow?.autoWifiOnly == true) ||
+                    (episodeNow?.forcedWifiOnly == true),
                 metered = meteredNow,
                 liveExplicitGrant = false,
             ) &&
@@ -923,7 +989,9 @@ object PodcastForegroundPolicy {
             emptyList()
         } else {
             candidates.filter {
-                !(it.autoWifiOnly && metered) &&
+                // v4.45: forced gates like the show rule.
+                !((it.autoWifiOnly || it.forcedWifiOnly) &&
+                    metered) &&
                     // v4.34: storage-held auto work must
                     // not keep the foreground service
                     // alive; manual work still does. A
@@ -1049,6 +1117,9 @@ object PodcastEpisodeStoreCodec {
                 episode.scheduleOverride.toString(),
                 episode.autoQueued.toString(),
                 episode.capHeld.toString(),
+                // Field 17 (v4.45): forced Wi-Fi promise,
+                // appended at the codec end only.
+                episode.forcedWifiOnly.toString(),
             ).joinToString("\t") { field ->
                 URLEncoder.encode(field, "UTF-8")
             }
@@ -1096,6 +1167,11 @@ object PodcastEpisodeStoreCodec {
                     // Field 16 arrived in v3.84 (cap-held).
                     capHeld =
                         fields.getOrNull(15)?.toBoolean() ?: false,
+                    // Field 17 arrived in v4.45 (forced
+                    // Wi-Fi). Legacy rows have no field:
+                    // false, old behaviour exactly.
+                    forcedWifiOnly =
+                        fields.getOrNull(16)?.toBoolean() ?: false,
                 )
             }.getOrNull()
         }

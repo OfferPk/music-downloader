@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -175,6 +176,26 @@ fun DownloadsQueueScreen(
             job.options,
         ) to position
     }.toMap()
+    // Stable card keys (v4.45): owner+URL+category+options
+    // +occurrence over the WHOLE snapshot list, so a card
+    // keeps its key across status/section/title changes and
+    // exact duplicates in different sections never collide.
+    // IdentityHashMap: two equal-looking duplicate snapshots
+    // are still two cards.
+    val cardKeyBySnapshot =
+        java.util.IdentityHashMap<DownloadQueue.Snapshot, String>()
+    QueueCardIdentity.keys(
+        snapshots.map { job ->
+            QueueCardIdentity.Identity(
+                owner = job.owner,
+                url = job.url,
+                categoryName = job.category?.name,
+                options = job.options,
+            )
+        },
+    ).forEachIndexed { index, key ->
+        cardKeyBySnapshot[snapshots[index]] = key
+    }
     var nowMs by remember {
         mutableLongStateOf(System.currentTimeMillis())
     }
@@ -224,6 +245,45 @@ fun DownloadsQueueScreen(
         list: List<DownloadQueue.Snapshot>,
     ): List<DownloadQueue.Snapshot> = list.filter {
         DownloadQueueUx.matchesFilter(categoryFilter, it.category)
+    }
+    // Waiting/held/podcast card keys (v4.45): same identity
+    // rule — gate/kind (status) and index stay out, exact
+    // duplicates get an occurrence, computed over the full
+    // lists so the category filter never renumbers a card.
+    val waitingKeyByJob =
+        java.util.IdentityHashMap<WaitingJobs.Job, String>()
+    QueueCardIdentity.keys(
+        waitingJobs.map { job ->
+            QueueCardIdentity.Identity(
+                job.owner, job.url, job.category?.name,
+                job.options,
+            )
+        },
+    ).forEachIndexed { index, key ->
+        waitingKeyByJob[waitingJobs[index]] = "waiting-$key"
+    }
+    val heldKeyByJob = java.util.IdentityHashMap<
+        DownloadQueueUx.PendingJob, String>()
+    QueueCardIdentity.keys(
+        heldJobs.map { job ->
+            QueueCardIdentity.Identity(
+                job.owner, job.url, job.category?.name,
+                job.options,
+            )
+        },
+    ).forEachIndexed { index, key ->
+        heldKeyByJob[heldJobs[index]] = "held-$key"
+    }
+    val podcastKeyByJob =
+        java.util.IdentityHashMap<PodcastQueueJobs.Job, String>()
+    QueueCardIdentity.keys(
+        podcastJobs.map { job ->
+            QueueCardIdentity.Identity(
+                "podcast", job.id, null, null,
+            )
+        },
+    ).forEachIndexed { index, key ->
+        podcastKeyByJob[podcastJobs[index]] = "podcast-$key"
     }
     val visibleCardCount = visibleWaiting.size +
         visibleHeld.size + visiblePodcast.size +
@@ -673,23 +733,28 @@ fun DownloadsQueueScreen(
                 )
                 val themeConfig = LocalThemeStudioConfig.current
                 val themeDark = LocalThemeDark.current
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement =
-                        Arrangement.spacedBy(8.dp),
-                ) {
-                    DownloadQueueUx.CategoryFilter.entries
-                        .forEach { filter ->
+                // Selected category chip visible (v4.45):
+                // shared row over the chips actually shown
+                // (empty buckets stay hidden, as before);
+                // the queue list already pads 16dp, so the
+                // row adds no horizontal padding of its own.
+                val visibleFilters = DownloadQueueUx
+                    .CategoryFilter.entries.filter { filter ->
+                        filter == DownloadQueueUx
+                            .CategoryFilter.ALL ||
+                            (filterCounts[filter] ?: 0) > 0
+                    }
+                SelectedChipScrollRow(
+                    selectedIndex = visibleFilters
+                        .indexOf(categoryFilter)
+                        .coerceAtLeast(0),
+                    topPadding = 0.dp,
+                    bottomPadding = 0.dp,
+                    horizontalPadding = 0.dp,
+                ) { chipModifier ->
+                    visibleFilters.forEachIndexed {
+                            index, filter ->
                             val count = filterCounts[filter] ?: 0
-                            if (filter !=
-                                DownloadQueueUx
-                                    .CategoryFilter.ALL &&
-                                count == 0
-                            ) {
-                                return@forEach
-                            }
                             val label = when (filter) {
                                 DownloadQueueUx
                                     .CategoryFilter.ALL -> allLabel
@@ -755,8 +820,9 @@ fun DownloadsQueueScreen(
                                     Text("$label ($count)")
                                 },
                                 colors = chipColors,
+                                modifier = chipModifier(index),
                             )
-                        }
+                    }
                 }
             }
             if (categoryFilter !=
@@ -898,37 +964,63 @@ fun DownloadsQueueScreen(
         // Gate-held jobs from EVERY engine (v3.43): a held
         // Facebook/TikTok job used to be invisible here.
         visibleWaiting.forEach { waiting ->
-            item(key = "waiting-${waiting.owner}-${waiting.gate}-" +
-                "${waiting.url}-${waiting.category}-${waiting.options}") {
+            item(
+                key = waitingKeyByJob[waiting]
+                    ?: "waiting-${waiting.url}",
+            ) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            stringResource(
-                                when (waiting.gate) {
-                                    WaitingJobs.Gate.WIFI ->
-                                        R.string.queued_wifi_title
-                                    WaitingJobs.Gate.BUDGET ->
-                                        R.string.queued_budget_title
-                                    WaitingJobs.Gate.SCHEDULE ->
-                                        R.string.queued_schedule_title
-                                },
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.semantics {
-                                heading()
+                        // Merged TalkBack label (v4.45): gate
+                        // title + section, never the full URL.
+                        val waitingTitle = stringResource(
+                            when (waiting.gate) {
+                                WaitingJobs.Gate.WIFI ->
+                                    R.string.queued_wifi_title
+                                WaitingJobs.Gate.BUDGET ->
+                                    R.string.queued_budget_title
+                                WaitingJobs.Gate.SCHEDULE ->
+                                    R.string.queued_schedule_title
                             },
                         )
-                        Text(
-                            waiting.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme
-                                .onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val waitingTalkBack = QueueCardIdentity
+                            .talkBackLabel(
+                                title = waitingTitle,
+                                statusLabel = ownerLabels[
+                                    waiting.owner
+                                ].orEmpty(),
+                                sectionLabel = categoryLabels[
+                                    waiting.category
+                                ].orEmpty(),
+                            )
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .clearAndSetSemantics {
+                                    contentDescription =
+                                        waitingTalkBack
+                                    heading()
+                                },
+                        ) {
+                            Text(
+                                waitingTitle,
+                                style = MaterialTheme.typography
+                                    .titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                waiting.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         QueueCardLabelText(
                             owner = waiting.owner,
                             options = waiting.options,
@@ -962,9 +1054,17 @@ fun DownloadsQueueScreen(
                             verticalArrangement =
                                 Arrangement.spacedBy(8.dp),
                         ) {
+                            // Named by owner + section (v4.45),
+                            // never the full URL.
                             val waitingName =
                                 LibrarySearchText.bidiIsolate(
-                                    waiting.url,
+                                    waitingTalkBack,
+                                )
+                            val waitingCopyName =
+                                stringResource(
+                                    R.string
+                                        .downloads_a11y_copy_link,
+                                    waitingName,
                                 )
                             val waitingDownloadName =
                                 stringResource(
@@ -1008,6 +1108,27 @@ fun DownloadsQueueScreen(
                                     ),
                                 )
                             }
+                            // Copy link (v4.45): every card,
+                            // 48dp, named without the URL.
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(
+                                        AnnotatedString(waiting.url),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        contentDescription =
+                                            waitingCopyName
+                                    },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        R.string.repair_copy_link,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -1019,36 +1140,61 @@ fun DownloadsQueueScreen(
         // buttons act on exactly that pair.
         visibleHeld.forEach { (heldIndex, held) ->
             item(
-                key = "held-${held.owner}-${held.url}-" +
-                    "${held.category}-${held.options}",
+                key = heldKeyByJob[held] ?: "held-${held.url}",
             ) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            stringResource(
-                                R.string.downloads_held_saved_title,
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.semantics {
-                                heading()
-                            },
+                        // Merged TalkBack label (v4.45): saved
+                        // title + held number + section, never
+                        // the full URL. The number also names
+                        // this card's buttons uniquely.
+                        val heldTitle = stringResource(
+                            R.string.downloads_held_saved_title,
                         )
-                        // Held number (v4.38): this link's
-                        // place in the whole saved list —
-                        // the filter never renumbers it.
-                        Text(
-                            stringResource(
-                                R.string.downloads_held_number,
-                                heldIndex + 1,
-                                heldJobs.size,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme
-                                .onSurfaceVariant,
+                        val heldNumberText = stringResource(
+                            R.string.downloads_held_number,
+                            heldIndex + 1,
+                            heldJobs.size,
                         )
+                        val heldTalkBack = QueueCardIdentity
+                            .talkBackLabel(
+                                title = heldTitle,
+                                statusLabel = heldNumberText,
+                                sectionLabel = categoryLabels[
+                                    held.category
+                                ].orEmpty(),
+                            )
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .clearAndSetSemantics {
+                                    contentDescription =
+                                        heldTalkBack
+                                    heading()
+                                },
+                        ) {
+                            Text(
+                                heldTitle,
+                                style = MaterialTheme.typography
+                                    .titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            // Held number (v4.38): this link's
+                            // place in the whole saved list —
+                            // the filter never renumbers it.
+                            Text(
+                                heldNumberText,
+                                style = MaterialTheme.typography
+                                    .bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                            )
+                        }
                         // Selectable URL (v4.38): long-press
                         // selects; Copy below gives the
                         // whole link even when it ellipsises.
@@ -1146,7 +1292,7 @@ fun DownloadsQueueScreen(
                         ) {
                             val heldName =
                                 LibrarySearchText.bidiIsolate(
-                                    held.url,
+                                    heldTalkBack,
                                 )
                             val heldStartName = stringResource(
                                 R.string
@@ -1182,10 +1328,12 @@ fun DownloadsQueueScreen(
                                         AnnotatedString(held.url),
                                     )
                                 },
-                                modifier = Modifier.semantics {
-                                    contentDescription =
-                                        heldCopyName
-                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        contentDescription =
+                                            heldCopyName
+                                    },
                             ) {
                                 Text(
                                     stringResource(
@@ -1250,12 +1398,41 @@ fun DownloadsQueueScreen(
             }
         }
         visiblePodcast.forEach { job ->
-            item(key = "podcast-${job.id}-${job.kind}") {
+            item(
+                key = podcastKeyByJob[job]
+                    ?: "podcast-${job.id}",
+            ) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        // Merged TalkBack label (v4.45): episode
+                        // title + show + Podcast, never the URL
+                        // shown under it.
+                        val podcastTalkBack = QueueCardIdentity
+                            .talkBackLabel(
+                                title = LibrarySearchText
+                                    .bidiIsolate(job.title),
+                                statusLabel = job.show.ifBlank {
+                                    stringResource(
+                                        R.string
+                                            .pc_episode_unknown_show,
+                                    )
+                                },
+                                sectionLabel = stringResource(
+                                    R.string.tab_podcast,
+                                ),
+                            )
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .clearAndSetSemantics {
+                                    contentDescription =
+                                        podcastTalkBack
+                                },
+                        ) {
                         Text(
                             job.title,
                             style = MaterialTheme.typography.titleMedium,
@@ -1338,6 +1515,7 @@ fun DownloadsQueueScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
                         }
                         job.position?.let { position ->
                             Text(
@@ -1591,6 +1769,35 @@ fun DownloadsQueueScreen(
                                     )
                                 }
                             }
+                            // Copy link (v4.45): every card with
+                            // a link, 48dp, named by episode.
+                            if (job.url.isNotBlank()) {
+                                val podcastCopyName =
+                                    stringResource(
+                                        R.string
+                                            .downloads_a11y_copy_link,
+                                        episodeName,
+                                    )
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(
+                                            AnnotatedString(job.url),
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription =
+                                                podcastCopyName
+                                        },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.repair_copy_link,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1617,10 +1824,19 @@ fun DownloadsQueueScreen(
             val rows = ResponsiveLayout.gridRows(sectionJobs, queueColumns)
             itemsIndexed(
                 rows,
-                key = { i, row ->
-                    "$title-$i-" + row.joinToString("|") {
-                        "${it.owner}-${it.url}-${it.category}" +
-                            "-${it.options}-${it.status}"
+                // Identity only (v4.45): no section title,
+                // no row index, no status in the key.
+                key = { _, row ->
+                    row.joinToString("|") { job ->
+                        cardKeyBySnapshot[job]
+                            ?: QueueCardIdentity.key(
+                                QueueCardIdentity.Identity(
+                                    job.owner, job.url,
+                                    job.category?.name,
+                                    job.options,
+                                ),
+                                0,
+                            )
                     }
                 },
             ) { _, row ->
@@ -1634,22 +1850,51 @@ fun DownloadsQueueScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = when (val s = job.state) {
-                                is DownloadState.Downloading -> s.title
-                                is DownloadState.Done -> s.title
-                                else -> job.label
-                            },
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            text = "${statusLabels[job.status]} · " +
-                                com.offerpk.musicdownloader.playback.BidiTitle.wrap(job.url),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        // Title capped at 2 lines (v4.45) so a
+                        // long title cannot push the actions
+                        // off a 360dp card; TalkBack hears one
+                        // merged label — title, status, section
+                        // — never the full URL spelled out.
+                        val cardTitle = when (val s = job.state) {
+                            is DownloadState.Downloading -> s.title
+                            is DownloadState.Done -> s.title
+                            else -> job.label
+                        }
+                        val cardTalkBack = QueueCardIdentity
+                            .talkBackLabel(
+                                title = LibrarySearchText
+                                    .bidiIsolate(cardTitle),
+                                statusLabel =
+                                    statusLabels[job.status]
+                                        .orEmpty(),
+                                sectionLabel =
+                                    categoryLabels[job.category]
+                                        .orEmpty(),
+                            )
+                        Column(
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .clearAndSetSemantics {
+                                    contentDescription = cardTalkBack
+                                },
+                        ) {
+                            Text(
+                                text = cardTitle,
+                                style = MaterialTheme.typography
+                                    .bodyLarge,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${statusLabels[job.status]} · " +
+                                    com.offerpk.musicdownloader.playback.BidiTitle.wrap(job.url),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         // Saved choice + category, visible for
                         // every source (v3.41): the label is the
                         // job's own snapshot, never a current
@@ -1740,10 +1985,12 @@ fun DownloadsQueueScreen(
                                             AnnotatedString(job.url),
                                         )
                                     },
-                                    modifier = Modifier.semantics {
-                                        contentDescription =
-                                            repairCopyName
-                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription =
+                                                repairCopyName
+                                        },
                                 ) {
                                     Text(
                                         stringResource(
@@ -2007,6 +2254,39 @@ fun DownloadsQueueScreen(
                                     },
                                 ) {
                                     Text(stringResource(R.string.downloads_retry))
+                                }
+                            }
+                            // Copy link on every card (v4.45):
+                            // 48dp, named for this job (never
+                            // the raw URL). Failed cards carry
+                            // the same button in the repair row
+                            // above, so they do not get two.
+                            if (job.status !=
+                                DownloadQueue.JobStatus.FAILED
+                            ) {
+                                val copyName = stringResource(
+                                    R.string
+                                        .downloads_a11y_copy_link,
+                                    jobName,
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(
+                                            AnnotatedString(job.url),
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription =
+                                                copyName
+                                        },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.repair_copy_link,
+                                        ),
+                                    )
                                 }
                             }
                         }

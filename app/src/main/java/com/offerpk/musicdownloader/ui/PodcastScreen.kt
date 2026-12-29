@@ -1552,7 +1552,13 @@ private fun PodcastNowPlayingCard(
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                text = track.artist,
+                // Display only (v4.45): a stored blank /
+                // "Unknown artist" reads in the app language;
+                // the stored value itself is never rewritten.
+                text = displayArtist(
+                    track.artist,
+                    stringResource(R.string.library_unknown_artist),
+                ),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1565,8 +1571,16 @@ private fun PodcastNowPlayingCard(
             var sliderPosition by remember(track.videoId) {
                 mutableStateOf<Float?>(null)
             }
-            val sliderValue = sliderPosition ?: positionMs.toFloat()
-            val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
+            // SeekBarPolicy truth (v4.45), same as Now
+            // Playing: while the duration is unknown the
+            // thumb stays at the start (never coerced to
+            // the end of a 0..1 placeholder range), seek is
+            // disabled, and the drag label is the clamped
+            // drag target. Known duration: exact as before.
+            val sliderRange = 0f..SeekBarPolicy.rangeEnd(durationMs)
+            val effectivePositionMs = sliderPosition?.let {
+                SeekBarPolicy.dragTargetMs(it, durationMs)
+            } ?: positionMs
             val seekLabel = stringResource(R.string.content_seek)
             val seekBackLabel = stringResource(
                 R.string.podcast_skip_back_15,
@@ -1575,32 +1589,39 @@ private fun PodcastNowPlayingCard(
                 R.string.podcast_skip_forward_15,
             )
             val remainingMs = SeekBarPolicy.remainingMs(
-                sliderValue.toLong(), durationMs,
+                effectivePositionMs, durationMs,
             )
             val seekState = if (remainingMs != null) {
                 stringResource(
                     R.string.slider_time_remaining_state,
-                    formatSpokenDurationMillis(sliderValue.toLong()),
+                    formatSpokenDurationMillis(effectivePositionMs),
                     formatSpokenDurationMillis(durationMs),
                     formatSpokenDurationMillis(remainingMs),
                 )
             } else {
+                // Unknown duration (v4.45): say so plainly
+                // instead of "0:10 of 0:00".
                 stringResource(
-                    R.string.slider_time_state,
-                    formatSpokenDurationMillis(sliderValue.toLong()),
-                    formatSpokenDurationMillis(durationMs),
+                    R.string.v445c_seek_unknown_duration_state,
+                    formatSpokenDurationMillis(positionMs),
                 )
             }
             MediaLtr {
             Slider(
-                value = sliderValue.coerceIn(sliderRange),
+                value = SeekBarPolicy.thumbValue(
+                    sliderPosition, positionMs, durationMs,
+                ),
                 onValueChange = { sliderPosition = it },
                 onValueChangeFinished = {
-                    onSeek((sliderPosition ?: 0f).toLong())
+                    sliderPosition?.let {
+                        onSeek(
+                            SeekBarPolicy.dragTargetMs(it, durationMs),
+                        )
+                    }
                     sliderPosition = null
                 },
                 valueRange = sliderRange,
-                enabled = durationMs > 0,
+                enabled = SeekBarPolicy.seekEnabled(durationMs),
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = seekLabel
                     stateDescription = seekState
@@ -1632,7 +1653,7 @@ private fun PodcastNowPlayingCard(
                 Text(
                     // v4.18 drag target, not stale position.
                     text = formatDurationMillis(
-                        sliderValue.toLong(),
+                        effectivePositionMs,
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -43,6 +43,18 @@ sealed interface VoiceCommand {
 
     /** Set (never clear) the favourite flag on the playing track. */
     data object FavouriteCurrent : VoiceCommand
+
+    /**
+     * Start one-tap Auto-DJ (v4.45). [category] is the
+     * section the driver named ("naat auto dj"), or null
+     * for the section already shown / playing. The pool
+     * is that one section only; when it cannot start
+     * (still checking, empty section) the answer is the
+     * reason out loud, never silence.
+     */
+    data class StartAutoDj(
+        val category: ContentCategory?,
+    ) : VoiceCommand
 }
 
 enum class VoiceRefusal { DESTRUCTIVE, NEGATED }
@@ -93,6 +105,15 @@ object VoiceCommandParser {
         "پسندیدہ میں شامل کریں",
     )
 
+    // Auto-DJ (v4.45): checked before transport/play so
+    // "auto dj chalao" starts the mix instead of a plain
+    // Play, and before section navigation so "naat auto
+    // dj" is a mix in Naat, not just opening the list.
+    private val AUTO_DJ = listOf(
+        "auto dj", "autodj", "auto dee jay",
+        "آٹو ڈی جے", "آٹو ڈیجی",
+    )
+
     private val NEXT = listOf(
         "next", "agla", "agli", "skip", "اگلا", "اگلی",
     )
@@ -138,6 +159,12 @@ object VoiceCommandParser {
         }
         if (NEGATION.any { hasPhrase(text, it) }) {
             return VoiceParseResult.Refused(VoiceRefusal.NEGATED)
+        }
+        if (AUTO_DJ.any { hasPhrase(text, it) }) {
+            val named = SECTION_WORDS.firstOrNull {
+                (_, words) -> words.any { hasPhrase(text, it) }
+            }?.first
+            return command(VoiceCommand.StartAutoDj(named))
         }
         if (FAVOURITE_CURRENT.any { hasPhrase(text, it) }) {
             return command(VoiceCommand.FavouriteCurrent)

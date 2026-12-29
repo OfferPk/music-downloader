@@ -2563,4 +2563,18 @@
     <string name="playlist_export_default_name">Playlist</string>
     <string name="playlist_export_songs_word">songs</string>
     <string name="playlist_export_unknown_title">Unknown title</string>
+    <string name="v445b_ai_failed_reason_cancelled">You cancelled this download</string>
+    <string name="v445c_widget_pause_buffering">Buffering — tap to pause</string>
+    <string name="v445c_widget_category_unknown">Unknown section</string>
+    <string name="v445c_widget_summary_playing_a11y">Now playing: %1$s, %2$s, %3$s. Tap to open Now Playing.</string>
+    <string name="v445c_widget_summary_paused_a11y">Paused: %1$s, %2$s, %3$s. Tap to open the track.</string>
+    <string name="v445c_widget_summary_buffering_a11y">Buffering: %1$s, %2$s, %3$s. Tap to open the track.</string>
+    <string name="v445c_widget_summary_playing_no_artist_a11y">Now playing: %1$s, %2$s. Tap to open Now Playing.</string>
+    <string name="v445c_widget_summary_paused_no_artist_a11y">Paused: %1$s, %2$s. Tap to open the track.</string>
+    <string name="v445c_widget_summary_buffering_no_artist_a11y">Buffering: %1$s, %2$s. Tap to open the track.</string>
+    <string name="v445c_seek_unknown_duration_state">%1$s so far. The total time is not known yet, so seeking is not available yet.</string>
+    <string name="v445c_car_autodj_checking_reason">Auto-DJ is not ready yet: your %1$s tracks are still being checked.</string>
+    <string name="v445c_car_autodj_empty_reason">Auto-DJ cannot start: there is no playable track in %1$s yet.</string>
+    <string name="v445c_voice_autodj_started">Auto-DJ started for %1$s.</string>
+    <string name="v445c_voice_autodj_no_section">Auto-DJ needs a section. Please say Songs, Naat or Qawwali Auto-DJ, or play a track first.</string>
 </resources>

@@ -381,6 +381,91 @@ class MusicApp : Application(), ImageLoaderFactory {
         val savedJobs = DownloadQueueUx.decodePending(saved)
         val notYetRestored =
             java.util.concurrent.atomic.AtomicReference(savedJobs)
+        // Mirror truth (v4.44/v4.45): active/queued/
+        // backoff snapshots plus each engine's waiting
+        // job, exact identity from the job itself.
+        fun currentMirrorJobs(
+            snapshots: List<DownloadQueue.Snapshot> =
+                DownloadQueue.snapshots.value,
+            engineState: DownloadState =
+                downloadEngine.state.value,
+            tiktokState: DownloadState =
+                tiktokAudioEngine.state.value,
+            facebookState: DownloadState =
+                facebookVideoEngine.state.value,
+        ): List<DownloadQueueUx.PendingJob> {
+            val pending = snapshots
+                .filter {
+                    it.status ==
+                        DownloadQueue.JobStatus.ACTIVE ||
+                        it.status ==
+                            DownloadQueue.JobStatus.QUEUED
+                }
+                .map {
+                    DownloadQueueUx.PendingJob(
+                        it.owner, it.url, it.category,
+                        it.options,
+                        it.gateOverride,
+                        it.gateOverrideAtMs,
+                        wifiOnly = it.wifiOnly,
+                        aiOrigin = it.aiOrigin,
+                        manualAsk = it.manualAsk,
+                        // v4.45: backoff fire time +
+                        // spent count ride the mirror,
+                        // so death during backoff
+                        // re-arms the same timer and
+                        // the cap stays 3 in total.
+                        retryAtMs = it.retryAtMs,
+                        retryCount = it.retryCount,
+                    )
+                }
+            fun waitingJob(
+                owner: String,
+                state: DownloadState,
+            ): DownloadQueueUx.PendingJob? =
+                com.offerpk.musicdownloader.download
+                    .WaitingJobs.jobFor(owner, state)
+                    ?.toPendingJob()
+            return pending + listOfNotNull(
+                waitingJob("youtube", engineState),
+                waitingJob("tiktok", tiktokState),
+                waitingJob("facebook", facebookState),
+            )
+        }
+        // Prune retained restore jobs (v4.39) once the
+        // same pair is visible queued/waiting.
+        fun pruneRetained(
+            current: List<DownloadQueueUx.PendingJob>,
+        ) {
+            val retainedNow = notYetRestored.get()
+            if (retainedNow.isEmpty()) return
+            val stillRetained = retainedNow.filter { job ->
+                current.none { live ->
+                    live.owner == job.owner &&
+                        live.url == job.url &&
+                        live.category == job.category &&
+                        live.options == job.options
+                }
+            }
+            if (stillRetained.size != retainedNow.size) {
+                notYetRestored.set(stillRetained)
+            }
+        }
+        // Immediate mirror write (v4.45): a backoff
+        // timer firing or a failed-history restore
+        // changes what the mirror must hold even when
+        // no flow emits a new list.
+        fun writeMirrorNow() {
+            val current = currentMirrorJobs()
+            pruneRetained(current)
+            settings.pendingDownloads =
+                DownloadQueueUx.mergePendingMirror(
+                    notYetRestored.get(), current,
+                )
+            runCatching {
+                DownloadScheduleWork.sync(this@MusicApp)
+            }
+        }
         scope.launch {
             downloadEngine.engineReady.first { it }
             // Format lives in DownloadQueueUx (unit-tested): new
@@ -390,6 +475,10 @@ class MusicApp : Application(), ImageLoaderFactory {
             // re-applies the Wi-Fi gate or starts it on Wi-Fi.
             fun submitRestored(
                 pending: DownloadQueueUx.PendingJob,
+                // v4.45: future only for a backoff timer
+                // restore; the queue holds it visible
+                // retry-waiting until the timer fires.
+                retryAtMs: Long = 0L,
             ): com.offerpk.musicdownloader.download
                 .ShareDownloadOutcome {
                 // v4.32: a live explicit grant (48h)
@@ -410,6 +499,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                         wifiOnly = pending.wifiOnly,
                         aiOrigin = pending.aiOrigin,
                         manualAsk = pending.manualAsk,
+                        retryCount = pending.retryCount,
+                        retryAtMs = retryAtMs,
                     )
                     "tiktok" -> tiktokAudioEngine.download(
                         pending.url, pending.category,
@@ -420,6 +511,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                         wifiOnly = pending.wifiOnly,
                         aiOrigin = pending.aiOrigin,
                         manualAsk = pending.manualAsk,
+                        retryCount = pending.retryCount,
+                        retryAtMs = retryAtMs,
                     )
                     // Instagram/web links ride the youtube
                     // owner (v2.97 Wi-Fi hold): route them back
@@ -441,6 +534,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                             wifiOnly = pending.wifiOnly,
                             aiOrigin = pending.aiOrigin,
                             manualAsk = pending.manualAsk,
+                            retryCount = pending.retryCount,
+                            retryAtMs = retryAtMs,
                         )
                     } else {
                         downloadEngine.download(
@@ -456,6 +551,8 @@ class MusicApp : Application(), ImageLoaderFactory {
                             // no manual ask.
                             aiOrigin = pending.aiOrigin,
                             manualAsk = pending.manualAsk,
+                            retryCount = pending.retryCount,
+                            retryAtMs = retryAtMs,
                         )
                     }
                 }
@@ -475,19 +572,78 @@ class MusicApp : Application(), ImageLoaderFactory {
             // collector prunes the retained copy.
             val retained = mutableListOf<
                 DownloadQueueUx.PendingJob>()
-            for (job in savedJobs) {
-                val outcome = try {
-                    submitRestored(job)
-                } catch (_: Exception) {
-                    null
+            // v4.45 Core 3: a saved auto-retry backoff
+            // restores as its timer (auto-retry on), as
+            // failed history only (off — never starts
+            // by itself), or submits now (elapsed /
+            // live grant) with the spent count carried.
+            fun restoreAsFailedHistory(
+                job: DownloadQueueUx.PendingJob,
+            ) {
+                runCatching {
+                    DownloadQueue.restoreRetryAsFailed(
+                        job,
+                        getString(
+                            com.offerpk.musicdownloader.R
+                                .string.err_download_generic,
+                        ),
+                    )
                 }
-                if (outcome == null ||
-                    restoreOutcomeRetains(outcome)
-                ) {
-                    retained.add(job)
+            }
+            for (job in savedJobs) {
+                val action = DownloadQueueUx
+                    .retryRestoreAction(
+                        job,
+                        System.currentTimeMillis(),
+                        settings.autoRetryDownloads,
+                        hasLiveGrant = DownloadQueueUx
+                            .effectiveGateOverride(
+                                job,
+                                System.currentTimeMillis(),
+                            ),
+                    )
+                when (action) {
+                    DownloadQueueUx.RetryRestoreAction
+                        .TIMER -> {
+                        // Queue retry-waiting owns the
+                        // timer now (visible, cancellable);
+                        // mirror re-writes its line.
+                        val outcome = try {
+                            submitRestored(
+                                job,
+                                retryAtMs = job.retryAtMs,
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (outcome == null ||
+                            restoreOutcomeRetains(outcome)
+                        ) {
+                            retained.add(job)
+                        }
+                    }
+                    DownloadQueueUx.RetryRestoreAction
+                        .FAILED_HISTORY ->
+                        restoreAsFailedHistory(job)
+                    DownloadQueueUx.RetryRestoreAction
+                        .SUBMIT_NOW -> {
+                        val outcome = try {
+                            submitRestored(job)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (outcome == null ||
+                            restoreOutcomeRetains(outcome)
+                        ) {
+                            retained.add(job)
+                        }
+                    }
                 }
             }
             notYetRestored.set(retained)
+            // Drop failed-history lines from the mirror
+            // at once; timer lines stay retained.
+            writeMirrorNow()
             // Held overflow links (v2.95): saved behind another
             // held/running job. Each link re-enters
             // through its engine's gates; one that still
@@ -497,23 +653,77 @@ class MusicApp : Application(), ImageLoaderFactory {
             // an exception mid-restore keeps this link
             // and every link behind it saved.
             for (held in downloadEngine.heldJobs.value) {
-                val outcome = try {
-                    submitRestored(held)
-                } catch (e: Exception) {
-                    // v4.39 isolation: this link keeps
-                    // its saved line; links behind it
-                    // still get their restore chance.
-                    continue
-                }
-                if (DownloadQueueUx.heldDrainAction(
-                        outcome,
-                    ) == DownloadQueueUx.HeldDrainAction
-                        .REMOVE_HELD
-                ) {
-                    runCatching {
-                        downloadEngine.removeHeldLink(
-                            held, spendMark = false,
-                        )
+                val action = DownloadQueueUx
+                    .retryRestoreAction(
+                        held,
+                        System.currentTimeMillis(),
+                        settings.autoRetryDownloads,
+                        hasLiveGrant = DownloadQueueUx
+                            .effectiveGateOverride(
+                                held,
+                                System.currentTimeMillis(),
+                            ),
+                    )
+                when (action) {
+                    DownloadQueueUx.RetryRestoreAction
+                        .TIMER -> {
+                        val outcome = try {
+                            submitRestored(
+                                held,
+                                retryAtMs = held.retryAtMs,
+                            )
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (outcome != null &&
+                            DownloadQueueUx
+                                .heldDrainAction(outcome) ==
+                                DownloadQueueUx
+                                    .HeldDrainAction
+                                    .REMOVE_HELD
+                        ) {
+                            runCatching {
+                                downloadEngine
+                                    .removeHeldLink(
+                                        held,
+                                        spendMark = false,
+                                    )
+                            }
+                        }
+                    }
+                    DownloadQueueUx.RetryRestoreAction
+                        .FAILED_HISTORY -> {
+                        restoreAsFailedHistory(held)
+                        runCatching {
+                            downloadEngine.removeHeldLink(
+                                held, spendMark = false,
+                            )
+                        }
+                    }
+                    DownloadQueueUx.RetryRestoreAction
+                        .SUBMIT_NOW -> {
+                        val outcome = try {
+                            submitRestored(held)
+                        } catch (e: Exception) {
+                            // v4.39 isolation: this link
+                            // keeps its saved line; links
+                            // behind it still get their
+                            // restore chance.
+                            continue
+                        }
+                        if (DownloadQueueUx.heldDrainAction(
+                                outcome,
+                            ) == DownloadQueueUx
+                                .HeldDrainAction.REMOVE_HELD
+                        ) {
+                            runCatching {
+                                downloadEngine
+                                    .removeHeldLink(
+                                        held,
+                                        spendMark = false,
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -530,64 +740,11 @@ class MusicApp : Application(), ImageLoaderFactory {
                 tiktokAudioEngine.state,
                 facebookVideoEngine.state,
             ) { snapshots, engineState, tiktokState, facebookState ->
-                val pending = snapshots
-                    .filter {
-                        it.status == DownloadQueue.JobStatus.ACTIVE ||
-                            it.status == DownloadQueue.JobStatus.QUEUED
-                    }
-                    .map {
-                        DownloadQueueUx.PendingJob(
-                            it.owner, it.url, it.category,
-                            it.options,
-                            it.gateOverride,
-                            it.gateOverrideAtMs,
-                            wifiOnly = it.wifiOnly,
-                            aiOrigin = it.aiOrigin,
-                            manualAsk = it.manualAsk,
-                        )
-                    }
-                // Wi-Fi-waiting and budget-waiting jobs (v2.67) are
-                // held outside the queue, so mirror them from the
-                // engine states; on restore each engine re-applies
-                // its own gates. Category rides along unchanged.
-                // v4.44: one exact identity source — the
-                // mirror line is the waiting job's own
-                // held line (gate stamp / category /
-                // options / flags), same as a spill.
-                fun waitingJob(
-                    owner: String,
-                    state: DownloadState,
-                ): DownloadQueueUx.PendingJob? =
-                    com.offerpk.musicdownloader.download
-                        .WaitingJobs.jobFor(owner, state)
-                        ?.toPendingJob()
-                val current = pending + listOfNotNull(
-                    waitingJob("youtube", engineState),
-                    waitingJob("tiktok", tiktokState),
-                    waitingJob("facebook", facebookState),
+                val current = currentMirrorJobs(
+                    snapshots, engineState,
+                    tiktokState, facebookState,
                 )
-                // Prune retained restore jobs (v4.39)
-                // once the same pair is visible queued/
-                // waiting: the current mirror line owns
-                // it now, and keeping the retained copy
-                // would resurrect it after a cancel.
-                val retainedNow = notYetRestored.get()
-                if (retainedNow.isNotEmpty()) {
-                    val stillRetained = retainedNow.filter {
-                        job ->
-                        current.none { live ->
-                            live.owner == job.owner &&
-                                live.url == job.url &&
-                                live.category == job.category &&
-                                live.options == job.options
-                        }
-                    }
-                    if (stillRetained.size !=
-                        retainedNow.size
-                    ) {
-                        notYetRestored.set(stillRetained)
-                    }
-                }
+                pruneRetained(current)
                 DownloadQueueUx.mergePendingMirror(
                     notYetRestored.get(),
                     current,
@@ -620,6 +777,20 @@ class MusicApp : Application(), ImageLoaderFactory {
         tiktokAudioEngine.onScheduleWake()
         facebookVideoEngine.onScheduleWake()
         PodcastDownloadManager.refreshEpisodeQueue()
+        // v4.45: a gate-parked updater transfer wakes
+        // on Wi-Fi too, scheduler on or off. After a
+        // Later dismiss the park flag is cleared and
+        // nothing pokes it. The shared instance is
+        // the same one the activity adopts.
+        if (settings.updateGateParked &&
+            settings.updateDownloadId != -1L &&
+            settings.updateDownloadId != 0L
+        ) {
+            runCatching {
+                UpdateViewModel.shared(this, settings)
+                    .onGateWake()
+            }
+        }
     }
 
     /**

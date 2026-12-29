@@ -337,6 +337,9 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             // Separate Play and Pause buttons, each with its own
             // static content description, so TalkBack always names
             // the action correctly on every Android version.
+            // Buffering with play intent (v4.45) wears the Pause
+            // face — the tap pauses — and its description says
+            // buffering out loud instead of pretending sound.
             views.setViewVisibility(
                 R.id.widget_play,
                 if (state.isPlaying) View.GONE else View.VISIBLE,
@@ -344,6 +347,22 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(
                 R.id.widget_pause,
                 if (state.isPlaying) View.VISIBLE else View.GONE,
+            )
+            setDescription(
+                views,
+                R.id.widget_pause,
+                localized.getString(
+                    if (state.isBuffering) {
+                        R.string.v445c_widget_pause_buffering
+                    } else {
+                        R.string.widget_pause
+                    },
+                ),
+            )
+            setDescription(
+                views,
+                R.id.widget_play,
+                localized.getString(R.string.widget_play),
             )
             setControlEnabled(views, R.id.widget_play, true)
             setControlEnabled(views, R.id.widget_pause, true)
@@ -360,21 +379,45 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             val summaryCategory = localized.getString(
                 categoryLabelRes(state.category),
             )
+            // Three truthful summaries (v4.45): playing,
+            // paused and buffering each say what is really
+            // happening; blank artist omitted, no empty gap.
+            val summaryKind = NowPlayingWidgetPolicy
+                .summaryKind(state)
             setSummaryDescription(
                 views,
                 if (NowPlayingWidgetPolicy
                         .summaryHasArtist(state.artist)
                 ) {
                     localized.getString(
-                        R.string.widget_summary_a11y,
+                        when (summaryKind) {
+                            WidgetSummaryKind.PLAYING ->
+                                R.string
+                                    .v445c_widget_summary_playing_a11y
+                            WidgetSummaryKind.PAUSED ->
+                                R.string
+                                    .v445c_widget_summary_paused_a11y
+                            WidgetSummaryKind.BUFFERING ->
+                                R.string
+                                    .v445c_widget_summary_buffering_a11y
+                        },
                         summaryTitle,
                         state.artist,
                         summaryCategory,
                     )
                 } else {
-                    // Blank artist omitted, no empty gap.
                     localized.getString(
-                        R.string.widget_summary_no_artist_a11y,
+                        when (summaryKind) {
+                            WidgetSummaryKind.PLAYING ->
+                                R.string
+                                    .v445c_widget_summary_playing_no_artist_a11y
+                            WidgetSummaryKind.PAUSED ->
+                                R.string
+                                    .v445c_widget_summary_paused_no_artist_a11y
+                            WidgetSummaryKind.BUFFERING ->
+                                R.string
+                                    .v445c_widget_summary_buffering_no_artist_a11y
+                        },
                         summaryTitle,
                         summaryCategory,
                     )
@@ -427,7 +470,8 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 WidgetCategory.QAWWALI -> R.string.widget_category_qawwali
                 WidgetCategory.PODCAST -> R.string.widget_category_podcast
                 WidgetCategory.PREVIEW -> R.string.widget_category_preview
-                WidgetCategory.UNKNOWN -> R.string.widget_category_unknown
+                WidgetCategory.UNKNOWN ->
+                    R.string.v445c_widget_category_unknown
             }
 
         private fun actionIntent(
