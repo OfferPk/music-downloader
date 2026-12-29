@@ -311,9 +311,11 @@ class AsalGapsV416Test {
                 "ui/PodcastScreen.kt",
         ).readText()
         // v4.37: backlog-prefetch toggle is the third
-        // one-stop switch row.
+        // one-stop switch row. v4.47 Enh2: interest
+        // row, category pill and collapsible header
+        // are also one TalkBack stop each (3 + 3).
         assertEquals(
-            3,
+            6,
             src.split("semantics(mergeDescendants = true)")
                 .size - 1,
         )

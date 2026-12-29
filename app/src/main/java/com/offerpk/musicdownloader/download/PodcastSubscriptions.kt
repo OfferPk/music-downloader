@@ -529,30 +529,60 @@ object PodcastSubscriptionPlanner {
 
     /**
      * Cap-held promotion (v3.84): when an auto slot opens,
-     * the newest cap-held episodes promote first, at most
+     * cap-held episodes promote at most
      * [AUTO_QUEUE_PER_CHECK] at a time and never past
      * [AUTO_QUEUE_GLOBAL] active auto episodes. Only
      * episodes the cap itself held (marker + subscription
      * provenance + still not downloaded) can promote — a
      * manual not-downloaded episode never auto-queues.
+     *
+     * Order (v4.47 Core 9): with a clock supplied, a
+     * bounded interest boost plus bounded age
+     * anti-starve ([PodcastInterestQueueRanking]) —
+     * a much-heard field's fresh episode may pass a
+     * moderately old one, a long-held episode of any
+     * field eventually passes both. Without a clock
+     * and weights the legacy newest-first order is
+     * kept exactly. Eligibility and caps never move;
+     * only the order among the held does.
      */
     fun capHeldPromotionIds(
         episodes: List<PodcastEpisode>,
         existingAutoActive: Int,
+        interestWeights: Map<PodcastCategory, Double> =
+            emptyMap(),
+        nowMs: Long = 0L,
     ): List<String> {
         val room = (AUTO_QUEUE_GLOBAL - existingAutoActive)
             .coerceAtLeast(0)
         if (room == 0) return emptyList()
-        return episodes
-            .filter {
-                it.capHeld &&
-                    it.status ==
-                    PodcastDownloadStatus.NOT_DOWNLOADED &&
-                    it.sourceSubscriptionUrl.isNotBlank()
-            }
-            .sortedByDescending { it.addedAtMs }
+        val held = episodes.withIndex().filter { (_, episode) ->
+            episode.capHeld &&
+                episode.status ==
+                PodcastDownloadStatus.NOT_DOWNLOADED &&
+                episode.sourceSubscriptionUrl.isNotBlank()
+        }
+        val ordered = if (nowMs <= 0L &&
+            interestWeights.isEmpty()
+        ) {
+            held.sortedWith(
+                compareByDescending<IndexedValue<PodcastEpisode>> {
+                    it.value.addedAtMs
+                }.thenBy { it.index },
+            )
+        } else {
+            held.sortedWith(
+                compareByDescending<IndexedValue<PodcastEpisode>> {
+                    PodcastInterestQueueRanking.score(
+                        it.value, interestWeights, nowMs,
+                    )
+                }.thenByDescending { it.value.addedAtMs }
+                    .thenBy { it.index },
+            )
+        }
+        return ordered
             .take(minOf(AUTO_QUEUE_PER_CHECK, room))
-            .map { it.id }
+            .map { it.value.id }
     }
 
     /**
@@ -574,12 +604,24 @@ object PodcastSubscriptionPlanner {
      * active in total. Toggle off = nothing, always.
      * The caller queues Wi-Fi-only forced + autoQueued,
      * so budget / scheduler / storage gates all apply.
+     *
+     * Order across shows (v4.47 Core 9): with a clock
+     * supplied, bounded interest boost plus bounded
+     * age anti-starve ([PodcastInterestQueueRanking]);
+     * within a show its oldest unplayed still goes
+     * first, and without a clock/weights the legacy
+     * oldest-first order is kept exactly. Interest
+     * never makes an ineligible episode eligible and
+     * never lifts a cap or a gate.
      */
     fun backlogPrefetchIds(
         episodes: List<PodcastEpisode>,
         subscriptions: List<PodcastSubscription>,
         enabled: Boolean,
         existingAutoActive: Int,
+        interestWeights: Map<PodcastCategory, Double> =
+            emptyMap(),
+        nowMs: Long = 0L,
     ): List<String> {
         if (!enabled) return emptyList()
         val room = (AUTO_QUEUE_GLOBAL - existingAutoActive)
@@ -623,11 +665,28 @@ object PodcastSubscriptionPlanner {
                     }.thenBy { it.index },
                 )!!
             }
-            .sortedWith(
-                compareBy<IndexedValue<PodcastEpisode>> {
-                    it.value.addedAtMs
-                }.thenBy { it.index },
-            )
+            .let { candidates ->
+                if (nowMs <= 0L && interestWeights.isEmpty()) {
+                    candidates.sortedWith(
+                        compareBy<IndexedValue<PodcastEpisode>> {
+                            it.value.addedAtMs
+                        }.thenBy { it.index },
+                    )
+                } else {
+                    candidates.sortedWith(
+                        compareByDescending<
+                            IndexedValue<PodcastEpisode>
+                            > {
+                            PodcastInterestQueueRanking.score(
+                                it.value,
+                                interestWeights,
+                                nowMs,
+                            )
+                        }.thenBy { it.value.addedAtMs }
+                            .thenBy { it.index },
+                    )
+                }
+            }
             .take(minOf(AUTO_QUEUE_PER_CHECK, room))
             .map { it.value.id }
     }

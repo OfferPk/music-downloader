@@ -16,6 +16,8 @@ import com.offerpk.musicdownloader.ai.PodcastCategoryAiService
 import com.offerpk.musicdownloader.ai.PodcastCategoryAutoDecision
 import com.offerpk.musicdownloader.ai.PodcastCategoryClassifyFailure
 import com.offerpk.musicdownloader.ai.PodcastCategoryClassifyStatus
+import com.offerpk.musicdownloader.ai.PodcastClassifyAttemptStore
+import com.offerpk.musicdownloader.ai.PodcastClassifyLedger
 import com.offerpk.musicdownloader.diagnostics.SecretScrub
 import com.offerpk.musicdownloader.playback.PreviewTrack
 import com.offerpk.musicdownloader.playback.StreamKind
@@ -45,20 +47,41 @@ sealed interface PodcastState {
     data class Error(val message: String, val details: String? = null) : PodcastState
 }
 
-/** Why a Gemini category classify could not finish (v4.46). */
+/**
+ * Why a Gemini category classify could not finish
+ * (v4.46; v4.47 Core 6 har wajah alag). Every cause
+ * keeps its own value so slice C can show its own
+ * salees line for each: no key saved is not an
+ * invalid key, a rate limit is not a network fault,
+ * waiting for Wi-Fi is not auto-off, and a model
+ * that was not found is not an unknown error.
+ */
 enum class PodcastCategoryClassifyUiFailure {
-    NO_KEY, NETWORK, BAD_ANSWER, UNKNOWN,
+    NO_KEY,
+    INVALID_KEY,
+    RATE_LIMITED,
+    WAITING_WIFI,
+    AUTO_OFF,
+    MODEL_NOT_FOUND,
+    NETWORK,
+    BAD_ANSWER,
+    UNKNOWN,
 }
 
 /**
- * Gemini category-classify status (v4.46 Core 6),
- * slice B contract as used by the slice C UI:
+ * Gemini category-classify status (v4.46 Core 6,
+ * v4.47 Core 6 status sach), slice B contract as
+ * used by the slice C UI:
  * [PodcastViewModel.categoryClassifyState] +
  * [PodcastViewModel.classifyCategoriesWithGemini].
  * The UI shows every state truthfully — no key with
- * the settings path, running progress, done count, or
- * the failure reason with a retry button. The key
- * itself never appears here, in logs or in backup.
+ * the settings path, running with the real
+ * done/total of the run, done with the applied
+ * count and how many eligible episodes remain,
+ * nothing-left as its own state (never a fake
+ * "done 0"), or the failure reason with how many
+ * remain and a retry button. The key itself never
+ * appears here, in logs or in backup.
  */
 sealed interface PodcastCategoryClassifyState {
     data object Idle : PodcastCategoryClassifyState
@@ -69,14 +92,22 @@ sealed interface PodcastCategoryClassifyState {
     ) : PodcastCategoryClassifyState
     data class Done(
         val classifiedCount: Int,
+        val remainingCount: Int,
     ) : PodcastCategoryClassifyState
+    data object NothingLeft : PodcastCategoryClassifyState
     data class Failed(
         val failure: PodcastCategoryClassifyUiFailure,
+        val remainingCount: Int,
     ) : PodcastCategoryClassifyState
 }
 
 /** A resolved podcast, waiting for MainActivity to hand it to the player. */
-data class PodcastPlayRequest(val track: PreviewTrack, val startPositionMs: Long)
+data class PodcastPlayRequest(
+    val track: PreviewTrack,
+    val startPositionMs: Long,
+    /** Podcast-internal field name (v4.47), never a library category. */
+    val podcastCategory: String? = null,
+)
 
 /**
  * The last podcast the user was listening to, saved on the phone
@@ -278,11 +309,19 @@ class PodcastViewModel(
     fun setEpisodePlayed(id: String, played: Boolean) =
         PodcastDownloadManager.setEpisodePlayed(id, played)
 
-    // ---- Gemini category classify (v4.46, Core 5/6) ----
+    // ---- Gemini category classify (v4.46 Core 5/6;
+    // v4.47 slice B Core 4/5/6/7) ----
     // The user's own key, read via GeminiKeyStore only;
-    // episode title + show only ever leave the phone.
+    // episode title + show only ever leave the phone,
+    // scrubbed of links/emails/phones/domains/tokens.
     // No key / failure keeps the local category and a
-    // truthful status; MANUAL is never overwritten.
+    // truthful status; MANUAL/GEMINI are never
+    // overwritten and an answer lands only on a
+    // fingerprint match. Attempted/cooldown state
+    // persists phone-only (noBackupFilesDir) as
+    // fingerprint + time + failure count, so a cold
+    // start never re-spends key quota; a manual retry
+    // is always allowed.
 
     private val categoryAiService = PodcastCategoryAiService(
         readKey = { GeminiKeyStore(context).read() },
@@ -297,18 +336,46 @@ class PodcastViewModel(
             PodcastCategoryClassifyStatus.Idle,
         )
 
-    /** Classify status for the UI: idle/no-key/running/done/failed. */
+    /**
+     * Classify status for the UI: idle / no-key /
+     * running(done,total) / done(applied,remaining) /
+     * nothing-left / failed(reason,remaining).
+     */
     val podcastCategoryClassifyStatus:
         StateFlow<PodcastCategoryClassifyStatus> =
         _podcastCategoryClassifyStatus.asStateFlow()
 
     private var classifyJob: Job? = null
 
-    /** Episodes Gemini has already been asked about. */
-    private val classifyAttemptedIds = mutableSetOf<String>()
+    /**
+     * Attempted/cooldown ledger store (v4.47 Core 4):
+     * noBackupFilesDir like the key store, so it is
+     * outside cloud backup, device transfer and the
+     * app JSON backup. Fingerprint + time + count
+     * only — never title, key, interest or history.
+     */
+    private val classifyAttemptStore =
+        PodcastClassifyAttemptStore(
+            File(context.noBackupFilesDir, "ai"),
+        )
 
-    /** Last failed auto/manual attempt; drives cooldown. */
-    private var classifyLastFailureAtMs: Long = 0L
+    /**
+     * Ledger as loaded at cold start and kept current
+     * in memory; every change is persisted at once.
+     * The file is bounded (500 short lines), so the
+     * one read here is cheap and the auto trigger's
+     * first decision already honours past attempts.
+     */
+    private var classifyLedger: PodcastClassifyLedger =
+        classifyAttemptStore.read()
+
+    private fun persistClassifyLedger() {
+        // Synchronous on purpose: the bounded ledger
+        // file is tiny, and ordered writes guarantee a
+        // newer ledger can never be overwritten by an
+        // older one racing it on another thread.
+        classifyAttemptStore.write(classifyLedger)
+    }
 
     // Auto-trigger emission guard: progress ticks emit
     // often, so an unchanged eligible set is re-checked
@@ -325,12 +392,20 @@ class PodcastViewModel(
         }
     }
 
+    /** Eligible episodes right now (NONE/LOCAL only). */
+    private fun eligibleEpisodes(): List<PodcastEpisode> =
+        episodes.value.filter {
+            PodcastCategoryAiPolicy.isEligible(it)
+        }
+
     /**
      * Manual classify / retry tap. A manual tap is the
-     * user's own choice, so the automatic-traffic
-     * switches (auto-network off, Wi-Fi-only on captive
-     * or metered data) never block it; the shared 429
-     * backoff still does, and says so in the status.
+     * user's own choice, so it is always allowed: the
+     * attempted ledger, the failure cooldown and the
+     * automatic-traffic switches (auto-network off,
+     * Wi-Fi-only on captive or metered data) never
+     * block it. The shared 429 backoff still answers
+     * truthfully through the service result.
      */
     fun classifyWithGemini() {
         launchClassifyWithGemini(manual = true)
@@ -343,13 +418,26 @@ class PodcastViewModel(
         }
     }
 
+    /**
+     * One classify run, draining the eligible backlog
+     * batch by batch (at most
+     * [PodcastCategoryAiPolicy.MAX_BATCH] per Gemini
+     * call) so Running(done,total) is the real
+     * progress of this run and Done reports the real
+     * applied + remaining counts. The run stops at
+     * the first failure / no-key with that exact
+     * reason; rows already applied stay applied.
+     * Auto runs skip ledger-exhausted fingerprints;
+     * manual runs ask about every eligible row. A
+     * fingerprint is never asked twice in one run, so
+     * a partial answer can never loop.
+     */
     private suspend fun runClassifyWithGemini(manual: Boolean) {
-        val batch = PodcastCategoryAiPolicy
-            .selectBatch(episodes.value)
-        if (batch.isEmpty()) {
+        var total = eligibleEpisodes().size
+        if (total == 0) {
             if (manual) {
                 _podcastCategoryClassifyStatus.value =
-                    PodcastCategoryClassifyStatus.Done(0)
+                    PodcastCategoryClassifyStatus.NothingLeft
             }
             return
         }
@@ -365,7 +453,7 @@ class PodcastViewModel(
             if (!AiNetworkPolicy.mayUseNetwork(decision)) {
                 _podcastCategoryClassifyStatus.value =
                     PodcastCategoryClassifyStatus.Failed(
-                        if (decision ==
+                        reason = if (decision ==
                             AiAutoNetworkDecision.OFF
                         ) {
                             PodcastCategoryClassifyFailure
@@ -374,48 +462,121 @@ class PodcastViewModel(
                             PodcastCategoryClassifyFailure
                                 .WAITING_WIFI
                         },
+                        remaining = total,
                     )
                 return
             }
         }
+        var done = 0
+        var appliedTotal = 0
+        val triedThisRun = mutableSetOf<String>()
         _podcastCategoryClassifyStatus.value =
-            PodcastCategoryClassifyStatus.Running
+            PodcastCategoryClassifyStatus.Running(0, total)
         try {
-            when (val result = categoryAiService.classify(batch)) {
-                is PodcastCategoryAiService.Result.NoKey -> {
-                    // Not marked attempted: saving a key
-                    // later must classify these rows.
-                    _podcastCategoryClassifyStatus.value =
-                        PodcastCategoryClassifyStatus.NoKey
+            while (true) {
+                val candidates = eligibleEpisodes()
+                    .filter { episode ->
+                        val fingerprint =
+                            PodcastCategoryAiPolicy
+                                .fingerprintOf(episode)
+                        fingerprint !in triedThisRun &&
+                            (manual ||
+                                classifyLedger
+                                    .attempts[fingerprint]
+                                    ?.autoExhausted != true)
+                    }
+                val batch = PodcastCategoryAiPolicy
+                    .selectBatch(candidates)
+                if (batch.isEmpty()) break
+                val batchItems = PodcastCategoryAiPolicy
+                    .batchItems(batch)
+                val fingerprints =
+                    batchItems.map { it.fingerprint }
+                triedThisRun += fingerprints
+                // Episodes arriving mid-run join this
+                // run's total, so done can never pass
+                // total and the progress stays sach.
+                if (done + batch.size > total) {
+                    total = done + batch.size
                 }
-                is PodcastCategoryAiService.Result
-                    .AlreadyRunning -> {
-                    // Single-flight: the run in flight
-                    // owns the status; nothing queued.
-                }
-                is PodcastCategoryAiService.Result.Answered -> {
-                    val applied = PodcastDownloadManager
-                        .applyGeminiPodcastCategories(
-                            batch.map { it.id },
-                            result.results,
-                        )
-                    classifyAttemptedIds += batch.map { it.id }
-                    classifyLastFailureAtMs = 0L
-                    _podcastCategoryClassifyStatus.value =
-                        PodcastCategoryClassifyStatus
-                            .Done(applied)
-                }
-                is PodcastCategoryAiService.Result.Failed -> {
-                    classifyAttemptedIds += batch.map { it.id }
-                    classifyLastFailureAtMs =
-                        System.currentTimeMillis()
-                    _podcastCategoryClassifyStatus.value =
-                        PodcastCategoryClassifyStatus
-                            .Failed(result.reason)
+                _podcastCategoryClassifyStatus.value =
+                    PodcastCategoryClassifyStatus
+                        .Running(done, total)
+                when (
+                    val result =
+                        categoryAiService.classify(batch)
+                ) {
+                    is PodcastCategoryAiService.Result
+                        .NoKey -> {
+                        // Not marked attempted: saving a
+                        // key later must classify these
+                        // rows.
+                        _podcastCategoryClassifyStatus.value =
+                            PodcastCategoryClassifyStatus
+                                .NoKey
+                        return
+                    }
+                    is PodcastCategoryAiService.Result
+                        .AlreadyRunning -> {
+                        // Single-flight: the run in
+                        // flight owns the status;
+                        // nothing queued.
+                        return
+                    }
+                    is PodcastCategoryAiService.Result
+                        .Answered -> {
+                        appliedTotal +=
+                            PodcastDownloadManager
+                                .applyGeminiPodcastCategoriesGuarded(
+                                    batchItems,
+                                    result.results,
+                                )
+                        classifyLedger =
+                            PodcastCategoryAiPolicy
+                                .ledgerAfterAnswered(
+                                    classifyLedger,
+                                    fingerprints,
+                                    System
+                                        .currentTimeMillis(),
+                                )
+                        persistClassifyLedger()
+                        done += batch.size
+                        _podcastCategoryClassifyStatus
+                            .value =
+                            PodcastCategoryClassifyStatus
+                                .Running(done, total)
+                    }
+                    is PodcastCategoryAiService.Result
+                        .Failed -> {
+                        classifyLedger =
+                            PodcastCategoryAiPolicy
+                                .ledgerAfterFailed(
+                                    classifyLedger,
+                                    fingerprints,
+                                    System
+                                        .currentTimeMillis(),
+                                )
+                        persistClassifyLedger()
+                        _podcastCategoryClassifyStatus
+                            .value =
+                            PodcastCategoryClassifyStatus
+                                .Failed(
+                                    reason = result.reason,
+                                    remaining =
+                                    eligibleEpisodes()
+                                        .size,
+                                )
+                        return
+                    }
                 }
             }
+            _podcastCategoryClassifyStatus.value =
+                PodcastCategoryClassifyStatus.Done(
+                    count = appliedTotal,
+                    remaining = eligibleEpisodes().size,
+                )
         } catch (e: CancellationException) {
-            if (_podcastCategoryClassifyStatus.value ==
+            if (_podcastCategoryClassifyStatus.value is
                 PodcastCategoryClassifyStatus.Running
             ) {
                 _podcastCategoryClassifyStatus.value =
@@ -430,19 +591,27 @@ class PodcastViewModel(
      * episodes arrive and a key is present, classify
      * without a tap — but never in a loop and never in
      * a retry storm (see [PodcastCategoryAiPolicy
-     * .autoDecision]). No-key and network-gated states
-     * still land in the status, truthfully.
+     * .autoDecisionForFingerprints] over the persisted
+     * ledger, so a cold start honours attempts and
+     * cooldown from before the restart). No-key and
+     * network-gated states still land in the status,
+     * truthfully, each with its own reason.
      */
     private fun maybeAutoClassifyWithGemini(
         current: List<PodcastEpisode>,
     ) {
         if (classifyJob?.isActive == true) return
-        val eligibleIds = current
-            .filter { PodcastCategoryAiPolicy.isEligible(it) }
-            .map { it.id }
-        if (eligibleIds.isEmpty()) return
+        val eligible = current.filter {
+            PodcastCategoryAiPolicy.isEligible(it)
+        }
+        if (eligible.isEmpty()) return
+        val eligibleFingerprints = eligible.map {
+            PodcastCategoryAiPolicy.fingerprintOf(it)
+        }
         val now = System.currentTimeMillis()
-        val signature = eligibleIds.sorted().hashCode()
+        val signature = eligibleFingerprints.sorted()
+            .hashCode() * 31 +
+            classifyLedger.attempts.size
         if (signature == lastAutoEligibleSignature &&
             now - lastAutoCheckAtMs < AUTO_RECHECK_MS
         ) {
@@ -453,18 +622,18 @@ class PodcastViewModel(
         val networkDecision = AiNetworkPolicy.decide(
             context, AiAutoNetworkKind.PODCAST, manual = false,
         )
-        val decision = PodcastCategoryAiPolicy.autoDecision(
-            eligibleIds = eligibleIds,
-            attemptedIds = classifyAttemptedIds,
-            hasKey = GeminiKeyStore(context).hasKey(),
-            running = false,
-            networkAllowed =
-            AiNetworkPolicy.mayUseNetwork(networkDecision),
-            backoffUntilMs =
-            GeminiPodcastClient.rateLimitedUntilMs(),
-            lastFailureAtMs = classifyLastFailureAtMs,
-            nowMs = now,
-        )
+        val decision = PodcastCategoryAiPolicy
+            .autoDecisionForFingerprints(
+                eligibleFingerprints = eligibleFingerprints,
+                ledger = classifyLedger,
+                hasKey = GeminiKeyStore(context).hasKey(),
+                running = false,
+                networkAllowed =
+                AiNetworkPolicy.mayUseNetwork(networkDecision),
+                backoffUntilMs =
+                GeminiPodcastClient.rateLimitedUntilMs(),
+                nowMs = now,
+            )
         when (decision) {
             PodcastCategoryAutoDecision.RUN ->
                 launchClassifyWithGemini(manual = false)
@@ -474,7 +643,7 @@ class PodcastViewModel(
             PodcastCategoryAutoDecision.NETWORK_GATED ->
                 _podcastCategoryClassifyStatus.value =
                     PodcastCategoryClassifyStatus.Failed(
-                        if (networkDecision ==
+                        reason = if (networkDecision ==
                             AiAutoNetworkDecision.OFF
                         ) {
                             PodcastCategoryClassifyFailure
@@ -483,6 +652,7 @@ class PodcastViewModel(
                             PodcastCategoryClassifyFailure
                                 .WAITING_WIFI
                         },
+                        remaining = eligible.size,
                     )
             else -> {
                 // Backoff/cooldown/already-attempted: the
@@ -497,8 +667,34 @@ class PodcastViewModel(
     fun setEpisodeCategory(id: String, category: PodcastCategory) =
         PodcastDownloadManager.setEpisodeCategory(id, category)
 
+    /**
+     * Back to Auto (v4.47 Core 7 engine): release the
+     * MANUAL pick, return the row to LOCAL/NONE so
+     * Gemini classify is eligible again, and forget
+     * its attempted-ledger entry so the auto trigger
+     * may ask about it afresh. Works after a
+     * same-category tap exactly the same — a tap
+     * never locks the row. The episodes emission
+     * re-runs the bounded auto trigger.
+     */
+    fun clearEpisodeCategoryToAuto(id: String) {
+        val fingerprint = PodcastDownloadManager
+            .clearEpisodeCategoryToAuto(id) ?: return
+        classifyLedger = PodcastCategoryAiPolicy
+            .ledgerAfterForget(classifyLedger, fingerprint)
+        persistClassifyLedger()
+        // Let the next emission re-check at once
+        // instead of waiting out the recheck window.
+        lastAutoEligibleSignature = null
+    }
 
-    /** UI classify state, mapped from slice B status. */
+    /**
+     * UI classify state, mapped from slice B status
+     * (v4.47 Core 6): real running done/total, done
+     * applied + remaining, nothing-left as its own
+     * state, and every failure reason mapped to its
+     * own UiFailure value — nothing collapsed.
+     */
     val categoryClassifyState:
         StateFlow<PodcastCategoryClassifyState> =
         podcastCategoryClassifyStatus.map { status ->
@@ -507,22 +703,53 @@ class PodcastViewModel(
                     PodcastCategoryClassifyState.Idle
                 PodcastCategoryClassifyStatus.NoKey ->
                     PodcastCategoryClassifyState.NoKey
-                PodcastCategoryClassifyStatus.Running ->
-                    PodcastCategoryClassifyState.Running(0, 0)
+                is PodcastCategoryClassifyStatus.Running ->
+                    PodcastCategoryClassifyState.Running(
+                        status.done, status.total,
+                    )
                 is PodcastCategoryClassifyStatus.Done ->
-                    PodcastCategoryClassifyState.Done(status.count)
+                    PodcastCategoryClassifyState.Done(
+                        status.count, status.remaining,
+                    )
+                PodcastCategoryClassifyStatus.NothingLeft ->
+                    PodcastCategoryClassifyState.NothingLeft
                 is PodcastCategoryClassifyStatus.Failed ->
                     PodcastCategoryClassifyState.Failed(
-                        when (status.reason) {
-                            PodcastCategoryClassifyFailure.INVALID_KEY ->
-                                PodcastCategoryClassifyUiFailure.NO_KEY
-                            PodcastCategoryClassifyFailure.INVALID_RESPONSE ->
-                                PodcastCategoryClassifyUiFailure.BAD_ANSWER
-                            PodcastCategoryClassifyFailure.MODEL_NOT_FOUND ->
-                                PodcastCategoryClassifyUiFailure.UNKNOWN
-                            else ->
-                                PodcastCategoryClassifyUiFailure.NETWORK
+                        failure = when (status.reason) {
+                            PodcastCategoryClassifyFailure
+                                .INVALID_KEY ->
+                                PodcastCategoryClassifyUiFailure
+                                    .INVALID_KEY
+                            PodcastCategoryClassifyFailure
+                                .RATE_LIMITED ->
+                                PodcastCategoryClassifyUiFailure
+                                    .RATE_LIMITED
+                            PodcastCategoryClassifyFailure
+                                .WAITING_WIFI ->
+                                PodcastCategoryClassifyUiFailure
+                                    .WAITING_WIFI
+                            PodcastCategoryClassifyFailure
+                                .AUTO_OFF ->
+                                PodcastCategoryClassifyUiFailure
+                                    .AUTO_OFF
+                            PodcastCategoryClassifyFailure
+                                .MODEL_NOT_FOUND ->
+                                PodcastCategoryClassifyUiFailure
+                                    .MODEL_NOT_FOUND
+                            PodcastCategoryClassifyFailure
+                                .INVALID_RESPONSE ->
+                                PodcastCategoryClassifyUiFailure
+                                    .BAD_ANSWER
+                            PodcastCategoryClassifyFailure
+                                .NETWORK ->
+                                PodcastCategoryClassifyUiFailure
+                                    .NETWORK
+                            PodcastCategoryClassifyFailure
+                                .UNKNOWN ->
+                                PodcastCategoryClassifyUiFailure
+                                    .UNKNOWN
                         },
+                        remainingCount = status.remaining,
                     )
             }
         }.stateIn(
@@ -534,46 +761,58 @@ class PodcastViewModel(
     fun classifyCategoriesWithGemini() = classifyWithGemini()
 
     /**
-     * Interest reset baseline (v4.46): per-episode raw
-     * listening weight at reset time, phone-only prefs
-     * excluded from backup. Reset deletes no episode
-     * and no library item; only interest restarts.
+     * Category interest (v4.47 Core 1-3): phone-only
+     * no-backup accrual ledger. Seeded once from the
+     * v4.46 hisaab (legacy baseline folded in and its
+     * old SharedPreferences key cleared by the store),
+     * then only really-played steps move it. Taste
+     * never enters backup, transfer or a Gemini prompt.
      */
-    private val interestPrefs = context.getSharedPreferences(
-        INTEREST_PREFS, Context.MODE_PRIVATE,
-    )
-    private val _categoryInterestBaseline =
-        MutableStateFlow(readInterestBaseline())
-    val categoryInterestBaseline: StateFlow<Map<String, Long>> =
-        _categoryInterestBaseline.asStateFlow()
+    private val interestStore =
+        PodcastInterestLedgerStore(context)
+    private val _categoryInterestWeights =
+        MutableStateFlow<Map<PodcastCategory, Double>>(
+            PodcastCategory.entries.associateWith { 0.0 },
+        )
+    val categoryInterestWeights:
+        StateFlow<Map<PodcastCategory, Double>> =
+        _categoryInterestWeights.asStateFlow()
 
-    fun resetCategoryInterest() {
-        val baseline = PodcastCategoryInterest
-            .baselineOf(episodes.value)
-        interestPrefs.edit()
-            .putString(
-                KEY_INTEREST_BASELINE,
-                baseline.entries.joinToString("\n") {
-                    "${it.key}\t${it.value}"
-                },
+    init {
+        // Manager init (above) loaded episodes
+        // synchronously, so the one-time seed sees the
+        // real list — never an empty pre-load list.
+        runCatching {
+            interestStore.migrateLegacyBaseline(
+                episodes.value,
+                System.currentTimeMillis(),
             )
-            .apply()
-        _categoryInterestBaseline.value = baseline
+        }
+        refreshCategoryInterestWeights()
+        viewModelScope.launch {
+            episodes.collect {
+                refreshCategoryInterestWeights()
+            }
+        }
     }
 
-    private fun readInterestBaseline(): Map<String, Long> {
-        val raw = interestPrefs
-            .getString(KEY_INTEREST_BASELINE, null)
-            ?: return emptyMap()
-        return raw.lineSequence().mapNotNull { line ->
-            val parts = line.split("\t")
-            val ms = parts.getOrNull(1)?.toLongOrNull()
-            if (parts[0].isBlank() || ms == null) {
-                null
-            } else {
-                parts[0] to ms.coerceAtLeast(0L)
-            }
-        }.toMap()
+    private fun refreshCategoryInterestWeights() {
+        val now = System.currentTimeMillis()
+        _categoryInterestWeights.value = runCatching {
+            PodcastInterestLedgerPolicy.weights(
+                interestStore.load(), episodes.value, now,
+            )
+        }.getOrElse {
+            PodcastCategory.entries.associateWith { 0.0 }
+        }
+    }
+
+    /** Reset deletes no episode; only interest restarts. */
+    fun resetCategoryInterest() {
+        runCatching {
+            interestStore.reset(System.currentTimeMillis())
+        }
+        refreshCategoryInterestWeights()
     }
 
     // ---- Subscriptions (v2.84): PodcastSubscriptionManager ----
@@ -689,7 +928,9 @@ class PodcastViewModel(
         currentTrack = track
         recovery.reset()
         _state.value = PodcastState.Playing(track)
-        _playRequest.value = PodcastPlayRequest(track, resumeMs)
+        _playRequest.value = PodcastPlayRequest(
+            track, resumeMs, episode.category?.name,
+        )
     }
 
     /** Expired-URL recoveries for the current stream, once per incident. */
@@ -741,6 +982,9 @@ context.getString(R.string.err_not_youtube_podcast_link),
                             startPositionMs,
                             track.durationSec * 1000L,
                         ),
+                        episodes.value.firstOrNull {
+                            it.id == track.videoId
+                        }?.category?.name,
                     )
                 }
                 .onFailure { error ->
@@ -799,6 +1043,9 @@ context.getString(R.string.err_not_youtube_podcast_link),
                         StreamRecoveryPolicy.clampSeek(
                             resumeMs, newTrack.durationSec * 1000L,
                         ),
+                        episodes.value.firstOrNull {
+                            it.id == newTrack.videoId
+                        }?.category?.name,
                     )
                 }
                 .onFailure { err ->
@@ -869,9 +1116,6 @@ context.getString(R.string.err_not_youtube_podcast_link),
     }
 
     companion object {
-        private const val INTEREST_PREFS =
-            "podcast-category-interest"
-        private const val KEY_INTEREST_BASELINE = "baseline_v1"
         /** Raw-log cap for Error.details (the "Details" view). */
         private const val DETAILS_MAX_CHARS = 1000
 

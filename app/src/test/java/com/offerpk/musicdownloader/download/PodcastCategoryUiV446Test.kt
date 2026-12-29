@@ -233,7 +233,9 @@ class PodcastCategoryUiV446Test {
             Regex("""name="(v446c_[^"]+)"""")
                 .findAll(xml).map { it.groupValues[1] }.toSet()
         val enKeys = keys(en)
-        assertTrue(enKeys.size >= 36)
+        // v4.47: v446c_pill_a11y was replaced by the
+        // source-aware pill label, so 35 remain.
+        assertTrue(enKeys.size >= 35)
         assertEquals(enKeys, keys(ur))
         // Urdu labels are Urdu script, not Roman.
         assertTrue(ur.contains("موسیقی"))

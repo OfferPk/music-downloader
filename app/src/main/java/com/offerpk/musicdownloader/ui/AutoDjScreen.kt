@@ -200,7 +200,18 @@ fun AutoDjSection(
     var plan by remember {
         mutableStateOf(AutoDjPlan(emptyList(), null, 0, 0))
     }
-    LaunchedEffect(playablePool, source, mode, currentSong?.id) {
+    // Seed truth (v4.47 Enh5): the playing track may
+    // sit outside the chosen pool. Its strict category
+    // and measured tempo still guide the plan (section
+    // source stays on top inside the planner). An
+    // unknown-category current track converts to null
+    // here, so it can never be read as Songs.
+    val seedTrack = remember(currentSong, recordEvents) {
+        currentSong?.toAutoDjTrack(recordEvents = recordEvents)
+    }
+    LaunchedEffect(
+        playablePool, source, mode, currentSong?.id, seedTrack,
+    ) {
         plan = AutoDjPlan(emptyList(), source.category, 0, 0)
         plan = withContext(Dispatchers.Default) {
             AutoDjPolicy.plan(
@@ -209,6 +220,9 @@ fun AutoDjSection(
                 mode = mode,
                 seedId = currentSong?.id,
                 history = playerViewModel.autoDjHistory(),
+                seedCategory = seedTrack?.category,
+                seedBpm = seedTrack?.bpm,
+                seedEnergy = seedTrack?.energy,
             )
         }
     }

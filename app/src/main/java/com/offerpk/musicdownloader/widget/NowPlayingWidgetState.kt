@@ -82,6 +82,15 @@ data class NowPlayingWidgetState(
     val hasPrevious: Boolean,
     /** Local artwork (file/content uri string) or null. */
     val artworkUri: String?,
+    /**
+     * Podcast-internal field name (v4.47 Core 8):
+     * MUSIC / PODCAST / ISP / BUSINESS / NEWS / OTHERS,
+     * only ever set when [category] is
+     * [WidgetCategory.PODCAST]. Null = plain Podcast.
+     * It labels the pill "Podcast • field" and never
+     * changes the playback category or the queue.
+     */
+    val podcastCategory: String? = null,
 )
 
 object NowPlayingWidgetPolicy {
@@ -112,14 +121,25 @@ object NowPlayingWidgetPolicy {
         artworkUri: String?,
         queueSize: Int,
         playerIdle: Boolean,
+        /**
+         * Raw podcast-field extra (v4.47 Core 8), read
+         * from EXTRA_PODCAST_CATEGORY by the service.
+         * PlaybackService's two stateFor calls pass
+         * calls pass
+         * `podcastCategoryExtra = extras?.getString(EXTRA_PODCAST_CATEGORY)`;
+         * until then it stays null and the pill reads
+         * plain Podcast, which is truthful.
+         */
+        podcastCategoryExtra: String? = null,
     ): NowPlayingWidgetState? {
         val id = mediaId?.trim().orEmpty()
         if (id.isEmpty() || queueSize <= 0 || playerIdle) return null
+        val category = categoryFor(id, categoryExtra)
         return NowPlayingWidgetState(
             mediaId = id,
             title = cleanText(title),
             artist = cleanText(artist),
-            category = categoryFor(id, categoryExtra),
+            category = category,
             isPlaying = isPlaying,
             // Buffering only speaks while play intent is on;
             // a paused buffering track reads Paused, face Play.
@@ -127,7 +147,33 @@ object NowPlayingWidgetPolicy {
             hasNext = hasNext,
             hasPrevious = hasPrevious,
             artworkUri = localArtworkOrNull(artworkUri),
+            podcastCategory = podcastCategoryFor(
+                category, podcastCategoryExtra,
+            ),
         )
+    }
+
+    /**
+     * Podcast field guard (v4.47 Core 8): the field is
+     * kept only on a proven podcast (media-id prefix)
+     * and only when it is one of the six known fields.
+     * A library track carrying the extra, a SONGS value
+     * or any unknown text reads null — the pill then
+     * says plain Podcast, never Songs. Kept in step
+     * with PodcastCategoryExtra in MediaItemMapper.
+     */
+    val PODCAST_FIELDS: Set<String> = setOf(
+        "MUSIC", "PODCAST", "ISP", "BUSINESS", "NEWS",
+        "OTHERS",
+    )
+
+    fun podcastCategoryFor(
+        category: WidgetCategory,
+        podcastCategoryExtra: String?,
+    ): String? {
+        if (category != WidgetCategory.PODCAST) return null
+        return podcastCategoryExtra?.trim()?.uppercase()
+            ?.takeIf { it in PODCAST_FIELDS }
     }
 
     /**
@@ -234,6 +280,37 @@ object NowPlayingWidgetPolicy {
     fun bodyOpensNowPlaying(
         state: NowPlayingWidgetState?,
     ): Boolean = state != null
+
+    /**
+     * Large-font face (v4.47 Enh3): at a big system font
+     * the fixed-height widget cannot hold title + artist
+     * + pill without cutting text, so the pill drops
+     * first (the TalkBack summary still speaks the
+     * section in full) and the artist drops only at a
+     * very large font. Title and controls never drop.
+     * A non-finite or missing scale reads as normal.
+     */
+    const val PILL_DROP_FONT_SCALE: Float = 1.3f
+    const val ARTIST_DROP_FONT_SCALE: Float = 1.6f
+
+    fun showCategoryPill(fontScale: Float): Boolean =
+        !fontScale.isFinite() || fontScale < PILL_DROP_FONT_SCALE
+
+    fun showArtist(fontScale: Float): Boolean =
+        !fontScale.isFinite() || fontScale < ARTIST_DROP_FONT_SCALE
+
+    /**
+     * Title lines (v4.47 Enh3): a vertically resized
+     * widget (the provider now allows vertical resize)
+     * earns a second title line instead of ellipsising
+     * a long title at one line; the short default
+     * height keeps one line so nothing is cut. Unknown
+     * height (0) keeps one line.
+     */
+    const val TWO_LINE_TITLE_MIN_HEIGHT_DP: Int = 110
+
+    fun titleMaxLines(minHeightDp: Int): Int =
+        if (minHeightDp >= TWO_LINE_TITLE_MIN_HEIGHT_DP) 2 else 1
 
     /** Collapse whitespace and cap length; blank becomes "". */
     fun cleanText(raw: String?): String {

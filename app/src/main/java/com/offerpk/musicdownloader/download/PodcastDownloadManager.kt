@@ -418,10 +418,35 @@ object PodcastDownloadManager {
         }
     }
 
-    /** Refresh title/show from a resolved stream; never loses state. */
+    /**
+     * Refresh title/show from a resolved stream; never
+     * loses state. Category truth on the refresh
+     * (v4.47 Core 5): a LOCAL row whose title+show
+     * changed is reclassified locally from the new
+     * text, the show-inherit suggestion is wired for
+     * new/changed/unclassified rows, and MANUAL/GEMINI
+     * rows are never touched by either.
+     */
     fun upsertResolved(episode: PodcastEpisode) {
         updateEpisodes { current ->
-            PodcastEpisodePlanner.upsert(current, episode)
+            val before = current.firstOrNull {
+                it.id == episode.id
+            }
+            val merged = PodcastEpisodePlanner
+                .upsert(current, episode)
+            merged.map { row ->
+                if (row.id != episode.id) {
+                    row
+                } else {
+                    com.offerpk.musicdownloader.ai
+                        .PodcastCategoryAiPolicy
+                        .refreshCategoryOnUpsert(
+                            before = before,
+                            after = row,
+                            allAfter = merged,
+                        )
+                }
+            }
         }
     }
 
@@ -444,6 +469,33 @@ object PodcastDownloadManager {
                 com.offerpk.musicdownloader.ai
                     .PodcastCategoryAiPolicy
                     .applyResults(current, batchIds, results)
+            applied = count
+            next
+        }
+        return applied
+    }
+
+    /**
+     * Fingerprint-guarded apply (v4.47 Core 5): an
+     * answer lands only on a row that is still
+     * NONE/LOCAL and whose title+show fingerprint
+     * still matches what was sent, so a title changed
+     * while the call was in flight never receives the
+     * old title's category, and MANUAL/GEMINI rows
+     * are never overwritten. Returns how many rows
+     * actually took source=GEMINI; nothing deleted.
+     */
+    fun applyGeminiPodcastCategoriesGuarded(
+        batch: List<com.offerpk.musicdownloader.ai
+            .PodcastClassifyBatchItem>,
+        results: Map<Int, PodcastCategory>,
+    ): Int {
+        var applied = 0
+        updateEpisodes { current ->
+            val (next, count) =
+                com.offerpk.musicdownloader.ai
+                    .PodcastCategoryAiPolicy
+                    .applyResultsGuarded(current, batch, results)
             applied = count
             next
         }
@@ -904,6 +956,10 @@ object PodcastDownloadManager {
      * classify must never overwrite it. Only the
      * category fields move — file, position, played
      * state and queue state stay exactly as they are.
+     * Tapping the category the row already shows is
+     * safe and locks nothing (v4.47 Core 7): the row
+     * can always return to Auto through
+     * [clearEpisodeCategoryToAuto].
      */
     fun setEpisodeCategory(id: String, category: PodcastCategory) {
         updateEpisodes { current ->
@@ -919,6 +975,38 @@ object PodcastDownloadManager {
                 }
             }
         }
+    }
+
+    /**
+     * Back to Auto (v4.47 Core 7): release the MANUAL
+     * pick (or any stored source) and return the row
+     * to the automatic path — local keyword classify
+     * plus the show-inherit suggestion, source
+     * LOCAL/NONE, so Gemini classify is eligible
+     * again. Only the category fields move; file,
+     * position, played and queue state stay, nothing
+     * is deleted. Returns the row's title+show
+     * fingerprint so the caller can forget its
+     * attempted-ledger entry, or null when the id is
+     * unknown.
+     */
+    fun clearEpisodeCategoryToAuto(id: String): String? {
+        var fingerprint: String? = null
+        updateEpisodes { current ->
+            current.map { episode ->
+                if (episode.id == id) {
+                    fingerprint = com.offerpk.musicdownloader
+                        .ai.PodcastCategoryAiPolicy
+                        .fingerprintOf(episode)
+                    com.offerpk.musicdownloader.ai
+                        .PodcastCategoryAiPolicy
+                        .autoCategoryFor(episode, current)
+                } else {
+                    episode
+                }
+            }
+        }
+        return fingerprint
     }
 
     fun setEpisodePlayed(id: String, played: Boolean) {
