@@ -407,6 +407,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                         explicitGateOverride = grant,
                         gateOverrideAtMs =
                             pending.gateOverrideAtMs,
+                        wifiOnly = pending.wifiOnly,
                     )
                     "tiktok" -> tiktokAudioEngine.download(
                         pending.url, pending.category,
@@ -414,6 +415,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                         explicitGateOverride = grant,
                         gateOverrideAtMs =
                             pending.gateOverrideAtMs,
+                        wifiOnly = pending.wifiOnly,
                     )
                     // Instagram/web links ride the youtube
                     // owner (v2.97 Wi-Fi hold): route them back
@@ -432,6 +434,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                             explicitGateOverride = grant,
                             gateOverrideAtMs =
                                 pending.gateOverrideAtMs,
+                            wifiOnly = pending.wifiOnly,
                         )
                     } else {
                         downloadEngine.download(
@@ -441,6 +444,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                             explicitGateOverride = grant,
                             gateOverrideAtMs =
                                 pending.gateOverrideAtMs,
+                            wifiOnly = pending.wifiOnly,
                         )
                     }
                 }
@@ -524,6 +528,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                             it.options,
                             it.gateOverride,
                             it.gateOverrideAtMs,
+                            wifiOnly = it.wifiOnly,
                         )
                     }
                 // Wi-Fi-waiting and budget-waiting jobs (v2.67) are
@@ -538,11 +543,13 @@ class MusicApp : Application(), ImageLoaderFactory {
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
                             state.options,
+                            wifiOnly = state.wifiOnly,
                         )
                     is DownloadState.QueuedForBudget ->
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
                             state.options,
+                            wifiOnly = state.wifiOnly,
                         )
                     // Scheduler-held jobs (v2.74) persist exactly
                     // like Wi-Fi/budget-held ones: owner + category
@@ -552,6 +559,7 @@ class MusicApp : Application(), ImageLoaderFactory {
                         DownloadQueueUx.PendingJob(
                             owner, state.url, state.category,
                             state.options,
+                            wifiOnly = state.wifiOnly,
                         )
                     else -> null
                 }

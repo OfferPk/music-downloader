@@ -882,7 +882,12 @@ private fun LiveRadioSection(
         FilterChip(
             selected = countryCode == pakistan.code,
             onClick = { browse(pakistan.code, category, appliedSearch) },
-            label = { Text(pakistan.name, maxLines = 1) },
+            label = {
+                        Text(
+                            stringResource(pakistan.labelRes),
+                            maxLines = 1,
+                        )
+                    },
             modifier = Modifier.heightIn(min = 48.dp),
         )
         FilterChip(
@@ -900,7 +905,12 @@ private fun LiveRadioSection(
             FilterChip(
                 selected = countryCode == country.code,
                 onClick = { browse(country.code, category, appliedSearch) },
-                label = { Text(country.name, maxLines = 1) },
+                label = {
+                            Text(
+                                stringResource(country.labelRes),
+                                maxLines = 1,
+                            )
+                        },
                 modifier = Modifier.heightIn(min = 48.dp),
             )
         }

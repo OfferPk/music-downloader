@@ -275,7 +275,7 @@ class AsalGapsV432Test {
         val vm = mainSource("update/UpdateViewModel.kt")
         assertTrue(vm.contains("registerGateWake(release)"))
         assertTrue(vm.contains("pauseForGate(release, generation)"))
-        assertTrue(vm.contains("manualOverride = true"))
+        assertTrue(vm.contains("manualOverrideEarned(")) // v4.40: earned, not blanket
         assertTrue(vm.contains("manualOverride = false"))
     }
 

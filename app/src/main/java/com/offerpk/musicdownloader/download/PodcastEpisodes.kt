@@ -776,7 +776,10 @@ data class PodcastForegroundStatus(
     val queuedCount: Int,
     /** Of those, how many are waiting for Wi-Fi. */
     val waitingWifiCount: Int,
-)
+) {
+    /** v4.40: an episode is really downloading. */
+    val isActive: Boolean get() = activeId != null
+}
 
 object PodcastForegroundPolicy {
 

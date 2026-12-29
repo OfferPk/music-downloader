@@ -2701,6 +2701,12 @@ object AiDailySongsManager {
                         // Automatic AI work: no manual
                         // low-storage toast (v4.35).
                         manual = false,
+                        // v4.40: the AI Wi-Fi rule rides
+                        // the job itself, so a later
+                        // Wi-Fi drop parks it instead of
+                        // spending mobile data.
+                        wifiOnly =
+                            app.settings.aiDailyWifiOnly,
                     )
                 } else {
                     null
@@ -3085,6 +3091,8 @@ object AiDailySongsManager {
                         result.watchUrl,
                         category = category,
                         manual = false,
+                        wifiOnly =
+                            app.settings.aiDailyWifiOnly,
                     )
                     val truth = AiSongsPolicy.queueTruth(outcome)
                     when (truth) {

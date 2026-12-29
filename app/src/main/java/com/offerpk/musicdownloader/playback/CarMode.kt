@@ -366,3 +366,37 @@ object CarLabels {
         )
     }
 }
+
+/**
+ * Car tab fit (v4.40): three tabs across a 360dp
+ * phone leave ~104dp each; the default button
+ * padding + 20sp bold clipped "Qawwali" and the
+ * Urdu labels. Narrow screens (or a large font
+ * scale) step the tab fonts down and the content
+ * padding in; wide screens keep the big car sizes.
+ * Touch heights never shrink.
+ */
+object CarTabLayoutPolicy {
+    data class Sizes(
+        val sectionFontSp: Int,
+        val sectionCountSp: Int,
+        val listFontSp: Int,
+        val listCountSp: Int,
+        val contentPaddingDp: Int,
+    )
+
+    fun sizes(
+        screenWidthDp: Int,
+        fontScale: Float,
+    ): Sizes {
+        val tight = screenWidthDp <= 380 ||
+            fontScale >= 1.3f
+        val veryTight = screenWidthDp <= 340 ||
+            fontScale >= 1.6f
+        return when {
+            veryTight -> Sizes(15, 12, 13, 12, 4)
+            tight -> Sizes(17, 13, 15, 13, 8)
+            else -> Sizes(20, 14, 17, 14, 16)
+        }
+    }
+}

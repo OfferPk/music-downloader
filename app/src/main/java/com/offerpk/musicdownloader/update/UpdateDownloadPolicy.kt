@@ -475,6 +475,21 @@ object UpdateDownloadPolicy {
      * explicit override and always continues. Pausing
      * keeps the .part exactly as it is.
      */
+    /**
+     * Manual override earned (v4.40): a Download tap
+     * only overrides the Wi-Fi/budget gates when a
+     * gate was actually blocked or a data warning
+     * was showing at tap time — the user then knows
+     * mobile data will be spent. A tap on clean
+     * Wi-Fi earns no override: if Wi-Fi drops
+     * mid-APK the transfer parks (.part kept)
+     * instead of silently spending mobile data.
+     */
+    fun manualOverrideEarned(
+        gateBlocked: Boolean,
+        warned: Boolean,
+    ): Boolean = gateBlocked || warned
+
     enum class AutoTransferGate { CONTINUE, PAUSE_WAIT }
     fun autoTransferGate(
         manualOverride: Boolean,

@@ -56,7 +56,7 @@ class AsalGapsV431Test {
     @Test
     fun playlistGateRecheckAndHeldRemaining() {
         val engine = mainSource("download/DownloadEngine.kt")
-        assertTrue(engine.contains("playlistGateBlock()"))
+        assertTrue(engine.contains("playlistGateBlock("))
         assertTrue(engine.contains("explicitGateOverride"))
         assertTrue(engine.contains("gateHeldFrom"))
         assertTrue(engine.contains("saveHeldLink("))

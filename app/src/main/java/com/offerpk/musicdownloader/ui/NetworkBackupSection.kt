@@ -48,6 +48,7 @@ import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.R
 import com.offerpk.musicdownloader.ai.AiDailySongsWork
+import com.offerpk.musicdownloader.download.PodcastDownloadManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
@@ -394,6 +395,14 @@ fun NetworkBackupSection(
                 context, updateExisting = true,
             )
         }
+        // v4.40: restored/undone restrictions apply
+        // live — a podcast episode the restored
+        // Wi-Fi rule now forbids pauses first, then
+        // held downloads re-check their gates.
+        runCatching {
+            PodcastDownloadManager.pauseActiveIfMetered()
+        }
+        pokeHeldDownloads()
     }
 
     fun showImportSummary(result: ImportResult) {

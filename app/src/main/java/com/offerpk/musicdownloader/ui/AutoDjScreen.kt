@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -222,6 +223,7 @@ fun AutoDjSection(
     Text(
         text = stringResource(R.string.autodj_title),
         style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.semantics { heading() },
     )
     Text(
         text = stringResource(R.string.autodj_note),
@@ -232,6 +234,7 @@ fun AutoDjSection(
     Text(
         text = stringResource(R.string.autodj_source),
         style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
@@ -296,6 +299,7 @@ fun AutoDjSection(
     Text(
         text = stringResource(R.string.autodj_mode),
         style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
     )
     listOf(
         AutoDjMode.LONG_DRIVE to
@@ -341,6 +345,7 @@ fun AutoDjSection(
     Text(
         text = stringResource(R.string.autodj_crossfade),
         style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AutoDjPolicy.CROSSFADE_CHOICES.forEach { seconds ->
@@ -419,6 +424,7 @@ fun AutoDjSection(
     Text(
         text = stringResource(R.string.autodj_preview),
         style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
     )
     if (mixSongs.isEmpty()) {
         Text(

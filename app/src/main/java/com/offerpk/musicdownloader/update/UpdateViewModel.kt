@@ -527,6 +527,28 @@ class UpdateViewModel(
         }
     }
 
+    /**
+     * v4.40: run a generation-scoped mutation
+     * (pending record, kept file, remembered
+     * release, state) only while [generation] is
+     * still the live transfer, atomically under
+     * the same gate — a stale generation finishing
+     * late can never clear the newer transfer's
+     * pending record or state. Returns false when
+     * stale and nothing ran.
+     */
+    private fun runIfCurrent(
+        generation: Int,
+        block: () -> Unit,
+    ): Boolean = synchronized(stateGate) {
+        if (generation != downloadGeneration.get()) {
+            false
+        } else {
+            block()
+            true
+        }
+    }
+
     // v3.98 single-flight: downloadUpdate used to guard only on
     // the Downloading state, which is set asynchronously inside
     // the transfer — a fast double-tap started two transfers
@@ -905,7 +927,24 @@ class UpdateViewModel(
             versionName = release.versionName,
         )
         unregisterGateWake()
-        startDownload(release, manualOverride = true)
+        // v4.40: override only when a gate was
+        // blocked or a data warning showed at tap
+        // time; a clean-Wi-Fi tap parks on a later
+        // drop instead of spending mobile data.
+        val warning = sizeWarningFor(release)
+        val override = UpdateDownloadPolicy
+            .manualOverrideEarned(
+                gateBlocked =
+                    (settings.wifiOnlyDownloads &&
+                        isMetered(getApplication())) ||
+                        budgetPaused(),
+                warned = warning.meteredWarning ||
+                    warning.wifiOnlyConflict,
+            )
+        startDownload(
+            release, manualOverride = override,
+            manualTap = true,
+        )
     }
 
     /**
@@ -919,11 +958,15 @@ class UpdateViewModel(
      */
     private fun parkTransfer(
         release: LatestRelease,
-        manualOverride: Boolean,
+        // v4.40: the tap, not the gate override —
+        // a manual tap refused the lane still
+        // fails honestly with Retry even when no
+        // gate override was earned.
+        manualTap: Boolean,
     ) {
         downloadStarting.set(false)
         _laneStatus.value = null
-        when (UpdaterLanePolicy.parkAction(manualOverride)) {
+        when (UpdaterLanePolicy.parkAction(manualTap)) {
             UpdaterLanePolicy.ParkAction.FAIL_WITH_RETRY -> {
                 foregroundParkedRelease = null
                 _state.value = UpdateState.Failed(
@@ -1009,6 +1052,7 @@ class UpdateViewModel(
     private fun startDownload(
         release: LatestRelease,
         manualOverride: Boolean,
+        manualTap: Boolean = false,
     ) {
         // Superseding a transfer must also drop its socket:
         // cancellation alone is cooperative and the old job
@@ -1032,7 +1076,7 @@ class UpdateViewModel(
             UpdaterLanePolicy.StartDecision
                 .PARK_UNTIL_FOREGROUND
         ) {
-            parkTransfer(release, manualOverride)
+            parkTransfer(release, manualTap)
             return
         }
         _laneStatus.value = UpdaterLaneStatus(
@@ -1052,7 +1096,7 @@ class UpdateViewModel(
         } catch (_: Exception) {
             // Android refused the foreground start:
             // park the .part, resume/retry honestly.
-            parkTransfer(release, manualOverride)
+            parkTransfer(release, manualTap)
             return
         }
         downloadJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1124,9 +1168,15 @@ class UpdateViewModel(
                 return@launch
             }
             if (!isTrusted(release)) {
-                _state.value = UpdateState.Failed(
-                    text(R.string.err_update_untrusted_source),
-                    canRetry = true,
+                setStateIfCurrent(
+                    generation,
+                    UpdateState.Failed(
+                        text(
+                            R.string
+                                .err_update_untrusted_source,
+                        ),
+                        canRetry = true,
+                    ),
                 )
                 return@launch
             }
@@ -1152,12 +1202,17 @@ class UpdateViewModel(
                     return@launch
                 }
                 if (check.verdict is UpdateLogic.ApkVerdict.Ok) {
-                    clearPendingDownload()
-                    keptInstallFile = candidate
-                    _state.value = UpdateState.ReadyToInstall(
-                        candidate,
-                        check.versionName.ifEmpty { release.versionName },
-                    )
+                    runIfCurrent(generation) {
+                        clearPendingDownload()
+                        keptInstallFile = candidate
+                        _state.value =
+                            UpdateState.ReadyToInstall(
+                                candidate,
+                                check.versionName.ifEmpty {
+                                    release.versionName
+                                },
+                            )
+                    }
                     return@launch
                 }
                 // v4.14: unverifiable (transient read failure)
@@ -1168,12 +1223,15 @@ class UpdateViewModel(
                 if (check.verdict is
                     UpdateLogic.ApkVerdict.Unverifiable
                 ) {
-                    keptInstallFile = candidate
-                    _downloadDialogHidden.value = false
-                    _state.value = UpdateState.Failed(
-                        check.verdict.message.resolve(context),
-                        canRetry = true,
-                    )
+                    runIfCurrent(generation) {
+                        keptInstallFile = candidate
+                        _downloadDialogHidden.value = false
+                        _state.value = UpdateState.Failed(
+                            check.verdict.message
+                                .resolve(context),
+                            canRetry = true,
+                        )
+                    }
                     return@launch
                 }
                 if (check.verdict is UpdateLogic.ApkVerdict.Bad) {
@@ -1181,7 +1239,9 @@ class UpdateViewModel(
                     // be deleted; legacy single-name APK can
                     // be another variant's valid kept bytes.
                     if (candidate.name == file.name) {
-                        candidate.delete()
+                        runIfCurrent(generation) {
+                            candidate.delete()
+                        }
                     }
                 }
             }
@@ -1190,7 +1250,12 @@ class UpdateViewModel(
             // different asset (a newer release replaced it):
             // never append to it.
             if (part.exists() && part.length() > release.apkSizeBytes) {
-                part.delete()
+                if (!runIfCurrent(generation) {
+                        part.delete()
+                    }
+                ) {
+                    return@launch
+                }
             }
             val alreadyHave = if (part.exists()) part.length() else 0L
             val remaining = release.apkSizeBytes - alreadyHave
@@ -1202,33 +1267,47 @@ class UpdateViewModel(
             }
             val available = availableBytes(context)
             if (!UpdateDownloadPolicy.hasSpaceFor(available, remaining)) {
-                _state.value = UpdateState.Failed(
-                    context.getString(
-                        R.string.err_update_no_space_detail,
-                        UpdateLogic.formatBytes(remaining),
-                        UpdateLogic.formatBytes(available),
+                setStateIfCurrent(
+                    generation,
+                    UpdateState.Failed(
+                        context.getString(
+                            R.string
+                                .err_update_no_space_detail,
+                            UpdateLogic.formatBytes(remaining),
+                            UpdateLogic.formatBytes(available),
+                        ),
+                        canRetry = true,
                     ),
-                    canRetry = true,
                 )
                 return@launch
             }
 
-            settings.saveUpdateDownload(
-                OWN_DOWNLOAD_ID,
-                release.versionCode,
-                release.versionName,
-                release.apkUrl,
-                release.apkSha256,
-                release.apkSizeBytes,
-            )
-            _state.value = UpdateState.Downloading(
-                percent = UpdateLogic.percent(
-                    alreadyHave, release.apkSizeBytes,
-                ),
-                doneBytes = alreadyHave,
-                totalBytes = release.apkSizeBytes,
-                versionName = release.versionName,
-            )
+            // v4.40: pending record + state land
+            // atomically, current generation only —
+            // a stale start cannot overwrite the
+            // newer transfer's pending record.
+            if (!runIfCurrent(generation) {
+                    settings.saveUpdateDownload(
+                        OWN_DOWNLOAD_ID,
+                        release.versionCode,
+                        release.versionName,
+                        release.apkUrl,
+                        release.apkSha256,
+                        release.apkSizeBytes,
+                    )
+                    _state.value = UpdateState.Downloading(
+                        percent = UpdateLogic.percent(
+                            alreadyHave,
+                            release.apkSizeBytes,
+                        ),
+                        doneBytes = alreadyHave,
+                        totalBytes = release.apkSizeBytes,
+                        versionName = release.versionName,
+                    )
+                }
+            ) {
+                return@launch
+            }
             runResumableDownload(
                 release, file, part, generation,
                 manualOverride,
@@ -1460,7 +1539,9 @@ class UpdateViewModel(
                 // untouched. v4.10: the remembered release
                 // is stale — forget it so Retry re-checks
                 // instead of fetching the wrong asset again.
-                lastRelease = null
+                runIfCurrent(generation) {
+                    lastRelease = null
+                }
                 setStateIfCurrent(generation, UpdateState.Failed(
                     context.getString(
                         R.string.err_update_server_refused,
@@ -1832,7 +1913,7 @@ class UpdateViewModel(
             }
         }.onFailure { e ->
             if (e is IOException) {
-                _state.value = UpdateState.Failed(
+                setStateIfCurrent(generation, UpdateState.Failed(
                     if (UpdateDownloadPolicy
                             .isStorageError(e.message)
                     ) {
@@ -1849,10 +1930,14 @@ class UpdateViewModel(
                         text(R.string.err_update_could_not_save)
                     },
                     canRetry = true,
-                )
+                ))
                 return
             }
         }
+        // v4.40: re-check after the sync — a stale
+        // generation must not delete/rename over
+        // the newer transfer's files.
+        if (generation != downloadGeneration.get()) return
         file.delete()
         if (!part.renameTo(file)) {
             // Same-volume rename should not fail; copy as the
@@ -1867,7 +1952,7 @@ class UpdateViewModel(
                 }
                 part.delete()
             } catch (e: IOException) {
-                _state.value = UpdateState.Failed(
+                setStateIfCurrent(generation, UpdateState.Failed(
                     if (UpdateDownloadPolicy.isStorageError(e.message)) {
                         context.getString(
                             R.string.err_update_no_space_detail,
@@ -1880,7 +1965,7 @@ class UpdateViewModel(
                         text(R.string.err_update_could_not_save)
                     },
                     canRetry = true,
-                )
+                ))
                 return
             }
         }
@@ -1892,54 +1977,63 @@ class UpdateViewModel(
         // resumePendingDownload finds the final file and the
         // reuse path above offers it with no transfer.
         val check = validateApk(context, file, release)
-        // v4.10: size/checksum/version mismatch = stale
-        // release metadata; Retry must re-check fresh.
-        if (UpdateLogic.verdictMeansStaleRelease(check.verdict)) {
-            lastRelease = null
-        }
-        // v4.15: unverifiable keeps the pending record too,
-        // so process death cannot orphan the kept APK and
-        // force a full re-download on next launch.
-        if (check.verdict !is
-            UpdateLogic.ApkVerdict.Unverifiable
-        ) {
-            clearPendingDownload()
-        }
-        if (generation != downloadGeneration.get()) {
-            if (_state.value is UpdateState.Idle) file.delete()
-            return
-        }
-        _downloadDialogHidden.value = false
-        _state.value = when (val verdict = check.verdict) {
-            is UpdateLogic.ApkVerdict.Ok -> {
-                keptInstallFile = file
-                UpdateState.ReadyToInstall(
-                    file,
-                    check.versionName.ifEmpty {
-                        release.versionName
-                    },
+        // v4.40: every mutation below — remembered
+        // release, pending record, kept file, state,
+        // proven-bad delete — runs only while this
+        // generation is still current, atomically.
+        // A stale finish clears nothing of the
+        // newer transfer's.
+        runIfCurrent(generation) {
+            // v4.10: size/checksum/version mismatch
+            // = stale release metadata; Retry must
+            // re-check fresh.
+            if (UpdateLogic.verdictMeansStaleRelease(
+                    check.verdict,
                 )
+            ) {
+                lastRelease = null
             }
-            is UpdateLogic.ApkVerdict.Bad -> {
-                keptInstallFile = null
-                file.delete()
-                UpdateState.Failed(
-                    verdict.message.resolve(context),
-                    canRetry = true,
-                )
+            // v4.15: unverifiable keeps the pending
+            // record too, so process death cannot
+            // orphan the kept APK and force a full
+            // re-download on next launch.
+            if (check.verdict !is
+                UpdateLogic.ApkVerdict.Unverifiable
+            ) {
+                clearPendingDownload()
             }
-            // v4.14: keep the downloaded file; retrying the
-            // verification must not cost a re-download.
-            is UpdateLogic.ApkVerdict.Unverifiable -> {
-                keptInstallFile = file
-                UpdateState.Failed(
-                    verdict.message.resolve(context),
-                    canRetry = true,
-                )
+            _downloadDialogHidden.value = false
+            _state.value = when (val verdict = check.verdict) {
+                is UpdateLogic.ApkVerdict.Ok -> {
+                    keptInstallFile = file
+                    UpdateState.ReadyToInstall(
+                        file,
+                        check.versionName.ifEmpty {
+                            release.versionName
+                        },
+                    )
+                }
+                is UpdateLogic.ApkVerdict.Bad -> {
+                    keptInstallFile = null
+                    file.delete()
+                    UpdateState.Failed(
+                        verdict.message.resolve(context),
+                        canRetry = true,
+                    )
+                }
+                // v4.14: keep the downloaded file;
+                // retrying the verification must not
+                // cost a re-download.
+                is UpdateLogic.ApkVerdict.Unverifiable -> {
+                    keptInstallFile = file
+                    UpdateState.Failed(
+                        verdict.message.resolve(context),
+                        canRetry = true,
+                    )
+                }
             }
         }
     }
-
     /**
      * On launch, pick up an update download that was running
      * when the app was last killed: the .part kept its bytes,

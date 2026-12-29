@@ -86,7 +86,7 @@ class AsalGapsV439SliceATest {
             )
         }
         // Queue exempts live grants, revalidates active.
-        assertTrue(queue.contains("fun parkActiveForWifi(): Int"))
+        assertTrue(queue.contains("fun parkActiveForWifi(")) // v4.40 global-or-per-job
         assertTrue(queue.contains("!gateOverrideLive(it)"))
         assertTrue(queue.contains("task in activeTasks"))
         // Confirm scheduler + onLost trigger + auto-resume

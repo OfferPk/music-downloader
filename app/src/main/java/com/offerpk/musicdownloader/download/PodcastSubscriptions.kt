@@ -821,3 +821,39 @@ object PodcastSubscriptionStoreCodec {
             .toList()
     }
 }
+
+/**
+ * Restore restriction changes (v4.40): which existing
+ * subscriptions a backup restore just restricted, so
+ * the manager can live-apply them to already-queued
+ * episodes exactly like the manual toggles do —
+ * auto-off dequeues auto work (manual kept),
+ * Wi-Fi-on flags queued/waiting/active episodes.
+ * Loosening never appears here: restore only
+ * restricts.
+ */
+object PodcastRestorePolicy {
+    data class Changes(
+        val autoTurnedOff: List<String>,
+        val wifiTurnedOn: List<String>,
+    )
+
+    fun changes(
+        before: List<PodcastSubscription>,
+        after: List<PodcastSubscription>,
+    ): Changes {
+        val afterByUrl = after.associateBy { it.url }
+        val autoOff = mutableListOf<String>()
+        val wifiOn = mutableListOf<String>()
+        for (old in before) {
+            val new = afterByUrl[old.url] ?: continue
+            if (old.autoDownload && !new.autoDownload) {
+                autoOff += old.url
+            }
+            if (!old.autoWifiOnly && new.autoWifiOnly) {
+                wifiOn += old.url
+            }
+        }
+        return Changes(autoOff, wifiOn)
+    }
+}

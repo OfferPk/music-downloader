@@ -79,6 +79,7 @@ fun MainBottomBar(
     // display-only; defaults keep older call sites working.
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
+    sleepFinishTrack: Boolean = false,
     // v4.36 buffering + transport + AI-tag truth,
     // forwarded to the mini player unchanged.
     isBuffering: Boolean = false,
@@ -100,6 +101,7 @@ fun MainBottomBar(
                 onPrevious = onPrevious,
                 sleepRemainingMs = sleepRemainingMs,
                 sleepEndOfTrack = sleepEndOfTrack,
+                sleepFinishTrack = sleepFinishTrack,
                 isBuffering = isBuffering,
                 hasNext = hasNext,
                 previousEnabled = previousEnabled,

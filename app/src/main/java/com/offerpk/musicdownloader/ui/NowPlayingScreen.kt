@@ -1215,6 +1215,16 @@ fun NowPlayingScreen(
                 // v4.26: TalkBack hears what the sleep
                 // toggle is set to, not only on/off.
                 stateLabel = when {
+                    // v4.40: finish-track truth in the
+                    // state label, not only the chip.
+                    sleepRemainingMs != null &&
+                        sleepFinishTrack ->
+                        stringResource(
+                            R.string.sleep_combined_label,
+                            formatDurationMillis(
+                                sleepRemainingMs,
+                            ),
+                        )
                     sleepRemainingMs != null ->
                         stringResource(
                             R.string.sleep_in,
@@ -1569,7 +1579,14 @@ fun NowPlayingScreen(
         if (sleepRemainingMs != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = stringResource(R.string.sleep_in, formatDurationMillis(sleepRemainingMs)),
+                text = stringResource(
+                    if (sleepFinishTrack) {
+                        R.string.sleep_combined_label
+                    } else {
+                        R.string.sleep_in
+                    },
+                    formatDurationMillis(sleepRemainingMs),
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.align(Alignment.CenterHorizontally),

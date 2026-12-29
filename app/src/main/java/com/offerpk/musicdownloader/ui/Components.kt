@@ -248,11 +248,18 @@ fun SongRow(
     ) {
         highlightedRowText(song.title, searchQuery, highlightColor)
     }
+    // v4.40: unknown artist reads in the app
+    // language here too; stored value untouched.
+    val unknownArtist =
+        stringResource(R.string.library_unknown_artist)
+    val shownUploader = displayArtist(
+        song.uploader, unknownArtist,
+    )
     val highlightedUploader = remember(
-        song.uploader, searchQuery, highlightColor,
+        shownUploader, searchQuery, highlightColor,
     ) {
         highlightedRowText(
-            song.uploader, searchQuery, highlightColor,
+            shownUploader, searchQuery, highlightColor,
         )
     }
     // One TalkBack stop for the whole selection row (v3.99).
@@ -1414,6 +1421,8 @@ fun MiniPlayer(
     // shrink at 360dp; the title/uploader ellipsize instead.
     sleepRemainingMs: Long? = null,
     sleepEndOfTrack: Boolean = false,
+    // v4.40: finish-track truth on the pill.
+    sleepFinishTrack: Boolean = false,
     /**
      * Buffering truth (v4.36): the play button shows a
      * spinner and a TalkBack buffering state, and a tap
@@ -1661,7 +1670,11 @@ fun MiniPlayer(
                 if (sleepRemainingMs != null || sleepEndOfTrack) {
                     val pillLabel = if (sleepRemainingMs != null) {
                         stringResource(
-                            R.string.sleep_in,
+                            if (sleepFinishTrack) {
+                                R.string.sleep_combined_label
+                            } else {
+                                R.string.sleep_in
+                            },
                             formatDurationMillis(sleepRemainingMs),
                         )
                     } else {
@@ -1697,7 +1710,14 @@ fun MiniPlayer(
                             text = if (sleepRemainingMs != null) {
                                 SleepTimerPolicy.formatMmSs(
                                     sleepRemainingMs,
-                                )
+                                ) + if (sleepFinishTrack) {
+                                    " · " + stringResource(
+                                        R.string
+                                            .sleep_finish_track_short,
+                                    )
+                                } else {
+                                    ""
+                                }
                             } else {
                                 stringResource(
                                     R.string.sleep_end_of_track,

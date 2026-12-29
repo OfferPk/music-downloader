@@ -86,6 +86,24 @@ import kotlinx.coroutines.launch
  * the service foreground; that permission (asked for on first use)
  * is what makes it visible in the drawer on Android 13+.
  */
+/** Notification Cancel truth (v4.40): a Cancel
+ *  action shows only for a lane with a download
+ *  actually running — queued/retry-waiting songs
+ *  and a queued-only podcast had a Cancel that
+ *  did nothing. */
+object NotificationCancelPolicy {
+    fun songCancelShown(
+        shownKind: DownloadQueue.ShownKind?,
+    ): Boolean =
+        shownKind == DownloadQueue.ShownKind.ACTIVE
+
+    fun podcastCancelShown(activeId: String?): Boolean =
+        activeId != null
+
+    fun updaterCancelShown(hasLane: Boolean): Boolean =
+        hasLane
+}
+
 class DownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -384,7 +402,7 @@ class DownloadService : Service() {
         val updaterKey = if (updater == null) {
             "updater:idle"
         } else {
-            "updater:${updater.generation}|" +
+            "updater:${updater?.generation}|" +
                 "${updater.versionName}|" +
                 "${updater.percent ?: -1}|" +
                 "${updater.pausedMessage.orEmpty()}"
@@ -455,14 +473,29 @@ class DownloadService : Service() {
         buildString {
             append(
                 status.title.ifBlank {
-                    getString(R.string.notif_podcast_downloading)
+                    getString(
+                        if (status.isActive) {
+                            R.string.notif_podcast_downloading
+                        } else {
+                            R.string.pc_status_queued
+                        },
+                    )
                 },
             )
             append(" — ")
-            if (status.progressPercent >= 0) {
-                append("${status.progressPercent}%")
-            } else {
-                append(getString(R.string.notif_podcast_downloading))
+            when {
+                // v4.40: queued-only says Queued,
+                // never Downloading.
+                !status.isActive -> append(
+                    getString(R.string.pc_status_queued),
+                )
+                status.progressPercent >= 0 ->
+                    append("${status.progressPercent}%")
+                else -> append(
+                    getString(
+                        R.string.notif_podcast_downloading,
+                    ),
+                )
             }
             if (status.queuedCount > 0) {
                 append(getString(R.string.notif_queued_count, status.queuedCount))
@@ -536,7 +569,13 @@ class DownloadService : Service() {
                     )
                 }
             podcast != null -> podcast.title.ifBlank {
-                getString(R.string.notif_podcast_downloading)
+                getString(
+                    if (podcast.isActive) {
+                        R.string.notif_podcast_downloading
+                    } else {
+                        R.string.pc_status_queued
+                    },
+                )
             }
             // v4.33: a waiting-only queue titles itself
             // with the job label, never a stale engine
@@ -577,8 +616,12 @@ class DownloadService : Service() {
                     ?.percent?.toInt() ?: -1
             else -> -1
         }
-        val showProgress = !(songsWaitingOnly &&
-            podcast == null && updater == null)
+        val podcastQueuedOnly = podcast != null &&
+            !podcast.isActive
+        val showProgress = !(
+            (songsWaitingOnly || podcastQueuedOnly) &&
+                lanes == 1
+            )
 
         val openApp = PendingIntent.getActivity(
             this,
@@ -601,7 +644,10 @@ class DownloadService : Service() {
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setContentIntent(openApp)
-        if (songs != null) {
+        if (NotificationCancelPolicy.songCancelShown(
+                songs?.shownKind,
+            )
+        ) {
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 getString(R.string.notif_cancel_current),
@@ -615,7 +661,10 @@ class DownloadService : Service() {
                 ),
             )
         }
-        if (podcast != null) {
+        if (NotificationCancelPolicy.podcastCancelShown(
+                podcast?.activeId,
+            )
+        ) {
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 getString(R.string.notif_cancel_podcast_current),
@@ -629,7 +678,10 @@ class DownloadService : Service() {
                 ),
             )
         }
-        if (updater != null) {
+        if (NotificationCancelPolicy.updaterCancelShown(
+                updater != null,
+            )
+        ) {
             // Generation rides the intent (v4.38) and
             // FLAG_UPDATE_CURRENT refreshes it, so the
             // tap can only ever cancel the transfer
@@ -644,7 +696,7 @@ class DownloadService : Service() {
                         .setAction(ACTION_CANCEL_UPDATE)
                         .putExtra(
                             EXTRA_UPDATE_GENERATION,
-                            updater.generation,
+                            updater?.generation,
                         ),
                     PendingIntent.FLAG_UPDATE_CURRENT or
                         PendingIntent.FLAG_IMMUTABLE,

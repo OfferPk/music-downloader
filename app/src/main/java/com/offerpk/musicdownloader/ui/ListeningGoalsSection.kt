@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ListeningGoalConfig
 import com.offerpk.musicdownloader.data.ListeningGoalReminderWork
@@ -244,15 +245,32 @@ fun ListeningGoalsCard(section: ContentCategory) {
     }
 }
 
-/** "9:00 AM" style label for a reminder minute-of-day preset. */
-private fun reminderTimeLabel(minuteOfDay: Int): String {
+/**
+ * "9:00 AM" style label for a reminder
+ * minute-of-day preset, in the app language
+ * (v4.40): AM/PM words and digits follow the
+ * effective locale, never hardcoded English.
+ */
+internal fun reminderTimeLabel(
+    minuteOfDay: Int,
+    locale: java.util.Locale =
+        EffectiveAppLanguage.locale(),
+): String {
     val hour24 = minuteOfDay / 60
     val minute = minuteOfDay % 60
-    val suffix = if (hour24 < 12) "AM" else "PM"
+    val amPm = java.text.DateFormatSymbols(locale)
+        .amPmStrings
+    val suffix = if (hour24 < 12) {
+        amPm.getOrNull(0) ?: "AM"
+    } else {
+        amPm.getOrNull(1) ?: "PM"
+    }
     val hour12 = when {
         hour24 == 0 -> 12
         hour24 > 12 -> hour24 - 12
         else -> hour24
     }
-    return "%d:%02d %s".format(hour12, minute, suffix)
+    return String.format(
+        locale, "%d:%02d %s", hour12, minute, suffix,
+    )
 }

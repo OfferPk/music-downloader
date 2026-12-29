@@ -2645,6 +2645,7 @@ private fun MainScreen(
                 },
                 sleepRemainingMs = sleepRemainingMs,
                 sleepEndOfTrack = sleepEndOfTrack,
+                sleepFinishTrack = sleepFinishTrack,
                 isBuffering = com.offerpk.musicdownloader
                     .playback.PlayIntentPolicy
                     .isBuffering(playbackStateNow),
