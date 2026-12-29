@@ -752,6 +752,54 @@ object PodcastEpisodePlanner {
 }
 
 /**
+ * Podcast Wi-Fi park flap-confirm (v4.41), the
+ * songs' v4.39 rule for episodes: the first
+ * metered reading only arms a confirm window
+ * ([WifiOnlyGate.PARK_CONFIRM_DELAY_MS]); at the
+ * end the truth is re-read and the episode parks
+ * only if it is still the active gated episode
+ * on a still-metered connection. A roam that
+ * heals, Wi-Fi Only turned off, a finished /
+ * cancelled episode, or a manual ungated episode
+ * (global off, no auto rule) never parks.
+ */
+object PodcastWifiParkPolicy {
+
+    /** First reading: arm the confirm window? */
+    fun shouldArm(
+        episode: PodcastEpisode?,
+        globalWifiOnly: Boolean,
+        metered: Boolean,
+    ): Boolean = PodcastEpisodePlanner
+        .shouldPauseForMetered(
+            episode, globalWifiOnly, metered,
+        )
+
+    /**
+     * Confirm at window end: same episode still
+     * active, still gated, still metered NOW.
+     */
+    fun parkConfirmed(
+        armedEpisodeId: String,
+        activeEpisodeId: String?,
+        episodeNow: PodcastEpisode?,
+        globalWifiOnlyNow: Boolean,
+        meteredNow: Boolean,
+    ): Boolean =
+        activeEpisodeId == armedEpisodeId &&
+            episodeNow?.id == armedEpisodeId &&
+            WifiOnlyGate.parkConfirmed(
+                wifiOnlyEnabled = globalWifiOnlyNow ||
+                    (episodeNow?.autoWifiOnly == true),
+                metered = meteredNow,
+                liveExplicitGrant = false,
+            ) &&
+            PodcastEpisodePlanner.shouldPauseForMetered(
+                episodeNow, globalWifiOnlyNow, meteredNow,
+            )
+}
+
+/**
  * What the foreground download notification should say about the
  * podcast queue (v2.62), derived purely from the episode list so
  * it can be unit-tested without Android.
@@ -796,9 +844,6 @@ object PodcastForegroundPolicy {
         }
         // Only Wi-Fi-held rows may be labelled waiting for
         // Wi-Fi (v3.83); budget/schedule waits are not.
-        val waiting = episodes.filter {
-            it.status == PodcastDownloadStatus.WAITING_WIFI
-        }
         // Startable work: an active download always keeps the
         // service (the Wi-Fi gate applies before an episode
         // starts, never mid-episode); queued work keeps it only
@@ -834,15 +879,24 @@ object PodcastForegroundPolicy {
         // The next episode is the first startable one in saved
         // order — the same one nextToDownload would pick.
         val next = active ?: startableCandidates.firstOrNull()
-        val remaining = candidates.size -
-            if (active == null && next != null) 1 else 0
+        // v4.41 count truth: the shown next episode is
+        // in neither count, and a Wi-Fi-waiting episode
+        // is counted once (waiting), never also as
+        // queued — the notification adds both numbers.
+        val remaining = candidates.filter {
+            active != null || it.id != next?.id
+        }
+        val waitingRemaining = remaining.count {
+            it.status == PodcastDownloadStatus.WAITING_WIFI
+        }
         return PodcastForegroundStatus(
             activeId = active?.id,
             title = next?.title.orEmpty(),
             progressPercent = active?.progressPercent
                 ?.coerceIn(-1, 100) ?: -1,
-            queuedCount = remaining.coerceAtLeast(0),
-            waitingWifiCount = waiting.size,
+            queuedCount = (remaining.size -
+                waitingRemaining).coerceAtLeast(0),
+            waitingWifiCount = waitingRemaining,
         )
     }
 
@@ -1075,6 +1129,75 @@ object PodcastPositionSavePolicy {
         else -> kotlin.math.abs(
             positionMs - lastSavedPositionMs,
         ) >= MIN_MOVEMENT_MS
+    }
+}
+
+/**
+ * Service-side periodic podcast position save (v4.41).
+ * The screen's throttled save only runs while the
+ * podcast tab is open, and the service's exact save
+ * only fires on pause/error/destroy — a long
+ * background listen killed by the system lost
+ * everything since the tab closed. The service now
+ * also saves on its existing periodic tick, but only
+ * while actually playing: a paused podcast's point is
+ * already exact from the pause save, and re-writing
+ * it forever would only churn prefs.
+ *
+ * Guards: position zero never overwrites a stored
+ * point (a player that has not started reports 0);
+ * inside the end margin counts as finished — the
+ * known episode is marked through its owner and the
+ * single saved-podcast slot clears instead of
+ * offering a resume at the credits; the ad-hoc slot
+ * is not written for a point too close to the start
+ * to be worth resuming (the known episode's own
+ * resume point still saves, its owner throttles).
+ */
+object PodcastPeriodicSavePolicy {
+
+    /** Below this, the ad-hoc resume offer is pointless. */
+    const val MIN_SAVED_POSITION_MS = 5_000L
+
+    /** This close to the end counts as finished. */
+    const val END_MARGIN_MS = 10_000L
+
+    enum class Action {
+        /** Nothing to write this tick. */
+        NONE,
+
+        /** Save the known episode's resume point. */
+        SAVE_EPISODE,
+
+        /** Save the single ad-hoc saved-podcast slot. */
+        SAVE_SAVED_PODCAST,
+
+        /** Both: known episode + saved-podcast slot. */
+        SAVE_BOTH,
+
+        /** Finished: mark episode, clear saved slot. */
+        FINISHED,
+    }
+
+    fun decide(
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long,
+        knownEpisode: Boolean,
+    ): Action {
+        if (!isPlaying || positionMs <= 0L) return Action.NONE
+        if (durationMs > 0L &&
+            positionMs >= durationMs - END_MARGIN_MS
+        ) {
+            return Action.FINISHED
+        }
+        val saveSaved = positionMs >= MIN_SAVED_POSITION_MS
+        return when {
+            knownEpisode && saveSaved -> Action.SAVE_BOTH
+            knownEpisode -> Action.SAVE_EPISODE
+            saveSaved -> Action.SAVE_SAVED_PODCAST
+            else -> Action.NONE
+        }
     }
 }
 

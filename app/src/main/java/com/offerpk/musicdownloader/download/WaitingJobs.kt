@@ -28,6 +28,8 @@ object WaitingJobs {
         val options: String?,
         /** Scheduler truth for a schedule-held job (v4.24). */
         val scheduleReason: ScheduleWaitReason? = null,
+        /** v4.41: the waiting job's own Wi-Fi flag. */
+        val wifiOnly: Boolean = false,
     )
 
     /**
@@ -51,15 +53,18 @@ object WaitingJobs {
             is DownloadState.QueuedForWifi -> Job(
                 owner, Gate.WIFI, state.url,
                 state.category, state.options,
+                wifiOnly = state.wifiOnly,
             )
             is DownloadState.QueuedForBudget -> Job(
                 owner, Gate.BUDGET, state.url,
                 state.category, state.options,
+                wifiOnly = state.wifiOnly,
             )
             is DownloadState.QueuedForSchedule -> Job(
                 owner, Gate.SCHEDULE, state.url,
                 state.category, state.options,
                 scheduleReason = state.reason,
+                wifiOnly = state.wifiOnly,
             )
             else -> null
         }?.takeIf { it.url.isNotBlank() }

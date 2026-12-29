@@ -1251,10 +1251,44 @@ object RadioBrowser {
         // not found, 2003 invalid content type.
         errorCode: Int? = null,
     ): Boolean {
-        if (station == null || !isFavourite) return false
-        if (errorCode != null &&
+        if (!isFavourite || station == null) return false
+        // Legacy shape: no error code meant no code check.
+        if (errorCode == null) {
+            val key = healAttemptKey(station) ?: return false
+            return key !in attemptedKeys
+        }
+        return shouldHealStation(
+            station, attemptedKeys, errorCode,
+        )
+    }
+
+    /**
+     * Whether a dead station may heal by uuid (v4.41):
+     * favourite or not — a browse/recent station the user
+     * is actually listening to gets exactly the same one
+     * try as a favourite. Still only once per dead URL
+     * (the caller remembers the attempt key, so a healed
+     * URL that is also dead cannot loop), still only for
+     * a real uuid, and still only on a definitive
+     * dead-stream error — or when the buffering watchdog
+     * expired with no error at all ([watchdogExpired]),
+     * which is the hung-stream case no error code covers.
+     * Plain network loss (2001/2002) never heals: it must
+     * not burn the one try while the phone is offline.
+     */
+    fun shouldHealStation(
+        station: RadioStation?,
+        attemptedKeys: Set<String>,
+        errorCode: Int? = null,
+        watchdogExpired: Boolean = false,
+    ): Boolean {
+        if (station == null) return false
+        if (!watchdogExpired && errorCode != null &&
             errorCode !in HEALABLE_ERROR_CODES
         ) {
+            return false
+        }
+        if (!watchdogExpired && errorCode == null) {
             return false
         }
         val key = healAttemptKey(station) ?: return false
@@ -1465,6 +1499,62 @@ object RadioHealPolicy {
         }
     }
 
+    /** A station a heal may run for, and whether it is saved. */
+    data class HealTarget(
+        val station: RadioStation,
+        val isFavourite: Boolean,
+    )
+
+    /**
+     * The station a dead/hung radio item heals as (v4.41):
+     * the saved favourite when one matches (its stored
+     * facts win, and the healed URL merges back into
+     * favourites), otherwise the live item itself rebuilt
+     * from its media id + current URI + shown name/country
+     * — a browse/recent station gets its one uuid try too,
+     * it just has no stored row to merge into. A uuid-less
+     * item (media id "radio:url-<hash>") can never be
+     * fetched by uuid, so it never heals; neither does an
+     * item with no current URI to compare against.
+     */
+    fun stationForError(
+        favourites: List<RadioStation>,
+        mediaId: String?,
+        currentUri: String?,
+        shownName: String? = null,
+        shownCountry: String? = null,
+        shownArtworkUri: String? = null,
+    ): HealTarget? {
+        if (!StreamRecoveryPolicy.isRadioMediaId(mediaId)) {
+            return null
+        }
+        favouriteForError(favourites, mediaId, currentUri)
+            ?.let { return HealTarget(it, isFavourite = true) }
+        val uuid = mediaId!!
+            .removePrefix(StreamRecoveryPolicy.RADIO_PREFIX)
+        if (uuid.isBlank() || uuid.startsWith("url-") ||
+            currentUri.isNullOrBlank()
+        ) {
+            return null
+        }
+        return HealTarget(
+            station = RadioStation(
+                uuid = uuid,
+                name = shownName?.takeIf { it.isNotBlank() }
+                    ?: uuid,
+                country = shownCountry.orEmpty(),
+                tags = "",
+                language = "",
+                streamUrl = currentUri,
+                favicon = shownArtworkUri,
+                bitrate = 0,
+                codec = "",
+                votes = 0,
+            ),
+            isFavourite = false,
+        )
+    }
+
     /**
      * May [healed] replace the player item now? Only
      * when the current item and URI are still exactly
@@ -1517,4 +1607,97 @@ object RadioHealPolicy {
         },
         codec = healed.codec.ifBlank { favourite.codec },
     )
+}
+
+/**
+ * Radio buffering watchdog decisions (v4.41). A hung
+ * stream can sit in BUFFERING forever with no error
+ * code at all — the error-driven heal never fires and
+ * the user stares at "Connecting…" until they give up.
+ * The watchdog bounds that: a radio item buffering with
+ * play intent for [TIMEOUT_MS] without reaching READY
+ * is treated as dead and gets the same exactly-one
+ * uuid heal try as a dead-stream error; if that cannot
+ * revive it, playback stops paused with the plain
+ * timed-out message instead of buffering forever.
+ *
+ * Guards, all pure so they are unit-tested:
+ *  - only a radio item, only BUFFERING, only while the
+ *    user actually wants play — a paused station is
+ *    never watchdogged and never auto-played;
+ *  - the deadline belongs to one station+URL key and
+ *    repeat BUFFERING events for the same key do not
+ *    push it back (bounded means bounded);
+ *  - firing revalidates the same item/URI/state/intent,
+ *    so a station switch or pause during the wait is
+ *    never hijacked.
+ */
+object RadioBufferingWatchdogPolicy {
+
+    /** Bounded buffering wait: 18s, inside 15-20s. */
+    const val TIMEOUT_MS: Long = 18_000L
+
+    // Media3 Player states, kept as ints so this stays pure.
+    const val STATE_BUFFERING = 2
+
+    /** Identity of one buffering wait: station + URL. */
+    fun keyFor(mediaId: String?, uri: String?): String? {
+        if (!StreamRecoveryPolicy.isRadioMediaId(mediaId) ||
+            uri.isNullOrBlank()
+        ) {
+            return null
+        }
+        return mediaId + "|" + uri
+    }
+
+    /** May a watchdog wait start (or keep running) now? */
+    fun shouldArm(
+        mediaId: String?,
+        uri: String?,
+        playbackState: Int,
+        playWhenReady: Boolean,
+    ): Boolean =
+        playWhenReady &&
+            playbackState == STATE_BUFFERING &&
+            keyFor(mediaId, uri) != null
+
+    /**
+     * The armed key after a state event: the same key
+     * keeps its original deadline, a different key
+     * starts a fresh wait, and anything that may not
+     * arm disarms.
+     */
+    fun armedKey(
+        mediaId: String?,
+        uri: String?,
+        playbackState: Int,
+        playWhenReady: Boolean,
+    ): String? = if (shouldArm(
+            mediaId, uri, playbackState, playWhenReady,
+        )
+    ) {
+        keyFor(mediaId, uri)
+    } else {
+        null
+    }
+
+    /** Has this wait run its full bounded time? */
+    fun expired(armedAtMs: Long, nowMs: Long): Boolean =
+        armedAtMs > 0L && nowMs - armedAtMs >= TIMEOUT_MS
+
+    /**
+     * May the expired watchdog act on the player now?
+     * Only the exact item/URI it armed for, still
+     * buffering, still wanted playing.
+     */
+    fun shouldFire(
+        armedKey: String?,
+        mediaId: String?,
+        uri: String?,
+        playbackState: Int,
+        playWhenReady: Boolean,
+    ): Boolean =
+        armedKey != null &&
+            armedKey == keyFor(mediaId, uri) &&
+            shouldArm(mediaId, uri, playbackState, playWhenReady)
 }

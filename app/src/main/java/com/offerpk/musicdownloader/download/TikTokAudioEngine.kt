@@ -853,6 +853,9 @@ context.getString(R.string.err_not_tiktok_link),
         url: String,
         category: ContentCategory? = null,
         options: String? = null,
+        // v4.41: waiting job's own Wi-Fi flag; the
+        // warned tap's grant exempts it while live.
+        wifiOnly: Boolean = false,
     ) {
         synchronized(this) {
             val waitingUrl = when (val s = _state.value) {
@@ -869,6 +872,15 @@ context.getString(R.string.err_not_tiktok_link),
                 is DownloadState.QueuedForSchedule -> s.options
                 else -> null
             }
+            // Stricter copy wins: caller or held state.
+            val waitingWifiOnly = wifiOnly || when (
+                val s = _state.value
+            ) {
+                is DownloadState.QueuedForWifi -> s.wifiOnly
+                is DownloadState.QueuedForBudget -> s.wifiOnly
+                is DownloadState.QueuedForSchedule -> s.wifiOnly
+                else -> false
+            }
             if (waitingUrl != null && waitingUrl != url) return
             if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
             if (waitingUrl != null) _state.value = DownloadState.Idle
@@ -880,6 +892,7 @@ context.getString(R.string.err_not_tiktok_link),
                 ignoreWifiGate = true,
                 options = waitingOptions,
                 explicitGateOverride = true,
+                wifiOnly = waitingWifiOnly,
             )
         }
         // Overflow links behind this job start too when
@@ -903,6 +916,9 @@ context.getString(R.string.err_not_tiktok_link),
             options = job.options,
             // v4.32 explicit Start Now tap.
             explicitGateOverride = true,
+            // v4.41: job's own Wi-Fi flag rides
+            // along under the live grant.
+            wifiOnly = job.wifiOnly,
         )
         val accepted = outcome == ShareDownloadOutcome.QUEUED
         if (accepted) downloadEngine.removeHeldLink(job)

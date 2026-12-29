@@ -70,6 +70,65 @@ data class SavedPodcast(
 }
 
 /**
+ * The single saved-podcast slot's storage (v4.41):
+ * one owner for the prefs name/keys, shared by the
+ * podcast screen and the playback service's periodic
+ * save, so the two can never drift onto different
+ * keys. Only link, title, position, duration and
+ * speed — never audio, never a stream URL.
+ */
+object SavedPodcastStore {
+
+    const val PREFS = "podcast-resume"
+    private const val KEY_URL = "url"
+    private const val KEY_TITLE = "title"
+    private const val KEY_POSITION_MS = "position_ms"
+    private const val KEY_DURATION_MS = "duration_ms"
+    const val KEY_SPEED = "speed"
+
+    fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun read(prefs: android.content.SharedPreferences):
+        SavedPodcast? {
+        val url = prefs.getString(KEY_URL, null)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        return SavedPodcast(
+            url = url,
+            title = prefs.getString(KEY_TITLE, "") ?: "",
+            positionMs = prefs.getLong(KEY_POSITION_MS, 0L),
+            durationMs = prefs.getLong(KEY_DURATION_MS, 0L),
+            // A corrupt/old saved speed snaps to a chip.
+            speed = StreamRecoveryPolicy.sanitizeSpeed(
+                prefs.getFloat(KEY_SPEED, 1f), SavedPodcast.SPEEDS,
+            ),
+        )
+    }
+
+    fun write(
+        prefs: android.content.SharedPreferences,
+        saved: SavedPodcast,
+    ) {
+        prefs.edit()
+            .putString(KEY_URL, saved.url)
+            .putString(KEY_TITLE, saved.title)
+            .putLong(KEY_POSITION_MS, saved.positionMs)
+            .putLong(KEY_DURATION_MS, saved.durationMs)
+            .putFloat(KEY_SPEED, saved.speed)
+            .apply()
+    }
+
+    fun clear(prefs: android.content.SharedPreferences) {
+        // Speed survives start-over (v4.03); only the
+        // resume point goes.
+        prefs.edit()
+            .remove(KEY_URL).remove(KEY_TITLE)
+            .remove(KEY_POSITION_MS).remove(KEY_DURATION_MS)
+            .apply()
+    }
+}
+
+/**
  * Podcast: stream a YouTube video's audio in the background, without
  * downloading anything. The user pastes a link, the stream URL is
  * resolved on the device with yt-dlp (the same downloader the rest of

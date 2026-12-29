@@ -501,6 +501,15 @@ class PlayerController(
      */
     private var sleepTimerArmed: Boolean? = null
 
+    /**
+     * Latest sleep-fade factor (or reset) chosen before
+     * connect (v4.41), sent on connect after the armed
+     * state so the service composes base x sleep x duck
+     * from the first tick it can hear.
+     */
+    private var pendingSleepFadeFactor: Float? = null
+    private var pendingSleepFadeReset: Boolean = false
+
 
     private val _queue = MutableStateFlow<List<Song>>(emptyList())
     val queue: StateFlow<List<Song>> = _queue.asStateFlow()
@@ -688,6 +697,13 @@ class PlayerController(
                     applySurround8d()
                 }
                 sleepTimerArmed?.let { setSleepTimerArmed(it) }
+                if (pendingSleepFadeReset) {
+                    resetSleepFadeVolume()
+                } else {
+                    pendingSleepFadeFactor?.let {
+                        applySleepFadeFactor(it)
+                    }
+                }
                 flushDesiredRepeat()
                 startPositionPolling()
             } catch (e: CancellationException) {
@@ -1452,6 +1468,58 @@ class PlayerController(
         )
     }
 
+    /**
+     * One sleep-fade tick (v4.41): only the factor
+     * travels; the service owns the unducked base and
+     * the duck state and writes base x sleep x duck.
+     * Remembered before connect, like the armed state.
+     */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+    fun applySleepFadeFactor(factor: Float) {
+        val sleep = if (factor.isNaN()) {
+            1f
+        } else {
+            factor.coerceIn(0f, 1f)
+        }
+        pendingSleepFadeFactor = sleep
+        pendingSleepFadeReset = false
+        val c = controller ?: return
+        c.sendCustomCommand(
+            androidx.media3.session.SessionCommand(
+                PlaybackService.COMMAND_SLEEP_FADE,
+                android.os.Bundle.EMPTY,
+            ),
+            android.os.Bundle().apply {
+                putFloat(
+                    PlaybackService.ARG_SLEEP_FADE_FACTOR, sleep,
+                )
+            },
+        )
+    }
+
+    /**
+     * End sleep-fade volume ownership (v4.41): the
+     * service restores the unducked base, still ducked
+     * while a duck is in force.
+     */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+    fun resetSleepFadeVolume() {
+        pendingSleepFadeFactor = null
+        pendingSleepFadeReset = true
+        val c = controller ?: return
+        c.sendCustomCommand(
+            androidx.media3.session.SessionCommand(
+                PlaybackService.COMMAND_SLEEP_FADE,
+                android.os.Bundle.EMPTY,
+            ),
+            android.os.Bundle().apply {
+                putBoolean(
+                    PlaybackService.ARG_SLEEP_FADE_RESET, true,
+                )
+            },
+        )
+    }
+
     fun setVolume(volume: Float) {
         controller?.volume = volume.coerceIn(0f, 1f)
     }
@@ -1671,6 +1739,7 @@ class PlayerController(
             return
         }
         applyRepeatExtras(extras)
+        applyRadioHealExtras(extras)
         val mediaId = extras.getString(
             PlaybackService.EXTRA_RADIO_NOW_PLAYING_MEDIA_ID,
         )
@@ -1698,6 +1767,58 @@ class PlayerController(
             stationName = station
                 ?.takeIf { stationMediaId == mediaId }?.name,
         )
+    }
+
+    /**
+     * Service-side radio heal outcome (v4.41): a healed
+     * station's fresh URL is adopted by the shown
+     * station (same media id only) and any stale error
+     * clears; a station that could not be revived —
+     * dead URL, or hung buffering past the watchdog —
+     * becomes the player error whose existing EN/UR
+     * message the UI already shows. Both are one-shot,
+     * media-id-bound extras; another station's outcome
+     * never touches this one.
+     */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+    private fun applyRadioHealExtras(extras: Bundle) {
+        val liveMediaId = controller?.currentMediaItem?.mediaId
+        val station = _radio.value
+        val stationMediaId = station?.radioMediaId()
+        val healedId = extras.getString(
+            PlaybackService.EXTRA_RADIO_HEALED_MEDIA_ID,
+        )
+        val healedUrl = extras.getString(
+            PlaybackService.EXTRA_RADIO_HEALED_STREAM_URL,
+        )
+        if (station != null && healedId != null &&
+            healedId == stationMediaId &&
+            !healedUrl.isNullOrBlank() &&
+            healedUrl != station.streamUrl
+        ) {
+            _radio.value = station.copy(streamUrl = healedUrl)
+            _playerError.value = null
+        }
+        val failedId = extras.getString(
+            PlaybackService.EXTRA_RADIO_FAILED_MEDIA_ID,
+        )
+        if (failedId != null &&
+            (failedId == liveMediaId ||
+                failedId == stationMediaId)
+        ) {
+            val code = extras.getInt(
+                PlaybackService.EXTRA_RADIO_FAILED_ERROR_CODE,
+                androidx.media3.common.PlaybackException
+                    .ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            )
+            _playerError.value =
+                androidx.media3.common.PlaybackException(
+                    "radio station stopped",
+                    null,
+                    code,
+                )
+            clearRadioNowPlaying()
+        }
     }
 
     /** Parse the service's counter state from session extras. */

@@ -1298,6 +1298,7 @@
     <string name="car_nothing_playing">Nothing is playing yet</string>
     <string name="car_play">Play</string>
     <string name="car_pause">Pause</string>
+    <string name="car_resume">Resume</string>
     <string name="car_next">Next track</string>
     <string name="car_previous">Previous track</string>
     <string name="car_empty_list">No %1$s in %2$s yet.</string>

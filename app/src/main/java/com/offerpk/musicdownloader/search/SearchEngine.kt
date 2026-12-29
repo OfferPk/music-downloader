@@ -96,7 +96,10 @@ class SearchEngine(private val context: Context) {
      * parallel); cancelling the awaiting coroutine kills its process.
      */
     suspend fun search(query: String, maxResults: Int = 20): Result<List<SearchResult>> {
-        val trimmed = query.trim()
+        // One normalization (v4.41): the engine runs
+        // exactly the capped, collapsed query the
+        // label/error/recents carry.
+        val trimmed = SearchQuery.normalize(query)
         if (trimmed.isEmpty()) return Result.success(emptyList())
         var lastError: Throwable? = null
         for (client in YoutubeClients.ORDERED) {

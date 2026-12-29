@@ -731,8 +731,17 @@ fun LibraryScreen(
                 filter != LibraryFilter.SMART &&
                 filter != LibraryFilter.LIBRARIES
             ) {
-                val suggestions = remember(base, searchQuery) {
-                    LibrarySearchSuggestions.suggest(base, searchQuery)
+                // Index folded once per base (v4.41);
+                // only the debounced query re-ranks.
+                val suggestionIndex = remember(base) {
+                    LibrarySearchSuggestions.index(base)
+                }
+                val suggestions = remember(
+                    suggestionIndex, debouncedQuery,
+                ) {
+                    LibrarySearchSuggestions.suggest(
+                        suggestionIndex, debouncedQuery,
+                    )
                 }
                 if (suggestions.isNotEmpty()) {
                     Row(

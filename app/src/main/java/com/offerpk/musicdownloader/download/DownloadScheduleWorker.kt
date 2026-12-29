@@ -17,6 +17,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 /**
  * Wakes the app when a scheduled download may start (v2.74).
@@ -47,9 +48,25 @@ class DownloadScheduleWorker(
         // Poke every queue; each re-checks its own gates, so a
         // wake that arrives early (clock change, conditions not
         // really met) simply keeps the job waiting.
-        runCatching { app?.onScheduleWake() }
+        // Cancellation rethrows (v4.41): a stopped
+        // worker must not report success or re-arm
+        // itself; ordinary failures stay swallowed so
+        // one bad poke never sinks the wake.
+        try {
+            app?.onScheduleWake()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Next wake / app open re-checks every gate.
+        }
         // Re-arm for the next window if jobs are still held.
-        runCatching { DownloadScheduleWork.sync(applicationContext) }
+        try {
+            DownloadScheduleWork.sync(applicationContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Settings change / app open re-arms.
+        }
         return Result.success()
     }
 }

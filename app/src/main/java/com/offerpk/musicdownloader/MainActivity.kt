@@ -551,10 +551,40 @@ private fun MainScreen(
     val sleepRemainingMs by playerViewModel.sleepRemainingMs.collectAsStateWithLifecycle()
     val sleepEndOfTrack by playerViewModel.sleepEndOfTrack.collectAsStateWithLifecycle()
     val sleepFinishTrack by playerViewModel.sleepFinishTrack.collectAsStateWithLifecycle()
+    // Ambient sleep fade (v4.41): one trigger when
+    // the remaining time enters the window, restore
+    // on extend/cancel/handover — never a restart
+    // per tick, never ambient dying under a timer
+    // that no longer ends.
+    var ambientFadeTriggered by remember {
+        mutableStateOf(false)
+    }
+    var ambientPreviousRemaining by remember {
+        mutableStateOf<Long?>(null)
+    }
     LaunchedEffect(sleepRemainingMs) {
-        val remaining = sleepRemainingMs
-        if (remaining != null && remaining in 1..3_500L) {
-            AmbientMixerHolder.mixer.fadeOutAndStop(remaining)
+        val decision = com.offerpk.musicdownloader
+            .playback.AmbientSleepFadePolicy.decide(
+                previousRemainingMs =
+                    ambientPreviousRemaining,
+                remainingMs = sleepRemainingMs,
+                triggered = ambientFadeTriggered,
+            )
+        ambientFadeTriggered = decision.triggered
+        ambientPreviousRemaining = sleepRemainingMs
+        when (decision.action) {
+            com.offerpk.musicdownloader.playback
+                .AmbientSleepFadePolicy.Action.START_FADE ->
+                sleepRemainingMs?.let { remaining ->
+                    AmbientMixerHolder.mixer
+                        .fadeOutAndStop(remaining)
+                }
+            com.offerpk.musicdownloader.playback
+                .AmbientSleepFadePolicy.Action.RESTORE ->
+                AmbientMixerHolder.mixer
+                    .cancelSleepFadeAndRestore()
+            com.offerpk.musicdownloader.playback
+                .AmbientSleepFadePolicy.Action.NONE -> Unit
         }
     }
     val bookmarks by playerViewModel.bookmarks.collectAsStateWithLifecycle()
@@ -1947,6 +1977,10 @@ private fun MainScreen(
                         // choice. v4.32: a still-live explicit
                         // grant rides along; retry itself
                         // grants nothing new (v4.31 gates).
+                        // v4.41: every owner also carries
+                        // the job's own Wi-Fi flag, and the
+                        // YouTube path no longer mints a
+                        // fresh grant inside downloadAnyway.
                         val retryGrant = com.offerpk
                             .musicdownloader.download
                             .DownloadQueueUx
@@ -1965,10 +1999,12 @@ private fun MainScreen(
                             "facebook" -> facebookViewModel.download(
                                 job.url, job.category, job.options,
                                 retryGrant, job.gateOverrideAtMs,
+                                wifiOnly = job.wifiOnly,
                             )
                             "tiktok" -> tiktokViewModel.download(
                                 job.url, job.category, job.options,
                                 retryGrant, job.gateOverrideAtMs,
+                                wifiOnly = job.wifiOnly,
                             )
                             // v4.31: a failed Instagram/web job
                             // retries on the shared-audio path
@@ -1996,12 +2032,17 @@ private fun MainScreen(
                                             retryGrant,
                                         gateOverrideAtMs =
                                             job.gateOverrideAtMs,
+                                        wifiOnly = job.wifiOnly,
                                     )
                             } else {
                                 downloadViewModel
                                     .downloadAnyway(
                                         job.url, job.category,
                                         job.options,
+                                        gateOverride = retryGrant,
+                                        gateOverrideAtMs =
+                                            job.gateOverrideAtMs,
+                                        wifiOnly = job.wifiOnly,
                                     )
                             }
                         }
@@ -2031,16 +2072,19 @@ private fun MainScreen(
                                 facebookViewModel.downloadNowAnyway(
                                     waiting.url, waiting.category,
                                     waiting.options,
+                                    wifiOnly = waiting.wifiOnly,
                                 )
                             "tiktok" ->
                                 tiktokViewModel.downloadNowAnyway(
                                     waiting.url, waiting.category,
                                     waiting.options,
+                                    wifiOnly = waiting.wifiOnly,
                                 )
                             else ->
                                 downloadViewModel.downloadNowAnyway(
                                     waiting.url, waiting.category,
                                     waiting.options,
+                                    wifiOnly = waiting.wifiOnly,
                                 )
                         }
                     },

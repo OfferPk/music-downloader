@@ -66,8 +66,11 @@ import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.playback.CarControlSizes
 import com.offerpk.musicdownloader.playback.CarDashboardState
 import com.offerpk.musicdownloader.playback.CarLabels
+import com.offerpk.musicdownloader.playback.CarLayoutPolicy
 import com.offerpk.musicdownloader.playback.CarListKind
 import com.offerpk.musicdownloader.playback.CarTabLayoutPolicy
+import com.offerpk.musicdownloader.playback.CarTrackAction
+import com.offerpk.musicdownloader.playback.CarTrackActionPolicy
 import com.offerpk.musicdownloader.playback.carQueueSongs
 import com.offerpk.musicdownloader.playback.carSectionCounts
 import com.offerpk.musicdownloader.playback.carVisibleSongs
@@ -195,6 +198,38 @@ fun CarModeScreen(
             carSectionCounts(songs, category).all
         }
     }
+    // Landscape / short height (v4.41): transport
+    // directly under the header; portrait order —
+    // 360dp included — is exactly as before. Targets
+    // stay >=72dp in both orders.
+    val configuration = LocalConfiguration.current
+    val transportFirst = CarLayoutPolicy.transportFirst(
+        configuration.screenWidthDp,
+        configuration.screenHeightDp,
+    )
+    val nowPlayingCard: @Composable () -> Unit = {
+        CarNowPlayingCard(
+            currentSong = currentSong,
+            isPlaying = isPlaying,
+            playListLabel = CarLabels.playList(
+                state.section,
+                state.listKind,
+            ),
+            canPlayList = visible.isNotEmpty(),
+            onPlayList = {
+                visible.firstOrNull()?.let { first ->
+                    onPlayQueue(
+                        carQueueSongs(songs, state, first),
+                    )
+                }
+            },
+            onTogglePlayPause = onTogglePlayPause,
+            onNext = onNext,
+            onPrevious = onPrevious,
+            repeatMode = repeatMode,
+            onCycleRepeat = onCycleRepeat,
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -249,6 +284,10 @@ fun CarModeScreen(
                     )
                 }
             }
+        }
+
+        if (transportFirst) {
+            item { nowPlayingCard() }
         }
 
         item {
@@ -501,28 +540,8 @@ fun CarModeScreen(
             }
         }
 
-        item {
-            CarNowPlayingCard(
-                currentSong = currentSong,
-                isPlaying = isPlaying,
-                playListLabel = CarLabels.playList(
-                    state.section,
-                    state.listKind,
-                ),
-                canPlayList = visible.isNotEmpty(),
-                onPlayList = {
-                    visible.firstOrNull()?.let { first ->
-                        onPlayQueue(
-                            carQueueSongs(songs, state, first),
-                        )
-                    }
-                },
-                onTogglePlayPause = onTogglePlayPause,
-                onNext = onNext,
-                onPrevious = onPrevious,
-                repeatMode = repeatMode,
-                onCycleRepeat = onCycleRepeat,
-            )
+        if (!transportFirst) {
+            item { nowPlayingCard() }
         }
 
         if (visible.isEmpty()) {
@@ -545,7 +564,20 @@ fun CarModeScreen(
 
         items(visible, key = { it.id }) { song ->
             val isCurrent = song.id == currentSong?.id
-            val trackLabel = CarLabels.playTrack(state.section, song.title)
+            // Label = action (v4.41): current+playing
+            // pauses, current+paused resumes, any other
+            // track plays — never "Play" for a restart.
+            val trackAction = CarTrackActionPolicy.action(
+                isCurrent, isPlaying,
+            )
+            val trackLabel = CarTrackActionPolicy.label(
+                trackAction, state.section, song.title,
+            )
+            val favouriteSuffix = if (song.isFavourite) {
+                ", " + stringResource(R.string.content_favourite)
+            } else {
+                ""
+            }
             Surface(
                 color = if (isCurrent) {
                     MaterialTheme.colorScheme.primaryContainer
@@ -563,12 +595,22 @@ fun CarModeScreen(
                     .heightIn(
                         min = CarControlSizes.TRACK_ROW_MIN_HEIGHT_DP.dp,
                     )
-                    .semantics {
-                        contentDescription = carTalkBack(trackLabel)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription =
+                            carTalkBack(trackLabel) +
+                                favouriteSuffix
                         this.selected = isCurrent
                     }
                     .clickable(role = Role.Button) {
-                        onPlayQueue(carQueueSongs(songs, state, song))
+                        if (trackAction ==
+                            CarTrackAction.PLAY
+                        ) {
+                            onPlayQueue(
+                                carQueueSongs(songs, state, song),
+                            )
+                        } else {
+                            onTogglePlayPause()
+                        }
                     },
             ) {
                 Row(
@@ -580,7 +622,9 @@ fun CarModeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(
-                        imageVector = if (isCurrent && isPlaying) {
+                        imageVector = if (
+                            trackAction == CarTrackAction.PAUSE
+                        ) {
                             Icons.Filled.Pause
                         } else {
                             Icons.Filled.PlayArrow
@@ -615,9 +659,10 @@ fun CarModeScreen(
                     if (song.isFavourite) {
                         Icon(
                             imageVector = Icons.Filled.Favorite,
-                            contentDescription = stringResource(
-                                R.string.content_favourite,
-                            ),
+                            // Spoken inside the merged row
+                            // label above (v4.41), not a
+                            // separate TalkBack stop.
+                            contentDescription = null,
                             modifier = Modifier.size(28.dp),
                         )
                     }
@@ -746,11 +791,22 @@ private fun CarNowPlayingCard(
                             ),
                         )
                     }
+                    // Paused current track = Resume,
+                    // never Play (v4.41).
                     val playPauseLabel = stringResource(
-                        if (isPlaying) {
-                            R.string.car_pause
-                        } else {
-                            R.string.car_play
+                        when (
+                            CarTrackActionPolicy
+                                .transportAction(
+                                    hasCurrent = true,
+                                    isPlaying = isPlaying,
+                                )
+                        ) {
+                            CarTrackAction.PAUSE ->
+                                R.string.car_pause
+                            CarTrackAction.RESUME ->
+                                R.string.car_resume
+                            CarTrackAction.PLAY ->
+                                R.string.car_play
                         },
                     )
                     FilledIconButton(

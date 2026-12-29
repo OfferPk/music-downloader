@@ -1298,6 +1298,7 @@
     <string name="car_nothing_playing">ابھی کچھ نہیں چل رہا</string>
     <string name="car_play">چلائیں</string>
     <string name="car_pause">روکیں</string>
+    <string name="car_resume">وہیں سے چلائیں</string>
     <string name="car_next">اگلا ٹریک</string>
     <string name="car_previous">پچھلا ٹریک</string>
     <string name="car_empty_list">%2$s میں ابھی %1$s نہیں ہیں۔</string>

@@ -121,6 +121,17 @@ sealed interface DownloadState {
         val category: ContentCategory? = null,
         /** Per-job quality snapshot (v3.40), opaque here. */
         val options: String? = null,
+        /**
+         * v4.41: the job's own Wi-Fi-only flag and any
+         * explicit gate grant it already held ride
+         * into the dialog. The duplicate tap warns
+         * about the duplicate only — it must neither
+         * mint a fresh gate grant nor drop the
+         * Wi-Fi promise / a still-live grant.
+         */
+        val wifiOnly: Boolean = false,
+        val gateOverride: Boolean = false,
+        val gateOverrideAtMs: Long = 0L,
     ) : DownloadState
     /**
      * Short plain-language [message] for the user; the raw yt-dlp log
@@ -1608,6 +1619,10 @@ class DownloadEngine(
                 // v4.32 explicit Start Now tap: fresh
                 // grant, persisted on the queued job.
                 explicitGateOverride = true,
+                // v4.41: job's own Wi-Fi flag rides
+                // along; the live grant exempts it,
+                // an expired one re-gates honestly.
+                wifiOnly = job.wifiOnly,
             )
         } else {
             download(
@@ -1620,6 +1635,7 @@ class DownloadEngine(
                 // v4.32 held-playlist fix: this explicit
                 // tap also exempts per-entry recheck.
                 explicitGateOverride = true,
+                wifiOnly = job.wifiOnly,
             )
         }
         val accepted = outcome == ShareDownloadOutcome.QUEUED ||
@@ -1876,6 +1892,10 @@ class DownloadEngine(
                             _state.value = DownloadState.Duplicate(
                                 existing.title, existing.id, url,
                                 category, encodedOptions,
+                                wifiOnly = wifiOnly,
+                                gateOverride =
+                                    explicitGateOverride,
+                                gateOverrideAtMs = grantAtMs,
                             )
                         } else {
                             // Busy: never overwrite the live
@@ -1922,6 +1942,9 @@ class DownloadEngine(
         url: String,
         category: ContentCategory? = null,
         options: String? = null,
+        // v4.41: waiting job's own Wi-Fi flag; the
+        // warned tap's grant exempts it while live.
+        wifiOnly: Boolean = false,
     ) {
         // Only from the Wi-Fi/budget-waiting dialog/card. If the
         // network watcher already auto-started this job, the owner
@@ -1943,6 +1966,15 @@ class DownloadEngine(
                 is DownloadState.QueuedForSchedule -> s.options
                 else -> null
             }
+            // Stricter copy wins: caller or held state.
+            val waitingWifiOnly = wifiOnly || when (
+                val s = _state.value
+            ) {
+                is DownloadState.QueuedForWifi -> s.wifiOnly
+                is DownloadState.QueuedForBudget -> s.wifiOnly
+                is DownloadState.QueuedForSchedule -> s.wifiOnly
+                else -> false
+            }
             if (waitingUrl != null && waitingUrl != url) return
             if (waitingUrl == null && DownloadQueue.isBusy(OWNER)) return
             if (waitingUrl != null) _state.value = DownloadState.Idle
@@ -1958,6 +1990,7 @@ class DownloadEngine(
                     ignoreBudgetGate = true,
                     ignoreScheduleGate = true,
                     explicitGateOverride = true,
+                    wifiOnly = waitingWifiOnly,
                 )
                 return
             }
@@ -1971,6 +2004,7 @@ class DownloadEngine(
                 // scheduler window, quiet hours and conditions.
                 ignoreScheduleGate = true,
                 explicitGateOverride = true,
+                wifiOnly = waitingWifiOnly,
             )
         }
         // Overflow links behind this job (v3.44): if every
@@ -2311,10 +2345,22 @@ class DownloadEngine(
         true
     }
 
+    /**
+     * Enqueue past the duplicate check only (v4.41).
+     * This path mints NO gate grant by itself: retry
+     * and the duplicate dialog pass only a grant the
+     * job already held (live-checked at start), and
+     * the job's own Wi-Fi flag rides along. The
+     * warned Download Now Anyway / Start Now taps
+     * keep their explicit grant exactly as before.
+     */
     fun downloadAnyway(
         url: String,
         category: ContentCategory? = null,
         options: String? = null,
+        gateOverride: Boolean = false,
+        gateOverrideAtMs: Long = 0L,
+        wifiOnly: Boolean = false,
     ) {
         // v4.02: never Idle over a live job — the queue reads
         // Idle as that job cancelled and sweeps its .part.
@@ -2331,8 +2377,9 @@ class DownloadEngine(
             )
         enqueueDownload(
             url, category, snapshot,
-            gateOverride = true,
-            gateOverrideAtMs = System.currentTimeMillis(),
+            gateOverride = gateOverride,
+            gateOverrideAtMs = gateOverrideAtMs,
+            wifiOnly = wifiOnly,
         )
     }
 
@@ -2617,7 +2664,11 @@ class DownloadEngine(
                 )
             } catch (_: CancellationException) {
                 // cancelPodcastDownload already reset the state.
+                // v4.41: buffered measured usage still
+                // lands in the ledger (exactly once).
+                flushUsageAccumulator()
             } catch (e: DownloadFailure) {
+                flushUsageAccumulator()
                 if (gen == podcastGeneration) {
                     _podcastDownloadState.value = e.toErrorState()
                     onError(
@@ -2627,6 +2678,7 @@ class DownloadEngine(
                     )
                 }
             } catch (e: Throwable) {
+                flushUsageAccumulator()
                 // v4.24: Error too — terminal, never stuck.
                 if (gen == podcastGeneration) {
                     val message = friendlyError(e)
@@ -2645,6 +2697,10 @@ class DownloadEngine(
 
     /** Cancel the episode download in flight; partials stay for resume. */
     fun cancelPodcastDownload() {
+        // v4.41: cancel/stall keep the partial AND
+        // flush buffered measured usage now, not at
+        // some later job's reset.
+        flushUsageAccumulator()
         podcastGeneration++
         podcastActiveJob?.cancel()
         podcastActiveJob = null

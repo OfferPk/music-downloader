@@ -280,6 +280,33 @@ fun SongRow(
     val rowSelectLabel = stringResource(R.string.a11y_row_select, LibrarySearchText.bidiIsolate(song.title))
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     var showSkipBoost by remember { mutableStateOf(false) }
+    // Merged main-stop label (v4.41): title, artist,
+    // meta, number and AI tag in one TalkBack stop;
+    // heart/delete/remove/menu stay separate buttons.
+    val metaText = listOfNotNull(
+        song.durationSec.takeIf { it > 0 }
+            ?.let { formatDuration(it) },
+        song.album?.takeIf { it.isNotBlank() },
+        song.qualityLabel,
+    ).joinToString(" • ")
+    val mergedMainLabel = RowMergedLabel.join(
+        listOf(
+            RowMergedLabel.userText(song.title),
+            RowMergedLabel.userText(shownUploader),
+            song.durationSec.takeIf { it > 0 }
+                ?.let { formatDuration(it) },
+            RowMergedLabel.userText(song.album),
+            song.qualityLabel,
+            libraryNumber?.takeIf { it > 0 }?.let {
+                stringResource(R.string.library_song_number, it)
+            },
+            if (isAiDownload) {
+                stringResource(R.string.ai_download_tag)
+            } else {
+                null
+            },
+        ),
+    )
     // A hairline under each row (inset to the text column) so dense
     // lists stay scannable while scrolling fast in the car.
     Column(modifier = modifier.fillMaxWidth()) {
@@ -295,52 +322,58 @@ fun SongRow(
                     Modifier
                 },
             )
-            .then(
-                if (selectionMode) {
-                    Modifier
-                        .toggleable(
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Main stop (v4.41): artwork + texts merged
+        // into one TalkBack stop carrying the click;
+        // the buttons after it stay separate stops.
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .then(
+                    if (selectionMode) {
+                        Modifier.toggleable(
                             value = isSelected,
                             role = Role.Checkbox,
                             onValueChange = { onTap() },
                         )
-                        .semantics {
-                            contentDescription = selectionLabel
-                        }
-                } else if (onLongPress != null) {
-                    Modifier.combinedClickable(
-                        role = Role.Button,
-                        onClickLabel = rowPlayLabel,
-                        onLongClickLabel = rowSelectLabel,
-                        onClick = onTap,
-                        onLongClick = onLongPress,
-                    )
-                } else {
-                    Modifier.clickable(
-                        role = Role.Button,
-                        onClickLabel = rowPlayLabel,
-                        onClick = onTap,
-                    )
-                },
-            )
-            .then(
-                if (isCurrent) {
-                    Modifier.semantics {
+                    } else if (onLongPress != null) {
+                        Modifier.combinedClickable(
+                            role = Role.Button,
+                            onClickLabel = rowPlayLabel,
+                            onLongClickLabel = rowSelectLabel,
+                            onClick = onTap,
+                            onLongClick = onLongPress,
+                        )
+                    } else {
+                        Modifier.clickable(
+                            role = Role.Button,
+                            onClickLabel = rowPlayLabel,
+                            onClick = onTap,
+                        )
+                    },
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = if (selectionMode) {
+                        selectionLabel
+                    } else {
+                        mergedMainLabel
+                    }
+                    if (isCurrent) {
                         stateDescription = nowPlayingLabel
                     }
-                } else {
-                    Modifier
                 },
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         if (selectionMode) {
             // Visual only (v3.99): the row is the one toggle.
             Checkbox(
                 checked = isSelected,
                 onCheckedChange = null,
                 modifier = Modifier
-                    .size(ResponsiveLayout.touchTargetDp(48).dp),
+                    .size(ResponsiveLayout.touchTargetDp(48).dp)
+                    .clearAndSetSemantics {},
             )
         }
         // The number badge sits on the artwork corner (v3.61)
@@ -353,10 +386,6 @@ fun SongRow(
                 modifier = Modifier.size(52.dp),
             )
             if (libraryNumber != null && libraryNumber > 0) {
-                val numberLabel = stringResource(
-                    R.string.library_song_number,
-                    libraryNumber,
-                )
                 Text(
                     text = libraryNumber.toString(),
                     style = MaterialTheme.typography.labelSmall,
@@ -374,8 +403,7 @@ fun SongRow(
                             ),
                         )
                         .widthIn(min = 20.dp)
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                        .semantics { contentDescription = numberLabel },
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
         }
@@ -417,9 +445,6 @@ fun SongRow(
                     )
                 }
                 if (isAiDownload) {
-                    val aiLabel = stringResource(
-                        R.string.ai_download_tag,
-                    )
                     Text(
                         text = stringResource(R.string.ai_badge),
                         style = MaterialTheme.typography.labelSmall,
@@ -436,10 +461,7 @@ fun SongRow(
                             .padding(
                                 horizontal = 7.dp,
                                 vertical = 1.dp,
-                            )
-                            .semantics {
-                                contentDescription = aiLabel
-                            },
+                            ),
                     )
                 }
                 Text(
@@ -454,18 +476,14 @@ fun SongRow(
             }
             Text(
                 // v4.12: unknown duration is not "0:00".
-                text = listOfNotNull(
-                    song.durationSec.takeIf { it > 0 }
-                        ?.let { formatDuration(it) },
-                    song.album?.takeIf { it.isNotBlank() },
-                    song.qualityLabel,
-                ).joinToString(" • "),
+                text = metaText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        } // main stop ends; buttons below stay separate
         if (!selectionMode) IconButton(onClick = onToggleFavourite, modifier = Modifier.size(48.dp)) {
             Icon(
                 imageVector = if (song.isFavourite) Icons.Filled.Favorite
@@ -2029,18 +2047,124 @@ fun SearchResultRow(
         // v4.29: user title bidi-isolated inside the sentence.
         LibrarySearchText.bidiIsolate(result.title),
     )
+    // Trending rows prove the song is loved: "artist • 350M views • 3:15".
+    // Unknown view counts omit the segment entirely (never "0 views").
+    val viewsText = if (showViews) {
+        result.viewCount?.let {
+            stringResource(
+                R.string.search_stats_views, formatViews(it),
+            )
+        }
+    } else {
+        null
+    }
+    val subtitle = listOfNotNull(
+        result.artist,
+        viewsText,
+        result.durationSec.takeIf { it > 0 }
+            ?.let { formatDuration(it) },
+    ).joinToString(" • ")
+    val counts = if (showStats) {
+        buildList {
+            result.viewCount?.let {
+                add(
+                    stringResource(
+                        R.string.search_stats_views,
+                        formatViews(it),
+                    ),
+                )
+            }
+            result.likeCount?.let {
+                add(
+                    stringResource(
+                        R.string.search_stats_likes,
+                        formatViews(it),
+                    ),
+                )
+            }
+        }
+    } else {
+        emptyList()
+    }
+    val uploadText = if (showStats) {
+        result.uploadDateMs?.let { uploadedMs ->
+            val age = SearchResultStats.age(
+                uploadedMs,
+                System.currentTimeMillis(),
+            )
+            val ageText = when (age.unit) {
+                SearchResultStats.AgeUnit.TODAY ->
+                    stringResource(R.string.search_age_today)
+                SearchResultStats.AgeUnit.DAYS ->
+                    pluralStringResource(
+                        R.plurals.search_age_days,
+                        age.count, age.count,
+                    )
+                SearchResultStats.AgeUnit.MONTHS ->
+                    pluralStringResource(
+                        R.plurals.search_age_months,
+                        age.count, age.count,
+                    )
+                SearchResultStats.AgeUnit.YEARS ->
+                    pluralStringResource(
+                        R.plurals.search_age_years,
+                        age.count, age.count,
+                    )
+            }
+            val dateText = java.text.DateFormat
+                .getDateInstance(
+                    java.text.DateFormat.MEDIUM,
+                    EffectiveAppLanguage.locale(),
+                )
+                .format(java.util.Date(uploadedMs))
+            "$ageText • $dateText"
+        }
+    } else {
+        null
+    }
+    // Merged main-stop label (v4.41): title, artist,
+    // duration, stats, badges and downloaded state in
+    // one TalkBack stop; preview/download buttons and
+    // their loading live regions stay separate.
+    val mergedMainLabel = RowMergedLabel.join(
+        listOf(
+            RowMergedLabel.userText(result.title),
+            RowMergedLabel.userText(result.artist),
+            viewsText,
+            result.durationSec.takeIf { it > 0 }
+                ?.let { formatDuration(it) },
+            counts.joinToString(" • ")
+                .takeIf { it.isNotEmpty() },
+            uploadText,
+        ) + badges.map { RowMergedLabel.userText(it) } +
+            listOf(
+                if (isDownloaded) {
+                    stringResource(R.string.search_downloaded)
+                } else {
+                    null
+                },
+            ),
+    )
     Column(modifier = modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(
-                role = Role.Button,
-                onClickLabel = searchRowLabel,
-                onClick = onTap,
-            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = searchRowLabel,
+                    onClick = onTap,
+                )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = mergedMainLabel
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         RemoteArtwork(
             thumbnailUrl = result.thumbnailUrl,
             modifier = Modifier.size(56.dp),
@@ -2059,24 +2183,6 @@ fun SearchResultRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            // Trending rows prove the song is loved: "artist • 350M views • 3:15".
-            // Unknown view counts omit the segment entirely (never "0 views").
-            val viewsText = if (showViews) {
-                // Urdu mode says ویوز too (v3.99), not English.
-                result.viewCount?.let {
-                    stringResource(
-                        R.string.search_stats_views, formatViews(it),
-                    )
-                }
-            } else {
-                null
-            }
-            val subtitle = listOfNotNull(
-                result.artist,
-                viewsText,
-                result.durationSec.takeIf { it > 0 }
-                    ?.let { formatDuration(it) },
-            ).joinToString(" • ")
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
@@ -2084,78 +2190,25 @@ fun SearchResultRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (showStats) {
-                // "1.2M views • 45K likes" then "6 months old •
-                // 19 Jun 2026". Unknown numbers are left out
-                // entirely; lines wrap instead of clipping at
-                // 360px.
-                val counts = buildList {
-                    result.viewCount?.let {
-                        add(
-                            stringResource(
-                                R.string.search_stats_views,
-                                formatViews(it),
-                            ),
-                        )
-                    }
-                    result.likeCount?.let {
-                        add(
-                            stringResource(
-                                R.string.search_stats_likes,
-                                formatViews(it),
-                            ),
-                        )
-                    }
-                }
-                if (counts.isNotEmpty()) {
-                    Text(
-                        text = counts.joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme
-                            .onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                result.uploadDateMs?.let { uploadedMs ->
-                    val age = SearchResultStats.age(
-                        uploadedMs,
-                        System.currentTimeMillis(),
-                    )
-                    val ageText = when (age.unit) {
-                        SearchResultStats.AgeUnit.TODAY ->
-                            stringResource(R.string.search_age_today)
-                        SearchResultStats.AgeUnit.DAYS ->
-                            pluralStringResource(
-                                R.plurals.search_age_days,
-                                age.count, age.count,
-                            )
-                        SearchResultStats.AgeUnit.MONTHS ->
-                            pluralStringResource(
-                                R.plurals.search_age_months,
-                                age.count, age.count,
-                            )
-                        SearchResultStats.AgeUnit.YEARS ->
-                            pluralStringResource(
-                                R.plurals.search_age_years,
-                                age.count, age.count,
-                            )
-                    }
-                    val dateText = java.text.DateFormat
-                        .getDateInstance(
-                            java.text.DateFormat.MEDIUM,
-                            EffectiveAppLanguage.locale(),
-                        )
-                        .format(java.util.Date(uploadedMs))
-                    Text(
-                        text = "$ageText • $dateText",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme
-                            .onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            if (counts.isNotEmpty()) {
+                Text(
+                    text = counts.joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            uploadText?.let { text ->
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (badges.isNotEmpty()) {
                 // v4.11: FlowRow — the category badge wraps
@@ -2184,10 +2237,12 @@ fun SearchResultRow(
                 }
             }
         }
+        } // main stop ends; buttons below stay separate
         if (isDownloaded) {
             Icon(
                 imageVector = Icons.Filled.CheckCircle,
-                contentDescription = stringResource(R.string.search_downloaded),
+                // Spoken inside the merged main label.
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(28.dp),
             )

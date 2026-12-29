@@ -249,6 +249,9 @@ object CarLabels {
     )
     val play = CarLabel("Play", "Chalayein", "چلائیں")
     val pause = CarLabel("Pause", "Rokein", "روکیں")
+    val resume = CarLabel(
+        "Resume", "Wahin se chalayein", "وہیں سے چلائیں",
+    )
     val next = CarLabel("Next track", "Agla track", "اگلا ٹریک")
     val previous = CarLabel(
         "Previous track", "Pichla track", "پچھلا ٹریک",
@@ -365,6 +368,97 @@ object CarLabels {
             "${name.urduScript} چلائیں: $cleanTitle",
         )
     }
+
+    /** "Pause Naat: <title>" — the current track, playing. */
+    fun pauseTrack(section: ContentCategory, title: String): CarLabel {
+        val name = sectionName(section)
+        val cleanTitle = title.trim().ifEmpty { "track" }
+        return CarLabel(
+            "Pause ${name.english}: $cleanTitle",
+            "${name.romanUrdu} rokein: $cleanTitle",
+            "${name.urduScript} روکیں: $cleanTitle",
+        )
+    }
+
+    /** "Resume Naat: <title>" — the current track, paused. */
+    fun resumeTrack(section: ContentCategory, title: String): CarLabel {
+        val name = sectionName(section)
+        val cleanTitle = title.trim().ifEmpty { "track" }
+        return CarLabel(
+            "Resume ${name.english}: $cleanTitle",
+            "${name.romanUrdu} wahin se chalayein: $cleanTitle",
+            "${name.urduScript} وہیں سے چلائیں: $cleanTitle",
+        )
+    }
+}
+
+/**
+ * What tapping a car track row really does (v4.41),
+ * so the TalkBack label and the action can never
+ * disagree: the current track toggles (Pause while
+ * playing, Resume while paused — never a restart
+ * dressed as Play), any other track plays its queue.
+ */
+enum class CarTrackAction { PLAY, PAUSE, RESUME }
+
+object CarTrackActionPolicy {
+    fun action(
+        isCurrent: Boolean,
+        isPlaying: Boolean,
+    ): CarTrackAction = when {
+        isCurrent && isPlaying -> CarTrackAction.PAUSE
+        isCurrent -> CarTrackAction.RESUME
+        else -> CarTrackAction.PLAY
+    }
+
+    /** Label for [action] on [title] in [section]. */
+    fun label(
+        action: CarTrackAction,
+        section: ContentCategory,
+        title: String,
+    ): CarLabel = when (action) {
+        CarTrackAction.PLAY -> CarLabels.playTrack(section, title)
+        CarTrackAction.PAUSE -> CarLabels.pauseTrack(section, title)
+        CarTrackAction.RESUME ->
+            CarLabels.resumeTrack(section, title)
+    }
+
+    /**
+     * Now-playing transport button truth (v4.41): a
+     * paused current track resumes, it does not
+     * "play" from nowhere; nothing current is Play.
+     */
+    fun transportAction(
+        hasCurrent: Boolean,
+        isPlaying: Boolean,
+    ): CarTrackAction = when {
+        hasCurrent && isPlaying -> CarTrackAction.PAUSE
+        hasCurrent -> CarTrackAction.RESUME
+        else -> CarTrackAction.PLAY
+    }
+}
+
+/**
+ * Car layout for landscape / short-height windows
+ * (v4.41): the transport card moves directly under
+ * the header so Pause/Next are reachable without
+ * scrolling past warning, Auto-DJ, voice and tabs.
+ * Portrait (including 360dp) keeps the exact old
+ * order. Touch targets never shrink either way —
+ * every size stays at or above
+ * [CarControlSizes.MIN_TOUCH_DP].
+ */
+object CarLayoutPolicy {
+    /** At/below this height the old order buries transport. */
+    const val SHORT_HEIGHT_DP = 480
+
+    fun transportFirst(
+        screenWidthDp: Int,
+        screenHeightDp: Int,
+    ): Boolean =
+        screenHeightDp in 1..SHORT_HEIGHT_DP ||
+            (screenWidthDp > screenHeightDp &&
+                screenHeightDp > 0)
 }
 
 /**

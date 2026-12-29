@@ -77,6 +77,11 @@ object PodcastDownloadManager {
     private val downloadGate = PodcastDownloadGate()
     // v4.30 stall watchdog state for the active episode.
     private var stallJob: Job? = null
+    // v4.41: Wi-Fi park flap-confirm window (one
+    // at a time, like the songs' v4.39 confirm).
+    private var parkConfirmJob: Job? = null
+    @Volatile
+    private var parkConfirmEpisodeId: String? = null
     @Volatile
     private var lastProgressPercent: Int = -1
     @Volatile
@@ -304,23 +309,78 @@ object PodcastDownloadManager {
      * Wi-Fi dropped mid-download (v3.76): a gated episode
      * pauses as WAITING_WIFI with its partial kept; a manual
      * ungated download is never stopped.
+     *
+     * v4.41 flap-confirm (songs' v4.39 rule): the
+     * first metered reading only arms a short
+     * confirm window; the truth is re-read at the
+     * end and the episode parks only if it is
+     * still the active gated episode on a still-
+     * metered connection. A healed roam, the rule
+     * turned off, or the episode finishing /
+     * being cancelled inside the window means no
+     * park. Bounded: at most the confirm delay of
+     * metered traffic can flow before the park.
      */
     fun pauseActiveIfMetered() {
         val eng = engine ?: return
-        val activeId = downloadGate.active() ?: return
+        val activeId = downloadGate.active() ?: run {
+            cancelParkConfirm()
+            return
+        }
         val active = _episodes.value.firstOrNull { it.id == activeId }
-        if (!PodcastEpisodePlanner.shouldPauseForMetered(
+        if (!PodcastWifiParkPolicy.shouldArm(
                 active, eng.wifiOnlyEnabled(), eng.isMetered(),
             )
         ) {
+            // Truth healed / ungated: disarm.
+            cancelParkConfirm()
             return
         }
-        stopStallWatchdog()
-        downloadGate.invalidate()
-        eng.cancelPodcastDownload()
-        updateEpisodes { current ->
-            PodcastEpisodePlanner.pauseForWifi(current, activeId)
+        if (parkConfirmJob?.isActive == true &&
+            parkConfirmEpisodeId == activeId
+        ) {
+            return
         }
+        cancelParkConfirm()
+        parkConfirmEpisodeId = activeId
+        parkConfirmJob = scope.launch {
+            delay(WifiOnlyGate.PARK_CONFIRM_DELAY_MS)
+            val armedId = parkConfirmEpisodeId
+            parkConfirmJob = null
+            parkConfirmEpisodeId = null
+            if (armedId == null) return@launch
+            // Re-read the truth at confirm time.
+            val episodeNow = _episodes.value
+                .firstOrNull { it.id == armedId }
+            if (!PodcastWifiParkPolicy.parkConfirmed(
+                    armedEpisodeId = armedId,
+                    activeEpisodeId = downloadGate.active(),
+                    episodeNow = episodeNow,
+                    globalWifiOnlyNow =
+                        eng.wifiOnlyEnabled(),
+                    meteredNow = eng.isMetered(),
+                )
+            ) {
+                return@launch
+            }
+            stopStallWatchdog()
+            downloadGate.invalidate()
+            // cancelPodcastDownload flushes buffered
+            // usage (v4.41); partial stays for resume.
+            eng.cancelPodcastDownload()
+            updateEpisodes { current ->
+                PodcastEpisodePlanner.pauseForWifi(
+                    current, armedId,
+                )
+            }
+        }
+    }
+
+    /** Disarm a pending park confirm window. */
+    private fun cancelParkConfirm() {
+        parkConfirmJob?.cancel()
+        parkConfirmJob = null
+        parkConfirmEpisodeId = null
     }
 
     fun clearEpisodeError() {
@@ -604,6 +664,7 @@ object PodcastDownloadManager {
             },
             onDone = { result ->
                 if (downloadGate.isCurrent(next.id, token)) {
+                    cancelParkConfirm()
                     stopStallWatchdog()
                     downloadGate.invalidate()
                     updateEpisodes { current ->
@@ -621,6 +682,11 @@ object PodcastDownloadManager {
             },
             onError = { message ->
                 if (downloadGate.isCurrent(next.id, token)) {
+                    cancelParkConfirm()
+                    // v4.41: error flushes buffered
+                    // usage (engine catch does too;
+                    // drain is exactly-once).
+                    eng.flushUsageAccumulator()
                     stopStallWatchdog()
                     downloadGate.invalidate()
                     _episodeError.value = message
@@ -659,7 +725,10 @@ object PodcastDownloadManager {
                         System.currentTimeMillis(),
                     )
                 ) {
+                    cancelParkConfirm()
                     downloadGate.invalidate()
+                    // v4.41: stall cancel flushes
+                    // buffered usage via the engine.
                     engine?.cancelPodcastDownload()
                     _episodeError.value = appContext?.getString(
                         R.string.pc_episode_stalled,
@@ -687,6 +756,7 @@ object PodcastDownloadManager {
      */
     fun cancelEpisodeDownload(id: String) {
         if (downloadGate.active() == id) {
+            cancelParkConfirm()
             stopStallWatchdog()
             // Invalidate first (v3.15): the cancelled attempt's
             // late callbacks can never land on a re-queue.
@@ -709,6 +779,7 @@ object PodcastDownloadManager {
      */
     fun cancelAllPodcastDownloads() {
         if (downloadGate.active() != null) {
+            cancelParkConfirm()
             stopStallWatchdog()
             downloadGate.invalidate()
             engine?.cancelPodcastDownload()
@@ -782,6 +853,10 @@ object PodcastDownloadManager {
      * that is not a known episode (an ad-hoc podcast stream)
      * saves nothing, exactly as before.
      */
+    /** True when [id] is a known episode row (v4.41). */
+    fun isKnownEpisode(id: String): Boolean =
+        _episodes.value.any { it.id == id }
+
     fun updateEpisodePosition(
         id: String,
         positionMs: Long,

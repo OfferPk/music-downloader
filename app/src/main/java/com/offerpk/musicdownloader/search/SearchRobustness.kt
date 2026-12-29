@@ -17,13 +17,36 @@ data class RecentSearchEntry(
     val category: ContentCategory? = null,
 )
 
+/**
+ * The one query normalization (v4.41): trim, collapse
+ * whitespace runs (incl. newlines), cap at
+ * [MAX_QUERY_CHARS]. Engine input, the results label,
+ * the no-results error, recents and saved searches
+ * all carry this exact string, so what was searched
+ * is what is shown and remembered — never a raw
+ * 500-char paste in one place and a capped chip in
+ * another.
+ */
+object SearchQuery {
+    const val MAX_QUERY_CHARS = 120
+
+    fun normalize(query: String): String =
+        query.trim()
+            .replace(Regex("\\s+"), " ")
+            .take(MAX_QUERY_CHARS)
+            .trim()
+
+    /** True when [query] has nothing searchable in it. */
+    fun isBlank(query: String): Boolean =
+        normalize(query).isEmpty()
+}
+
 object RecentSearches {
     const val MAX_RECENT = 10
-    private const val MAX_QUERY_CHARS = 120
 
-    /** Trim, collapse runs of whitespace (incl. newlines), cap length. */
+    /** Delegates to [SearchQuery] — one normalization. */
     fun normalize(query: String): String =
-        query.trim().replace(Regex("\\s+"), " ").take(MAX_QUERY_CHARS).trim()
+        SearchQuery.normalize(query)
 
     /**
      * Most-recent-first list with [query] moved to the front.
@@ -169,10 +192,14 @@ object SearchResultsPolicy {
         resultsQuery: String,
         typedQuery: String,
     ): Boolean {
-        val shown = resultsQuery.trim()
+        // Same normalization both sides (v4.41): extra
+        // spaces or a pasted tail past the cap do not
+        // make the shown results "stale".
+        val shown = SearchQuery.normalize(resultsQuery)
         if (shown.isEmpty()) return false
         return !shown.equals(
-            typedQuery.trim(), ignoreCase = true,
+            SearchQuery.normalize(typedQuery),
+            ignoreCase = true,
         )
     }
 
@@ -359,15 +386,33 @@ object SearchResultsPolicy {
         query: String,
         maxResults: Int = 20,
         category: ContentCategory? = null,
+    ): List<Song> = offlineDownloadedMatches(
+        LibrarySearchText.indexSongs(songs),
+        query, maxResults, category,
+    )
+
+    /**
+     * Same matches over a pre-folded index (v4.41):
+     * the screen builds the index once per library
+     * change and re-runs only this filter per
+     * debounced query. Ranking (exact title, then
+     * newest) and the category locks are byte-for-byte
+     * the old behaviour.
+     */
+    internal fun offlineDownloadedMatches(
+        index: List<LibrarySearchText.IndexedSong>,
+        query: String,
+        maxResults: Int = 20,
+        category: ContentCategory? = null,
     ): List<Song> {
-        val words = LibrarySearchText.tokens(
-            RecentSearches.normalize(query),
-        )
+        val cleanQuery = SearchQuery.normalize(query)
+        val words = LibrarySearchText.tokens(cleanQuery)
         if (words.isEmpty()) return emptyList()
         val seen = mutableSetOf<String>()
-        val foldedQuery = LibrarySearchText.normalize(query)
-        return songs
-            .filter { song ->
+        val foldedQuery = LibrarySearchText.normalize(cleanQuery)
+        return index
+            .filter { indexed ->
+                val song = indexed.song
                 // v4.25: the active section filter applies
                 // offline too — a Naat search must not list
                 // downloaded Songs/Qawwali mixed in.
@@ -377,16 +422,16 @@ object SearchResultsPolicy {
                     null &&
                 (category == null ||
                     song.category == category.name) &&
-                    LibrarySearchText.matches(song, words)
+                    LibrarySearchText.matches(indexed, words)
             }
             // v4.25: exact title first, then newest —
             // relevance like Library search, not date only.
             .sortedWith(
-                compareByDescending<Song> {
-                    LibrarySearchText.normalize(it.title) ==
-                        foldedQuery
-                }.thenByDescending { it.dateAdded },
+                compareByDescending<LibrarySearchText.IndexedSong> {
+                    it.normalizedTitle == foldedQuery
+                }.thenByDescending { it.song.dateAdded },
             )
+            .map { it.song }
             .filter {
                 it.videoId.isNotBlank() &&
                     seen.add(it.videoId + "|" + it.category)
@@ -400,9 +445,21 @@ object SearchResultsPolicy {
         query: String,
         maxResults: Int = 20,
         category: ContentCategory? = null,
+    ): Pair<List<Song>, Int> =
+        offlineDownloadedMatchesPage(
+            LibrarySearchText.indexSongs(songs),
+            query, maxResults, category,
+        )
+
+    /** Page over a pre-folded index (v4.41). */
+    internal fun offlineDownloadedMatchesPage(
+        index: List<LibrarySearchText.IndexedSong>,
+        query: String,
+        maxResults: Int = 20,
+        category: ContentCategory? = null,
     ): Pair<List<Song>, Int> {
         val all = offlineDownloadedMatches(
-            songs, query, Int.MAX_VALUE, category,
+            index, query, Int.MAX_VALUE, category,
         )
         return all.take(maxResults.coerceAtLeast(0)) to all.size
     }

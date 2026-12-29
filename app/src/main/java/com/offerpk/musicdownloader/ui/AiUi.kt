@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.offerpk.musicdownloader.MusicApp
 import com.offerpk.musicdownloader.data.EffectiveAppLanguage
 import com.offerpk.musicdownloader.R
+import com.offerpk.musicdownloader.ai.AiBatchPhase
 import com.offerpk.musicdownloader.ai.AiDailySongsManager
 import com.offerpk.musicdownloader.ai.GeminiGeneratePolicy
 import com.offerpk.musicdownloader.ai.AiDailySongsWork
@@ -78,6 +79,7 @@ import com.offerpk.musicdownloader.data.SettingsStore
 import com.offerpk.musicdownloader.data.Song
 import com.offerpk.musicdownloader.download.PodcastEpisode
 import com.offerpk.musicdownloader.download.PodcastSubscription
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -318,12 +320,20 @@ fun AiStatusReasonRetry() {
             if (app != null && !trying) {
                 trying = true
                 scope.launch {
-                    status = runCatching {
-                        AiDailySongsManager.runIfDue(
-                            app, force = true,
-                        )
-                    }.getOrDefault("search_failed")
-                    trying = false
+                    try {
+                        status = try {
+                            AiDailySongsManager.runIfDue(
+                                app, force = true,
+                            )
+                        } catch (e: CancellationException) {
+                            // Not a failed try (v4.41).
+                            throw e
+                        } catch (_: Exception) {
+                            "search_failed"
+                        }
+                    } finally {
+                        trying = false
+                    }
                 }
             }
         },
@@ -1270,6 +1280,11 @@ fun AiDownloadsSection(
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
     var moreBusy by remember { mutableStateOf(false) }
+    // Truthful waiting state (v4.41): queued behind a
+    // running batch is not "finding" yet.
+    var morePhase by remember {
+        mutableStateOf<AiBatchPhase?>(null)
+    }
     var moreStatus by remember { mutableStateOf<String?>(null) }
     var indexEntries by remember {
         mutableStateOf(AiIndexStore(context).cached())
@@ -2563,21 +2578,38 @@ fun AiDownloadsSection(
                 onClick = {
                     if (moreBusy) return@Button
                     moreBusy = true
+                    morePhase = null
                     moreStatus = null
                     scope.launch {
-                        val app = context.applicationContext
-                            as? MusicApp
-                        moreStatus = if (app == null) {
-                            "engine_not_ready"
-                        } else {
-                            runCatching {
-                                AiDailySongsManager.runMore(
-                                    app, section,
-                                )
-                            }.getOrDefault("no_candidates")
+                        try {
+                            val app = context.applicationContext
+                                as? MusicApp
+                            moreStatus = if (app == null) {
+                                "engine_not_ready"
+                            } else {
+                                try {
+                                    AiDailySongsManager.runMore(
+                                        app, section,
+                                    ) { phase ->
+                                        morePhase = phase
+                                    }
+                                } catch (e: CancellationException) {
+                                    // Cancelled while queued
+                                    // or running is not a
+                                    // "no candidates" result
+                                    // (v4.41): rethrow. The
+                                    // running batch, if any,
+                                    // is never preempted.
+                                    throw e
+                                } catch (_: Exception) {
+                                    "no_candidates"
+                                }
+                            }
+                            refresh++
+                        } finally {
+                            moreBusy = false
+                            morePhase = null
                         }
-                        moreBusy = false
-                        refresh++
                     }
                 },
                 enabled = !moreBusy,
@@ -2585,10 +2617,20 @@ fun AiDownloadsSection(
             ) {
                 Text(
                     stringResource(
-                        if (moreBusy) {
-                            R.string.ai_more_busy
-                        } else {
-                            R.string.ai_try_more
+                        when {
+                            // Queued behind the running
+                            // batch: say so (v4.41), do
+                            // not claim finding already.
+                            // Closest existing string;
+                            // a dedicated ai_more_queued
+                            // is proposed to the
+                            // integrator.
+                            moreBusy &&
+                                morePhase ==
+                                AiBatchPhase.QUEUED ->
+                                R.string.download_queued_title
+                            moreBusy -> R.string.ai_more_busy
+                            else -> R.string.ai_try_more
                         },
                     ),
                 )
