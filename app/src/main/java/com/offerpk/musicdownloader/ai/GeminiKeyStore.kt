@@ -308,9 +308,25 @@ class PodcastAiStore(context: Context) {
         val seenIds: List<String> = emptyList(),
     )
 
-    fun load(): State {
-        val text = AiVault.read(file, ::isValidSchema)
-            ?: return State()
+    fun load(): State = loadChecked() ?: State()
+
+    /**
+     * Like [load], but null when the store exists and
+     * cannot be read (v4.43) — feedback/seen history
+     * we cannot see is not "no history", and a save
+     * derived from the empty fallback must never
+     * overwrite it. Only explicit Reset clears it.
+     */
+    fun loadChecked(): State? {
+        val text = when (
+            val outcome = AiVault.readOutcome(
+                file, ::isValidSchema,
+            )
+        ) {
+            is AiVault.ReadOutcome.Absent -> return State()
+            is AiVault.ReadOutcome.Unreadable -> return null
+            is AiVault.ReadOutcome.Text -> outcome.text
+        }
         return runCatching {
             val root = JSONObject(text)
             val feedbackArray = root.optJSONArray("feedback") ?: JSONArray()
@@ -376,10 +392,25 @@ class PodcastAiStore(context: Context) {
                         listOfNotNull(todayPick?.videoId),
                 ),
             )
-        }.getOrDefault(State())
+        }.getOrNull()
     }
 
-    fun save(state: State): AiVault.WriteResult {
+    /**
+     * Fail-closed save (v4.43): refuse over an
+     * unreadable record; quarantine stays preserved
+     * and only explicit Reset clears the store.
+     */
+    fun save(state: State): AiVault.WriteResult =
+        AiVault.locked {
+            if (loadChecked() == null) {
+                return@locked AiVault.storeUnreadable()
+            }
+            saveChecked(state)
+        }
+
+    private fun saveChecked(
+        state: State,
+    ): AiVault.WriteResult {
         // Seen policy (v3.71): whatever pick/feedback this
         // save carries is seen from now on, even when the
         // caller did not update the seen list itself.

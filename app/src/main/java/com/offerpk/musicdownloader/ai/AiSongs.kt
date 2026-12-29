@@ -14,6 +14,7 @@ import com.offerpk.musicdownloader.data.ContentCategory
 import com.offerpk.musicdownloader.data.ContentCategoryClassifier
 import com.offerpk.musicdownloader.data.RomanUrduAliases
 import com.offerpk.musicdownloader.data.Song
+import com.offerpk.musicdownloader.download.AiJobOrigin
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.playback.AutoDjFreshness
 import com.offerpk.musicdownloader.search.SearchResult
@@ -773,10 +774,27 @@ object AiSongsPolicy {
                 // teach positive taste through playlist or
                 // loved evidence.
                 val unKept = record?.keptChoice == false
+                // v4.43: a song Chief REMOVED from the AI
+                // section (file kept in the library) is
+                // the same verdict as un-kept for taste:
+                // favourite/playlist/aiLoved evidence from
+                // before the removal must not teach net
+                // positive taste for that artist/mood —
+                // the -8 penalty alone was outweighed by
+                // +25 of stale love. Cleanup removal is
+                // housekeeping, not a verdict, and stays
+                // distinct: it caps nothing. A legacy
+                // REMOVED row with no reason predates
+                // cleanup and was a user removal.
+                val userRemoved = entry?.status ==
+                    AiSongStatus.REMOVED &&
+                    entry.removedReason !=
+                    AiSongEntry.REASON_CLEANUP
+                val capped = unKept || userRemoved
                 // v4.26: playlist curation is strong but
                 // bounded — ten playlists must not drown
                 // every play/favourite signal.
-                if (!unKept) {
+                if (!capped) {
                     weight += minOf(playlists.size, 3) * 6.0
                 }
                 // Recently played = current mood.
@@ -792,7 +810,7 @@ object AiSongsPolicy {
                 }
                 // Liked / kept / fully played AI song: learn
                 // fast toward exactly that artist and mood.
-                val aiLoved = entry != null && !unKept &&
+                val aiLoved = entry != null && !capped &&
                     (song.isFavourite ||
                         (record?.keptChoice ?: record?.kept) == true ||
                         (record?.fullPlays ?: 0) > 0)
@@ -802,7 +820,10 @@ object AiSongsPolicy {
                 // mood/titleWords/energy) at zero — v4.22
                 // only stopped playlist/loved, so a favourite
                 // un-kept song still taught +25 taste.
-                if (unKept) weight = minOf(weight, 0.0)
+                // v4.43: user removal caps the same way;
+                // the removal penalty below then makes the
+                // net signal honestly negative.
+                if (capped) weight = minOf(weight, 0.0)
                 // v4.21: a repeatedly skipped song must teach
                 // dislike, not positive taste. sorted() already
                 // drops non-positive totals from the profile;
@@ -826,7 +847,7 @@ object AiSongsPolicy {
                     ).joinToString(" "),
                     weight,
                 )
-                if (!unKept) {
+                if (!capped) {
                     // v4.27: playlist mood is capped distinct
                     // evidence too; ten playlists carrying
                     // the same mood must not drown plays.
@@ -960,8 +981,15 @@ object AiSongsPolicy {
                     val playlists = playlistNamesBySongId[
                         song.id
                     ].orEmpty().distinct()
+                    // v4.43: user-removed claims no
+                    // allocation; cleanup-removed is
+                    // housekeeping and its real favourite/
+                    // playlist evidence still counts.
                     val positive = record?.keptChoice != false &&
-                        entry?.status != AiSongStatus.REMOVED &&
+                        !(entry?.status ==
+                            AiSongStatus.REMOVED &&
+                            entry.removedReason !=
+                            AiSongEntry.REASON_CLEANUP) &&
                         (song.isFavourite ||
                             song.playCount > 0 ||
                             playlists.isNotEmpty() ||
@@ -2089,7 +2117,23 @@ class AiSongsStore(private val context: Context) {
         }.getOrNull()
     }
 
-    fun save(state: State): AiVault.WriteResult {
+    /**
+     * Fail-closed save (v4.43): when the on-disk record
+     * exists but cannot be read, a snapshot derived
+     * from the empty fallback must never overwrite it —
+     * removed entries in the unknown record would be
+     * forgotten and could return. Only the explicit
+     * Reset ([explicitReset], resetLearning) may write
+     * over an unreadable store; the quarantined bytes
+     * stay preserved either way.
+     */
+    fun save(
+        state: State,
+        explicitReset: Boolean = false,
+    ): AiVault.WriteResult = AiVault.locked {
+        if (!explicitReset && loadChecked() == null) {
+            return@locked AiVault.storeUnreadable()
+        }
         val root = JSONObject()
                 .put(
                     "entries",
@@ -2131,7 +2175,7 @@ class AiSongsStore(private val context: Context) {
                     "learningGeneration",
                     state.learningGeneration.coerceAtLeast(0L),
                 )
-        return AiVault.writeResult(
+        AiVault.writeResult(
             file, root.toString(), ::isValidSchema,
         )
     }
@@ -2145,7 +2189,10 @@ class AiSongsStore(private val context: Context) {
      */
     fun upsert(entry: AiSongEntry): AiVault.WriteResult =
         AiVault.locked {
-            val state = load()
+            // v4.43 fail-closed: unreadable record is
+            // not an empty record to upsert into.
+            val state = loadChecked()
+                ?: return@locked AiVault.storeUnreadable()
             save(
                 state.copy(
                     // (videoId, category) key (v3.70): a
@@ -2172,7 +2219,7 @@ class AiSongsStore(private val context: Context) {
         failedReason: String? = null,
     ) {
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             save(
                 state.copy(
                     entries = state.entries.map {
@@ -2208,7 +2255,13 @@ class AiSongsStore(private val context: Context) {
         category: ContentCategory? = null,
     ): Boolean {
         return AiVault.locked {
-            val state = load()
+            // v4.43: removing from an unreadable record
+            // cannot claim success — the tombstone write
+            // below would land, but the REMOVED verdict
+            // could not, and the unknown entries would
+            // be overwritten by the empty fallback.
+            val state = loadChecked()
+                ?: return@locked false
             val entry = state.entries.firstOrNull {
                 it.videoId == videoId &&
                     (category == null || it.category == category)
@@ -2264,7 +2317,7 @@ class AiSongsStore(private val context: Context) {
         videoId: String,
         category: ContentCategory? = null,
     ): Boolean = AiVault.locked {
-        val state = load()
+        val state = loadChecked() ?: return@locked false
         val verdicts = AiSongsPolicy.dedupeEntries(
             state.entries,
         ).filter {
@@ -2311,7 +2364,7 @@ class AiSongsStore(private val context: Context) {
     ) {
         if (from == to || videoId.isBlank()) return
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             val moved = AiEntryMovePolicy.migrateCategory(
                 state.entries, videoId, from, to,
             )
@@ -2328,14 +2381,19 @@ class AiSongsStore(private val context: Context) {
         // resurrect the old entries on its next save.
         // v4.28: monotonic token + honest result.
         val saved = AiVault.locked {
+            // Explicit Reset is the one door past an
+            // unreadable store (v4.43): the user asked
+            // to forget, quarantine bytes stay preserved.
             save(
                 State(
                     learningGeneration =
                         AiSongsPolicy.nextLearningGeneration(
-                            load().learningGeneration,
+                            loadChecked()
+                                ?.learningGeneration ?: 0L,
                             System.currentTimeMillis(),
                         ),
                 ),
+                explicitReset = true,
             )
         }
         return ideasOk && saved.ok
@@ -2351,9 +2409,14 @@ class AiSongsStore(private val context: Context) {
         baseline: State,
         batch: State,
     ): AiVault.WriteResult = AiVault.locked {
+        // v4.43: merging a batch into an unreadable
+        // record would resurrect removed songs the
+        // unknown record still holds. Refuse whole.
+        val fresh = loadChecked()
+            ?: return@locked AiVault.storeUnreadable()
         save(
             AiSongsPolicy.mergeBatchState(
-                baseline, load(), batch,
+                baseline, fresh, batch,
             ),
         )
     }
@@ -2506,8 +2569,31 @@ object AiDailySongsManager {
     ): String {
             val settings = app.settings
             val store = AiSongsStore(app)
-            var state = store.load()
+            // Fail-closed (v4.43): an unreadable AI
+            // record (entries, tombstones or play
+            // record) is not an empty one. Running on
+            // the empty fallback could re-download a
+            // song Chief removed, so the batch stops
+            // before any side effect and says why;
+            // only explicit Reset clears the store.
+            var state = store.loadChecked()
+                ?: return "store_unreadable"
+            if (AiGeminiIdeasStore(app).loadChecked() ==
+                null ||
+                AiRecordStore(app).loadChecked() == null
+            ) {
+                return "store_unreadable"
+            }
             var baseline = state
+            // Fresh generation, fail-closed: unreadable
+            // mid-batch reads as a changed generation,
+            // never as the baseline's own value.
+            fun generationIntactNow(): Boolean =
+                AiSongsPolicy.generationIntact(
+                    baseline.learningGeneration,
+                    store.loadChecked()
+                        ?.learningGeneration ?: -1L,
+                )
             fun saveBatch(): Boolean {
                 val result = store.saveBatch(baseline, state)
                 if (result.ok) {
@@ -2705,9 +2791,11 @@ object AiDailySongsManager {
             // gate must see today's mutes/tombstones. A
             // forced Try More only mutes sources in its
             // own category — no cross-section side effect.
-            val records = AiRecordStore(app).load()
+            val records = AiRecordStore(app).loadChecked()
+                ?: return "store_unreadable"
             val ideasStore = AiGeminiIdeasStore(app)
-            var ideas = ideasStore.load()
+            var ideas = ideasStore.loadChecked()
+                ?: return "store_unreadable"
             val newlyMuted = AiGeminiIdeasPolicy.newlyMuted(
                 AiRecordPolicy.rows(state.entries, songs, records),
                 ideas.muted,
@@ -2717,7 +2805,8 @@ object AiDailySongsManager {
             }
             if (newlyMuted.isNotEmpty()) {
                 ideasStore.addMuted(newlyMuted)
-                ideas = ideasStore.load()
+                ideas = ideasStore.loadChecked()
+                    ?: return "store_unreadable"
             }
             val mutedKeys =
                 AiGeminiIdeasPolicy.activeMutedKeys(ideas.muted)
@@ -2744,12 +2833,10 @@ object AiDailySongsManager {
                         app.settings.aiDailyWifiOnly,
                         app.downloadEngine.isMetered(),
                     ) != null ||
-                    !AiSongsPolicy.generationIntact(
-                        baseline.learningGeneration,
-                        store.load().learningGeneration,
-                    )
+                    !generationIntactNow()
                 ) break
-                ideas = ideasStore.load()
+                ideas = ideasStore.loadChecked()
+                    ?: break
                 val freshMuted =
                     AiGeminiIdeasPolicy.activeMutedKeys(
                         ideas.muted,
@@ -2776,6 +2863,12 @@ object AiDailySongsManager {
                         // spending mobile data.
                         wifiOnly =
                             app.settings.aiDailyWifiOnly,
+                        // v4.43: exact AI origin, so
+                        // removing this entry cancels
+                        // exactly this queued job.
+                        aiOrigin = AiJobOrigin.of(
+                            entry.videoId, entry.category,
+                        ),
                     )
                 } else {
                     null
@@ -3051,12 +3144,12 @@ object AiDailySongsManager {
                 // held for Review, never auto-downloaded.
                 // v4.28: reset during search must not
                 // resurrect Review taste; fresh tombstones.
-                if (AiSongsPolicy.generationIntact(
-                        baseline.learningGeneration,
-                        store.load().learningGeneration,
-                    )
-                ) {
-                    val freshIdeas = ideasStore.load()
+                if (generationIntactNow()) {
+                    // Unreadable ideas mid-batch: no
+                    // Review rows are added on a guess.
+                    val freshIdeas =
+                        ideasStore.loadChecked()
+                    if (freshIdeas != null) {
                     ideasStore.addReview(
                         AiGeminiIdeasPolicy.reviewCandidates(
                             candidates, profile, excluded,
@@ -3071,6 +3164,7 @@ object AiDailySongsManager {
                             it.copy(sourceQuery = query)
                         },
                     )
+                    }
                 }
                 // Bounded fill (v3.70): backfill past a
                 // failed/already-queued start from the
@@ -3091,12 +3185,12 @@ object AiDailySongsManager {
                             app.settings.aiDailyWifiOnly,
                             app.downloadEngine.isMetered(),
                         ) != null ||
-                        !AiSongsPolicy.generationIntact(
-                            baseline.learningGeneration,
-                            store.load().learningGeneration,
-                        )
+                        !generationIntactNow()
                     ) break
-                    val freshIdeas = ideasStore.load()
+                    // Unreadable tombstones mid-batch:
+                    // stop queueing, never guess.
+                    val freshIdeas =
+                        ideasStore.loadChecked() ?: break
                     if (AiGeminiIdeasPolicy.gateBlock(
                             result.title, result.artist,
                             result.durationSec, category,
@@ -3162,6 +3256,9 @@ object AiDailySongsManager {
                         manual = false,
                         wifiOnly =
                             app.settings.aiDailyWifiOnly,
+                        aiOrigin = AiJobOrigin.of(
+                            result.videoId, category,
+                        ),
                     )
                     val truth = AiSongsPolicy.queueTruth(outcome)
                     when (truth) {

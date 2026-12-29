@@ -4529,9 +4529,10 @@ class PlaybackService : MediaLibraryService() {
      * Urdu-script equivalents), honours a spoken section hint
      * ("play naat …" searches Naat only) and matches title/artist
      * tokens in any order, so a slightly misheard command still
-     * finds the track. Results may span sections only when no
-     * section was spoken; picking one still queues only its own
-     * section (see resolveExternalQueue).
+     * finds the track. With no section spoken the results
+     * are grouped per section (never interleaved, unknown
+     * excluded, v4.43); picking one still queues only its
+     * own section (see resolveExternalQueue).
      */
     private suspend fun searchSongs(query: String): List<Song> =
         searchCarSongs(carPlayableSongs(), query)
@@ -5095,11 +5096,20 @@ class PlaybackService : MediaLibraryService() {
             val future =
                 SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
             serviceScope.launch {
-                // Results may span sections (the user asked by
-                // name); picking one queues only its section via
-                // onSetMediaItems, so playback never mixes.
+                // Results are section-grouped (v4.43) and
+                // each item is labelled with its section in
+                // the subtitle; picking one queues only its
+                // section via onSetMediaItems, so playback
+                // never mixes.
                 val all = searchSongs(query)
-                    .map { it.toMediaItem(SEARCH_SOURCE) }
+                    .map { song ->
+                        song.toMediaItem(
+                            SEARCH_SOURCE,
+                            sectionLabel = ContentCategory
+                                .parseStrict(song.category)
+                                ?.let { sectionLabel(it) },
+                        )
+                    }
                 // A head unit asking for a zero/negative page
                 // must get an empty page, never a crash.
                 val safePage = page.coerceAtLeast(0)

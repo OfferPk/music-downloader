@@ -81,6 +81,70 @@ enum class ShareDownloadOutcome(val messageKey: String) {
  * cancel. A restore submit that THROWS is retained
  * by the caller exactly like NOT_STARTED.
  */
+/**
+ * Share held-fallback truth (v4.43, Enh 1). The
+ * fallback used to ignore the HeldSaveResult (a full
+ * held store still toasted "saved"), stamp every
+ * save WIFI-held even when the real blocker was the
+ * engine or another hand-off, and write the global
+ * quality before the outcome was known. Now the
+ * toast follows the result, the held reason is the
+ * actual blocker, and the global quality persists
+ * only on an accepted outcome.
+ */
+object ShareHeldFallbackPolicy {
+
+    /** Why the share could not hand off directly. */
+    enum class Blocker { OFFLINE, ENGINE_NOT_READY, HAND_OFF_IN_FLIGHT }
+
+    /**
+     * Held reason for [blocker]: WIFI only when the
+     * job truly waits for network; engine/hand-off
+     * saves carry no invented gate.
+     */
+    fun heldGate(
+        blocker: Blocker,
+    ): DownloadQueueUx.HeldGate? = when (blocker) {
+        Blocker.OFFLINE -> DownloadQueueUx.HeldGate.WIFI
+        Blocker.ENGINE_NOT_READY,
+        Blocker.HAND_OFF_IN_FLIGHT -> null
+    }
+
+    /** Per-job Wi-Fi-only only for the offline save. */
+    fun wifiOnly(blocker: Blocker): Boolean =
+        blocker == Blocker.OFFLINE
+
+    /**
+     * Toast outcome for a fallback save: exactly what
+     * the held store did (saved vs refused-full).
+     */
+    fun toastOutcome(
+        result: DownloadQueueUx.HeldSaveResult,
+    ): ShareDownloadOutcome = result.outcome
+
+    /**
+     * The sheet's format becomes the global quality
+     * only when this job was accepted with it.
+     * Already-queued (its own snapshot stands),
+     * refused-full, paused-not-saved and not-started
+     * never rewrite the global setting.
+     */
+    fun persistGlobalQuality(
+        outcome: ShareDownloadOutcome,
+    ): Boolean = when (outcome) {
+        ShareDownloadOutcome.QUEUED,
+        ShareDownloadOutcome.WAITING_WIFI,
+        ShareDownloadOutcome.WAITING_BUDGET,
+        ShareDownloadOutcome.WAITING_SCHEDULE,
+        ShareDownloadOutcome.HELD_SAVED,
+        ShareDownloadOutcome.CHECKING_DUPLICATE -> true
+        ShareDownloadOutcome.ALREADY_QUEUED,
+        ShareDownloadOutcome.HELD_REFUSED_FULL,
+        ShareDownloadOutcome.PAUSED_NOT_SAVED,
+        ShareDownloadOutcome.NOT_STARTED -> false
+    }
+}
+
 fun restoreOutcomeRetains(
     outcome: ShareDownloadOutcome,
 ): Boolean = when (outcome) {

@@ -64,6 +64,7 @@ import com.offerpk.musicdownloader.ai.AiSongsPolicy
 import com.offerpk.musicdownloader.ai.AiSongsStore
 import com.offerpk.musicdownloader.ai.AiTombstone
 import com.offerpk.musicdownloader.ai.AiVault
+import com.offerpk.musicdownloader.download.AiJobOrigin
 import com.offerpk.musicdownloader.download.ShareDownloadOutcome
 import com.offerpk.musicdownloader.ai.GeminiKeyStatus
 import com.offerpk.musicdownloader.ai.GeminiKeyStore
@@ -108,6 +109,8 @@ internal fun aiReasonRes(status: String): Int = when {
     status.startsWith("already_queued") ->
         R.string.ai_reason_already
     status == "save_failed" -> R.string.ai_reason_save_failed
+    status == "store_unreadable" ->
+        R.string.ai_reason_store_unreadable
     status.startsWith("waiting_") ||
         status.startsWith("checking_") ->
         R.string.ai_reason_waiting
@@ -177,6 +180,7 @@ internal fun aiMoreStatusText(status: String): AiMoreStatusText {
         value in setOf(
             "engine_not_ready", "search_backoff",
             "waiting_next_batch", "save_failed",
+            "store_unreadable",
         ) -> AiMoreStatusText(aiReasonRes(value))
         else -> AiMoreStatusText(R.string.ai_reason_unknown)
     }
@@ -591,6 +595,15 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                     dailyEnabled = it
                     settings.aiDailySongsEnabled = it
                     AiDailySongsWork.sync(context, updateExisting = true)
+                    if (!it) {
+                        // AI off (v4.43): cancel queued/
+                        // waiting/held AI jobs exactly;
+                        // manual copies and the running
+                        // download stay untouched.
+                        (context.applicationContext
+                            as? MusicApp)?.downloadEngine
+                            ?.cancelAiQueued(null)
+                    }
                 },
             )
             AiSwitchRow(
@@ -601,6 +614,15 @@ fun GeminiSettingsSection(settings: SettingsStore) {
                     wifiOnly = it
                     settings.aiDailyWifiOnly = it
                     AiDailySongsWork.sync(context, updateExisting = true)
+                    if (it) {
+                        // Wi-Fi-only on (v4.43): tighten
+                        // live AI jobs retroactively;
+                        // manual copies and explicit
+                        // grants stay untouched.
+                        (context.applicationContext
+                            as? MusicApp)?.downloadEngine
+                            ?.tightenAiWifiOnly()
+                    }
                 },
             )
             AiSwitchRow(
@@ -871,7 +893,16 @@ fun PodcastAiCard(
         searchFailed = false
         try {
             val today = PodcastAiPolicy.today()
-            var state = store.load()
+            // Fail-closed (v4.43): unreadable feedback
+            // history is not empty history — generating
+            // over it could re-offer a skipped pick and
+            // the save would erase the record.
+            var state = store.loadChecked() ?: run {
+                saveFailed = true
+                failed = true
+                recommendation = null
+                return
+            }
             if (PodcastAiPolicy.isForToday(state.today, today)) {
                 recommendation = state.today
                 return
@@ -993,7 +1024,12 @@ fun PodcastAiCard(
                 // v4.28: merge into FRESH state — a reset,
                 // skip or feedback during the long search
                 // must not be overwritten by the snapshot.
-                val fresh = store.load()
+                val fresh = store.loadChecked() ?: run {
+                    saveFailed = true
+                    failed = true
+                    recommendation = null
+                    return
+                }
                 val freshExcluded = PodcastAiPolicy.seenIds(
                     fresh.feedback, fresh.seenIds,
                 )
@@ -1158,9 +1194,13 @@ fun PodcastAiCard(
                             modifier = Modifier.weight(1f)
                                 .height(56.dp),
                             onClick = {
-                                val state = store.load()
-                                saveFailed = !store.save(
-                                    state.copy(
+                                val state = store.loadChecked()
+                                // v4.43: unreadable record
+                                // refuses the feedback write;
+                                // Listen itself still plays.
+                                saveFailed = state == null ||
+                                    !store.save(
+                                    state!!.copy(
                                         feedback = PodcastAiPolicy.feedbackWith(
                                             state.feedback,
                                             PodcastFeedback(
@@ -1185,7 +1225,11 @@ fun PodcastAiCard(
                                 .height(56.dp),
                             onClick = {
                                 val today = PodcastAiPolicy.today()
-                                var state = store.load()
+                                var state = store.loadChecked()
+                                    ?: run {
+                                        saveFailed = true
+                                        return@OutlinedButton
+                                    }
                                 val decision =
                                     PodcastAiPolicy.skipDecision(
                                         state.skipsDay,
@@ -1736,6 +1780,13 @@ fun AiDownloadsSection(
                                                 .download(
                                                     "https://www.youtube.com/watch?v=${item.videoId}",
                                                     category = cat,
+                                                    wifiOnly = app.settings
+                                                        .aiDailyWifiOnly,
+                                                    aiOrigin =
+                                                    AiJobOrigin.of(
+                                                        item.videoId,
+                                                        cat,
+                                                    ),
                                                 )
                                             // Outcome truth
                                             // (v3.83): only a queued
@@ -2878,6 +2929,23 @@ fun AiDownloadsSection(
                                     ) {
                                         gateStatusRes = R.string
                                             .ai_remove_save_failed
+                                    } else {
+                                        // Removed (v4.43):
+                                        // cancel exactly the
+                                        // queued/waiting/held
+                                        // job this entry
+                                        // queued; a manual
+                                        // copy stays.
+                                        (context
+                                            .applicationContext
+                                            as? MusicApp)
+                                            ?.downloadEngine
+                                            ?.cancelAiQueued(
+                                                AiJobOrigin.of(
+                                                    entry.videoId,
+                                                    section,
+                                                ),
+                                            )
                                     }
                                     refresh++
                                 },
@@ -3027,11 +3095,14 @@ fun AiDownloadsSection(
                                         // rows never retry.
                                         val store =
                                             AiSongsStore(context)
-                                        if (!AiFailedRetryPolicy
+                                        val freshEntries = store
+                                            .loadChecked()
+                                            ?.entries
+                                        if (freshEntries == null ||
+                                            !AiFailedRetryPolicy
                                                 .mayRetry(
                                                     entry,
-                                                    store.load()
-                                                        .entries,
+                                                    freshEntries,
                                                 )
                                         ) {
                                             failedStatusRes =
@@ -3042,7 +3113,13 @@ fun AiDownloadsSection(
                                         val ideas =
                                             AiGeminiIdeasStore(
                                                 context,
-                                            ).load()
+                                            ).loadChecked()
+                                        if (ideas == null) {
+                                            failedStatusRes =
+                                                R.string
+                                                    .ai_gate_blocked
+                                            return@launch
+                                        }
                                         val block =
                                             AiGeminiIdeasPolicy
                                                 .gateBlock(
@@ -3087,6 +3164,13 @@ fun AiDownloadsSection(
                                             .download(
                                                 "https://www.youtube.com/watch?v=${entry.videoId}",
                                                 category = section,
+                                                wifiOnly = app.settings
+                                                    .aiDailyWifiOnly,
+                                                aiOrigin =
+                                                AiJobOrigin.of(
+                                                    entry.videoId,
+                                                    section,
+                                                ),
                                             )
                                         when (AiSongsPolicy
                                             .queueTruth(outcome)
@@ -3393,6 +3477,13 @@ fun AiDownloadsSection(
                                             .download(
                                                 best.watchUrl,
                                                 category = section,
+                                                wifiOnly = app.settings
+                                                    .aiDailyWifiOnly,
+                                                aiOrigin =
+                                                AiJobOrigin.of(
+                                                    best.videoId,
+                                                    section,
+                                                ),
                                             )
                                         if (AiSongsPolicy
                                                 .queueTruth(outcome) ==

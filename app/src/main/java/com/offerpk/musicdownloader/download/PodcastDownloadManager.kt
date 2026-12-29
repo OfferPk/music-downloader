@@ -442,7 +442,11 @@ object PodcastDownloadManager {
         upsertResolved(
             PodcastEpisode(
                 id = videoId,
-                url = url,
+                // v4.43: the pasted raw URL (it may
+                // carry token/code/signature params)
+                // never persists — canonical only.
+                url = PodcastEpisodeUrlPolicy
+                    .canonicalUrl(videoId) ?: url,
                 title = "",
                 addedAtMs = System.currentTimeMillis(),
             ),
@@ -627,6 +631,23 @@ object PodcastDownloadManager {
             publishStatus()
             return
         }
+        // v4.43: only the canonical URL downloads. A
+        // sensitive non-canonical URL on an old row
+        // (id that cannot canonicalise) fails honestly
+        // and the queue moves on — the raw token link
+        // never reaches the extractor.
+        val downloadUrl = PodcastEpisodeUrlPolicy
+            .downloadUrl(next)
+        if (downloadUrl == null) {
+            _episodeError.value = appContext?.getString(
+                R.string.err_not_youtube_podcast_link,
+            )
+            updateEpisodes { current ->
+                PodcastEpisodePlanner.markFailed(current, next.id)
+            }
+            startNextEpisodeDownload()
+            return
+        }
         val token = downloadGate.begin(next.id)
         updateEpisodes { current ->
             PodcastEpisodePlanner.markDownloading(current, next.id)
@@ -634,7 +655,7 @@ object PodcastDownloadManager {
         ensureForegroundService()
         startStallWatchdog(next.id, token)
         eng.downloadPodcastEpisode(
-            url = next.url,
+            url = downloadUrl,
             onProgress = { percent, bytes ->
                 if (downloadGate.isCurrent(next.id, token)) {
                     // v4.31: percent OR bytes movement
@@ -754,6 +775,18 @@ object PodcastDownloadManager {
      * Cancel/remove one episode from the podcast download queue.
      * The partial file is kept, so downloading again resumes it.
      */
+    /**
+     * Cancel only while [id] is still the ACTIVE
+     * episode (v4.43, Core 4): a stale notification
+     * tap naming a finished episode is a no-op and
+     * never dequeues/cancels the next episode.
+     */
+    fun cancelActiveEpisodeExact(id: String): Boolean {
+        if (downloadGate.active() != id) return false
+        cancelEpisodeDownload(id)
+        return true
+    }
+
     fun cancelEpisodeDownload(id: String) {
         if (downloadGate.active() == id) {
             cancelParkConfirm()

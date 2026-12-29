@@ -692,6 +692,47 @@ fun podcastSubscriptionsToRestrict(
 }
 
 /**
+ * The undo-journal entries for the restrictions a
+ * restore would apply (v4.43): one per existing
+ * subscription whose toggles the restrictive merge
+ * tightens, before and after, computed with the
+ * preview's own policy so preview, summary and
+ * journal can never drift. New subscriptions are
+ * never journalled — undo never unsubscribes.
+ */
+fun podcastToggleUndoEntries(
+    existing: List<BackupPodcastSubscription>,
+    backup: List<BackupPodcastSubscription>,
+): List<PodcastToggleUndoEntry> {
+    val backupByUrl = restrictiveBackupByUrl(backup)
+    if (backupByUrl.isEmpty()) return emptyList()
+    val seen = mutableSetOf<String>()
+    return existing.mapNotNull { current ->
+        if (!seen.add(current.url)) return@mapNotNull null
+        val incoming = backupByUrl[current.url]
+            ?: return@mapNotNull null
+        val (auto, wifi) = restrictiveMergedToggles(
+            current.autoDownload,
+            current.autoWifiOnly,
+            incoming,
+        )
+        if (auto == current.autoDownload &&
+            wifi == current.autoWifiOnly
+        ) {
+            null
+        } else {
+            PodcastToggleUndoEntry(
+                url = current.url,
+                beforeAutoDownload = current.autoDownload,
+                beforeAutoWifiOnly = current.autoWifiOnly,
+                afterAutoDownload = auto,
+                afterAutoWifiOnly = wifi,
+            )
+        }
+    }
+}
+
+/**
  * Restorable preferences. Every field is nullable: null means the
  * backup does not carry it (older format, or hand-edited away) and
  * import must leave the phone's current value alone.
@@ -3799,6 +3840,16 @@ class BackupManager(
     private val podcastSubscriptionsRestorer:
         ((List<BackupPodcastSubscription>) -> Int)? = null,
     /**
+     * Podcast toggle put-back owner (v4.43): applies
+     * one show's toggles for undo-restore. Returns
+     * false when the show is no longer subscribed —
+     * undo must never re-subscribe or unsubscribe.
+     * Absent = toggle undo is counted kept, honestly.
+     */
+    private val podcastToggleRestorer:
+        ((url: String, autoDownload: Boolean,
+            autoWifiOnly: Boolean) -> Boolean)? = null,
+    /**
      * Category move owner (v3.85), wired by MainActivity to
      * the same move the Library uses (audio file into the
      * target section folder + label/path update). Signature:
@@ -4729,6 +4780,13 @@ class BackupManager(
         // guarded undo could revert a value that merely
         // coincides with the backup's.
         var settingsPhaseStarted = false
+        // Podcast toggle restrictions (v4.43): journalled
+        // only once the subscription phase starts, like
+        // settings — a failure before it must never
+        // journal a restriction that never landed.
+        var journalPodcastToggles:
+            List<PodcastToggleUndoEntry> = emptyList()
+        var podcastPhaseStarted = false
 
         // Assemble + persist the undo journal of what has
         // landed SO FAR (v4.41). Used at phase checkpoints
@@ -4771,6 +4829,11 @@ class BackupManager(
                 librariesCreated = journalLibraries.toList(),
                 linksAdded = journalLinks.toList(),
                 libraryArtwork = journalArtwork.toList(),
+                podcastToggles = if (podcastPhaseStarted) {
+                    journalPodcastToggles
+                } else {
+                    emptyList()
+                },
                 settingsBefore = settingsBefore,
                 // Journal what really landed (v3.99):
                 // effective privacy-merged values + radio
@@ -5249,25 +5312,35 @@ class BackupManager(
         settingsRestored =
             backup.settings?.let { applySettings(it) } ?: 0
         // Podcast subscriptions (v3.72), add-only through their
-        // owner. Not in the undo journal: undoing a restore must
-        // never unsubscribe the user from a show (zero deletion);
-        // an added subscription is removed only by the user's
-        // own Unsubscribe tap.
+        // owner. Added subscriptions are never in the undo
+        // journal: undoing a restore must never unsubscribe
+        // the user from a show (zero deletion); an added
+        // subscription is removed only by the user's own
+        // Unsubscribe tap. The toggle restrictions the merge
+        // applies to shows already here ARE journalled
+        // (v4.43), so a restrict-only restore still offers
+        // a real undo that puts the toggles back guarded.
         podcastSubscriptionsRestored =
             backup.podcastSubscriptions?.let { carried ->
                 val restorer = podcastSubscriptionsRestorer
                     ?: return@let 0
-                // Count restrictions against the snapshot
-                // just before the merge (v4.42), with the
-                // preview's own policy. No provider wired
-                // means no honest count, never a guess.
-                podcastSubscriptionsRestricted =
+                // Count + journal restrictions against the
+                // snapshot just before the merge (v4.42),
+                // with the preview's own policy. No provider
+                // wired means no honest count or journal,
+                // never a guess.
+                val existing =
                     podcastSubscriptionsProvider?.invoke()
-                        ?.let { existing ->
-                            podcastSubscriptionsToRestrict(
-                                existing, carried,
-                            )
-                        } ?: 0
+                podcastSubscriptionsRestricted =
+                    existing?.let {
+                        podcastSubscriptionsToRestrict(
+                            it, carried,
+                        )
+                    } ?: 0
+                journalPodcastToggles = existing?.let {
+                    podcastToggleUndoEntries(it, carried)
+                } ?: emptyList()
+                podcastPhaseStarted = true
                 restorer.invoke(carried)
             } ?: 0
         if (backup.settings?.carAutoPlaylistName != null) {
@@ -5734,6 +5807,51 @@ class BackupManager(
             }
         }
 
+        // Podcast toggle put-back (v4.43): guarded per
+        // toggle against the owner's current snapshot.
+        // A show the user unsubscribed since stays gone
+        // (counted kept, never re-subscribed); a toggle
+        // the user changed since stays theirs. Added
+        // subscriptions are not in the journal, so undo
+        // can never unsubscribe anyone.
+        var podcastTogglesRestored = 0
+        if (journal.podcastToggles.isNotEmpty()) {
+            val currentByUrl =
+                podcastSubscriptionsProvider?.invoke()
+                    ?.associateBy { it.url }
+            val toggleRestorer = podcastToggleRestorer
+            journal.podcastToggles.forEach { entry ->
+                val current = currentByUrl?.get(entry.url)
+                if (current == null ||
+                    toggleRestorer == null
+                ) {
+                    kept++
+                    return@forEach
+                }
+                val putBack = podcastTogglePutBack(
+                    entry,
+                    current.autoDownload,
+                    current.autoWifiOnly,
+                )
+                kept += putBack.kept
+                if (!putBack.applies) return@forEach
+                val applied = runCatching {
+                    toggleRestorer.invoke(
+                        entry.url,
+                        putBack.autoDownload
+                            ?: current.autoDownload,
+                        putBack.autoWifiOnly
+                            ?: current.autoWifiOnly,
+                    )
+                }.getOrDefault(false)
+                if (applied) {
+                    podcastTogglesRestored++
+                } else {
+                    kept++
+                }
+            }
+        }
+
         val settingsBefore = journal.settingsBefore
         val settingsApplied = journal.settingsApplied
         if (settingsBefore != null && settingsApplied != null &&
@@ -5778,6 +5896,8 @@ class BackupManager(
             settingsRestored = settingsRestored,
             keptNewerChanges = kept,
             artworkRestored = artworkRestored,
+            podcastTogglesRestored =
+                podcastTogglesRestored,
         )
     }
 

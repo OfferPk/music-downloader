@@ -307,6 +307,76 @@ fun autoBackupFolderPending(
         frequency == AutoBackupFrequency.WEEKLY.name) &&
         (folderUri.isNullOrBlank() || permissionLost)
 
+/**
+ * One existing podcast subscription whose toggles a
+ * restore tightened (v4.43): before and after, so undo
+ * can put the toggles back guarded, field by field.
+ * Added subscriptions are never journalled — undo
+ * never unsubscribes (zero deletion); only the
+ * restriction a restore applied to a show already on
+ * this phone is undoable.
+ */
+data class PodcastToggleUndoEntry(
+    val url: String,
+    val beforeAutoDownload: Boolean,
+    val beforeAutoWifiOnly: Boolean,
+    val afterAutoDownload: Boolean,
+    val afterAutoWifiOnly: Boolean,
+)
+
+/**
+ * Guarded podcast-toggle put-back (v4.43): each toggle
+ * returns to its before value only while it still
+ * holds the value the restore applied; a toggle the
+ * user changed since stays theirs and counts kept.
+ * Null in the pair means "leave this toggle alone".
+ */
+data class PodcastTogglePutBack(
+    val autoDownload: Boolean?,
+    val autoWifiOnly: Boolean?,
+    val kept: Int,
+) {
+    val applies: Boolean
+        get() = autoDownload != null || autoWifiOnly != null
+}
+
+fun podcastTogglePutBack(
+    entry: PodcastToggleUndoEntry,
+    currentAutoDownload: Boolean,
+    currentAutoWifiOnly: Boolean,
+): PodcastTogglePutBack {
+    var kept = 0
+    fun decide(
+        before: Boolean,
+        after: Boolean,
+        current: Boolean,
+    ): Boolean? = when {
+        before == after -> null
+        current == after -> before
+        current == before -> null
+        else -> {
+            // Boolean toggles have no third value, so
+            // this is unreachable today; kept is the
+            // honest count if the shape ever grows.
+            kept++
+            null
+        }
+    }
+    return PodcastTogglePutBack(
+        autoDownload = decide(
+            entry.beforeAutoDownload,
+            entry.afterAutoDownload,
+            currentAutoDownload,
+        ),
+        autoWifiOnly = decide(
+            entry.beforeAutoWifiOnly,
+            entry.afterAutoWifiOnly,
+            currentAutoWifiOnly,
+        ),
+        kept = kept,
+    )
+}
+
 /** One lyrics row the restore changed (before may be absent). */
 data class LyricsUndoEntry(
     val songId: Long,
@@ -326,11 +396,15 @@ data class RestoreUndoJournal(
     val libraryArtwork: List<Triple<Long, String?, String?>> = emptyList(),
     val settingsBefore: BackupSettings? = null,
     val settingsApplied: BackupSettings? = null,
+    /** Podcast toggles the restore tightened (v4.43). */
+    val podcastToggles: List<PodcastToggleUndoEntry> =
+        emptyList(),
 ) {
     val isEmpty: Boolean
         get() = songs.isEmpty() && lyrics.isEmpty() &&
             bookmarksAdded.isEmpty() && librariesCreated.isEmpty() &&
             linksAdded.isEmpty() && libraryArtwork.isEmpty() &&
+            podcastToggles.isEmpty() &&
             (settingsBefore == null || settingsApplied == null ||
                 countSettingsChanges(settingsApplied, settingsBefore) == 0)
 
@@ -338,7 +412,7 @@ data class RestoreUndoJournal(
     val changeCount: Int
         get() = songs.size + lyrics.size + bookmarksAdded.size +
             librariesCreated.size + linksAdded.size +
-            libraryArtwork.size +
+            libraryArtwork.size + podcastToggles.size +
             if (settingsBefore != null && settingsApplied != null) {
                 countSettingsChanges(settingsApplied, settingsBefore)
             } else {
@@ -362,6 +436,8 @@ data class UndoResult(
      * put-back happened silently and was counted nowhere.
      */
     val artworkRestored: Int = 0,
+    /** Podcast toggle restrictions put back (v4.43). */
+    val podcastTogglesRestored: Int = 0,
 )
 
 /**
@@ -639,6 +715,24 @@ object RestoreUndoJournalCodec {
             artwork.put(obj)
         }
         root.put("libraryArtwork", artwork)
+        val podcastToggles = JSONArray()
+        journal.podcastToggles.forEach { entry ->
+            podcastToggles.put(
+                JSONObject()
+                    .put("url", entry.url)
+                    .put(
+                        "beforeAuto",
+                        entry.beforeAutoDownload,
+                    )
+                    .put(
+                        "beforeWifi",
+                        entry.beforeAutoWifiOnly,
+                    )
+                    .put("afterAuto", entry.afterAutoDownload)
+                    .put("afterWifi", entry.afterAutoWifiOnly),
+            )
+        }
+        root.put("podcastToggles", podcastToggles)
         journal.settingsBefore?.let {
             root.put("settingsBefore", BackupFormat.settingsToJson(it))
         }
@@ -737,6 +831,49 @@ object RestoreUndoJournalCodec {
                     )
                 }
             }
+            val podcastToggles =
+                mutableListOf<PodcastToggleUndoEntry>()
+            val togglesArray =
+                root.optJSONArray("podcastToggles")
+                    ?: JSONArray()
+            for (i in 0 until togglesArray.length()) {
+                val obj = togglesArray.optJSONObject(i)
+                    ?: continue
+                val url = obj.optString("url").trim()
+                // Strict row shape (v4.43): a real
+                // subscription URL, boolean toggles, one
+                // entry per show, and a real change —
+                // anything else is hand-edited noise and
+                // undo must not act on it.
+                if (url.isBlank() || url.length > 2048 ||
+                    url.any { it.code < 32 || it.code == 127 } ||
+                    podcastToggles.any { it.url == url } ||
+                    listOf(
+                        "beforeAuto", "beforeWifi",
+                        "afterAuto", "afterWifi",
+                    ).any { obj.opt(it) !is Boolean }
+                ) {
+                    continue
+                }
+                val entry = PodcastToggleUndoEntry(
+                    url = url,
+                    beforeAutoDownload =
+                        obj.optBoolean("beforeAuto"),
+                    beforeAutoWifiOnly =
+                        obj.optBoolean("beforeWifi"),
+                    afterAutoDownload =
+                        obj.optBoolean("afterAuto"),
+                    afterAutoWifiOnly =
+                        obj.optBoolean("afterWifi"),
+                )
+                if (entry.beforeAutoDownload !=
+                    entry.afterAutoDownload ||
+                    entry.beforeAutoWifiOnly !=
+                    entry.afterAutoWifiOnly
+                ) {
+                    podcastToggles += entry
+                }
+            }
             RestoreUndoJournal(
                 restoredAt = root.optLong("restoredAt", 0L),
                 songs = songs,
@@ -749,6 +886,7 @@ object RestoreUndoJournalCodec {
                     ?.let { BackupFormat.parseSettings(it) },
                 settingsApplied = root.optJSONObject("settingsApplied")
                     ?.let { BackupFormat.parseSettings(it) },
+                podcastToggles = podcastToggles,
             ).takeIf { !it.isEmpty }
         } catch (e: Exception) {
             null

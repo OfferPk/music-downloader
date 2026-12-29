@@ -322,6 +322,10 @@
     <string name="share_file_failed">This file could not be opened for sharing.</string>
     <string name="queue_remove">Remove</string>
     <string name="queue_remove_named">Remove %1$s from Up Next</string>
+    <string name="queue_removed_announcement">%1$s removed from Up Next. %2$d left.</string>
+    <string name="queue_remove_undo">Undo</string>
+    <string name="queue_remove_undo_named">Undo removing %1$s</string>
+    <string name="queue_restored_announcement">%1$s is back in Up Next.</string>
     <string name="storage_analyzer_more_tracks">+ %1$d more track(s) in this exact selection</string>
     <string name="bookmarks_action_named">%1$s bookmark %2$s %3$s</string>
     <string name="queue_clear">Clear queue</string>
@@ -536,7 +540,7 @@
     <string name="backup_preview_podcast_restricted">%1$d subscriptions already on this phone will be tightened: auto-download off and/or Wi-Fi-only on, and their queued auto episodes will leave the queue.</string>
     <string name="backup_preview_podcast_overflow">%1$d podcast subscriptions are over the 500 limit and will not be added; your current subscriptions stay.</string>
     <string name="backup_preview_radio_overflow">%1$d radio favourites are over the limit and will not be added; your current favourites stay.</string>
-    <string name="backup_preview_podcast_undo_note">Podcast subscriptions added by restore are not removed by Undo — unsubscribe them yourself if you do not want them.</string>
+    <string name="backup_preview_podcast_undo_note">Undo never removes a podcast subscription. Subscriptions added by restore stay until you unsubscribe them yourself; toggles this restore tightens on shows already here can be put back with Undo.</string>
     <string name="default100_card_action">%1$s: %2$s by %3$s</string>
     <string name="backup_preview_playlists">Playlists in backup: %1$d (new: %2$d, songs to link: %3$d)</string>
     <string name="backup_preview_settings">Settings in backup: %1$d (will change: %2$d)</string>
@@ -1114,6 +1118,7 @@
     <string name="widget_pause">Pause</string>
     <string name="widget_next">Next track</string>
     <string name="widget_previous">Previous track</string>
+    <string name="widget_restart_track">Restart this track</string>
     <string name="widget_open_app">Open Music Downloader</string>
     <string name="widget_artwork">Track artwork</string>
     <string name="widget_category_songs">Songs</string>
@@ -1123,6 +1128,7 @@
     <string name="widget_category_preview">Preview</string>
     <string name="widget_category_unknown">Now Playing</string>
     <string name="widget_summary_a11y">Now playing: %1$s, %2$s, %3$s. Tap to open the app.</string>
+    <string name="widget_summary_no_artist_a11y">Now playing: %1$s, %2$s. Tap to open the app.</string>
     <string name="now_playing_repeat_one">Repeat one</string>
     <string name="now_playing_repeat_off">Repeat off</string>
     <string name="mini_player_open">Open Now Playing, %1$s</string>
@@ -2183,6 +2189,7 @@
     <string name="radio_paused">Paused</string>
     <string name="ai_reason_unknown">The reason for the last AI try is not known. Tap Try again for 5 now.</string>
     <string name="ai_reason_save_failed">AI songs could not be saved on the phone, so nothing was queued from that try. Tap Try again.</string>
+    <string name="ai_reason_store_unreadable">The AI record on this phone cannot be read, so AI stopped safely and nothing was queued or forgotten. Reset AI learning in Settings only if you want it to start fresh.</string>
     <string name="backup_export_marker_failed">Export could not start safely, so nothing was written. Try again.</string>
     <string name="err_update_install_no_space">Not enough free space to install: Android needs about %1$s free for its install copy, this phone has %2$s free. The downloaded update is kept — free some space, then tap Retry. Nothing was deleted.</string>
     <string name="update_manual_install">Install from the downloaded file</string>
@@ -2195,6 +2202,7 @@
     <string name="category_songs">Songs</string>
     <string name="category_naat">Naat</string>
     <string name="category_qawwali">Qawwali</string>
+    <string name="category_unknown">Section unknown</string>
     <string name="bookmarks_time_too_long">That time is past the end of this track (%1$s).</string>
     <string name="bookmarks_char_count">%1$d of %2$d characters</string>
     <string name="ai_arc_row_label">%1$d of %2$d, %3$s: %4$s by %5$s</string>
@@ -2469,6 +2477,7 @@
     <string name="backup_summary_missing_bookmarks"> (%1$d with bookmarks waiting — re-import after downloading)</string>
     <string name="backup_auto_backup_folder_pending">Automatic backup is on, but its folder still needs choosing on this phone — choose a folder below so it can run.</string>
     <string name="backup_undo_summary_artwork">Covers put back: %1$d</string>
+    <string name="backup_undo_summary_podcast_toggles">Podcast subscription toggles put back: %1$d</string>
     <string name="backup_podcast_subscriptions_over_cap">Backup was not made: podcast subscriptions are %1$d, over the 500 limit. Unsubscribe some shows, then export again. Nothing was deleted.</string>
     <string name="pc_subs_cap_reached">You already follow 500 shows — that is the limit. Unsubscribe one first; your current shows stay as they are.</string>
     <string name="share_held_full">Saved list is full (1000 links), so this link was not saved — cancel some saved links in Downloads, then share it again</string>

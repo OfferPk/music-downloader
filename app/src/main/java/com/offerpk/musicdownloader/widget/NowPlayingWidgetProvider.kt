@@ -114,9 +114,43 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
         // the launcher kept from before the process died.
         val state = NowPlayingWidgetBridge.currentState()
         for (id in appWidgetIds) {
-            appWidgetManager.updateAppWidget(id, buildViews(context, state))
+            appWidgetManager.updateAppWidget(
+                id,
+                buildViews(
+                    context, state,
+                    compact = isCompact(appWidgetManager, id),
+                ),
+            )
         }
     }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle?,
+    ) {
+        // Resized across the compact threshold (v4.43):
+        // re-render this widget in the layout its new
+        // width needs, same live state.
+        appWidgetManager.updateAppWidget(
+            appWidgetId,
+            buildViews(
+                context,
+                NowPlayingWidgetBridge.currentState(),
+                compact = isCompact(appWidgetManager, appWidgetId),
+            ),
+        )
+    }
+
+    private fun isCompact(
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+    ): Boolean = NowPlayingWidgetPolicy.isCompactWidth(
+        manager.getAppWidgetOptions(appWidgetId)
+            ?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+            ?: 0,
+    )
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = when (intent.action) {
@@ -154,19 +188,37 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 ComponentName(context, NowPlayingWidgetProvider::class.java),
             )
             if (ids.isEmpty()) return
-            val views = buildViews(context, state)
-            for (id in ids) manager.updateAppWidget(id, views)
+            for (id in ids) {
+                val compact = NowPlayingWidgetPolicy.isCompactWidth(
+                    manager.getAppWidgetOptions(id)
+                        ?.getInt(
+                            AppWidgetManager
+                                .OPTION_APPWIDGET_MIN_WIDTH,
+                        ) ?: 0,
+                )
+                manager.updateAppWidget(
+                    id, buildViews(context, state, compact),
+                )
+            }
         }
 
         private fun buildViews(
             context: Context,
             state: NowPlayingWidgetState?,
+            compact: Boolean = false,
         ): RemoteViews {
             // v4.39: the receiver context follows the
             // phone; every widget string follows the app
             // language the user chose instead.
             val localized = AppLanguageContext.wrap(context)
-            val views = RemoteViews(context.packageName, R.layout.widget_now_playing)
+            val views = RemoteViews(
+                context.packageName,
+                if (compact) {
+                    R.layout.widget_now_playing_compact
+                } else {
+                    R.layout.widget_now_playing
+                },
+            )
 
             // Body tap opens the app (navigation only, never plays).
             val openApp = PendingIntent.getActivity(
@@ -215,6 +267,7 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
                 )
                 views.setViewVisibility(R.id.widget_play, View.VISIBLE)
                 views.setViewVisibility(R.id.widget_pause, View.GONE)
+                setPreviousFace(views, localized, hasPrevious = true)
                 setControlEnabled(views, R.id.widget_play, false)
                 setControlEnabled(views, R.id.widget_previous, false)
                 setControlEnabled(views, R.id.widget_next, false)
@@ -266,21 +319,77 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             )
             setControlEnabled(views, R.id.widget_play, true)
             setControlEnabled(views, R.id.widget_pause, true)
+            // Previous truth (v4.43): always tappable (it
+            // restarts when there is no previous), but the
+            // icon/label say restart then, never Previous.
+            setPreviousFace(views, localized, state.hasPrevious)
             setControlEnabled(views, R.id.widget_previous, true)
             setControlEnabled(views, R.id.widget_next, state.hasNext)
 
+            val summaryTitle = state.title.ifBlank {
+                localized.getString(R.string.widget_unknown_title)
+            }
+            val summaryCategory = localized.getString(
+                categoryLabelRes(state.category),
+            )
             setSummaryDescription(
                 views,
-                localized.getString(
-                    R.string.widget_summary_a11y,
-                    state.title.ifBlank {
-                        localized.getString(R.string.widget_unknown_title)
-                    },
-                    state.artist,
-                    localized.getString(categoryLabelRes(state.category)),
-                ),
+                if (NowPlayingWidgetPolicy
+                        .summaryHasArtist(state.artist)
+                ) {
+                    localized.getString(
+                        R.string.widget_summary_a11y,
+                        summaryTitle,
+                        state.artist,
+                        summaryCategory,
+                    )
+                } else {
+                    // Blank artist omitted, no empty gap.
+                    localized.getString(
+                        R.string.widget_summary_no_artist_a11y,
+                        summaryTitle,
+                        summaryCategory,
+                    )
+                },
             )
             return views
+        }
+
+        /**
+         * Previous button face (v4.43): previous icon/label
+         * only when a previous track exists; otherwise the
+         * restart icon/label, because that is what the tap
+         * does. The icon swap works on every API; the
+         * dynamic content description needs API 31
+         * (RemoteViews.setContentDescription), older
+         * versions keep the layout's static label.
+         */
+        private fun setPreviousFace(
+            views: RemoteViews,
+            localized: Context,
+            hasPrevious: Boolean,
+        ) {
+            val restart = NowPlayingWidgetPolicy
+                .previousIsRestart(hasPrevious)
+            views.setImageViewResource(
+                R.id.widget_previous,
+                if (restart) {
+                    R.drawable.ic_widget_restart
+                } else {
+                    R.drawable.ic_widget_previous
+                },
+            )
+            setDescription(
+                views,
+                R.id.widget_previous,
+                localized.getString(
+                    if (restart) {
+                        R.string.widget_restart_track
+                    } else {
+                        R.string.widget_previous
+                    },
+                ),
+            )
         }
 
         private fun categoryLabelRes(category: WidgetCategory): Int =
@@ -319,10 +428,18 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
          * setContentDescription in API 31; older versions keep the
          * static descriptions from the layout.
          */
-        @SuppressLint("NewApi")
         private fun setSummaryDescription(views: RemoteViews, text: String) {
+            setDescription(views, R.id.widget_root, text)
+        }
+
+        @SuppressLint("NewApi")
+        private fun setDescription(
+            views: RemoteViews,
+            viewId: Int,
+            text: String,
+        ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                views.setContentDescription(R.id.widget_root, text)
+                views.setContentDescription(viewId, text)
             }
         }
 

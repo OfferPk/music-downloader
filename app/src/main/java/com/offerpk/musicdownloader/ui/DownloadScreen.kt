@@ -791,6 +791,8 @@ fun DownloadScreen(
                                         gateOverrideAtMs =
                                             s.gateOverrideAtMs,
                                         wifiOnly = s.wifiOnly,
+                                        aiOrigin = s.aiOrigin,
+                                        manualAsk = true,
                                     )
                                 },
                             ) { Text(stringResource(R.string.duplicate_anyway)) }

@@ -69,8 +69,12 @@ internal fun planDiscoverSuggestionSeeds(
     val live = songs.filter { it.trashedAt == null }
     val seeds = mutableListOf<DiscoverSuggestionSeed>()
     for (category in ContentCategory.entries) {
+        // v4.43 strict: an unknown stored category seeds
+        // nothing — never Songs by default. The row stays
+        // in the library untouched; it simply earns no
+        // artist/favourite/trending-interest section here.
         val inCategory = live.filter {
-            ContentCategory.fromName(it.category) == category
+            ContentCategory.parseStrict(it.category) == category
         }
         if (inCategory.isNotEmpty()) {
             topDiscoverArtist(inCategory)?.let { artist ->

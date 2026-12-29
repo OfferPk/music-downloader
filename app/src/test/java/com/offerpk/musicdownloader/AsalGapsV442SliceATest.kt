@@ -286,11 +286,11 @@ class AsalGapsV442SliceATest {
         assertTrue(share.contains("wifiOnly = offline"))
         assertTrue(share.contains("R.string.share_saved_offline"))
         assertFalse(share.contains("onFormatChange"))
-        // Format persists only inside the Download tap.
-        val downloadTap = share.substringAfter("onDownload = {")
-            .substringBefore("onDismiss")
+        // v4.43: format rides the job snapshot; global
+        // quality persists only on an accepted outcome.
+        assertTrue(share.contains("ShareDownloadOutcome"))
         assertTrue(
-            downloadTap.contains("app.settings.downloadQuality"),
+            share.contains("app.settings.downloadQuality = format"),
         )
     }
 

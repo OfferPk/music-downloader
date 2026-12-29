@@ -653,6 +653,9 @@ private fun MainScreen(
                 item to app.downloadEngine.download(
                     item.watchUrl,
                     category = item.category,
+                    // User-confirmed bulk offer: manual
+                    // ask, no AI origin (v4.43).
+                    manualAsk = true,
                 )
             }
             val nowMs = System.currentTimeMillis()
@@ -1624,8 +1627,21 @@ private fun MainScreen(
                 isRecovering = previewRecovering,
                 onRetry = { searchViewModel.retryPreview() },
                 onUpdateEngineRetry = {
+                    // v4.43: the preview's intended
+                    // category rides the retry (Default
+                    // 100 = Songs, else classified) —
+                    // never a category-less download.
                     downloadViewModel.updateEngineAndRetry(
                         track.watchUrl,
+                        if (track.videoId ==
+                            default100PreviewVideoId
+                        ) {
+                            ContentCategory.SONGS
+                        } else {
+                            ContentCategoryClassifier.classify(
+                                track.title, track.artist,
+                            )
+                        },
                     )
                 },
                 onPrevious = previousResult?.let { result -> { searchViewModel.preview(result) } },
@@ -1712,6 +1728,9 @@ private fun MainScreen(
                 onQueueTap = { playerViewModel.jumpToQueueIndex(it) },
                 onMoveQueueItem = { from, to -> playerViewModel.moveQueueItem(from, to) },
                 onRemoveQueueItem = { playerViewModel.removeQueueItem(it) },
+                onRestoreQueueItem = { song, snapshot ->
+                    playerViewModel.restoreQueueItem(song, snapshot)
+                },
                 onClearUpcoming = { playerViewModel.clearUpcoming() },
                 onPruneQueueDuplicates = {
                     playerViewModel.pruneUpcomingDuplicates()
@@ -2052,6 +2071,8 @@ private fun MainScreen(
                                         gateOverrideAtMs =
                                             job.gateOverrideAtMs,
                                         wifiOnly = job.wifiOnly,
+                                        aiOrigin = job.aiOrigin,
+                                        manualAsk = true,
                                     )
                             }
                         }
@@ -2059,14 +2080,28 @@ private fun MainScreen(
                     // Active card only (v3.44): cancelling the
                     // running job must not drop that owner's
                     // queued jobs behind it.
-                    onCancelOwner = { owner ->
-                        when (owner) {
+                    onCancelOwner = { job ->
+                        // v4.43 cancel identity: owner +
+                        // pair + generation of THIS card;
+                        // a stale/double tap never
+                        // cancels the next job.
+                        val identity = com.offerpk
+                            .musicdownloader.download
+                            .DownloadQueue.ActiveIdentity(
+                                job.owner, job.url,
+                                job.category, job.options,
+                                job.generation,
+                            )
+                        when (job.owner) {
                             "facebook" ->
-                                facebookViewModel.cancelActiveOnly()
+                                facebookViewModel
+                                    .cancelActiveOnly(identity)
                             "tiktok" ->
-                                tiktokViewModel.cancelActiveOnly()
+                                tiktokViewModel
+                                    .cancelActiveOnly(identity)
                             else ->
-                                downloadViewModel.cancelActiveOnly()
+                                downloadViewModel
+                                    .cancelActiveOnly(identity)
                         }
                     },
                     // Held jobs from every engine (v3.43), each
@@ -2098,13 +2133,19 @@ private fun MainScreen(
                         }
                     },
                     onCancelWaiting = { waiting ->
+                        // v4.43: the tap names this exact
+                        // waiting job (owner+URL+category
+                        // +options+gate); mismatch no-op.
                         when (waiting.owner) {
                             "facebook" ->
-                                facebookViewModel.cancelWaiting()
+                                facebookViewModel
+                                    .cancelWaiting(waiting)
                             "tiktok" ->
-                                tiktokViewModel.cancelWaiting()
+                                tiktokViewModel
+                                    .cancelWaiting(waiting)
                             else ->
-                                downloadViewModel.cancelWaiting()
+                                downloadViewModel
+                                    .cancelWaiting(waiting)
                         }
                     },
                     // Saved held-overflow links (v3.44), each
@@ -2771,6 +2812,17 @@ private fun MainScreen(
                             .PodcastSubscriptionManager
                             .restoreFromBackup(restored)
                     },
+                    // Undo put-back for restore-tightened
+                    // toggles (v4.43); never unsubscribes.
+                    podcastToggleRestorer =
+                        { url, auto, wifi ->
+                            com.offerpk.musicdownloader
+                                .download
+                                .PodcastSubscriptionManager
+                                .restoreToggleUndo(
+                                    url, auto, wifi,
+                                )
+                        },
                     // Restore category moves use the safe
                     // mover: file folder + AI sync (v3.85).
                     podcastSpeedProvider = {
@@ -3020,6 +3072,7 @@ private fun MainScreen(
                         app.downloadEngine.download(
                             item.watchUrl,
                             category = item.category,
+                            manualAsk = true,
                         )
                     }
                 },

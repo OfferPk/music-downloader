@@ -155,6 +155,35 @@ object NowPlayingWidgetPolicy {
     }
 
     /**
+     * Previous-button truth (v4.43): with no previous track
+     * the tap restarts the current one, so the button wears
+     * the restart icon/label, never "Previous track".
+     */
+    fun previousIsRestart(hasPrevious: Boolean): Boolean =
+        !hasPrevious
+
+    /**
+     * Compact layout threshold (v4.43): at or below this
+     * widget width the full layout (56dp artwork + 148dp
+     * controls) crushes the title, so the compact layout
+     * drops artwork and keeps text + 48dp controls. An
+     * unknown width (0, options not reported) keeps the
+     * full layout.
+     */
+    const val COMPACT_MAX_WIDTH_DP = 300
+
+    fun isCompactWidth(minWidthDp: Int): Boolean =
+        minWidthDp in 1..COMPACT_MAX_WIDTH_DP
+
+    /**
+     * Summary truth (v4.43): a blank artist is omitted from
+     * the TalkBack summary instead of leaving an empty
+     * "title, , section" gap.
+     */
+    fun summaryHasArtist(artist: String): Boolean =
+        artist.isNotBlank()
+
+    /**
      * Battery guard: the widget is only re-rendered when something
      * visible actually changed. Position ticks, repeat/shuffle
      * flips and other invisible player events never reach the

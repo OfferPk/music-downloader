@@ -333,9 +333,27 @@ class AiRecordStore(context: Context) {
     private val dir = File(context.noBackupFilesDir, "ai")
     private val file: File get() = File(dir, "ai-record.json")
 
-    fun load(): List<AiRecordEvent> {
-        val text = AiVault.read(file, ::isValidSchema)
-            ?: return emptyList()
+    fun load(): List<AiRecordEvent> =
+        loadChecked() ?: emptyList()
+
+    /**
+     * Like [load], but null when the store exists and
+     * cannot be read (v4.43) — kept/played/removed
+     * hisaab we cannot see is not "no hisaab", and no
+     * mutator may overwrite it from the empty
+     * fallback. Only explicit Reset clears it.
+     */
+    fun loadChecked(): List<AiRecordEvent>? {
+        val text = when (
+            val outcome = AiVault.readOutcome(
+                file, ::isValidSchema,
+            )
+        ) {
+            is AiVault.ReadOutcome.Absent ->
+                return emptyList()
+            is AiVault.ReadOutcome.Unreadable -> return null
+            is AiVault.ReadOutcome.Text -> outcome.text
+        }
         return runCatching {
             val array = JSONObject(text).optJSONArray("events")
                 ?: JSONArray()
@@ -347,12 +365,16 @@ class AiRecordStore(context: Context) {
                 }
             }.let { dedupeEvents(it) }
                 .let { AiRecordPolicy.retainEvents(it, MAX_EVENTS) }
-        }.getOrDefault(emptyList())
+        }.getOrNull()
     }
 
     private fun save(
         events: List<AiRecordEvent>,
-    ): AiVault.WriteResult {
+    ): AiVault.WriteResult = AiVault.locked {
+        // Fail-closed (v4.43), see loadChecked.
+        if (loadChecked() == null) {
+            return@locked AiVault.storeUnreadable()
+        }
         val root = JSONObject().put(
             "events",
             JSONArray().apply {
@@ -361,7 +383,7 @@ class AiRecordStore(context: Context) {
                 }
             },
         )
-        return AiVault.writeResult(
+        AiVault.writeResult(
             file, root.toString(), ::isValidSchema,
         )
     }
@@ -383,7 +405,11 @@ class AiRecordStore(context: Context) {
         category: ContentCategory?,
         change: (AiRecordEvent) -> AiRecordEvent,
     ) {
-        val events = load().toMutableList()
+        // v4.43: no play/skip/kept write over an
+        // unreadable record — it would erase the
+        // whole hisaab behind one new event.
+        val events = (loadChecked() ?: return)
+            .toMutableList()
         // Exact (videoId, category) first; a legacy
         // unscoped event is adopted and re-scoped by the
         // first categorised update, so from then on the
@@ -460,7 +486,7 @@ class AiRecordStore(context: Context) {
     ) {
         if (from == to || videoId.isBlank()) return
         AiVault.locked {
-            val events = load()
+            val events = loadChecked() ?: return@locked
             val moved = AiRecordPolicy.migrateCategory(
                 events, videoId, from, to,
             )

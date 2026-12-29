@@ -258,12 +258,14 @@ class AsalGapsV437DownloadTest {
     @Test
     fun notificationCancelIsCurrentOnly() {
         val service = mainSource("download/DownloadService.kt")
-        assertTrue(service.contains("DownloadQueue.cancelActiveAll()"))
+        // v4.43 Core 4 supersedes cancelActiveAll:
+        // the notification names the exact job.
+        assertTrue(service.contains("DownloadQueue.cancelActiveExact(identity)"))
         assertFalse(service.contains("DownloadQueue.cancelAll()"))
         assertFalse(
             service.contains("cancelAllPodcastDownloads()"),
         )
-        assertTrue(service.contains("cancelEpisodeDownload(activeId)"))
+        assertTrue(service.contains("cancelActiveEpisodeExact(namedId!!)"))
         assertTrue(service.contains("R.string.notif_cancel_current"))
         assertTrue(
             service.contains(

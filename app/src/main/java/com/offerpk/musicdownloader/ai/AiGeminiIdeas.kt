@@ -1634,8 +1634,19 @@ class AiGeminiIdeasStore(context: Context) {
         }.getOrNull()
     }
 
-    fun save(state: State): AiVault.WriteResult {
-        val root = JSONObject()
+    /**
+     * Fail-closed save (v4.43): an unreadable ideas
+     * record holds tombstones/mutes we cannot see;
+     * overwriting it from the empty fallback would
+     * let removed songs return. Only explicit Reset
+     * (delete) clears it; quarantine stays preserved.
+     */
+    fun save(state: State): AiVault.WriteResult =
+        AiVault.locked {
+            if (loadChecked() == null) {
+                return@locked AiVault.storeUnreadable()
+            }
+            val root = JSONObject()
             .put(
                 "review",
                 JSONArray().apply {
@@ -1666,15 +1677,15 @@ class AiGeminiIdeasStore(context: Context) {
                         .forEach { put(it) }
                 },
             )
-        return AiVault.writeResult(
-            file, root.toString(), ::isValidSchema,
-        )
-    }
+            AiVault.writeResult(
+                file, root.toString(), ::isValidSchema,
+            )
+        }
 
     fun addReview(items: List<AiReviewItem>) {
         if (items.isEmpty()) return
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             val known = state.review.map {
                 it.videoId + "|" + it.wantedCategory.name
             }.toSet()
@@ -1697,7 +1708,7 @@ class AiGeminiIdeasStore(context: Context) {
         category: ContentCategory? = null,
     ) {
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             save(
                 state.copy(
                     review = state.review.filter {
@@ -1719,7 +1730,7 @@ class AiGeminiIdeasStore(context: Context) {
         category: ContentCategory? = null,
     ) {
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             val key = if (category == null) {
                 videoId
             } else {
@@ -1750,7 +1761,7 @@ class AiGeminiIdeasStore(context: Context) {
         nowMs: Long = System.currentTimeMillis(),
     ) {
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             save(
                 state.copy(
                     review = state.review.map { item ->
@@ -1776,7 +1787,11 @@ class AiGeminiIdeasStore(context: Context) {
             )
         }
         return AiVault.locked {
-            val state = load()
+            // v4.43: a tombstone added over an
+            // unreadable record would erase every
+            // tombstone already in it. Refuse whole.
+            val state = loadChecked()
+                ?: return@locked AiVault.storeUnreadable()
             if (state.tombstones.any {
                     AiGeminiIdeasPolicy.tombstoneIdentity(it) ==
                         AiGeminiIdeasPolicy
@@ -1808,7 +1823,7 @@ class AiGeminiIdeasStore(context: Context) {
             AiGeminiIdeasPolicy.symbolOnlyTitleKey(title) == null
         ) return
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             save(
                 state.copy(
                     tombstones = state.tombstones.filterNot { stone ->
@@ -1845,7 +1860,7 @@ class AiGeminiIdeasStore(context: Context) {
             AiGeminiIdeasPolicy.symbolOnlyTitleKey(title) == null
         ) return
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             // v4.13: keep the old-section tombstone AND
             // add the target-section copy. Replacing it
             // let the deleted recording return in the
@@ -1873,7 +1888,7 @@ class AiGeminiIdeasStore(context: Context) {
     fun addMuted(sources: List<AiMutedSource>) {
         if (sources.isEmpty()) return
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             // Replace any same source+category entry (an
             // unmuted baseline becomes the active mute).
             fun canon(key: String): String =
@@ -1906,7 +1921,7 @@ class AiGeminiIdeasStore(context: Context) {
         currentDeletes: Int = 0,
     ) {
         AiVault.locked {
-            val state = load()
+            val state = loadChecked() ?: return@locked
             // Section-scoped unmute (v3.70 Boundary):
             // unmuting in one section never unmutes the
             // others. A legacy unscoped mute is re-scoped

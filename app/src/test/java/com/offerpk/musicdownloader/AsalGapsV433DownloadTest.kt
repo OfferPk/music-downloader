@@ -444,7 +444,7 @@ class AsalGapsV433DownloadTest {
         // Peek, submit one by one, remove only that pair.
         assertTrue(drain.contains("decodePending"))
         assertTrue(drain.contains("heldDrainAction"))
-        assertTrue(drain.contains("removeHeldLink(held)"))
+        assertTrue(drain.contains("removeHeldLink(held, spendMark = false)"))
         // Exception keeps this + remaining held lines.
         assertTrue(drain.contains("catch (e: Exception)"))
     }

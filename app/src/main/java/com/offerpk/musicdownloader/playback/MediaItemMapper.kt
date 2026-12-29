@@ -22,7 +22,15 @@ import java.io.File
  * controller sends items back. Null for in-app queues.
  */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-fun Song.toMediaItem(queueSource: String? = null): MediaItem {
+fun Song.toMediaItem(
+    queueSource: String? = null,
+    // v4.43 car search: the section label shown as the
+    // item subtitle ("Naat • Artist") so grouped results
+    // are labelled on the head unit, never a mixed list
+    // the driver has to guess at. Null elsewhere: the
+    // subtitle stays absent and artist/album are as before.
+    sectionLabel: String? = null,
+): MediaItem {
     // Custom cover first, original thumbnail fallback. This is
     // the artwork Android Auto, the media notification and the
     // home-screen Now Playing widget show (the widget reads it
@@ -46,6 +54,15 @@ fun Song.toMediaItem(queueSource: String? = null): MediaItem {
             MediaMetadata.Builder()
                 .setTitle(BidiTitle.wrap(title))
                 .setArtist(BidiTitle.wrap(uploader))
+                .setSubtitle(
+                    sectionLabel?.takeIf { it.isNotBlank() }?.let { label ->
+                        if (uploader.isBlank()) {
+                            label
+                        } else {
+                            label + " • " + BidiTitle.wrap(uploader)
+                        }
+                    },
+                )
                 // v4.12: real album, never artist repeated;
                 // absent album stays absent.
                 .setAlbumTitle(
