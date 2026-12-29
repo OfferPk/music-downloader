@@ -222,9 +222,12 @@ class JournalAnchorsV384Test {
         )
         assertEquals(1, decoded.size)
         assertTrue(decoded[0].capHeld)
-        // Legacy line without fields 16-17 (capHeld,
-        // v4.45 forcedWifiOnly) still decodes.
+        // Legacy line without fields 16-19 (capHeld,
+        // v4.45 forcedWifiOnly, v4.46 category/source)
+        // still decodes.
         val legacy = PodcastEpisodeStoreCodec.encode(episodes)
+            .substringBeforeLast("\t")
+            .substringBeforeLast("\t")
             .substringBeforeLast("\t")
             .substringBeforeLast("\t")
         val legacyDecoded = PodcastEpisodeStoreCodec.decode(legacy)

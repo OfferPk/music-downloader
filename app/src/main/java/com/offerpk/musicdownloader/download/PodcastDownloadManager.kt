@@ -426,6 +426,31 @@ object PodcastDownloadManager {
     }
 
     /**
+     * Apply Gemini category answers (v4.46) onto the
+     * current rows under the episodes lock, so a MANUAL
+     * category set while the call was in flight is
+     * re-checked and preserved. Returns how many
+     * episodes actually took source=GEMINI. Podcast-
+     * internal only: status, file, resume point and
+     * playback category are untouched, nothing deleted.
+     */
+    fun applyGeminiPodcastCategories(
+        batchIds: List<String>,
+        results: Map<Int, PodcastCategory>,
+    ): Int {
+        var applied = 0
+        updateEpisodes { current ->
+            val (next, count) =
+                com.offerpk.musicdownloader.ai
+                    .PodcastCategoryAiPolicy
+                    .applyResults(current, batchIds, results)
+            applied = count
+            next
+        }
+        return applied
+    }
+
+    /**
      * Add the pasted link as an episode (title/show fill in when it
      * streams or downloads). Returns the episode id, or null with
      * [episodeError] set when the link is not a YouTube podcast link.
@@ -871,6 +896,29 @@ object PodcastDownloadManager {
             PodcastEpisodePlanner.markDownloadDeleted(current, id)
         }
         return true
+    }
+
+    /**
+     * Manual category choice (v4.46 Core 8): the user's
+     * own pick is stored as MANUAL and local/Gemini
+     * classify must never overwrite it. Only the
+     * category fields move — file, position, played
+     * state and queue state stay exactly as they are.
+     */
+    fun setEpisodeCategory(id: String, category: PodcastCategory) {
+        updateEpisodes { current ->
+            current.map { episode ->
+                if (episode.id == id) {
+                    episode.copy(
+                        category = category,
+                        categorySource =
+                            PodcastCategorySource.MANUAL,
+                    )
+                } else {
+                    episode
+                }
+            }
+        }
     }
 
     fun setEpisodePlayed(id: String, played: Boolean) {

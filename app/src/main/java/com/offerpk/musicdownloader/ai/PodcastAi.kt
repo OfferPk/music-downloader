@@ -1424,9 +1424,34 @@ object GeminiPodcastClient {
             ?.let { AiSongsPolicy.parseGeminiQueries(it) }
             .orEmpty()
 
+    /**
+     * Classify podcast episodes into categories (v4.46).
+     * The prompt is built by [PodcastCategoryAiPolicy]
+     * from episode title + show only — never taste,
+     * history, interest, URLs or ids. Shares this
+     * client's single-flight gate and 429 backoff, so a
+     * classify run can never burst beside another Gemini
+     * call on the user's own key. Null on any failure;
+     * [lastGenerateOutcome] carries the reason code.
+     */
+    suspend fun classifyCategories(
+        apiKey: String,
+        prompt: String,
+    ): String? = generateText(
+        apiKey,
+        prompt,
+        // 20 strict-JSON answers need more room than a
+        // one-line plan; truncation would read as a
+        // malformed answer and waste the call.
+        maxOutputTokens = 1024,
+        temperature = 0.1,
+    )
+
     private suspend fun generateText(
         apiKey: String,
         prompt: String,
+        maxOutputTokens: Int = 256,
+        temperature: Double = 0.4,
     ): String? = callGate.withLock {
         withContext(Dispatchers.IO) {
         val key = apiKey.trim()
@@ -1467,8 +1492,8 @@ object GeminiPodcastClient {
                 .put(
                     "generationConfig",
                     JSONObject()
-                        .put("temperature", 0.4)
-                        .put("maxOutputTokens", 256)
+                        .put("temperature", temperature)
+                        .put("maxOutputTokens", maxOutputTokens)
                         .put("responseMimeType", "application/json"),
                 )
                 .toString()

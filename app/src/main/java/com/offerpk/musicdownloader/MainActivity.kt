@@ -3088,6 +3088,7 @@ private fun MainScreen(
                 onUrduLandingRequestConsumed = {
                     podcastUrduRequest = 0
                 },
+                onOpenAiKeySettings = { openGeminiSettings() },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
